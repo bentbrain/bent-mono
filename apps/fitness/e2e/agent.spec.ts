@@ -846,6 +846,10 @@ test("an agent records a set and notes on the workout screen", async ({
   const rest = (await snapshot(page)).find(
     (entry) => entry.label === "New rest length",
   )?.ref;
+  // Choosing opens the list, which moves focus out of the set the person is
+  // typing in. That isn't the person leaving it, so their reps stay unsaved.
+  await repsField.fill("10");
+  await expect(status).toHaveText("Unsaved input on device");
   const both = await act(page, [
     { ref: rest ?? "", action: "setValue", args: [["30", "60"]] },
   ]);
@@ -856,6 +860,10 @@ test("an agent records a set and notes on the workout screen", async ({
   expect(one.ok, one.error?.message).toBe(true);
   const none = await act(page, [{ ref: rest ?? "", action: "clear" }]);
   expect(none.error?.message).toContain("can't be cleared");
+  await expect(status).toHaveText("Unsaved input on device");
+  await expect(repsField).toHaveValue("10");
+  await page.locator("h1").click();
+  await expect(status).toHaveText("Saved");
   await expect(
     page.getByRole("button", { name: "Start new 0:30 rest", exact: true }),
   ).toBeVisible();
@@ -869,7 +877,7 @@ test("an agent records a set and notes on the workout screen", async ({
   await expect(status).toHaveText("Saved");
   await page.reload();
   await expect(page.getByLabel("Session notes")).toHaveValue("");
-  await expect(repsField).toHaveValue("9");
+  await expect(repsField).toHaveValue("10");
   await expect(weight).toHaveValue("7");
   expect(failures).toEqual([]);
 });

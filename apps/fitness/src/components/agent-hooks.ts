@@ -6,8 +6,31 @@ type Check = (
   args: unknown[],
 ) => string | undefined;
 const checks = new Set<Check>();
-// UI SDK reads a control's name with its spaces collapsed.
-const plain = (label: string) => label.replace(/\s+/g, " ").trim();
+let calls = 0;
+
+/** A control's name as UI SDK reads it, with its spaces collapsed. */
+export function plainName(label: string) {
+  return label.replace(/\s+/g, " ").trim();
+}
+const plain = plainName;
+
+/** Marks an agent's call as running until the returned function runs. */
+export function startAgentCall() {
+  calls++;
+  let ended = false;
+  return () => {
+    if (!ended) calls--;
+    ended = true;
+  };
+}
+
+/**
+ * Whether an agent's call is running. UI SDK can move focus while it works,
+ * for example into a select's popup, and that isn't the person leaving a field.
+ */
+export function agentCallRunning() {
+  return calls > 0;
+}
 
 /** The reason a screen refuses an agent's step on a control with this label, if any. */
 export function agentRefusal(label: string, action: string, args: unknown[]) {

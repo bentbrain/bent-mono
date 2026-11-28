@@ -1,7 +1,7 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
-import { agentRefusal } from "./agent-hooks";
+import { agentRefusal, startAgentCall } from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -173,10 +173,12 @@ function createBridge(): Bridge {
           cancel ?? new AbortController().signal,
           lifetime.signal,
         );
+        const end = startAgentCall();
         try {
           const result = await agent.act(request.data, { signal });
           return live() ? result : refused();
         } finally {
+          end();
           release();
         }
       });

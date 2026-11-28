@@ -24,7 +24,7 @@ import {
   formatDuration,
   remainingRest,
 } from "@bent/fitness-contracts/timing";
-import { useAgentCheck } from "./agent-hooks";
+import { agentCallRunning, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
@@ -417,12 +417,29 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
           if (details.source === "agent") take(next);
           else inputs.setText("notes", next);
         }}
-        onBlur={() => inputs.commit({ keys: ["notes"], place: "notes" })}
+        onBlur={() => {
+          // Focus an agent moves isn't the person leaving the field.
+          if (!agentCallRunning())
+            inputs.commit({ keys: ["notes"], place: "notes" });
+        }}
       />
       {inputs.message?.place === "notes" && (
         <span role="alert">{inputs.message.text}</span>
       )}
     </Field>
+  );
+}
+
+/**
+ * Each exercise's name in its set controls' names. When two exercises read
+ * the same, every exercise gets its place, and numbered names can't match
+ * each other, so each control's name is its own.
+ */
+export function setNames(workout: Workout) {
+  const names = workout.exercises.map((exercise) => exercise.prescription.name);
+  const numbered = new Set(names.map(plainName)).size < names.length;
+  return names.map((name, index) =>
+    numbered ? `${index + 1}. ${name}` : name,
   );
 }
 
@@ -446,11 +463,9 @@ export function ExerciseList({
         exercise.sets.some((set) => !set.done && !set.skipped),
       )
     : -1;
+  const exerciseNames = setNames(workout);
   return workout.exercises.map((exercise, ei) => {
     const p = exercise.prescription;
-    const repeated =
-      workout.exercises.filter((other) => other.prescription.name === p.name)
-        .length > 1;
     const previous = history ? lastExercise(history, p.id) : undefined;
     const advice = history ? progression(p, previous, settings) : undefined;
     /**
@@ -549,9 +564,7 @@ export function ExerciseList({
         {advice && <p className="suggestion">{advice.text}</p>}
         <div className="sets">
           {exercise.sets.map((set, si) => {
-            // An exercise listed twice gets its place in the names, so each
-            // control's name is its own.
-            const name = `${repeated ? `${ei + 1}. ` : ""}${p.name} set ${si + 1}`;
+            const name = `${exerciseNames[ei]} set ${si + 1}`;
             const problems = setKeys(ei, si).flatMap((key) =>
               inputs.errors[key] ? [{ key, text: inputs.errors[key] }] : [],
             );
@@ -562,8 +575,10 @@ export function ExerciseList({
                 onBlur={(event) => {
                   const next = event.relatedTarget;
                   if (
-                    next instanceof Node &&
-                    event.currentTarget.contains(next)
+                    (next instanceof Node &&
+                      event.currentTarget.contains(next)) ||
+                    // Focus an agent moves isn't the person leaving the set.
+                    agentCallRunning()
                   )
                     return;
                   inputs.commit({

@@ -29,6 +29,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import { isPublicPage } from "../src/public-pages";
 import { fits } from "../src/components/fields";
+import { setNames } from "../src/components/workout";
 import {
   matchKey,
   savedMealLabels,
@@ -1145,6 +1146,31 @@ describe("saved meal variant names", () => {
           if (mine !== other)
             expect(` ${other} `.includes(` ${mine} `)).toBe(false);
     }
+  });
+});
+
+describe("workout control names", () => {
+  test("exercises that read the same are numbered, with every other exercise", () => {
+    const settings = defaultSettings("2026-01-05", "Australia/Brisbane");
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Missing template");
+    const workout = createWorkout(settings, routine, "2026-01-05", false, []);
+    const [first] = workout.exercises;
+    if (!first) throw new Error("Missing exercise");
+    const named = (names: string[]) => ({
+      ...workout,
+      exercises: names.map((name) => ({
+        ...first,
+        prescription: { ...first.prescription, name },
+      })),
+    });
+    expect(setNames(named(["Goblet squat", "Hammer curl"]))).toEqual([
+      "Goblet squat",
+      "Hammer curl",
+    ]);
+    expect(
+      setNames(named(["Goblet squat", "Goblet  squat", "1. Goblet squat"])),
+    ).toEqual(["1. Goblet squat", "2. Goblet  squat", "3. 1. Goblet squat"]);
   });
 });
 
