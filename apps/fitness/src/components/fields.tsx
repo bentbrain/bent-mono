@@ -23,9 +23,11 @@ const decimal = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
 
 /** Whether a value suits the field's type, range, step and whether it's required. */
 export function fits(
-  value: string,
+  value: unknown,
   { type, min, max, step, required, maxLength, keepFilled }: Limits,
 ) {
+  // The SDK passes an agent's argument through unchecked.
+  if (typeof value !== "string") return false;
   if (value === "") return !required && !keepFilled;
   if (maxLength !== undefined && value.length > maxLength) return false;
   if (type !== "date" && type !== "number") {

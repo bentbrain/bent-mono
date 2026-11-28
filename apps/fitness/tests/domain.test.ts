@@ -1149,6 +1149,11 @@ describe("saved meal variant names", () => {
 });
 
 describe("text field limits", () => {
+  test("only text fits a field", () => {
+    expect(fits(["9"], { type: "number" })).toBe(false);
+    expect(fits(9, { type: "number" })).toBe(false);
+    expect(fits(true, {})).toBe(false);
+  });
   test("dates need the ISO form and the field's range", () => {
     expect(fits("2026-01-06", { type: "date" })).toBe(true);
     expect(fits("06/01/2026", { type: "date" })).toBe(false);

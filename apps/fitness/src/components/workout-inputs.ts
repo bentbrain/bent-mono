@@ -497,18 +497,30 @@ export function useWorkoutInputs({
       ? shownText(key, entry, units)
       : (savedText(workout, key, units) ?? "");
   }
-  function setText(key: string, value: string) {
+  function entry(key: string, value: string) {
     const previous = latest.current.buffer[key];
     const base = previous
       ? previous.base
       : (savedBase(latest.current.workout, key) ?? "");
-    write({
-      ...latest.current.buffer,
-      [key]: { text: value, base, units: latest.current.units },
-    });
+    return { text: value, base, units: latest.current.units };
+  }
+  function setText(key: string, value: string) {
+    write({ ...latest.current.buffer, [key]: entry(key, value) });
     setErrors((current) =>
       Object.fromEntries(Object.entries(current).filter(([k]) => k !== key)),
     );
+  }
+  /**
+   * Saves one field's new value straight away, for a browser agent that never
+   * leaves the field. Other typed values stay on the device. When the save
+   * fails, the field keeps its earlier text and the reason shows as usual.
+   */
+  function saveNow(key: string, value: string, place: string) {
+    const before = latest.current.buffer;
+    write({ ...before, [key]: entry(key, value) });
+    if (commit({ keys: [key], place })) return true;
+    write(before);
+    return false;
   }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
@@ -532,6 +544,7 @@ export function useWorkoutInputs({
     storageError,
     text,
     setText,
+    saveNow,
     commit,
     clear,
   };

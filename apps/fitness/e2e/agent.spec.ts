@@ -712,13 +712,19 @@ test("an agent records a set and notes on the workout screen", async ({
     (entry) => entry.label === "Goblet squat set 1 complete",
   );
   expect(done?.actions).toEqual(["setPressed"]);
-  const result = await act(page, [
+  const status = page.locator(".sync-state");
+  // An agent never leaves the set, so each value saves as it's entered.
+  const numbers = await act(page, [
     {
       ref: ref((label) => label.startsWith("Goblet squat set 1 weight")),
       action: "setValue",
       args: ["12.5"],
     },
     { ref: named("Goblet squat set 1 reps"), action: "setValue", args: ["10"] },
+  ]);
+  expect(numbers.ok, numbers.error?.message).toBe(true);
+  await expect(status).toHaveText("Saved");
+  const result = await act(page, [
     {
       ref: named("Controlled (Goblet squat set 1)"),
       action: "setChecked",
@@ -732,9 +738,9 @@ test("an agent records a set and notes on the workout screen", async ({
     { ref: named("Session notes"), action: "setValue", args: ["Felt strong"] },
   ]);
   expect(result.ok, result.error?.message).toBe(true);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(status).toHaveText("Saved");
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(status).toHaveText("Saved");
   await expect(page.getByLabel(/^Goblet squat set 1 weight/)).toHaveValue(
     "12.5",
   );
@@ -752,19 +758,35 @@ test("an agent records a set and notes on the workout screen", async ({
     }),
   ).toBeVisible();
   await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
+  // A value the person typed in the same set stays on the device.
+  const weight = page.getByLabel(/^Goblet squat set 2 weight/);
+  await weight.fill("7");
+  await expect(status).toHaveText("Unsaved input on device");
   const again = await snapshot(page);
-  const refused = await act(page, [
-    {
-      ref:
-        again.find((entry) => entry.label === "Goblet squat set 2 reps")?.ref ??
-        "",
-      action: "setValue",
-      args: ["8.5"],
-    },
+  const reps = again.find(
+    (entry) => entry.label === "Goblet squat set 2 reps",
+  )?.ref;
+  const notes = again.find((entry) => entry.label === "Session notes")?.ref;
+  const saved = await act(page, [
+    { ref: reps ?? "", action: "setValue", args: ["9"] },
   ]);
-  expect(refused.ok).toBe(false);
+  expect(saved.ok, saved.error?.message).toBe(true);
+  await expect(status).toHaveText("Unsaved input on device");
+  await expect(weight).toHaveValue("7");
+  // Values that aren't whole numbers or text are refused.
+  for (const [target, value] of [
+    [reps, "8.5"],
+    [reps, ["9"]],
+    [notes, true],
+  ] as const) {
+    const refused = await act(page, [
+      { ref: target ?? "", action: "setValue", args: [value] },
+    ]);
+    expect(refused.ok).toBe(false);
+  }
   await expect(
     page.getByLabel("Goblet squat set 2 reps", { exact: true }),
-  ).toHaveValue("8");
+  ).toHaveValue("9");
+  await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
   expect(failures).toEqual([]);
 });

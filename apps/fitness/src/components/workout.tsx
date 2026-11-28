@@ -325,14 +325,18 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
         maxLength={2000}
         aria-invalid={inputs.held.includes("notes") || undefined}
         onValueChange={(next, details) => {
-          if (details.source === "agent" && next.length > 2000) {
-            details.cancel();
+          if (details.source !== "agent") {
+            inputs.setText("notes", next);
             return;
           }
-          inputs.setText("notes", next);
           // An agent never leaves the field, so its notes save straight away.
-          if (details.source === "agent")
-            inputs.commit({ keys: ["notes"], place: "notes" });
+          // The SDK passes an agent's argument through unchecked.
+          if (
+            typeof next !== "string" ||
+            next.length > 2000 ||
+            !inputs.saveNow("notes", next, "notes")
+          )
+            details.cancel();
         }}
         onBlur={() => inputs.commit({ keys: ["notes"], place: "notes" })}
       />
@@ -423,6 +427,7 @@ export function ExerciseList({
               return;
             }
             // An agent never leaves the set, so its value saves straight away.
+            // Only this field saves; other typed values wait for the person.
             if (
               !fits(next, {
                 type: "number",
@@ -430,13 +435,10 @@ export function ExerciseList({
                 max: attributes.max,
                 step: attributes.step,
                 required: true,
-              })
-            ) {
+              }) ||
+              !inputs.saveNow(key, next, `${ei}:${si}`)
+            )
               details.cancel();
-              return;
-            }
-            inputs.setText(key, next);
-            inputs.commit({ keys: setKeys(ei, si), place: `${ei}:${si}` });
           }}
         />
       );
