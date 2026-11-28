@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, Toggle } from "@bent/ui/sdk/button";
+import { Checkbox, Field, FieldLabel, Textarea } from "@bent/ui/sdk/field";
+import { Input } from "@ui-sdk/react/input";
 import {
   displayLoad,
   formatDate,
@@ -22,6 +24,7 @@ import {
   formatDuration,
   remainingRest,
 } from "@bent/fitness-contracts/timing";
+import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
 
@@ -168,20 +171,17 @@ export function WorkoutEditor({
       <details className="rest-controls">
         <summary>Rest controls</summary>
         <div className="timer-actions">
-          <label>
-            New rest length
-            <select
-              aria-label="New rest length"
-              value={restDuration}
-              onChange={(event) => setRestDuration(Number(event.target.value))}
-            >
-              {restChoices.map((seconds) => (
-                <option key={seconds} value={seconds}>
-                  {formatDuration(seconds)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            label="New rest length"
+            items={restChoices.map((seconds) => ({
+              value: String(seconds),
+              label: formatDuration(seconds),
+            }))}
+            value={String(restDuration)}
+            onValueChange={(value) => {
+              if (value !== null) setRestDuration(Number(value));
+            }}
+          />
           <Button
             appearance="ghost"
             onClick={() => setRest(Date.now() + restDuration * 1000)}
@@ -318,19 +318,28 @@ function StorageNotice({ message }: { message: string }) {
 
 export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
   return (
-    <label className="bent-field">
-      Session notes
-      <textarea
+    <Field>
+      <FieldLabel>Session notes</FieldLabel>
+      <Textarea
         value={inputs.text("notes")}
         maxLength={2000}
         aria-invalid={inputs.held.includes("notes") || undefined}
-        onChange={(event) => inputs.setText("notes", event.target.value)}
+        onValueChange={(next, details) => {
+          if (details.source === "agent" && next.length > 2000) {
+            details.cancel();
+            return;
+          }
+          inputs.setText("notes", next);
+          // An agent never leaves the field, so its notes save straight away.
+          if (details.source === "agent")
+            inputs.commit({ keys: ["notes"], place: "notes" });
+        }}
         onBlur={() => inputs.commit({ keys: ["notes"], place: "notes" })}
       />
       {inputs.message?.place === "notes" && (
         <span role="alert">{inputs.message.text}</span>
       )}
-    </label>
+    </Field>
   );
 }
 
@@ -398,7 +407,7 @@ export function ExerciseList({
         inputs.held.includes(key) ||
         inputs.unconfirmed.includes(key);
       return (
-        <input
+        <Input
           aria-label={label}
           type="number"
           inputMode={attributes.inputMode}
@@ -408,7 +417,27 @@ export function ExerciseList({
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? `${key}-error` : undefined}
           value={inputs.text(key)}
-          onChange={(event) => inputs.setText(key, event.target.value)}
+          onValueChange={(next, details) => {
+            if (details.source !== "agent") {
+              inputs.setText(key, next);
+              return;
+            }
+            // An agent never leaves the set, so its value saves straight away.
+            if (
+              !fits(next, {
+                type: "number",
+                min: 0,
+                max: attributes.max,
+                step: attributes.step,
+                required: true,
+              })
+            ) {
+              details.cancel();
+              return;
+            }
+            inputs.setText(key, next);
+            inputs.commit({ keys: setKeys(ei, si), place: `${ei}:${si}` });
+          }}
         />
       );
     }
@@ -529,36 +558,38 @@ export function ExerciseList({
                   </label>
                 )}
                 <div className="set-actions">
-                  <label className="check-form">
-                    <input
-                      type="checkbox"
-                      checked={set.controlled}
-                      onChange={(event) =>
-                        act(si, set, { controlled: event.target.checked })
-                      }
-                    />
-                    Controlled
-                  </label>
-                  <Button
+                  <Checkbox
+                    className="check-form"
+                    label={
+                      <>
+                        Controlled<Hidden>{name}</Hidden>
+                      </>
+                    }
+                    checked={set.controlled}
+                    onCheckedChange={(controlled) =>
+                      act(si, set, { controlled })
+                    }
+                  />
+                  <Toggle
                     appearance={set.done ? "primary" : "outline"}
                     aria-label={`${name} ${set.done ? "completed" : "complete"}`}
-                    aria-pressed={set.done}
-                    onClick={() =>
-                      act(si, set, { done: !set.done, skipped: false })
+                    pressed={set.done}
+                    onPressedChange={(done) =>
+                      act(si, set, { done, skipped: false })
                     }
                   >
                     {set.done ? "✓ Done" : "Done"}
-                  </Button>
-                  <Button
+                  </Toggle>
+                  <Toggle
                     appearance="ghost"
                     aria-label={`${name} ${set.skipped ? "skipped" : "skip"}`}
-                    aria-pressed={set.skipped}
-                    onClick={() =>
-                      act(si, set, { skipped: !set.skipped, done: false })
+                    pressed={set.skipped}
+                    onPressedChange={(skipped) =>
+                      act(si, set, { skipped, done: false })
                     }
                   >
                     {set.skipped ? "Skipped" : "Skip"}
-                  </Button>
+                  </Toggle>
                 </div>
                 {problems.map((problem) => (
                   <p

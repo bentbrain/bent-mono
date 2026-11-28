@@ -12,6 +12,7 @@ import {
   FieldLabel,
 } from "@ui-sdk/react/field";
 import { Input as SdkInput } from "@ui-sdk/react/input";
+import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -44,6 +45,13 @@ export function Input({
   return <SdkInput {...props} className={cn("bent-control", className)} />;
 }
 
+export function Textarea({
+  className,
+  ...props
+}: ComponentProps<typeof SdkTextarea> & { className?: string }) {
+  return <SdkTextarea {...props} className={cn("bent-control", className)} />;
+}
+
 /** A list of choices in a popup, with the shared control look. */
 export function Select({
   items,
@@ -61,7 +69,7 @@ export function Select({
   contentProps?: Omit<
     ComponentProps<typeof SelectContent>,
     "children" | "className"
-  >;
+  > & { [attribute: `data-${string}`]: string | boolean | undefined };
   value?: string | null;
   onValueChange?: (value: string | null) => void;
   placeholder?: string;

@@ -12,6 +12,7 @@ import { settleWrites, trackWrites } from "./quiescence";
 const email = "fitness-a+clerk_test@example.com";
 const entrySchema = z.object({
   ref: z.string(),
+  actions: z.array(z.string()).optional(),
   component: z.string(),
   label: z.string().optional(),
   offPage: z.boolean().optional(),
@@ -676,4 +677,94 @@ test("an agent learns the equipment limit", async ({ page }) => {
   ]);
   expect(result.ok).toBe(false);
   expect(result.error?.message).toContain("Keep up to 40 equipment items.");
+});
+
+test("an agent records a set and notes on the workout screen", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  await page.goto("/schedule");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Plan start date").fill("2026-01-05");
+  await page
+    .getByRole("button", { name: "Save settings", exact: true })
+    .click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.goto("/?date=2026-01-05");
+  await page
+    .getByRole("link", { name: "View workout plan", exact: true })
+    .click();
+  await page
+    .getByRole("button", {
+      name: "Log workout for Mon 5 Jan 2026",
+      exact: true,
+    })
+    .click();
+  await expect(page).toHaveURL(/\/workout\?workoutId=/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+
+  const entries = await snapshot(page);
+  const ref = (match: (label: string) => boolean) =>
+    entries.find((entry) => match(entry.label ?? ""))?.ref ?? "";
+  const named = (label: string) => ref((entry) => entry === label);
+  const done = entries.find(
+    (entry) => entry.label === "Goblet squat set 1 complete",
+  );
+  expect(done?.actions).toEqual(["setPressed"]);
+  const result = await act(page, [
+    {
+      ref: ref((label) => label.startsWith("Goblet squat set 1 weight")),
+      action: "setValue",
+      args: ["12.5"],
+    },
+    { ref: named("Goblet squat set 1 reps"), action: "setValue", args: ["10"] },
+    {
+      ref: named("Controlled (Goblet squat set 1)"),
+      action: "setChecked",
+      args: [true],
+    },
+    {
+      ref: done?.ref ?? "",
+      action: "setPressed",
+      args: [true],
+    },
+    { ref: named("Session notes"), action: "setValue", args: ["Felt strong"] },
+  ]);
+  expect(result.ok, result.error?.message).toBe(true);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.reload();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.getByLabel(/^Goblet squat set 1 weight/)).toHaveValue(
+    "12.5",
+  );
+  await expect(
+    page.getByLabel("Goblet squat set 1 reps", { exact: true }),
+  ).toHaveValue("10");
+  await expect(
+    page.getByRole("checkbox", { name: "Controlled (Goblet squat set 1)" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("button", {
+      name: "Goblet squat set 1 completed",
+      exact: true,
+      pressed: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
+  const again = await snapshot(page);
+  const refused = await act(page, [
+    {
+      ref:
+        again.find((entry) => entry.label === "Goblet squat set 2 reps")?.ref ??
+        "",
+      action: "setValue",
+      args: ["8.5"],
+    },
+  ]);
+  expect(refused.ok).toBe(false);
+  await expect(
+    page.getByLabel("Goblet squat set 2 reps", { exact: true }),
+  ).toHaveValue("8");
+  expect(failures).toEqual([]);
 });

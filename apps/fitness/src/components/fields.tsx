@@ -1,4 +1,4 @@
-import { Field, FieldLabel, Input, Segments } from "@bent/ui/sdk/field";
+import { Field, FieldLabel, Input, Segments, Select } from "@bent/ui/sdk/field";
 import type { ComponentProps, ReactNode } from "react";
 
 /** Words that tell repeated controls apart for screen readers and agents, after the visible label. */
@@ -115,6 +115,25 @@ export function TextField({
           defaultValue === undefined ? undefined : String(defaultValue)
         }
       />
+    </Field>
+  );
+}
+
+// The popup can render outside the page's private section.
+const privatePopup = {
+  "data-feedback-private": true,
+  "data-feedback-redact": true,
+};
+
+/** A labelled list of choices in a popup, kept private from page capture tools. */
+export function SelectField({
+  label,
+  ...props
+}: Omit<ComponentProps<typeof Select>, "contentProps"> & { label: string }) {
+  return (
+    <Field>
+      <FieldLabel>{label}</FieldLabel>
+      <Select {...props} contentProps={privatePopup} />
     </Field>
   );
 }
