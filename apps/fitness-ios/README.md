@@ -9,7 +9,7 @@ The native iPhone app for [Fitness](../fitness/README.md). It plans and logs dum
 - **Progress:** sessions by week, strength by exercise, the bodyweight trend, history with corrections, removing and restoring workouts and runs, and weigh-ins with the 7-weigh-in average. Each chart shows the details of the point you touch.
 - **Reminders:** a daily notification at the time you choose that says what's planned for the day, such as "Today: Strength A" with its exercises and length, or an easy run, with rest days included if you choose. Tapping it opens that day in the Week tab.
 - **Widget:** a Today widget for the Home Screen and the Lock Screen with the day's session and whether it is planned, in progress or done, and the day's calories, protein and tracked nutrients against their targets.
-- **Settings:** profile and targets, the nutrients to track, the repeating week with routines and exercises, equipment and private equipment photos, reminders, Apple Health sync, the account export, managing the account and signing out.
+- **Settings:** profile and targets, the nutrients to track, the repeating week with routines and exercises, equipment and private equipment photos with the planning profile an assistant's accepted plan saves, reminders, Apple Health sync, the account export, managing the account and signing out.
 - **Apple Health:** new weigh-ins and runs sync in the background whenever iOS wakes the app, and each time the app comes to the foreground. The first sync sends your chosen history while the app is open.
 
 ## The app

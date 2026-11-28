@@ -58,19 +58,21 @@ export const apps: readonly ShowcaseApp[] = [
   {
     id: "fitness",
     name: "Fitness",
-    tagline: "Workout planner, food log and bodyweight tracker.",
+    tagline:
+      "Workout planner, food log and bodyweight tracker for the web and iPhone.",
     category: "Health & fitness",
     domain: "fitness.bent.build",
-    access: "Invited accounts only",
+    access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Plan a week of dumbbell strength sessions, runs and rest days. Log each set with a rest timer, and record daily calories, protein and bodyweight.",
+      "Plan a week of dumbbell strength sessions, runs and rest days. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
     highlights: [
-      "Weekly schedule you can reorganise",
+      "Weekly schedule you can drag to reorganise",
       "Setup, form cues, illustrations and a video for each included exercise",
-      "Calorie and protein log with saved meals",
+      "Food log with saved meals, plus carbs, fat and fibre if you track them",
       "Strength history, bodyweight trend and data export",
-      "Connects to AI assistants through MCP",
+      "AI assistants log food and runs, and propose training plans for you to accept",
+      "iPhone reminders, a Today widget and a Live Activity during workouts",
     ],
     desktop: {
       image: fitnessDesktop,

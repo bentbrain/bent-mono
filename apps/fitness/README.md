@@ -2,14 +2,18 @@
 
 Fitness is a TanStack Start app for planning dumbbell strength sessions and runs, logging workouts with a rest timer, and tracking daily food and bodyweight.
 
-Open [fitness.bent.build](https://fitness.bent.build). Access is restricted to invited accounts, each backed by private per-account cloud storage in a dedicated Postgres database.
+Open [fitness.bent.build](https://fitness.bent.build). Access is restricted to invited accounts, each backed by private per-account cloud storage in a dedicated Postgres database. The same account works in [bent Fitness](../fitness-ios/README.md), the native iPhone app, which follows the website's wording, layout and rules.
 
 <img src="../www/assets/screenshots/fitness-desktop.webp" width="720" alt="Fitness week view on desktop with two completed sessions, today's Strength B workout, weekly totals and the exercise list.">
 
 - Weekly planner with repeating A/B dumbbell templates, drag-to-reorder week reorganisation and progressive load suggestions.
 - Active workout tracking with rest timers, device-resilient drafts, immutable workout history with corrections, and illustrated exercise guides with form cues and YouTube tutorials.
+- An exercise catalogue with each movement's equipment, pattern, muscles and level. Weights carry their load type: one dumbbell or kettlebell, the whole barbell, the machine or cable stack, or weight added to a bodyweight exercise. Band sets record reps only.
 - Daily calorie and protein log, with carbs, fat and fibre for the nutrients you choose to track, one-tap saved meals, seven-day calorie comparison, bodyweight rolling averages and full account data export.
-- OAuth and API-key MCP server (`/api/mcp`) so ChatGPT, Claude and other assistants can log meals, bodyweight and runs, set food targets and tracked nutrients, or read training history.
+- Bodyweight and strength charts that show each point's details on hover, tap or keyboard focus.
+- OAuth and API-key MCP server (`/api/mcp`) so ChatGPT, Claude and other assistants can log meals, bodyweight and runs, set food targets and tracked nutrients, read training history, and propose training plans that you review and accept. `/llms.txt` tells an assistant how to connect and set up training.
+- Browser agent tools through WebMCP, so an agent built into the browser uses the same buttons, links and fields you do, and waits for your approval before steps such as accepting a plan or exporting data.
+- iPhone app API (`/api/app`) for bent Fitness, which adds background Apple Health sync, daily workout reminders, a Today widget and a workout Live Activity.
 - Apple Health import endpoint (`/api/health/import`) with dedicated import-only iPhone device enrollment and Apple Shortcut support.
 
 ## Development
