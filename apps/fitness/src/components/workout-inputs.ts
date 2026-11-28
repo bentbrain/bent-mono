@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { z } from "zod";
+import { useBeforeAgentActs } from "./agent-hooks";
 import {
   displayLoad,
   loadWording,
@@ -454,11 +455,11 @@ export function useWorkoutInputs({
           });
         return false;
       }
-      if (
-        JSON.stringify(parsed.data) !== JSON.stringify(current.workout) &&
-        !current.save(parsed.data)
-      )
-        return false;
+      if (JSON.stringify(parsed.data) !== JSON.stringify(current.workout)) {
+        if (!current.save(parsed.data)) return false;
+        // A save in the same task, before React renders, builds on this one.
+        latest.current = { ...latest.current, workout: parsed.data };
+      }
       setMessage(undefined);
       setErrors((value) =>
         Object.fromEntries(
@@ -478,6 +479,11 @@ export function useWorkoutInputs({
     },
     [write],
   );
+  // An agent reads and sets what the fields show, so valid typed values save
+  // first, as they do when the page is hidden.
+  useBeforeAgentActs(() => {
+    if (Object.keys(latest.current.buffer).length) commit({ background: true });
+  });
   useEffect(() => {
     const flush = () => {
       if (Object.keys(latest.current.buffer).length)
@@ -524,11 +530,6 @@ export function useWorkoutInputs({
   function saveNow(key: string, value: string, place: string) {
     return commit({ keys: [key], place, typed: { [key]: entry(key, value) } });
   }
-  /** The text kept on the device for this field, as the field shows it. */
-  function typed(key: string) {
-    const kept = latest.current.buffer[key];
-    return kept && shownText(key, kept, latest.current.units);
-  }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
     write({}, true);
@@ -552,7 +553,6 @@ export function useWorkoutInputs({
     text,
     setText,
     saveNow,
-    typed,
     commit,
     clear,
   };

@@ -1,12 +1,7 @@
-import {
-  useEffect,
-  useInsertionEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
+import { agentRefusal, beforeAgentActs } from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -103,33 +98,6 @@ function either(first: AbortSignal, second: AbortSignal) {
   return { signal: controller.signal, release };
 }
 
-type ValueHandler = (label: string, value: unknown) => void;
-const valueHandlers = new Set<ValueHandler>();
-
-/**
- * Runs before an agent sets the value of a control with this label. UI SDK
- * skips a value the control already shows, so a screen can act on it here.
- * An error the handler throws fails the step with its message.
- */
-export function useAgentValue(
-  label: string,
-  handler: (value: unknown) => void,
-) {
-  const latest = useRef({ label, handler });
-  useLayoutEffect(() => {
-    latest.current = { label, handler };
-  });
-  useEffect(() => {
-    const run: ValueHandler = (asked, value) => {
-      if (asked === latest.current.label) latest.current.handler(value);
-    };
-    valueHandlers.add(run);
-    return () => {
-      valueHandlers.delete(run);
-    };
-  }, []);
-}
-
 /**
  * The agent tools for one signed-in account. Calls run one at a time, and
  * each checks the account is still open before it reads the page. Once the
@@ -147,8 +115,11 @@ function createBridge(): Bridge {
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
-      if (step.action === "setValue" && step.label !== undefined)
-        for (const handler of valueHandlers) handler(step.label, step.args[0]);
+      const reason =
+        step.label === undefined
+          ? undefined
+          : agentRefusal(step.label, step.action);
+      if (reason) throw new Error(reason);
       if (!step.confirm) return true;
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
@@ -196,6 +167,7 @@ function createBridge(): Bridge {
         stopWaiting();
         if (!live()) return refused();
         if (cancel?.aborted) return refused("The call was cancelled.");
+        beforeAgentActs();
         // Each running call gets a signal of its own, linked to the account
         // until it settles, so the account's signal keeps no listeners from it.
         const { signal, release } = either(

@@ -758,7 +758,8 @@ test("an agent records a set and notes on the workout screen", async ({
     }),
   ).toBeVisible();
   await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
-  // A value the person typed in the same set stays on the device.
+  // Valid values the person typed save before an agent's call changes the
+  // page, as they do when the page is hidden.
   const weight = page.getByLabel(/^Goblet squat set 2 weight/);
   await weight.fill("7");
   await expect(status).toHaveText("Unsaved input on device");
@@ -767,21 +768,12 @@ test("an agent records a set and notes on the workout screen", async ({
     (entry) => entry.label === "Goblet squat set 2 reps",
   )?.ref;
   const notes = again.find((entry) => entry.label === "Session notes")?.ref;
-  const typed = again.find((entry) =>
-    (entry.label ?? "").startsWith("Goblet squat set 2 weight"),
-  )?.ref;
   const saved = await act(page, [
     { ref: reps ?? "", action: "setValue", args: ["9"] },
   ]);
   expect(saved.ok, saved.error?.message).toBe(true);
-  await expect(status).toHaveText("Unsaved input on device");
-  await expect(weight).toHaveValue("7");
-  // The agent asking for the value the person typed saves it.
-  const same = await act(page, [
-    { ref: typed ?? "", action: "setValue", args: ["7"] },
-  ]);
-  expect(same.ok, same.error?.message).toBe(true);
   await expect(status).toHaveText("Saved");
+  await expect(weight).toHaveValue("7");
   // Values that aren't whole numbers or text are refused.
   for (const [target, value] of [
     [reps, "8.5"],
@@ -793,8 +785,16 @@ test("an agent records a set and notes on the workout screen", async ({
     ]);
     expect(refused.ok).toBe(false);
   }
-  const cleared = await act(page, [{ ref: reps ?? "", action: "clear" }]);
-  expect(cleared.error?.message).toContain("takes a number from 0");
+  // A set value can't be cleared, even when the person already emptied it.
+  for (const shown of ["9", ""]) {
+    if (!shown)
+      await page
+        .getByLabel("Goblet squat set 2 reps", { exact: true })
+        .fill("");
+    const cleared = await act(page, [{ ref: reps ?? "", action: "clear" }]);
+    expect(cleared.error?.message).toContain("takes a number from 0");
+  }
+  await page.getByLabel("Goblet squat set 2 reps", { exact: true }).fill("9");
   const unsure = await act(page, [
     {
       ref:
@@ -828,5 +828,16 @@ test("an agent records a set and notes on the workout screen", async ({
     page.getByLabel("Goblet squat set 2 reps", { exact: true }),
   ).toHaveValue("9");
   await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
+  // Clearing notes the person already emptied saves the empty notes.
+  await page.getByLabel("Session notes").fill("");
+  await expect(status).toHaveText("Unsaved input on device");
+  const emptied = await act(page, [{ ref: notes ?? "", action: "clear" }]);
+  expect(emptied.ok, emptied.error?.message).toBe(true);
+  await expect(status).toHaveText("Saved");
+  await page.reload();
+  await expect(page.getByLabel("Session notes")).toHaveValue("");
+  await expect(
+    page.getByLabel("Goblet squat set 2 reps", { exact: true }),
+  ).toHaveValue("9");
   expect(failures).toEqual([]);
 });

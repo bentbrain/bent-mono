@@ -24,7 +24,7 @@ import {
   formatDuration,
   remainingRest,
 } from "@bent/fitness-contracts/timing";
-import { useAgentValue } from "./agent";
+import { useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
@@ -336,23 +336,19 @@ function SetNumber({
   max: number;
   step: string;
 }) {
-  // An agent never leaves the set, so its value saves straight away. Other
-  // values typed in the set stay on the device for the person.
+  const limits = `${label} takes a number from 0 to ${max}${step === "any" ? "" : ` in steps of ${step}`}.`;
+  // An agent never leaves the set, so its value saves straight away.
   const take = (value: unknown) => {
     if (
       typeof value !== "string" ||
       !fits(value, { type: "number", min: 0, max, step, required: true })
     )
-      throw new Error(
-        `${label} takes a number from 0 to ${max}${step === "any" ? "" : ` in steps of ${step}`}.`,
-      );
+      throw new Error(limits);
     if (!inputs.saveNow(field, value, place))
       throw new Error(`${label} didn't save. The page shows why.`);
   };
-  // A value the person typed and the agent repeats saves too.
-  useAgentValue(label, (value) => {
-    if (value === inputs.typed(field)) take(value);
-  });
+  // A set value can't be blank, even when the field already shows nothing.
+  useAgentCheck(label, (action) => (action === "clear" ? limits : undefined));
   return (
     <Input
       aria-label={label}
@@ -380,10 +376,6 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
     if (!inputs.saveNow("notes", value, "notes"))
       throw new Error("Session notes didn't save. The page shows why.");
   };
-  // Notes the person typed and the agent repeats save too.
-  useAgentValue("Session notes", (value) => {
-    if (value === inputs.typed("notes")) take(value);
-  });
   return (
     <Field>
       <FieldLabel>Session notes</FieldLabel>
