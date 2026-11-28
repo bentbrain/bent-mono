@@ -1,5 +1,6 @@
 import { Field, FieldLabel, Input, Segments, Select } from "@bent/ui/sdk/field";
 import type { ComponentProps, ReactNode } from "react";
+import { useAgentCheck } from "./agent-hooks";
 
 /** Words that tell repeated controls apart for screen readers and agents, after the visible label. */
 export function Hidden({ children }: { children: ReactNode }) {
@@ -132,6 +133,12 @@ export function SelectField({
   label,
   ...props
 }: Omit<ComponentProps<typeof Select>, "contentProps"> & { label: string }) {
+  // UI SDK lets an agent clear a select even when it needs a choice.
+  useAgentCheck(label, (action) =>
+    action === "clear" && props.required
+      ? `${label} needs a choice, so it can't be cleared.`
+      : undefined,
+  );
   return (
     <Field>
       <FieldLabel>{label}</FieldLabel>

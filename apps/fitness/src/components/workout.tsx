@@ -174,6 +174,7 @@ export function WorkoutEditor({
         <div className="timer-actions">
           <SelectField
             label="New rest length"
+            required
             items={restChoices.map((seconds) => ({
               value: String(seconds),
               label: formatDuration(seconds),
@@ -322,6 +323,7 @@ function SetNumber({
   field,
   place,
   label,
+  load,
   invalid,
   inputMode,
   max,
@@ -331,24 +333,41 @@ function SetNumber({
   field: string;
   place: string;
   label: string;
+  /** Weights show two decimal places at most. */
+  load: boolean;
   invalid: boolean;
   inputMode: "decimal" | "numeric";
   max: number;
   step: string;
 }) {
-  const limits = `${label} takes a number from 0 to ${max}${step === "any" ? "" : ` in steps of ${step}`}.`;
-  // An agent never leaves the set, so its value saves straight away.
-  const take = (value: unknown) => {
+  const limits = `${label} takes a number from 0 to ${max}${step === "1" ? " in whole numbers" : load ? " with up to two decimal places" : ""}, written like ${step === "1" ? "8" : "12.5"}.`;
+  // A value saves as a number, so the agent's text must be how the field
+  // will show it, or the step would report the field didn't change.
+  const fitsField = (value: unknown): value is string => {
     if (
       typeof value !== "string" ||
       !fits(value, { type: "number", min: 0, max, step, required: true })
     )
-      throw new Error(limits);
+      return false;
+    const number = Number(value);
+    return String(load ? Math.round(number * 100) / 100 : number) === value;
+  };
+  // An agent never leaves the set, so its value saves straight away.
+  const take = (value: unknown) => {
+    if (!fitsField(value)) throw new Error(limits);
     if (!inputs.saveNow(field, value, place))
       throw new Error(`${label} didn't save. The page shows why.`);
   };
-  // A set value can't be blank, even when the field already shows nothing.
-  useAgentCheck(label, (action) => (action === "clear" ? limits : undefined));
+  // UI SDK skips a value the field already shows, so those steps are
+  // checked here, before the step runs.
+  useAgentCheck(label, (action, args) => {
+    if (action === "clear") return limits;
+    if (action !== "setValue") return undefined;
+    if (!fitsField(args[0])) return limits;
+    if (args[0] === inputs.typed(field))
+      return `${label} already shows ${args[0]}, typed on this device and not saved yet. It saves when the person leaves the set.`;
+    return undefined;
+  });
   return (
     <Input
       aria-label={label}
@@ -369,13 +388,24 @@ function SetNumber({
 }
 
 export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
+  const limits = "Session notes take text of up to 2,000 characters.";
   // An agent never leaves the field, so its notes save straight away.
   const take = (value: unknown) => {
     if (typeof value !== "string" || value.length > 2000)
-      throw new Error("Session notes take text of up to 2,000 characters.");
+      throw new Error(limits);
     if (!inputs.saveNow("notes", value, "notes"))
       throw new Error("Session notes didn't save. The page shows why.");
   };
+  // UI SDK skips a value the field already shows, so those steps are
+  // checked here, before the step runs.
+  useAgentCheck("Session notes", (action, args) => {
+    const value = action === "clear" ? "" : args[0];
+    if (action !== "clear" && action !== "setValue") return undefined;
+    if (typeof value !== "string" || value.length > 2000) return limits;
+    if (value === inputs.typed("notes"))
+      return `Session notes already show ${value ? "that text" : "nothing"}, typed on this device and not saved yet. They save when the person leaves the field.`;
+    return undefined;
+  });
   return (
     <Field>
       <FieldLabel>Session notes</FieldLabel>
@@ -465,6 +495,7 @@ export function ExerciseList({
           field={key}
           place={`${ei}:${si}`}
           label={label}
+          load={field === "loadKg"}
           invalid={invalid}
           {...attributes}
         />

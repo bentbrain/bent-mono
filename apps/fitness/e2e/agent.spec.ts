@@ -758,8 +758,7 @@ test("an agent records a set and notes on the workout screen", async ({
     }),
   ).toBeVisible();
   await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
-  // Valid values the person typed save before an agent's call changes the
-  // page, as they do when the page is hidden.
+  // A value the person typed in the same set stays on the device.
   const weight = page.getByLabel(/^Goblet squat set 2 weight/);
   await weight.fill("7");
   await expect(status).toHaveText("Unsaved input on device");
@@ -767,17 +766,30 @@ test("an agent records a set and notes on the workout screen", async ({
   const reps = again.find(
     (entry) => entry.label === "Goblet squat set 2 reps",
   )?.ref;
+  const load = again.find((entry) =>
+    (entry.label ?? "").startsWith("Goblet squat set 2 weight"),
+  )?.ref;
   const notes = again.find((entry) => entry.label === "Session notes")?.ref;
   const saved = await act(page, [
     { ref: reps ?? "", action: "setValue", args: ["9"] },
   ]);
   expect(saved.ok, saved.error?.message).toBe(true);
-  await expect(status).toHaveText("Saved");
+  await expect(status).toHaveText("Unsaved input on device");
   await expect(weight).toHaveValue("7");
-  // Values that aren't whole numbers or text are refused.
+  // The agent learns that a value it repeats is the person's, not saved yet.
+  const same = await act(page, [
+    { ref: load ?? "", action: "setValue", args: ["7"] },
+  ]);
+  expect(same.error?.message).toContain("not saved yet");
+  await page.locator("h1").click();
+  await expect(status).toHaveText("Saved");
+  // Values the field wouldn't show as written are refused.
   for (const [target, value] of [
     [reps, "8.5"],
+    [reps, "09"],
     [reps, ["9"]],
+    [load, "8.001"],
+    [load, "7.50"],
     [notes, true],
   ] as const) {
     const refused = await act(page, [
@@ -786,15 +798,20 @@ test("an agent records a set and notes on the workout screen", async ({
     expect(refused.ok).toBe(false);
   }
   // A set value can't be cleared, even when the person already emptied it.
+  const repsField = page.getByLabel("Goblet squat set 2 reps", { exact: true });
   for (const shown of ["9", ""]) {
-    if (!shown)
-      await page
-        .getByLabel("Goblet squat set 2 reps", { exact: true })
-        .fill("");
-    const cleared = await act(page, [{ ref: reps ?? "", action: "clear" }]);
-    expect(cleared.error?.message).toContain("takes a number from 0");
+    if (!shown) await repsField.fill("");
+    for (const step of [
+      { action: "clear" },
+      { action: "setValue", args: [""] },
+    ]) {
+      const cleared = await act(page, [{ ref: reps ?? "", ...step }]);
+      expect(cleared.error?.message).toContain("takes a number from 0");
+    }
   }
-  await page.getByLabel("Goblet squat set 2 reps", { exact: true }).fill("9");
+  await repsField.fill("9");
+  await page.locator("h1").click();
+  await expect(status).toHaveText("Saved");
   const unsure = await act(page, [
     {
       ref:
@@ -821,23 +838,22 @@ test("an agent records a set and notes on the workout screen", async ({
     { ref: rest ?? "", action: "setValue", args: ["30"] },
   ]);
   expect(one.ok, one.error?.message).toBe(true);
+  const none = await act(page, [{ ref: rest ?? "", action: "clear" }]);
+  expect(none.error?.message).toContain("can't be cleared");
   await expect(
     page.getByRole("button", { name: "Start new 0:30 rest", exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByLabel("Goblet squat set 2 reps", { exact: true }),
-  ).toHaveValue("9");
   await expect(page.getByLabel("Session notes")).toHaveValue("Felt strong");
-  // Clearing notes the person already emptied saves the empty notes.
+  // Clearing notes the person already emptied waits for them to leave it.
   await page.getByLabel("Session notes").fill("");
   await expect(status).toHaveText("Unsaved input on device");
   const emptied = await act(page, [{ ref: notes ?? "", action: "clear" }]);
-  expect(emptied.ok, emptied.error?.message).toBe(true);
+  expect(emptied.error?.message).toContain("not saved yet");
+  await page.locator("h1").click();
   await expect(status).toHaveText("Saved");
   await page.reload();
   await expect(page.getByLabel("Session notes")).toHaveValue("");
-  await expect(
-    page.getByLabel("Goblet squat set 2 reps", { exact: true }),
-  ).toHaveValue("9");
+  await expect(repsField).toHaveValue("9");
+  await expect(weight).toHaveValue("7");
   expect(failures).toEqual([]);
 });

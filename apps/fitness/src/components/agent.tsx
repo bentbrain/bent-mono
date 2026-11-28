@@ -1,7 +1,7 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
-import { agentRefusal, beforeAgentActs } from "./agent-hooks";
+import { agentRefusal } from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -118,7 +118,7 @@ function createBridge(): Bridge {
       const reason =
         step.label === undefined
           ? undefined
-          : agentRefusal(step.label, step.action);
+          : agentRefusal(step.label, step.action, step.args);
       if (reason) throw new Error(reason);
       if (!step.confirm) return true;
       // A native modal dialog makes the question underneath it unanswerable.
@@ -167,7 +167,6 @@ function createBridge(): Bridge {
         stopWaiting();
         if (!live()) return refused();
         if (cancel?.aborted) return refused("The call was cancelled.");
-        beforeAgentActs();
         // Each running call gets a signal of its own, linked to the account
         // until it settles, so the account's signal keeps no listeners from it.
         const { signal, release } = either(
