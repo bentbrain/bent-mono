@@ -95,7 +95,10 @@ export function DateBar({
             value={date}
             onValueChange={(value, details) => {
               if (!fits(value, { type: "date" })) {
-                details.cancel();
+                // Cancelling a person's typing in a date input throws in UI
+                // SDK 0.1.0-beta.18 (https://github.com/vercel-labs/ui/issues/1485),
+                // so only an agent's date is cancelled. Neither one navigates.
+                if (details.source === "agent") details.cancel();
                 return;
               }
               void navigate({
