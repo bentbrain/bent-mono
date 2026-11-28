@@ -33,7 +33,7 @@ One JSON export in the Health Auto Export format per request:
 - Runs come from workouts whose name contains the word Run or Running, such as Outdoor Run. `duration` is in seconds, or the time from start to end. Distance can be km, m, mi or yd; a run without one saves as 0 km.
 - Timestamps are `yyyy-MM-dd HH:mm:ss +hhmm` or ISO 8601 with an offset. Entries are dated in the account timezone. Other metrics and workouts are counted and ignored.
 
-Send up to 4 MB and 2000 samples per request. A malformed entry fails the request with `400` naming it, and nothing is saved.
+Send up to 4 MB and 2000 samples per request. An entry that doesn't fit this shape, such as a text `qty`, fails the request with `400` naming it, and nothing is saved. A well-formed sample with a date Fitness can't read, a future date or an out-of-range value is listed under `skipped`, and the rest still save. Device keys follow stricter rules, below.
 
 ## Matching
 
@@ -122,7 +122,7 @@ Too many samples fail with `400 too_many_samples`, and a body over 4 MB with `41
 
 `DELETE /api/health/devices/current` disconnects the key that sends it and returns `204`. It works even with enrollment turned off. A key that is no longer its installation's current key gets `401 key_invalid`, which the app treats as disconnected. A key that isn't a device key gets `403 not_device_key`.
 
-`GET /api/health/devices/ready` returns `200 {"enrollment": "enabled"}` when devices can connect, and `503 enrollment_unavailable` otherwise. With `?clientId=<id>`, it also checks that ID: an empty, malformed or repeated `clientId` gets `400 invalid_request`, and an unlisted one gets `403 client_not_allowed`.
+`GET /api/health/devices/ready` returns `200 {"enrollment": "enabled"}` when devices can connect, and `503 enrollment_unavailable` otherwise. Too many requests get `429 rate_limited` with `Retry-After` first. With `?clientId=<id>`, once enrollment is ready, it also checks that ID: an empty, malformed or repeated `clientId` gets `400 invalid_request`, and an unlisted one gets `403 client_not_allowed`.
 
 Postgres holds the enrollment records, the rate limits and the order of attempts, so overlapping or retried enrollments never leave two keys that can import. `src/server/devices.ts` and `tests/devices.integration.test.ts` cover the details.
 

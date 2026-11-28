@@ -32,12 +32,12 @@ Every change carries a `requestId` chosen by the assistant. Retrying with the sa
 
 ## Scopes
 
-| Scope             | Allows                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets |
-| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                         |
-| `fitness:targets` | Changing the calorie and protein targets and which of carbs, fat and fibre are tracked, through `fitness_update_food_targets` |
-| `fitness:plan`    | Reading the training plan and proposing new plans to accept: the four planning tools and the `set_up_training` prompt         |
+| Scope             | Allows                                                                                                                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets                                                                             |
+| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                                                                                                     |
+| `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                      |
+| `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
 
 A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. Without `fitness:read`, write results only confirm what was saved.
 
@@ -70,7 +70,7 @@ A plan names catalogue exercises by `id` with `sets`, `min` and `max` reps (seco
 
 `fitness_propose_plan` refuses unknown fields, exercises outside the catalogue and rep ranges that aren't whole numbers, listing every problem. Warnings, such as an exercise listed twice or equipment the profile doesn't have, come back with the proposal. The owner must have set up Fitness first, so proposals fail on an account without settings. An account keeps one pending proposal; a new one replaces it.
 
-Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting replaces the routines, the repeating week and dated plans from that day on, and sets the goal, dumbbell weights and planning profile fields the proposal supplies. Values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
+Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting replaces the routines, the repeating week and dated plans from that day on, and sets the goal, dumbbell weights and planning profile fields the proposal supplies. A supplied `incrementsKg` replaces all the weight increments, so load types it leaves out go back to their defaults. Other values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
 
 ## Browser agents
 

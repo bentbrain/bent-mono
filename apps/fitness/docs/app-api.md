@@ -20,7 +20,7 @@ A request without the header counts as version 1. An older build gets `426` aski
 ## Routes
 
 - `GET /api/app/records` returns `{"owner", "records", "contract"}`: every record in the account, and in `contract` the minimum records version Fitness serves, which the app compares with its own before offering newer fields.
-- `POST /api/app/records` saves one change: `{"id", "revision", "operationId", "data"}`, with `data: null` to remove the record. It returns `{"status": "saved", "record"}`, or `{"status": "conflict", "current"}` when the revision is out of date. Repeating a mutation with the same `operationId` returns the first reply; reusing the ID for a different mutation gets `422`.
+- `POST /api/app/records` saves one change: `{"id", "revision", "operationId", "data"}`, with `data: null` to remove the record. It returns `{"status": "saved", "record"}`, or `{"status": "conflict", "current"}` when the revision is out of date. Once a save succeeds, repeating it with the same `operationId` returns the first reply, and reusing that ID for a different mutation gets `422`. A conflict records nothing, so retry it with a new ID after loading the current record.
 - `GET /api/app/photos` lists equipment photos as `{"photos": [{"id", "name", "type"}]}`. `POST /api/app/photos` saves one as `{"id", "name", "type", "base64"}`, once per `id`. Photos are JPEG, PNG or WebP up to 2 MB, and an account keeps up to 20. `GET` and `DELETE /api/app/photos/<id>` read and remove one.
 - `GET /api/app/export` returns the same `bent-fitness-v1` file as Settings → Export.
 

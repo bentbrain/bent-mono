@@ -7,7 +7,7 @@ Plan dumbbell strength sessions and runs, log workouts with a rest timer, and tr
 ## What it does
 
 - **Week.** A repeating A/B dumbbell plan with runs and rest days. Drag sessions to other days, or reset the week to the repeating plan.
-- **Workouts.** Log each set with weight, reps or seconds and reps in reserve. Rest and session timers keep running across reloads. Once every set reaches the top of its range with control and two or more reps in reserve, Fitness suggests the next step: the next dumbbell or kettlebell size you have, a set increment on a barbell, machine or cable, a stronger band, or a harder variation for timed exercises.
+- **Workouts.** Log each set with weight, reps or seconds and reps in reserve. Rest and session timers keep running across reloads. Once every set reaches the top of its range on each side, at the same load, with control and two or more reps in reserve, Fitness suggests the next step: the next dumbbell or kettlebell size you have, a set increment on a barbell, machine or cable, a stronger band, or a harder variation for timed exercises.
 - **Exercises.** Each included exercise has setup steps, form cues, a six-panel illustration and a YouTube tutorial. The illustrations are AI-generated, so watch the video before trying a new movement.
 - **Food.** Calories and protein against your targets, plus carbs, fat and fibre if you track them. Saved meals log in one tap.
 - **Progress.** Sessions by week, best sets per exercise and a bodyweight trend. Correct, remove or restore past workouts.
@@ -55,6 +55,6 @@ bun run knip
 bun run test:browser
 ```
 
-Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. Test runs stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. Set `FITNESS_TEST_DATABASE_URL` to a disposable Postgres to run the integration tests; its user needs to create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change.
+Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. Test runs stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change.
 
 Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and invited accounts before runtime qualification, and apply `schema.sql` to that database through the reviewed release procedure first. It is additive and safe to run again.
