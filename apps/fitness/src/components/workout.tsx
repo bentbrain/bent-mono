@@ -24,7 +24,7 @@ import {
   formatDuration,
   remainingRest,
 } from "@bent/fitness-contracts/timing";
-import { agentCallRunning, plainName, useAgentCheck } from "./agent-hooks";
+import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
@@ -221,7 +221,7 @@ export function WorkoutEditor({
         <Button
           appearance="primary"
           disabled={nextSet !== undefined}
-          onClick={() => {
+          onClick={(_event, details) => {
             if (
               inputs.commit({
                 change: (current) => ({
@@ -232,6 +232,9 @@ export function WorkoutEditor({
               })
             )
               onFinish();
+            // A person sees why next to the fields; an agent's press fails.
+            else if (details.source === "agent")
+              throw new Error(`The workout didn't finish. ${inputs.failure()}`);
           }}
         >
           Finish workout
@@ -356,7 +359,7 @@ function SetNumber({
   const take = (value: unknown) => {
     if (!fitsField(value)) throw new Error(limits);
     if (!inputs.saveNow(field, value, place))
-      throw new Error(`${label} didn't save. The page shows why.`);
+      throw new Error(`${label} didn't save. ${inputs.failure()}`);
   };
   // UI SDK skips a value the field already shows, so those steps are
   // checked here, before the step runs.
@@ -394,7 +397,7 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
     if (typeof value !== "string" || value.length > 2000)
       throw new Error(limits);
     if (!inputs.saveNow("notes", value, "notes"))
-      throw new Error("Session notes didn't save. The page shows why.");
+      throw new Error(`Session notes didn't save. ${inputs.failure()}`);
   };
   // UI SDK skips a value the field already shows, so those steps are
   // checked here, before the step runs.
@@ -417,9 +420,9 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
           if (details.source === "agent") take(next);
           else inputs.setText("notes", next);
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           // Focus an agent moves isn't the person leaving the field.
-          if (!agentCallRunning())
+          if (!agentMovedFocus(event.relatedTarget))
             inputs.commit({ keys: ["notes"], place: "notes" });
         }}
       />
@@ -503,7 +506,7 @@ export function ExerciseList({
       });
       if (agent && !saved)
         throw new Error(
-          `${p.name} set ${si + 1} didn't save. The page shows why.`,
+          `${p.name} set ${si + 1} didn't save. ${inputs.failure()}`,
         );
     }
     function numberInput(
@@ -578,7 +581,7 @@ export function ExerciseList({
                     (next instanceof Node &&
                       event.currentTarget.contains(next)) ||
                     // Focus an agent moves isn't the person leaving the set.
-                    agentCallRunning()
+                    agentMovedFocus(next)
                   )
                     return;
                   inputs.commit({

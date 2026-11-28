@@ -25,11 +25,17 @@ export function startAgentCall() {
 }
 
 /**
- * Whether an agent's call is running. UI SDK can move focus while it works,
- * for example into a select's popup, and that isn't the person leaving a field.
+ * Whether focus moving to `next` is an agent's doing: UI SDK opens a popup,
+ * like a select's list or a question to the person, while an agent's call
+ * runs. That isn't the person leaving a field.
  */
-export function agentCallRunning() {
-  return calls > 0;
+export function agentMovedFocus(next: EventTarget | null) {
+  return (
+    calls > 0 &&
+    next instanceof Element &&
+    next.closest('[role="listbox"], [role="menu"], [role="alertdialog"]') !==
+      null
+  );
 }
 
 /** The reason a screen refuses an agent's step on a control with this label, if any. */

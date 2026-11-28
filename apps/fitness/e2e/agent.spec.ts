@@ -720,7 +720,8 @@ test("an agent records a set and notes on the workout screen", async ({
       action: "setValue",
       args: ["12.5"],
     },
-    { ref: named("Goblet squat set 1 reps"), action: "setValue", args: ["10"] },
+    // A whole name finds that control, though "… reps in reserve" contains it.
+    { ref: "Goblet squat set 1 reps", action: "setValue", args: ["10"] },
   ]);
   expect(numbers.ok, numbers.error?.message).toBe(true);
   await expect(status).toHaveText("Saved");
@@ -879,5 +880,23 @@ test("an agent records a set and notes on the workout screen", async ({
   await expect(page.getByLabel("Session notes")).toHaveValue("");
   await expect(repsField).toHaveValue("10");
   await expect(weight).toHaveValue("7");
+  // Finishing fails with the reason when a typed value can't save.
+  const skips = (await snapshot(page)).filter((entry) =>
+    / skip$/.test(entry.label ?? ""),
+  );
+  const skipped = await act(
+    page,
+    skips.map((entry) => ({
+      ref: entry.ref,
+      action: "setPressed",
+      args: [true],
+    })),
+  );
+  expect(skipped.ok, skipped.error?.message).toBe(true);
+  await repsField.fill("");
+  const finish = await act(page, [{ ref: "Finish workout", action: "press" }]);
+  expect(finish.error?.message).toContain("The workout didn't finish.");
+  expect(finish.error?.message).toContain("Enter reps");
+  await expect(page).toHaveURL(/\/workout\?workoutId=/);
   expect(failures).toEqual([]);
 });
