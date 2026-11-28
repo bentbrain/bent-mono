@@ -3,7 +3,10 @@ import {
   catalogue,
   catalogueEntry,
   equipmentTypes,
+  levels,
   loadTypes,
+  movementPatterns,
+  muscles,
 } from "./catalogue";
 import type { LoadType } from "./catalogue";
 
@@ -87,6 +90,62 @@ const exerciseSchema = z
     "Use a positive ordered rep or time range.",
   );
 export type Exercise = z.infer<typeof exerciseSchema>;
+const unique = <T>(items: readonly T[]) => new Set(items).size === items.length;
+/**
+ * The id prefix for exercises an assistant writes for one account. Catalogue
+ * ids never start with it, so the two never collide.
+ */
+export const customExercisePrefix = "custom-";
+/**
+ * An exercise an assistant wrote for one account when the catalogue had
+ * nothing that fit. It carries the catalogue's planning details and
+ * starting prescription, and a written guide in place of pictures and a
+ * video. Routines refer to it by `id`, with its load type.
+ */
+export const customExerciseSchema = z
+  .object({
+    id: z
+      .string()
+      .max(64)
+      .regex(
+        /^custom-[a-z0-9]+(?:-[a-z0-9]+)*$/,
+        "Start a custom exercise id with custom- followed by lowercase words joined by hyphens, such as custom-cable-face-pull.",
+      ),
+    name: z.string().trim().min(1).max(80),
+    equipment: z
+      .array(z.enum(equipmentTypes))
+      .max(6)
+      .refine(unique, "List each kind of equipment once."),
+    load: z.enum(loadTypes),
+    pattern: z.enum(movementPatterns),
+    muscles: z
+      .array(z.enum(muscles))
+      .min(1)
+      .max(6)
+      .refine(unique, "List each muscle once."),
+    level: z.enum(levels).optional(),
+    mode: z.enum(["reps", "seconds"]),
+    side: z.boolean(),
+    sets: z.number().int().min(1).max(8),
+    min: finite.max(600),
+    max: finite.max(600),
+    rest: z.number().int().min(15).max(600),
+    setup: z.string().trim().min(1).max(500),
+    steps: z.array(z.string().trim().min(1).max(300)).min(1).max(6),
+    avoid: z.string().trim().min(1).max(500),
+  })
+  .strict()
+  .refine(
+    (e) => e.max >= e.min && e.min > 0,
+    "Use a positive ordered rep or time range.",
+  )
+  .refine(
+    (e) =>
+      e.mode === "seconds" ||
+      (Number.isInteger(e.min) && Number.isInteger(e.max)),
+    "Use whole numbers for a rep range.",
+  );
+export type CustomExercise = z.infer<typeof customExerciseSchema>;
 const routineSchema = z
   .object({
     id: identifier,
@@ -166,10 +225,7 @@ export const settingsSchema = z
     availableEquipment: z
       .array(z.enum(equipmentTypes))
       .max(equipmentTypes.length)
-      .refine(
-        (items) => new Set(items).size === items.length,
-        "List each kind of equipment once.",
-      )
+      .refine(unique, "List each kind of equipment once.")
       .optional(),
     kettlebellsKg: z.array(finite.positive().max(100)).max(40).optional(),
     /** The smallest weight step for barbells, machines and cables. */
@@ -181,6 +237,16 @@ export const settingsSchema = z
       })
       .partial()
       .strict()
+      .optional(),
+    /** Exercises an assistant wrote for this account. */
+    customExercises: z
+      .array(customExerciseSchema)
+      .min(1)
+      .max(40)
+      .refine(
+        (items) => unique(items.map((item) => item.id)),
+        "Give each custom exercise its own id.",
+      )
       .optional(),
   })
   .strict();

@@ -26,6 +26,8 @@ import type {
   PlanProposalRecord,
   StoredPlan,
 } from "@bent/fitness-contracts/proposal";
+import { normaliseExerciseName } from "@bent/fitness-contracts/custom";
+import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
 const rowSchema = z.object({
@@ -180,11 +182,45 @@ export async function decideProposal(
       });
       if (saved.status === "conflict")
         throw new StoreRuleError("Your settings changed. Try again.");
+      const before = new Set(
+        (settings.customExercises ?? []).map((item) => item.id),
+      );
+      await recordCustomExerciseDemand(
+        sql,
+        (check.settings.customExercises ?? []).filter(
+          (item) => !before.has(item.id),
+        ),
+      );
     }
     const [row] =
       await sql`UPDATE fitness_plan_proposals SET status=${decision.status}, decided_at=now() WHERE owner_id=${owner} AND id=${id} RETURNING ${proposalColumns(sql)}`;
     return proposalOf(row);
   });
+}
+/**
+ * Counts the custom exercises an accepted plan adds, by normalised name,
+ * equipment, load type and movement pattern, so the catalogue can grow
+ * toward what people train. Nothing about the account is recorded.
+ */
+async function recordCustomExerciseDemand(
+  sql: TransactionSql,
+  added: readonly CustomExercise[],
+) {
+  const rows = new Map<
+    string,
+    { name: string; equipment: string; load: string; pattern: string }
+  >();
+  for (const exercise of added) {
+    const row = {
+      name: normaliseExerciseName(exercise.name),
+      equipment: [...exercise.equipment].sort().join(","),
+      load: exercise.load,
+      pattern: exercise.pattern,
+    };
+    if (row.name) rows.set(JSON.stringify(row), row);
+  }
+  for (const { name, equipment, load, pattern } of rows.values())
+    await sql`INSERT INTO fitness_custom_exercise_demand(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=fitness_custom_exercise_demand.requests+1, last_requested=current_date`;
 }
 /**
  * An Apple Health sample and the record it became, or matched when one

@@ -2,20 +2,31 @@ import { useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useCSSVariable } from "uniwind";
-import type { Exercise } from "@bent/fitness-contracts/domain";
+import { catalogueLinkFor, customExerciseFor, linkToCatalogue } from "@bent/fitness-contracts/custom";
+import { settingsId } from "@bent/fitness-contracts/domain";
+import type { CustomExercise, Exercise } from "@bent/fitness-contracts/domain";
 import type { Guide } from "@bent/fitness-contracts/guides";
 import { useAccount } from "../../account/AccountProvider";
+import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
 import { cn, shape } from "../../ui/typography";
-import { guideFor, guideImage, guideThumb, nameFor, prescriptionText, recordingNotes } from "../shared/exercise";
+import {
+  guideFor,
+  guideImage,
+  guideThumb,
+  nameFor,
+  prescriptionText,
+  recordingNotes,
+  writtenLabel,
+} from "../shared/exercise";
 import { IllustrationViewer, illustrationRatio } from "./IllustrationViewer";
-import { lastResult, measuredExercise, planEntries, tutorialUrl } from "./library";
+import { demonstrationUrl, lastResult, measuredExercise, planEntries, tutorialUrl } from "./library";
 
 /** The thumbnail's width to height ratio (512 × 206). */
 const thumbRatio = 512 / 206;
@@ -35,7 +46,10 @@ export function GuideContent({
   prescription?: Exercise;
   compact?: boolean;
 }) {
+  const { settings } = useAccount();
   const guide = guideFor(id);
+  const custom = guide ? undefined : customExerciseFor(settings, id);
+  if (custom) return <WrittenGuide custom={custom} compact={compact} />;
   if (!guide)
     return (
       <Card testID="exercise-guide-fallback" className="gap-2">
@@ -53,15 +67,91 @@ export function GuideContent({
   return (
     <View className={compact ? "gap-5" : "gap-6"} testID={`exercise-guide-${id}`}>
       <Illustration guide={guide} compact={compact} />
-      <Tutorial guide={guide} />
+      <YouTubeLink
+        url={tutorialUrl(guide.video)}
+        title="Watch tutorial"
+        detail={guide.credit}
+        footer="Tutorial opens on YouTube. Start light and stop if a movement hurts."
+        failure="Couldn't open the tutorial"
+        testID="exercise-tutorial"
+      />
       <Recording id={id} />
+      <GuideSteps setup={guide.setup} steps={guide.steps} avoid={guide.avoid} />
+    </View>
+  );
+}
+
+/**
+ * An exercise an assistant wrote for the account: a label, an offer to
+ * switch to a catalogue guide once one covers it, a demonstration search,
+ * how to record it, and its written steps.
+ */
+function WrittenGuide({ custom, compact }: { custom: CustomExercise; compact: boolean }) {
+  return (
+    <View className={compact ? "gap-5" : "gap-6"} testID={`exercise-guide-${custom.id}`}>
+      <View className="flex-row items-center gap-2 px-1" testID="exercise-written">
+        <Symbol name="info.circle" size={15} weight="semibold" tintColorClassName="accent-primary" />
+        <AppText textRole="footnote" weight="semibold" tone="primary">
+          {writtenLabel}
+        </AppText>
+      </View>
+      {compact ? null : <CatalogueLinkOffer id={custom.id} />}
+      <YouTubeLink
+        url={demonstrationUrl(custom.name)}
+        title="Find a demonstration"
+        detail="YouTube search"
+        footer="Search results open on YouTube. Start light and stop if a movement hurts."
+        failure="Couldn't open the search"
+        testID="exercise-demonstration"
+      />
+      <Recording id={custom.id} />
+      <GuideSteps setup={custom.setup} steps={custom.steps} avoid={custom.avoid} />
+    </View>
+  );
+}
+
+/** Offers to switch a written exercise to the catalogue entry that now covers it. */
+function CatalogueLinkOffer({ id }: { id: string }) {
+  const { settings, sync } = useAccount();
+  const navigation = useNavigation();
+  const link = catalogueLinkFor(settings, id);
+  if (!link) return null;
+  const relink = () => {
+    const latest = sync.latest(settingsId);
+    if (latest.data?.kind !== "settings") return;
+    const current = catalogueLinkFor(latest.data, id);
+    if (!current) return;
+    if (sync.put(linkToCatalogue(latest.data, id, current.entry), settingsId, latest.revision)) {
+      haptic("success");
+      navigation.dispatch(StackActions.replace("Exercise", { id: current.entry.id }));
+    } else {
+      haptic("error");
+      Alert.alert("Couldn't switch guides", sync.error || "Resolve the sync message and try again.");
+    }
+  };
+  return (
+    <Card className="gap-3" testID="exercise-catalogue-link">
+      <AppText weight="semibold">A guide with pictures is available</AppText>
+      <AppText tone="secondary">
+        {link.entry.name} has an illustrated guide and a tutorial video. Use it in your routines and planned sessions in
+        place of this one. Workouts you recorded keep their results.
+      </AppText>
+      <Button label="Use the illustrated guide" onPress={relink} testID="exercise-catalogue-link-accept" />
+    </Card>
+  );
+}
+
+/** Set up, Move and Watch for, from a guide or a written exercise. */
+function GuideSteps({ setup, steps, avoid }: { setup: string; steps: string[]; avoid: string }) {
+  return (
+    <>
       <ListSection title="Set up">
         <View className="px-4 py-3">
-          <AppText>{guide.setup}</AppText>
+          <AppText>{setup}</AppText>
         </View>
       </ListSection>
       <ListSection title="Move">
-        {guide.steps.map((step, index) => (
+        {steps.map((step, index) => (
           <View
             key={step}
             className="flex-row gap-3 px-4 py-3"
@@ -80,10 +170,10 @@ export function GuideContent({
       <ListSection title="Watch for">
         <View className="flex-row gap-3 px-4 py-3">
           <Symbol name="exclamationmark.triangle.fill" size={18} tintColorClassName="accent-missed" />
-          <AppText className="flex-1">{guide.avoid}</AppText>
+          <AppText className="flex-1">{avoid}</AppText>
         </View>
       </ListSection>
-    </View>
+    </>
   );
 }
 
@@ -142,12 +232,26 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
   );
 }
 
-/** Opens the YouTube tutorial in an in-app browser, or in YouTube or Safari when that is unavailable. */
-function Tutorial({ guide }: { guide: Guide }) {
+/** Opens a YouTube page in an in-app browser, or in YouTube or Safari when that is unavailable. */
+function YouTubeLink({
+  url,
+  title,
+  detail,
+  footer,
+  failure,
+  testID,
+}: {
+  url: string;
+  title: string;
+  detail: string;
+  footer: string;
+  /** The alert title when nothing can open the page. */
+  failure: string;
+  testID: string;
+}) {
   const tint = useCSSVariable("--color-primary");
   const [opening, setOpening] = useState(false);
   const open = async () => {
-    const url = tutorialUrl(guide.video);
     haptic("light");
     setOpening(true);
     try {
@@ -160,18 +264,18 @@ function Tutorial({ guide }: { guide: Guide }) {
         await Linking.openURL(url);
       } catch {
         haptic("error");
-        Alert.alert("Couldn't open the tutorial", "Check your connection, then try again.");
+        Alert.alert(failure, "Check your connection, then try again.");
       }
     } finally {
       setOpening(false);
     }
   };
   return (
-    <ListSection footer="Tutorial opens on YouTube. Start light and stop if a movement hurts.">
+    <ListSection footer={footer}>
       <Pressable
-        testID="exercise-tutorial"
+        testID={testID}
         accessibilityRole="link"
-        accessibilityLabel={`Watch tutorial, ${guide.credit}`}
+        accessibilityLabel={`${title}, ${detail}`}
         accessibilityHint="Opens on YouTube"
         accessibilityState={{ busy: opening }}
         disabled={opening}
@@ -184,10 +288,10 @@ function Tutorial({ guide }: { guide: Guide }) {
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             <AppText weight="semibold" tone="primary">
-              Watch tutorial
+              {title}
             </AppText>
             <AppText textRole="footnote" tone="muted">
-              {guide.credit}
+              {detail}
             </AppText>
           </View>
           <Symbol name="arrow.up.right" size={13} weight="semibold" tintColorClassName="accent-chevron" />
@@ -202,7 +306,7 @@ function Recording({ id }: { id: string }) {
   const { settings, sync } = useAccount();
   const navigation = useNavigation();
   const routines = settings?.routines ?? [];
-  const measured = measuredExercise(routines, id);
+  const measured = measuredExercise(settings, id);
   if (!measured) return null;
   const plan = planEntries(routines, id);
   const previous = lastResult(sync.records, id, settings?.units ?? "kg");

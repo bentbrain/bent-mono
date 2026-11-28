@@ -16,6 +16,9 @@ test("with plan access the guide walks an assistant through setting up training"
   expect(guide).toContain("If `plan` is `null`");
   expect(guide).toContain("Set up my plan");
   expect(guide).toContain("- `fitness:plan`");
+  // Catalogue exercises come first; a written one only when nothing fits.
+  expect(guide).toContain("`customExercisesSaved: true`");
+  expect(guide).toContain("`customExercises`");
   // The guide's steps use the tools and prompt the server registers.
   expect(guide).toContain("`set_up_training`");
   for (const tool of setUpTraining.match(/fitness_[a-z_]+/g) ?? [])

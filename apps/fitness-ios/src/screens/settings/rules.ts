@@ -16,7 +16,7 @@ import {
   settingsSchema,
   toKg,
 } from "@bent/fitness-contracts/domain";
-import type { RecordEntry, Routine, Settings } from "@bent/fitness-contracts/domain";
+import type { Exercise, RecordEntry, Routine, Settings } from "@bent/fitness-contracts/domain";
 import type { photoTypes } from "@bent/fitness-contracts";
 import { z } from "zod";
 
@@ -169,9 +169,12 @@ export function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   return next;
 }
 
-/** The included exercises, marked when the routine already has them. */
-export function exerciseChoices(routine: Routine) {
-  return exercises.map((exercise) => {
+/**
+ * The exercises a routine can add, marked when the routine already has
+ * them. `library` is the catalogue and the account's written exercises.
+ */
+export function exerciseChoices(routine: Routine, library: Exercise[] = exercises) {
+  return library.map((exercise) => {
     const included = routine.exercises.some((item) => item.id === exercise.id);
     return {
       id: exercise.id,
@@ -181,9 +184,9 @@ export function exerciseChoices(routine: Routine) {
   });
 }
 
-/** Adds an included exercise with its default prescription, once. */
-export function addExercise(routine: Routine, id: string): Routine {
-  const exercise = exercises.find((item) => item.id === id);
+/** Adds an exercise from `library` with its default prescription, once. */
+export function addExercise(routine: Routine, id: string, library: Exercise[] = exercises): Routine {
+  const exercise = library.find((item) => item.id === id);
   if (!exercise || routine.exercises.some((item) => item.id === id)) return routine;
   return { ...routine, exercises: [...routine.exercises, { ...exercise }] };
 }

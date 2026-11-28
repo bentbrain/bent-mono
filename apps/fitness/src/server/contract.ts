@@ -14,8 +14,14 @@
  * entry out of band exercises and show the planning profile. Release the
  * iPhone build that declares 3 to TestFlight before the website release
  * that raises the minimum to 3.
+ *
+ * Contract 4 stores exercises an assistant writes for the account. Both
+ * apps show them with their written guide and a demonstration search, and
+ * offer to switch to a catalogue entry once one covers them. Release the
+ * iPhone build that declares 4 to TestFlight before the website release
+ * that raises the minimum to 4.
  */
-const defaultMinimum = 3;
+const defaultMinimum = 4;
 let minimum = defaultMinimum;
 export function minimumAppContract() {
   return minimum;

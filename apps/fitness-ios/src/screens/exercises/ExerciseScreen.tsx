@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { useNavigation } from "@react-navigation/native";
 import type { StaticScreenProps } from "@react-navigation/native";
+import { useAccount } from "../../account/AccountProvider";
 import { Screen } from "../../ui/Layout";
 import { nameFor } from "../shared/exercise";
 import { GuideContent } from "./GuideContent";
@@ -9,9 +10,11 @@ import { GuideContent } from "./GuideContent";
 export function ExerciseScreen({ route }: StaticScreenProps<{ id: string }>) {
   const { id } = route.params;
   const navigation = useNavigation();
+  const { settings } = useAccount();
+  const title = nameFor(id, settings);
   useLayoutEffect(() => {
-    navigation.setOptions({ title: nameFor(id) });
-  }, [id, navigation]);
+    navigation.setOptions({ title });
+  }, [navigation, title]);
   return (
     <Screen testID="exercise-screen">
       <GuideContent id={id} />

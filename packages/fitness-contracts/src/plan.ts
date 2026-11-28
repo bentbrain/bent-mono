@@ -4,7 +4,8 @@
  * stop the plan; warnings describe choices worth confirming with the owner.
  */
 import { catalogueEntry, equipmentNames, missingEquipment } from "./catalogue";
-import { sessionMinutes, settingsSchema } from "./domain";
+import type { CatalogueExercise } from "./catalogue";
+import { customExercisePrefix, sessionMinutes, settingsSchema } from "./domain";
 import type { Exercise, Routine, Settings } from "./domain";
 
 export type PlanIssue = { path: string; message: string };
@@ -15,15 +16,17 @@ export type PlanCheck =
 const pathText = (path: readonly PropertyKey[]) =>
   path.map((part) => String(part)).join(".");
 
-/** A custom exercise an account defines, by id, with the load it records. */
+/** An exercise outside the catalogue, by id, with the load it records. */
 export type KnownExercise = Pick<Exercise, "id" | "mode" | "side"> & {
   load?: Exercise["load"];
+  equipment?: CatalogueExercise["equipment"];
 };
 
 /**
  * Validates `candidate` as settings and checks its routines against the
- * catalogue, the account's equipment and its session length. `custom` lists
- * exercises the account defines outside the catalogue.
+ * catalogue, the settings' custom exercises, the account's equipment and
+ * its session length. `custom` lists other exercises outside the catalogue
+ * the routines may use.
  */
 export function checkPlan(
   candidate: unknown,
@@ -42,7 +45,12 @@ export function checkPlan(
   const settings = parsed.data;
   const errors: PlanIssue[] = [];
   const warnings: PlanIssue[] = [];
-  const customById = new Map(custom.map((item) => [item.id, item]));
+  const customById = new Map<string, KnownExercise>(
+    [...custom, ...(settings.customExercises ?? [])].map((item) => [
+      item.id,
+      item,
+    ]),
+  );
   const routineIds = new Set<string>();
 
   const checkRoutine = (routine: Routine, at: string) => {
@@ -61,7 +69,7 @@ export function checkPlan(
       if (!known) {
         errors.push({
           path: `${here}.id`,
-          message: `${routine.name}: ${exercise.id} is not in the exercise catalogue.`,
+          message: `${routine.name}: ${exercise.id} is not in the exercise catalogue${isCustomExerciseId(exercise.id) ? " or the custom exercises" : ""}.`,
         });
         return;
       }
@@ -93,8 +101,12 @@ export function checkPlan(
           path: `${here}.load`,
           message: `${routine.name}: ${exercise.name} records ${defined.load ?? "dumbbell"} load.`,
         });
-      if (entry && settings.availableEquipment) {
-        const missing = missingEquipment(entry, settings.availableEquipment);
+      const needs = entry ?? defined;
+      if (needs?.equipment && settings.availableEquipment) {
+        const missing = missingEquipment(
+          { equipment: needs.equipment },
+          settings.availableEquipment,
+        );
         if (missing.length)
           warnings.push({
             path: here,
@@ -145,6 +157,8 @@ export function checkPlan(
     ? { ok: false, errors, warnings }
     : { ok: true, settings, warnings };
 }
+
+const isCustomExerciseId = (id: string) => id.startsWith(customExercisePrefix);
 
 function describe(exercise: Pick<Exercise, "mode" | "side">) {
   const unit = exercise.mode === "seconds" ? "seconds" : "reps";

@@ -24,6 +24,7 @@ export function RoutineEditor({
   onChange,
   onRemove,
   register,
+  library,
 }: {
   routine: Routine;
   index: number;
@@ -32,12 +33,14 @@ export function RoutineEditor({
   onChange: (next: Routine) => void;
   onRemove: () => void;
   register: Register;
+  /** The exercises a routine can add: the catalogue's and the account's own. */
+  library: Exercise[];
 }) {
   const ri = index;
   const summary = `${routine.name} · ${routine.exercises.length} exercises`;
 
   function chooseExercise() {
-    const choices = exerciseChoices(routine);
+    const choices = exerciseChoices(routine, library);
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: "Add an exercise",
@@ -49,7 +52,7 @@ export function RoutineEditor({
         const choice = choices[selected];
         if (!choice || choice.included) return;
         haptic("light");
-        onChange(addExercise(routine, choice.id));
+        onChange(addExercise(routine, choice.id, library));
       },
     );
   }

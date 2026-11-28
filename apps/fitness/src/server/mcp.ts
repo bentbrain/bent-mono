@@ -14,6 +14,7 @@ import {
   listSavedMeals,
   logRun,
   logWeight,
+  customExercisesSaved,
   planningProfileSaved,
   proposePlan,
   updateFoodTargets,
@@ -161,6 +162,11 @@ export function instructions(access: AgentAccess) {
   if (access.plan)
     lines.push(
       "To set up or change the user's training, ask about their goal, training experience, the days a week and minutes a session they have, the equipment they can use and any injuries or movements to avoid. Then call fitness_get_training_plan and fitness_list_exercises, build a plan from catalogue exercises that fit their equipment and time, and call fitness_propose_plan.",
+      ...(customExercisesSaved()
+        ? [
+            "Use catalogue exercises wherever one fits, since they come with pictures and a video. When none fits, write a custom exercise in the proposal's customExercises with clear setup, steps and what to watch for. The user sees it as written by you, with a link to search for a demonstration.",
+          ]
+        : []),
       "A proposal changes nothing until the user accepts it in Fitness. Tell them what the plan contains and any warnings it returned, and give them the review link.",
     );
   if (access.write || access.targets || access.plan)
@@ -395,8 +401,9 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
       "fitness_list_exercises",
       {
         title: "List exercises",
-        description:
-          "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
+        description: customExercisesSaved()
+          ? "Lists the catalogue exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have. Prefer these: they have pictures and a video. Write a custom exercise in fitness_propose_plan only when none fits."
+          : "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
         inputSchema: {},
         annotations: read,
       },
@@ -408,7 +415,7 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
       {
         title: "Get the training plan",
         description:
-          "Returns the user's goal, repeating week from Monday, routines with their exercises, dumbbell weights, planning profile and any plan proposal waiting for review. profileSaved says whether fitness_propose_plan accepts a planning profile.",
+          "Returns the user's goal, repeating week from Monday, routines with their exercises, dumbbell weights, custom exercises, planning profile and any plan proposal waiting for review. profileSaved says whether fitness_propose_plan accepts a planning profile, and customExercisesSaved whether it accepts custom exercises.",
         inputSchema: {},
         annotations: read,
       },
@@ -416,18 +423,27 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
     );
 
     // Strict, so a field this connection isn't offered fails the call
-    // instead of being dropped. The planning profile is offered once Fitness
-    // can save it.
-    const proposalInput = planProposalSchema.extend({ requestId }).strict();
+    // instead of being dropped. The planning profile and custom exercises
+    // are offered once Fitness can save them.
+    const proposalInput = planProposalSchema
+      .extend({ requestId })
+      .strict()
+      .omit({
+        ...(planningProfileSaved() ? {} : { profile: true as const }),
+        ...(customExercisesSaved() ? {} : { customExercises: true as const }),
+      });
     server.registerTool(
       "fitness_propose_plan",
       {
         title: "Propose a training plan",
-        description:
-          "Proposes a new repeating week and routines for the user to review and accept in Fitness. Each exercise names a catalogue id from fitness_list_exercises with its sets, rep range or seconds for timed exercises, and rest. Accepting the proposal replaces the routines, the repeating week and planned sessions from that day on; workouts already recorded keep their results. goal and dumbbellsKg replace the current values; leave them out to keep them. A new proposal replaces one still waiting. Fails with every problem listed when the plan doesn't fit; warnings describe choices to confirm with the user.",
-        inputSchema: planningProfileSaved()
-          ? proposalInput
-          : proposalInput.omit({ profile: true }),
+        description: [
+          "Proposes a new repeating week and routines for the user to review and accept in Fitness.",
+          customExercisesSaved()
+            ? "Each exercise names a catalogue id from fitness_list_exercises, or a custom exercise id, with its sets, rep range or seconds for timed exercises, and rest. When no catalogue exercise fits, write one in customExercises with an id such as custom-cable-face-pull and use that id in the routines. A custom exercise the catalogue already has is refused. Accepting saves the custom exercises the plan uses with it."
+            : "Each exercise names a catalogue id from fitness_list_exercises with its sets, rep range or seconds for timed exercises, and rest.",
+          "Accepting the proposal replaces the routines, the repeating week and planned sessions from that day on; workouts already recorded keep their results. goal and dumbbellsKg replace the current values; leave them out to keep them. A new proposal replaces one still waiting. Fails with every problem listed when the plan doesn't fit; warnings describe choices to confirm with the user.",
+        ].join(" "),
+        inputSchema: proposalInput,
         annotations: add,
       },
       (input) => run(() => proposePlan(owner, access, input)),
@@ -473,6 +489,6 @@ export const setUpTraining = [
   "- how many days a week I can train and how long each session can be",
   "- what equipment I can use, including dumbbell weights",
   "- any injuries, conditions or movements to avoid",
-  "Then call fitness_list_exercises and build a plan from catalogue exercises that suit my answers and equipment.",
+  "Then call fitness_list_exercises and build a plan from catalogue exercises that suit my answers and equipment. If fitness_get_training_plan says customExercisesSaved and no catalogue exercise fits something I need, write a custom exercise for me in the proposal, and tell me which ones you wrote.",
   "Show me the plan and explain it briefly. When I'm happy with it, call fitness_propose_plan and give me the link to review and accept it in Fitness.",
 ].join("\n");

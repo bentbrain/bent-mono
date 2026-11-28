@@ -19,6 +19,7 @@ import {
   withNutrient,
 } from "@bent/fitness-contracts/domain";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
+import { libraryExercises } from "@bent/fitness-contracts/custom";
 import type { Nutrient, Settings } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sync } from "../sync";
@@ -736,7 +737,9 @@ export function SettingsEditor({
                   })}
                   <Menu
                     onAction={(value) => {
-                      const ex = exercises.find((v) => v.id === value);
+                      const ex = libraryExercises(draft).find(
+                        (v) => v.id === value,
+                      );
                       if (
                         ex &&
                         !routine.exercises.some((item) => item.id === ex.id)
@@ -755,7 +758,7 @@ export function SettingsEditor({
                       data-feedback-private
                       data-feedback-redact
                     >
-                      {exercises.map((ex) => {
+                      {libraryExercises(draft).map((ex) => {
                         const added = routine.exercises.some(
                           (item) => item.id === ex.id,
                         );
