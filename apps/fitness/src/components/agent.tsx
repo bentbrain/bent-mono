@@ -99,24 +99,6 @@ function either(first: AbortSignal, second: AbortSignal) {
 }
 
 /**
- * UI SDK matches a name as a run of whole words, so "Goblet squat set 1 reps"
- * also finds "Goblet squat set 1 reps in reserve". A step whose ref is the
- * whole name of exactly one control on the page goes to that control.
- */
-function exactly<Step extends { ref: string }>(
-  entries: { ref: string; label?: string }[],
-  steps: Step[],
-) {
-  const refs = new Map<string, string | null>();
-  for (const { ref, label } of entries)
-    if (label !== undefined) refs.set(label, refs.has(label) ? null : ref);
-  return steps.map((step) => {
-    const ref = refs.get(step.ref);
-    return ref ? { ...step, ref } : step;
-  });
-}
-
-/**
  * The agent tools for one signed-in account. Calls run one at a time, and
  * each checks the account is still open before it reads the page. Once the
  * account ends, they read nothing, return nothing from the page and refuse
@@ -193,10 +175,7 @@ function createBridge(): Bridge {
         );
         const end = startAgentCall();
         try {
-          const result = await agent.act(
-            { steps: exactly(agent.snapshot(), request.data.steps) },
-            { signal },
-          );
+          const result = await agent.act(request.data, { signal });
           return live() ? result : refused();
         } finally {
           end();

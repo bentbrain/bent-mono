@@ -720,8 +720,7 @@ test("an agent records a set and notes on the workout screen", async ({
       action: "setValue",
       args: ["12.5"],
     },
-    // A whole name finds that control, though "… reps in reserve" contains it.
-    { ref: "Goblet squat set 1 reps", action: "setValue", args: ["10"] },
+    { ref: named("Goblet squat set 1 reps"), action: "setValue", args: ["10"] },
   ]);
   expect(numbers.ok, numbers.error?.message).toBe(true);
   await expect(status).toHaveText("Saved");
