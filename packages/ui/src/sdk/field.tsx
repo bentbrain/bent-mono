@@ -151,6 +151,10 @@ export function Segments({
 }
 
 /** A checkbox whose field label sits beside it. */
+type CheckedDetails = Parameters<
+  NonNullable<ComponentProps<typeof SdkCheckbox>["onCheckedChange"]>
+>[1];
+
 export function Checkbox({
   label,
   checked,
@@ -161,7 +165,8 @@ export function Checkbox({
 }: {
   label: ReactNode;
   checked?: boolean;
-  onCheckedChange?: (checked: boolean) => void;
+  /** `details.source` says whether a person or an agent changed it. */
+  onCheckedChange?: (checked: boolean, details: CheckedDetails) => void;
   name?: string;
   disabled?: boolean;
   className?: string;
@@ -173,7 +178,7 @@ export function Checkbox({
         onCheckedChange={(next, details) => {
           // A two-state box refuses "indeterminate" instead of unchecking.
           if (typeof next !== "boolean") details.cancel();
-          else onCheckedChange?.(next);
+          else onCheckedChange?.(next, details);
         }}
         name={name}
         value="on"

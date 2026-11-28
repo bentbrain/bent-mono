@@ -6,11 +6,13 @@ type Check = (
   args: unknown[],
 ) => string | undefined;
 const checks = new Set<Check>();
+// UI SDK reads a control's name with its spaces collapsed.
+const plain = (label: string) => label.replace(/\s+/g, " ").trim();
 
 /** The reason a screen refuses an agent's step on a control with this label, if any. */
 export function agentRefusal(label: string, action: string, args: unknown[]) {
   for (const check of checks) {
-    const reason = check(label, action, args);
+    const reason = check(plain(label), action, args);
     if (reason) return reason;
   }
   return undefined;
@@ -32,7 +34,7 @@ export function useAgentCheck(
   });
   useEffect(() => {
     const run: Check = (asked, action, args) =>
-      asked === latest.current.label
+      asked === plain(latest.current.label)
         ? latest.current.refuse(action, args)
         : undefined;
     checks.add(run);

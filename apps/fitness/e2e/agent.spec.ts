@@ -776,6 +776,22 @@ test("an agent records a set and notes on the workout screen", async ({
   expect(saved.ok, saved.error?.message).toBe(true);
   await expect(status).toHaveText("Unsaved input on device");
   await expect(weight).toHaveValue("7");
+  // Ticking a box in the set leaves the person's typing unsaved too.
+  const box = await act(page, [
+    {
+      ref:
+        again.find((entry) => entry.label === "Controlled (Goblet squat set 2)")
+          ?.ref ?? "",
+      action: "setChecked",
+      args: [false],
+    },
+  ]);
+  expect(box.ok, box.error?.message).toBe(true);
+  await expect(
+    page.getByRole("checkbox", { name: "Controlled (Goblet squat set 2)" }),
+  ).not.toBeChecked();
+  await expect(status).toHaveText("Unsaved input on device");
+  await expect(weight).toHaveValue("7");
   // The agent learns that a value it repeats is the person's, not saved yet.
   const same = await act(page, [
     { ref: load ?? "", action: "setValue", args: ["7"] },

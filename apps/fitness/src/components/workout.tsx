@@ -448,12 +448,25 @@ export function ExerciseList({
     : -1;
   return workout.exercises.map((exercise, ei) => {
     const p = exercise.prescription;
+    const repeated =
+      workout.exercises.filter((other) => other.prescription.name === p.name)
+        .length > 1;
     const previous = history ? lastExercise(history, p.id) : undefined;
     const advice = history ? progression(p, previous, settings) : undefined;
-    function act(si: number, set: SetEntry, change: Partial<SetEntry>) {
-      inputs.commit({
-        keys: setKeys(ei, si),
-        dropInvalid: change.skipped === true,
+    /**
+     * Saves a change to a set. A person's change saves the set's typed values
+     * too. An agent's change leaves them on the device for the person.
+     */
+    function act(
+      si: number,
+      set: SetEntry,
+      change: Partial<SetEntry>,
+      source?: string,
+    ) {
+      const agent = source === "agent";
+      const saved = inputs.commit({
+        keys: agent ? [] : setKeys(ei, si),
+        dropInvalid: !agent && change.skipped === true,
         place: `${ei}:${si}`,
         change: (current) => ({
           ...current,
@@ -473,6 +486,10 @@ export function ExerciseList({
           ),
         }),
       });
+      if (agent && !saved)
+        throw new Error(
+          `${p.name} set ${si + 1} didn't save. The page shows why.`,
+        );
     }
     function numberInput(
       si: number,
@@ -532,7 +549,9 @@ export function ExerciseList({
         {advice && <p className="suggestion">{advice.text}</p>}
         <div className="sets">
           {exercise.sets.map((set, si) => {
-            const name = `${p.name} set ${si + 1}`;
+            // An exercise listed twice gets its place in the names, so each
+            // control's name is its own.
+            const name = `${repeated ? `${ei + 1}. ` : ""}${p.name} set ${si + 1}`;
             const problems = setKeys(ei, si).flatMap((key) =>
               inputs.errors[key] ? [{ key, text: inputs.errors[key] }] : [],
             );
@@ -626,16 +645,16 @@ export function ExerciseList({
                       </>
                     }
                     checked={set.controlled}
-                    onCheckedChange={(controlled) =>
-                      act(si, set, { controlled })
+                    onCheckedChange={(controlled, details) =>
+                      act(si, set, { controlled }, details.source)
                     }
                   />
                   <Toggle
                     appearance={set.done ? "primary" : "outline"}
                     aria-label={`${name} ${set.done ? "completed" : "complete"}`}
                     pressed={set.done}
-                    onPressedChange={(done) =>
-                      act(si, set, { done, skipped: false })
+                    onPressedChange={(done, details) =>
+                      act(si, set, { done, skipped: false }, details.source)
                     }
                   >
                     {set.done ? "✓ Done" : "Done"}
@@ -644,8 +663,8 @@ export function ExerciseList({
                     appearance="ghost"
                     aria-label={`${name} ${set.skipped ? "skipped" : "skip"}`}
                     pressed={set.skipped}
-                    onPressedChange={(skipped) =>
-                      act(si, set, { skipped, done: false })
+                    onPressedChange={(skipped, details) =>
+                      act(si, set, { skipped, done: false }, details.source)
                     }
                   >
                     {set.skipped ? "Skipped" : "Skip"}

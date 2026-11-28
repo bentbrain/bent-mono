@@ -1894,13 +1894,31 @@ small,
 }
 .set .check-form {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
   min-height: 44px;
   margin-right: auto;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--ink-2);
+}
+/* The whole 44px row toggles the box, as the label around it used to. */
+.set .check-form > label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.set .check-form .bent-checkbox {
+  position: relative;
+  align-self: center;
+}
+.set .check-form .bent-checkbox::before {
+  content: "";
+  position: absolute;
+  inset: -12px -6px;
+}
+.set.is-done .bent-checkbox {
+  --bent-control-accent: var(--done);
 }
 .set .bent-button {
   min-height: 44px;
