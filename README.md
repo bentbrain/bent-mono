@@ -16,7 +16,9 @@ A Bun monorepo for bent.build and its subdomains. The apps share design tokens, 
 
 `deployments.json` lists the apps and their deployment settings. Drive keeps its internal packages and services under `products/`.
 
-`apps/fitness-ios` is bent Fitness, the native Expo iPhone app for Fitness: training, food, progress and settings, with Apple Health weigh-ins and runs syncing in the background. Its README covers setup, the Simulator workflow and its tests.
+[`apps/fitness-ios`](apps/fitness-ios/README.md) is bent Fitness, the native Expo iPhone app for Fitness. It has the website's week, workouts, exercises, food, progress and settings, and works offline. It syncs Apple Health weigh-ins and runs in the background, sends a daily reminder of the planned workout, shows the day's plan and food in a Home Screen and Lock Screen widget, and shows rests and holds in a Live Activity during a workout. Releases go to TestFlight. Its README covers setup, the Simulator workflow, its tests and the release workflow.
+
+`packages/fitness-contracts` holds the schemas, domain rules, week rules, progress summaries, exercise catalogue and guides that the website and the iPhone app share.
 
 ## Development
 
