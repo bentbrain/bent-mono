@@ -67,7 +67,14 @@ enum HealthSheet {
         app.tables.firstMatch.swipeUp()
         swipes += 1
       }
-      toggle.tap()
+      // A tap while the sheet is still settling can leave the switch off,
+      // so each switch is checked and tapped again until it is on.
+      let on = NSPredicate(format: "value == '1'")
+      for _ in 0..<3 where !on.evaluate(with: toggle) {
+        toggle.tap()
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 2)
+      }
+      if !on.evaluate(with: toggle) { XCTFail("The \(type) switch stayed off.\n\(app.debugDescription)") }
     }
     tapLabel(["Allow", "Continue"], in: app)
     let window = app.navigationBars[timeBounded]
