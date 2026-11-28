@@ -1,6 +1,6 @@
 # Apple Health
 
-Fitness imports weigh-ins and runs at `https://fitness.bent.build/api/health/import`. The iPhone app sends them with its own device key. An Apple Shortcut or script can send weigh-ins with an API key from Manage account → API keys. The key needs `fitness:write`, which a key without scopes has. Send it as `Authorization: Bearer <key>` or just `Authorization: <key>`. Browser cookies don't work here.
+Fitness imports weigh-ins and runs at `https://fitness.bent.build/api/health/import`. The iPhone app sends both with its own device key. A script can send both with an API key from Manage account → API keys. An Apple Shortcut can only read weigh-ins, so it sends those. The key needs `fitness:write`, which a key without scopes has. Send it as `Authorization: Bearer <key>` or just `Authorization: <key>`. Browser cookies don't work here.
 
 ## Import format
 
@@ -30,20 +30,24 @@ One JSON export in the Health Auto Export format per request:
 ```
 
 - Weigh-ins come from `weight_body_mass` in kg, lb or st. A date without a weigh-in gets the earliest one the request sends.
-- Runs come from workouts named Run or Running. `duration` is in seconds, or the time from start to end. Distance can be km, m, mi or yd; a run without one saves as 0 km.
+- Runs come from workouts whose name contains the word Run or Running, such as Outdoor Run. `duration` is in seconds, or the time from start to end. Distance can be km, m, mi or yd; a run without one saves as 0 km.
 - Timestamps are `yyyy-MM-dd HH:mm:ss +hhmm` or ISO 8601 with an offset. Entries are dated in the account timezone. Other metrics and workouts are counted and ignored.
 
 Send up to 4 MB and 2000 samples per request. A malformed entry fails the request with `400` naming it, and nothing is saved.
 
 ## Matching
 
-Fitness decides each sample once and remembers it, so resending days is safe. A weigh-in matches the date's existing weigh-in. A run matches one you entered on the same date within 5% or 100 m of its distance, closest first. Imported runs have the note "Apple Health". Your edits and removals in Fitness stay put on later syncs.
+Fitness remembers every sample it has seen, so resending days never creates duplicates. A weigh-in matches the date's existing weigh-in. A run matches one you entered on the same date within 5% or 100 m of its distance. Fitness pairs each day's runs to match as many as it can, then by the closest distances, and a later import can re-pair a run you haven't changed since. Imported runs have the note "Apple Health". Your edits and removals in Fitness stay put on later syncs.
 
 ## Replies
 
 With `fitness:read`, the reply lists each weigh-in date and run as `added` or `kept` with a reason, and lists future or out-of-range samples under `skipped`. A write-only key gets counts, such as `{"received": {"weights": 3, "runs": 1}}`.
 
-`401 key_invalid` means Clerk reports the key unknown, revoked or expired. `503 auth_unavailable` means Fitness couldn't check the key with Clerk; try again later.
+| Reply                  | Meaning                                                 | What to do                        |
+| ---------------------- | ------------------------------------------------------- | --------------------------------- |
+| `401 unauthorized`     | Any other authentication failure, such as a missing key | Send a valid API key              |
+| `401 key_invalid`      | Clerk reports the key unknown, revoked or expired       | Create a new key, or reconnect    |
+| `503 auth_unavailable` | Fitness couldn't check the key with Clerk               | Send the same request again later |
 
 ## Device keys
 
@@ -54,7 +58,7 @@ Device requests use the same format with stricter rules:
 - Every weigh-in and workout carries a `ref`: `w:<uuid>` for a weigh-in and `r:<uuid>` for a run, using the HealthKit sample's UUID.
 - Only `weight_body_mass` (or `body_mass`, `weight`) and running workouts are allowed.
 - Timestamps are ISO 8601 with seconds and an offset, such as `2026-11-20T06:10:00+10:00`. A run needs a duration or an end time.
-- `expectedTimezone`, next to `data`, is the timezone a backfill grouped its days in. If the account uses another one, the request fails with `409 timezone_changed` and the current `accountTimezone`.
+- `expectedTimezone`, next to `data`, is the timezone a backfill grouped its days in. If the account uses another one, the request fails with `409 timezone_changed` and the current `accountTimezone`, and saves nothing. Regroup the days in that timezone and send them again.
 
 A missing, malformed or repeated ref, an unsupported type or an unreadable value fails the whole request with `400 invalid_device_request`. Otherwise every ref gets one outcome, in order:
 
@@ -98,7 +102,7 @@ Too many samples fail with `400 too_many_samples`, and a body over 4 MB with `41
 }
 ```
 
-`enrollmentSequence` counts the installation's attempts and must rise with every attempt, retries included. The app keeps the key from the highest sequence that succeeded. The `201` reply is `{"secret", "accountTimezone", "userId", "email"}`. Connecting again replaces the installation's key. An account can hold keys on 3 installations and create 5 keys an hour.
+`enrollmentSequence` is a whole number from 1 to 2^53 − 1 that counts the installation's attempts. It must rise with every attempt, retries included. The app keeps the key from the highest sequence that succeeded. The `201` reply is `{"secret", "accountTimezone", "userId", "email"}`. Connecting again replaces the installation's key. An account can hold keys on 3 installations and create 5 keys an hour.
 
 | Reply                        | Meaning                                                         | What to do                                    |
 | ---------------------------- | --------------------------------------------------------------- | --------------------------------------------- |
@@ -116,18 +120,19 @@ Too many samples fail with `400 too_many_samples`, and a body over 4 MB with `41
 | `503 issuance_failed`        | Issuing failed after the token was used, or may have been used  | Sign in again                                 |
 | `503 enrollment_unavailable` | Enrollment isn't enabled or configured                          | Try again later                               |
 
-`DELETE /api/health/devices/current` disconnects the key that sends it and returns `204`. It works even with enrollment turned off. An older key gets `401 key_invalid`, which the app treats as disconnected.
+`DELETE /api/health/devices/current` disconnects the key that sends it and returns `204`. It works even with enrollment turned off. A key that is no longer its installation's current key gets `401 key_invalid`, which the app treats as disconnected. A key that isn't a device key gets `403 not_device_key`.
 
-`GET /api/health/devices/ready` returns `200 {"enrollment": "enabled"}` when devices can connect. With `?clientId=<id>`, it also checks that the ID is allowed, and returns `403 client_not_allowed` otherwise.
+`GET /api/health/devices/ready` returns `200 {"enrollment": "enabled"}` when devices can connect, and `503 enrollment_unavailable` otherwise. With `?clientId=<id>`, it also checks that ID: an empty, malformed or repeated `clientId` gets `400 invalid_request`, and an unlisted one gets `403 client_not_allowed`.
 
 Postgres holds the enrollment records, the rate limits and the order of attempts, so overlapping or retried enrollments never leave two keys that can import. `src/server/devices.ts` and `tests/devices.integration.test.ts` cover the details.
 
 ## Turning on enrollment
 
-1. Apply `schema.sql`. The database user needs to read, add, change and remove rows in `fitness_device_enrollments` and `fitness_device_attempt_windows`, read, add and change rows in `fitness_device_sequences`, and read, add and lock rows in `fitness_accounts`.
+1. Apply `schema.sql`. The database user needs to read, add, change and remove rows in `fitness_device_enrollments` and `fitness_device_attempt_windows`, read, add and change rows in `fitness_device_sequences`, and `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`, since `SELECT ... FOR UPDATE` needs `UPDATE`.
 2. In Clerk, create the `fitness:health:enroll` scope. Describe it on the consent screen as "Let an app on your iPhone import Apple Health weigh-ins and runs into Fitness. Imports can match or re-pair runs you've entered, and the app sees your account timezone and the results of each import."
 3. Create a public PKCE OAuth application named Fitness iOS, with redirect URIs `build.bent.fitness://oauth` and `build.bent.fitness.dev://oauth`. Give it `openid`, `offline_access`, `fitness:read`, `fitness:write` and `fitness:health:enroll`. Keep `fitness:health:enroll` out of the dynamic-client and default scopes. Issue its tokens with the MCP endpoint as their audience.
-4. Put the application's ID in `FITNESS_DEVICE_CLIENT_IDS` and set `FITNESS_DEVICE_ENROLLMENT=enabled`.
+4. Configure the MCP endpoint and scopes in [assistants.md](assistants.md#clerk-setup), with a valid Clerk publishable key and an `sk_test_` or `sk_live_` secret key.
+5. Put the application's ID in `FITNESS_DEVICE_CLIENT_IDS` and set `FITNESS_DEVICE_ENROLLMENT=enabled`.
 
 Readiness can take up to 30 seconds to change after a migration or configuration change.
 

@@ -19,9 +19,9 @@ A request without the header counts as version 1. An older build gets `426` aski
 
 ## Routes
 
-- `GET /api/app/records` returns `{"owner", "records", "contract"}`: every record in the account and the newest contract Fitness stores.
-- `POST /api/app/records` saves one change: `{"id", "revision", "operationId", "data"}`, with `data: null` to remove the record. It returns `{"status": "saved", "record"}`, or `{"status": "conflict", "current"}` when the revision is out of date. Repeating an `operationId` returns the first reply.
-- `GET /api/app/photos` lists equipment photos. `POST /api/app/photos` saves one as `{"id", "name", "type", "base64"}`, once per `id`. `GET` and `DELETE /api/app/photos/<id>` read and remove one.
+- `GET /api/app/records` returns `{"owner", "records", "contract"}`: every record in the account, and in `contract` the minimum records version Fitness serves, which the app compares with its own before offering newer fields.
+- `POST /api/app/records` saves one change: `{"id", "revision", "operationId", "data"}`, with `data: null` to remove the record. It returns `{"status": "saved", "record"}`, or `{"status": "conflict", "current"}` when the revision is out of date. Repeating a mutation with the same `operationId` returns the first reply; reusing the ID for a different mutation gets `422`.
+- `GET /api/app/photos` lists equipment photos as `{"photos": [{"id", "name", "type"}]}`. `POST /api/app/photos` saves one as `{"id", "name", "type", "base64"}`, once per `id`. Photos are JPEG, PNG or WebP up to 2 MB, and an account keeps up to 20. `GET` and `DELETE /api/app/photos/<id>` read and remove one.
 - `GET /api/app/export` returns the same `bent-fitness-v1` file as Settings → Export.
 
 ## Errors
@@ -33,7 +33,7 @@ A request without the header counts as version 1. An older build gets `426` aski
 | `403 client_not_allowed` | The token's OAuth application isn't in `FITNESS_DEVICE_CLIENT_IDS`                              |
 | `403 insufficient_scope` | The token lacks a scope the route needs                                                         |
 | `403 not_invited`        | The account's verified primary email isn't on the invitation list                               |
-| `413 payload_too_large`  | A record change over 4.5 MB, or a photo over 3 MB                                               |
+| `413 payload_too_large`  | A record change over 4.5 MB, or a photo request body over 3 MB                                  |
 | `422 invalid_request`    | A record or photo rule refused the change; `error` is safe to show                              |
 | `426`                    | The app is older than Fitness serves. Update it; queued changes stay on the phone               |
 | `503 auth_unavailable`   | Clerk didn't answer within 10 seconds, or account services aren't configured. Try again shortly |
