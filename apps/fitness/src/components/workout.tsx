@@ -24,6 +24,7 @@ import {
   formatDuration,
   remainingRest,
 } from "@bent/fitness-contracts/timing";
+import { useAgentValue } from "./agent";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
@@ -316,7 +317,73 @@ function StorageNotice({ message }: { message: string }) {
   ) : null;
 }
 
+function SetNumber({
+  inputs,
+  field,
+  place,
+  label,
+  invalid,
+  inputMode,
+  max,
+  step,
+}: {
+  inputs: WorkoutInputs;
+  field: string;
+  place: string;
+  label: string;
+  invalid: boolean;
+  inputMode: "decimal" | "numeric";
+  max: number;
+  step: string;
+}) {
+  // An agent never leaves the set, so its value saves straight away. Other
+  // values typed in the set stay on the device for the person.
+  const take = (value: unknown) => {
+    if (
+      typeof value !== "string" ||
+      !fits(value, { type: "number", min: 0, max, step, required: true })
+    )
+      throw new Error(
+        `${label} takes a number from 0 to ${max}${step === "any" ? "" : ` in steps of ${step}`}.`,
+      );
+    if (!inputs.saveNow(field, value, place))
+      throw new Error(`${label} didn't save. The page shows why.`);
+  };
+  // A value the person typed and the agent repeats saves too.
+  useAgentValue(label, (value) => {
+    if (value === inputs.typed(field)) take(value);
+  });
+  return (
+    <Input
+      aria-label={label}
+      type="number"
+      inputMode={inputMode}
+      min={0}
+      max={max}
+      step={step}
+      aria-invalid={invalid || undefined}
+      aria-describedby={invalid ? `${field}-error` : undefined}
+      value={inputs.text(field)}
+      onValueChange={(next, details) => {
+        if (details.source === "agent") take(next);
+        else inputs.setText(field, next);
+      }}
+    />
+  );
+}
+
 export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
+  // An agent never leaves the field, so its notes save straight away.
+  const take = (value: unknown) => {
+    if (typeof value !== "string" || value.length > 2000)
+      throw new Error("Session notes take text of up to 2,000 characters.");
+    if (!inputs.saveNow("notes", value, "notes"))
+      throw new Error("Session notes didn't save. The page shows why.");
+  };
+  // Notes the person typed and the agent repeats save too.
+  useAgentValue("Session notes", (value) => {
+    if (value === inputs.typed("notes")) take(value);
+  });
   return (
     <Field>
       <FieldLabel>Session notes</FieldLabel>
@@ -325,18 +392,8 @@ export function NotesField({ inputs }: { inputs: WorkoutInputs }) {
         maxLength={2000}
         aria-invalid={inputs.held.includes("notes") || undefined}
         onValueChange={(next, details) => {
-          if (details.source !== "agent") {
-            inputs.setText("notes", next);
-            return;
-          }
-          // An agent never leaves the field, so its notes save straight away.
-          // The SDK passes an agent's argument through unchecked.
-          if (
-            typeof next !== "string" ||
-            next.length > 2000 ||
-            !inputs.saveNow("notes", next, "notes")
-          )
-            details.cancel();
+          if (details.source === "agent") take(next);
+          else inputs.setText("notes", next);
         }}
         onBlur={() => inputs.commit({ keys: ["notes"], place: "notes" })}
       />
@@ -411,35 +468,13 @@ export function ExerciseList({
         inputs.held.includes(key) ||
         inputs.unconfirmed.includes(key);
       return (
-        <Input
-          aria-label={label}
-          type="number"
-          inputMode={attributes.inputMode}
-          min={0}
-          max={attributes.max}
-          step={attributes.step}
-          aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? `${key}-error` : undefined}
-          value={inputs.text(key)}
-          onValueChange={(next, details) => {
-            if (details.source !== "agent") {
-              inputs.setText(key, next);
-              return;
-            }
-            // An agent never leaves the set, so its value saves straight away.
-            // Only this field saves; other typed values wait for the person.
-            if (
-              !fits(next, {
-                type: "number",
-                min: 0,
-                max: attributes.max,
-                step: attributes.step,
-                required: true,
-              }) ||
-              !inputs.saveNow(key, next, `${ei}:${si}`)
-            )
-              details.cancel();
-          }}
+        <SetNumber
+          inputs={inputs}
+          field={key}
+          place={`${ei}:${si}`}
+          label={label}
+          invalid={invalid}
+          {...attributes}
         />
       );
     }

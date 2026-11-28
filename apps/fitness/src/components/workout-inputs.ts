@@ -339,6 +339,8 @@ type CommitOptions = {
   dropInvalid?: boolean;
   /** Where to show a message when the save is blocked. */
   place?: string;
+  /** New text to save in place of what's kept on the device. */
+  typed?: InputBuffer;
 };
 
 /**
@@ -406,7 +408,10 @@ export function useWorkoutInputs({
       const done: string[] = [];
       const failed: Record<string, string> = {};
       const kept: string[] = [];
-      for (const [key, entry] of Object.entries(current.buffer)) {
+      for (const [key, entry] of Object.entries({
+        ...current.buffer,
+        ...options.typed,
+      })) {
         if (options.keys && !options.keys.includes(key)) continue;
         // Background saves keep values whose starting point changed or is unknown.
         if (
@@ -513,14 +518,16 @@ export function useWorkoutInputs({
   /**
    * Saves one field's new value straight away, for a browser agent that never
    * leaves the field. Other typed values stay on the device. When the save
-   * fails, the field keeps its earlier text and the reason shows as usual.
+   * fails, the field and the device keep the earlier text, and the reason
+   * shows as usual.
    */
   function saveNow(key: string, value: string, place: string) {
-    const before = latest.current.buffer;
-    write({ ...before, [key]: entry(key, value) });
-    if (commit({ keys: [key], place })) return true;
-    write(before);
-    return false;
+    return commit({ keys: [key], place, typed: { [key]: entry(key, value) } });
+  }
+  /** The text kept on the device for this field, as the field shows it. */
+  function typed(key: string) {
+    const kept = latest.current.buffer[key];
+    return kept && shownText(key, kept, latest.current.units);
   }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
@@ -545,6 +552,7 @@ export function useWorkoutInputs({
     text,
     setText,
     saveNow,
+    typed,
     commit,
     clear,
   };

@@ -81,7 +81,11 @@ export function Select({
   return (
     <SdkSelect
       value={value}
-      onValueChange={(next) => onValueChange?.(next)}
+      onValueChange={(next, details) => {
+        // An agent can ask for a list, which a single choice refuses.
+        if (next !== null && typeof next !== "string") details.cancel();
+        else onValueChange?.(next);
+      }}
       placeholder={placeholder}
       name={name}
       disabled={disabled}
@@ -166,7 +170,11 @@ export function Checkbox({
     <SdkField className={cn("bent-check", className)}>
       <SdkCheckbox
         checked={checked}
-        onCheckedChange={(next) => onCheckedChange?.(next === true)}
+        onCheckedChange={(next, details) => {
+          // A two-state box refuses "indeterminate" instead of unchecking.
+          if (typeof next !== "boolean") details.cancel();
+          else onCheckedChange?.(next);
+        }}
         name={name}
         value="on"
         disabled={disabled}

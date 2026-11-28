@@ -767,12 +767,21 @@ test("an agent records a set and notes on the workout screen", async ({
     (entry) => entry.label === "Goblet squat set 2 reps",
   )?.ref;
   const notes = again.find((entry) => entry.label === "Session notes")?.ref;
+  const typed = again.find((entry) =>
+    (entry.label ?? "").startsWith("Goblet squat set 2 weight"),
+  )?.ref;
   const saved = await act(page, [
     { ref: reps ?? "", action: "setValue", args: ["9"] },
   ]);
   expect(saved.ok, saved.error?.message).toBe(true);
   await expect(status).toHaveText("Unsaved input on device");
   await expect(weight).toHaveValue("7");
+  // The agent asking for the value the person typed saves it.
+  const same = await act(page, [
+    { ref: typed ?? "", action: "setValue", args: ["7"] },
+  ]);
+  expect(same.ok, same.error?.message).toBe(true);
+  await expect(status).toHaveText("Saved");
   // Values that aren't whole numbers or text are refused.
   for (const [target, value] of [
     [reps, "8.5"],
@@ -784,6 +793,37 @@ test("an agent records a set and notes on the workout screen", async ({
     ]);
     expect(refused.ok).toBe(false);
   }
+  const cleared = await act(page, [{ ref: reps ?? "", action: "clear" }]);
+  expect(cleared.error?.message).toContain("takes a number from 0");
+  const unsure = await act(page, [
+    {
+      ref:
+        again.find((entry) => entry.label === "Controlled (Goblet squat set 1)")
+          ?.ref ?? "",
+      action: "setChecked",
+      args: ["indeterminate"],
+    },
+  ]);
+  expect(unsure.ok).toBe(false);
+  await expect(
+    page.getByRole("checkbox", { name: "Controlled (Goblet squat set 1)" }),
+  ).toBeChecked();
+  // The rest length takes one choice once Rest controls is open.
+  await page.getByText("Rest controls", { exact: true }).click();
+  const rest = (await snapshot(page)).find(
+    (entry) => entry.label === "New rest length",
+  )?.ref;
+  const both = await act(page, [
+    { ref: rest ?? "", action: "setValue", args: [["30", "60"]] },
+  ]);
+  expect(both.ok).toBe(false);
+  const one = await act(page, [
+    { ref: rest ?? "", action: "setValue", args: ["30"] },
+  ]);
+  expect(one.ok, one.error?.message).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "Start new 0:30 rest", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByLabel("Goblet squat set 2 reps", { exact: true }),
   ).toHaveValue("9");
