@@ -230,6 +230,11 @@ try {
           "-resultBundlePath",
           join(buildDir, `flows-${flow}-${number}-${Date.now()}.xcresult`),
           `-only-testing:SimulatorFlows/SyncFlowTests/${flow}`,
+          // The verbose diagnostics XCTest collects after a failure keep
+          // xcodebuild running for minutes, time a retry needs; the result
+          // bundle and the app's log are kept.
+          "-collect-test-diagnostics",
+          "never",
           "test-without-building",
         ],
         { cwd: seeder, env: { ...process.env, TEST_RUNNER_FITNESS_SIM_ORIGIN: origin }, timeout: left() },

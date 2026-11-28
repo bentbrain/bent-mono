@@ -233,7 +233,11 @@ final class SyncFlowTests: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: Self.appId)
     try await connect(app)
     requestHealth(app, .withoutDistance)
-    XCTAssertTrue(element(app, "readable-weight").waitForExistence(timeout: 30), app.debugDescription)
+    // Without Weight allowed the sync has nothing to send, and HealthKit
+    // won't ask again on this Simulator, so the flow ends for a retry.
+    let weight = element(app, "readable-weight")
+    try require(weight.waitForExistence(timeout: 30), app.debugDescription)
+    try require(weight.label != "None readable", "Weight was not allowed.\n\(app.debugDescription)")
     element(app, "health-start").tap()
     waitForSync(app)
     let state = try await serverState()
