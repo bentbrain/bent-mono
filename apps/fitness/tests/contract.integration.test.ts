@@ -18,7 +18,7 @@ const {
 const { StoreRuleError, loadRecords, loadServed, saveRecord } =
   await import("../src/server/store");
 const { exportResponse } = await import("../src/server/export");
-const { raiseContract, raiseStored, RaiseRefused, RaiseUnconfirmed } =
+const { raiseContract, raiseStored, runRaise, RaiseRefused, RaiseUnconfirmed } =
   await import("../scripts/contract-raise");
 const { lockBusy } = await import("../src/server/fence");
 const { defaultSettings, settingsId } =
@@ -382,14 +382,18 @@ test.skipIf(!configured)(
     };
     const started = performance.now();
     await expect(
-      raiseContract(database(), ["5", "--testflight-build", "15"], {
-        get: () =>
-          Promise.resolve(
-            Response.json({ highest: 6, minimum: 4, deployment: null }),
-          ),
-        gh: () => Promise.reject(new Error("Not checked")),
-        retry,
-      }),
+      raiseContract(
+        database(),
+        ["5", "--testflight-build", "15", "--production-frozen"],
+        {
+          get: () =>
+            Promise.resolve(
+              Response.json({ highest: 6, minimum: 4, deployment: null }),
+            ),
+          gh: () => Promise.reject(new Error("Not checked")),
+          retry,
+        },
+      ),
     ).rejects.toThrow("stayed in use through 2 attempts");
     await expect(raiseStored(sql, 5, 15, retry)).rejects.toThrow(
       "stayed in use through 2 attempts",
@@ -712,7 +716,7 @@ test.skipIf(!configured)(
 test.skipIf(!configured)(
   "the raise checks production with every lock held, and a rollback in the meantime leaves everything as it was",
   async () => {
-    const args = ["5", "--testflight-build", "15"];
+    const args = ["5", "--testflight-build", "15", "--production-frozen"];
     const gh = github([run(sha("a"), 1)], {
       [sha("a")]: { contract: 5, build: "15", compare: "identical" },
     }).gh;
@@ -783,6 +787,53 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "the raise runs only during a production freeze, says when it can end, and confirms production on a database already raised",
+  async () => {
+    const lines: string[] = [];
+    const run = (args: string[], get: () => Promise<Response>) => {
+      lines.length = 0;
+      return runRaise(
+        database(),
+        args,
+        { get, gh: () => Promise.reject(new Error("Not checked")) },
+        (line) => void lines.push(line),
+        (line) => void lines.push(line),
+      );
+    };
+    const notFound = () =>
+      Promise.resolve(new Response("Not found", { status: 404 }));
+    // Without the freeze it changes and checks nothing.
+    expect(await run(["5", "--testflight-build", "15"], notFound)).toBe(1);
+    expect(lines.join("\n")).toStartWith(
+      "Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.",
+    );
+    expect(await minimumAppContract()).toBe(4);
+    // A refusal during the freeze changed nothing, so the freeze can end.
+    const frozen = ["5", "--testflight-build", "15", "--production-frozen"];
+    expect(await run(frozen, notFound)).toBe(1);
+    expect(lines.at(-1)).toBe(
+      "Nothing changed, so the production freeze can end now.",
+    );
+    // Already raised: production at 5 is confirmed.
+    await storeContractForTests(5);
+    expect(await run(frozen, () => handleContractStatus())).toBe(0);
+    expect(lines).toEqual([
+      "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
+      "The production freeze can end now.",
+    ]);
+    // Already raised, while production answers 404: a deployment from
+    // before the raise, which fails on the tombstones.
+    expect(await run(frozen, notFound)).toBe(1);
+    expect(lines.join("\n")).toContain(
+      "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build doesn't serve records contract 5.\nPromote a deployment built from current main now to release forward.",
+    );
+    expect(lines.at(-1)).toBe(
+      "End the production freeze by promoting that deployment from current main.",
+    );
+  },
+);
+
+test.skipIf(!configured)(
   "the raise command never lowers the contract, checks production and TestFlight, and fails unless production serves the raise afterwards",
   async () => {
     const refuse = () => Promise.reject(new Error("Not checked"));
@@ -790,6 +841,7 @@ test.skipIf(!configured)(
       target,
       "--testflight-build",
       build,
+      "--production-frozen",
     ];
     // Production answers the minimum the database it uses stores.
     const production =
@@ -854,14 +906,17 @@ test.skipIf(!configured)(
     const [row] =
       await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
     expect(row).toEqual({ contract: 5, testflight_build: 15 });
-    // Asking for the same or a lower contract changes nothing and checks nothing.
+    // Asking for the same or a lower contract changes nothing, checks no
+    // TestFlight build, and confirms production serves the stored contract.
     for (const target of ["5", "4", "2"])
       expect(
         await raiseContract(database(), args(target, "9"), {
-          get: refuse,
+          get: () => handleContractStatus(),
           gh: refuse,
         }),
-      ).toBe("Fitness already stores records contract 5. Nothing changed.");
+      ).toBe(
+        "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
+      );
     expect(await raiseStored(database(), 4, 9)).toEqual({
       before: 5,
       after: 5,

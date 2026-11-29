@@ -8,10 +8,17 @@ import {
 } from "../scripts/contract-raise";
 import { github, releaseLog, run, sha } from "./raise-fakes";
 
-test("a raise names its contract and the TestFlight build testers can install", () => {
+test("a raise names its contract and the TestFlight build testers can install, during a production freeze", () => {
   const parsed = { target: 5, testflightBuild: 15 };
-  expect(raiseArguments(["5", "--testflight-build", "15"])).toEqual(parsed);
-  expect(raiseArguments(["--testflight-build", "15", "5"])).toEqual(parsed);
+  expect(
+    raiseArguments(["5", "--testflight-build", "15", "--production-frozen"]),
+  ).toEqual(parsed);
+  expect(
+    raiseArguments(["--production-frozen", "--testflight-build", "15", "5"]),
+  ).toEqual(parsed);
+  expect(() => raiseArguments(["5", "--testflight-build", "15"])).toThrow(
+    "Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.",
+  );
   expect(() => raiseArguments(["5"])).toThrow("--testflight-build");
   expect(() => raiseArguments(["5", "--testflight-build"])).toThrow(
     "--testflight-build",

@@ -1,9 +1,12 @@
 /**
  * Raises the records contract Fitness stores and serves:
  *
- *   bun run contract:raise <contract> --testflight-build <number>
+ *   bun run contract:raise <contract> --testflight-build <number> --production-frozen
  *
- * Run it with the production DATABASE_URL and `gh` signed in. It never
+ * Run it with the production DATABASE_URL and `gh` signed in, while every
+ * production promotion, rollback and alias change for the Fitness project
+ * is held; `--production-frozen` says they are. It prints when the freeze
+ * can end. It never
  * lowers the stored contract. Before raising it, it checks that production
  * (https://fitness.bent.build) serves a deployment that understands the
  * contract, and that GitHub has a successful Deploy Fitness iOS run of a
@@ -15,11 +18,15 @@
  * contract, leaves tombstones under the earlier names, and stores the new
  * contract. Code written for an earlier contract, in any deployment,
  * preview or build, then fails with "Fitness has been updated…" instead
- * of reading or saving records. It checks production again after the
- * TestFlight check, and once more as the last step before it commits, so
- * a rollback to an earlier deployment in the meantime leaves everything
- * as it was. Afterwards it reads production's /api/contract again and
- * fails, with the recovery step, unless production serves the new minimum.
+ * of reading or saving records. A promotion or rollback during the raise
+ * is not allowed. The command checks production again after the
+ * TestFlight check and as the last step before it commits, and rolls back
+ * when either check fails, which catches most of them. One that lands in
+ * the moment before the commit leaves production failing loads and saves
+ * on the tombstones, with nothing lost, until a deployment built from
+ * current main is promoted. Afterwards, and when the contract was already
+ * raised, it reads production's /api/contract and fails, with that
+ * recovery step, unless production serves the stored contract.
  */
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
@@ -44,11 +51,13 @@ const positive = (value: string | undefined) => {
 };
 
 const usage =
-  "Usage: bun run contract:raise <contract> --testflight-build <number>";
+  "Usage: bun run contract:raise <contract> --testflight-build <number> --production-frozen";
 
 /** The contract and the TestFlight build, from the arguments. */
 export function raiseArguments(args: readonly string[]) {
   const rest = [...args];
+  const frozen = rest.indexOf("--production-frozen");
+  if (frozen !== -1) rest.splice(frozen, 1);
   let build: string | undefined;
   const at = rest.indexOf("--testflight-build");
   if (at !== -1) {
@@ -62,6 +71,10 @@ export function raiseArguments(args: readonly string[]) {
   if (!testflightBuild)
     throw new RaiseRefused(
       `Name the TestFlight build that declares contract ${target} with --testflight-build, once you've confirmed testers can install it.\n${usage}`,
+    );
+  if (frozen === -1)
+    throw new RaiseRefused(
+      `Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.\n${usage}`,
     );
   return { target, testflightBuild };
 }
@@ -361,6 +374,31 @@ export async function raiseStored(
   );
 }
 
+/**
+ * Throws `RaiseUnconfirmed`, after `lines`, with the step that releases
+ * forward, unless production serves `contract` as its minimum.
+ */
+async function confirmServed(
+  contract: number,
+  lines: string[],
+  get: Fetch | undefined,
+) {
+  let served: z.infer<typeof status> | undefined;
+  try {
+    served = await checkProduction(contract, get);
+  } catch {
+    served = undefined;
+  }
+  if (served?.minimum === contract) return;
+  throw new RaiseUnconfirmed(
+    [
+      ...lines,
+      `https://fitness.bent.build doesn't serve records contract ${contract}${served ? `; it reports ${served.minimum}` : ""}.`,
+      `Promote a deployment built from current main now to release forward. Until then, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost. If production already runs current main, check that DATABASE_URL names production's database.`,
+    ].join("\n"),
+  );
+}
+
 /** Checks production and TestFlight, then raises the stored contract. */
 export async function raiseContract(
   sql: Sql,
@@ -369,8 +407,11 @@ export async function raiseContract(
 ) {
   const { target, testflightBuild } = raiseArguments(args);
   const stored = await storedContract(sql, checks.retry);
-  if (stored >= target)
-    return `Fitness already stores records contract ${stored}. Nothing changed.`;
+  if (stored >= target) {
+    const unchanged = `Fitness already stores records contract ${stored}. Nothing changed.`;
+    await confirmServed(stored, [unchanged], checks.get);
+    return `${unchanged}\nhttps://fitness.bent.build serves records contract ${stored} and up.`;
+  }
   const served = await checkProduction(target, checks.get);
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
   // Production may have been rolled back while GitHub was checked, and
@@ -393,30 +434,58 @@ export async function raiseContract(
       }
     },
   );
-  if (raised.after === raised.before)
-    return `Fitness already stores records contract ${raised.before}. Nothing changed.`;
+  if (raised.after === raised.before) {
+    const unchanged = `Fitness already stores records contract ${raised.before}. Nothing changed.`;
+    await confirmServed(raised.before, [unchanged], checks.get);
+    return `${unchanged}\nhttps://fitness.bent.build serves records contract ${raised.before} and up.`;
+  }
   const lines = [
     `Raised the records contract from ${raised.before} to ${raised.after}.`,
     `Production understands ${served.highest}. TestFlight build ${testflightBuild} comes from ${build.sha} (${build.url}).`,
   ];
-  let after: z.infer<typeof status> | undefined;
-  try {
-    after = await checkProduction(target, checks.get);
-  } catch {
-    after = undefined;
-  }
-  if (after?.minimum !== raised.after) {
-    lines.push(
-      `https://fitness.bent.build doesn't serve records contract ${raised.after}${after ? `; it reports ${after.minimum}` : ""}.`,
-      `Promote a deployment built from current main now to release forward. Until then, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost. If production already runs current main, check that DATABASE_URL names production's database.`,
-    );
-    throw new RaiseUnconfirmed(lines.join("\n"));
-  }
+  await confirmServed(raised.after, lines, checks.get);
   lines.push(
     `https://fitness.bent.build now serves records contract ${raised.after} and up.`,
     'Deployments from before the raise now refuse records with "Fitness has been updated…". Release forward rather than rolling back to one.',
   );
   return lines.join("\n");
+}
+
+/**
+ * Runs the raise and reports it through `out` and `err`, with when the
+ * production freeze can end. Returns the exit code: 0 once production
+ * serves the stored contract, 1 otherwise.
+ */
+export async function runRaise(
+  sql: Sql,
+  args: readonly string[],
+  checks: Parameters<typeof raiseContract>[2] = {},
+  out: (line: string) => void = console.log,
+  err: (line: string) => void = console.error,
+) {
+  try {
+    out(await raiseContract(sql, args, checks));
+    out("The production freeze can end now.");
+    return 0;
+  } catch (error) {
+    if (error instanceof RaiseRefused) {
+      err(error.message);
+      if (args.includes("--production-frozen"))
+        err("Nothing changed, so the production freeze can end now.");
+      return 1;
+    }
+    if (error instanceof RaiseUnconfirmed) {
+      err(error.message);
+      err(
+        "End the production freeze by promoting that deployment from current main.",
+      );
+      return 1;
+    }
+    err(
+      "The raise stopped unexpectedly. Check fitness_records_contract and production's /api/contract before ending the production freeze.",
+    );
+    throw error;
+  }
 }
 
 if (import.meta.main) {
@@ -425,12 +494,7 @@ if (import.meta.main) {
   const { database } = await import("../src/server/db");
   const sql = database();
   try {
-    console.log(await raiseContract(sql, process.argv.slice(2)));
-  } catch (error) {
-    if (!(error instanceof RaiseRefused || error instanceof RaiseUnconfirmed))
-      throw error;
-    console.error(error.message);
-    process.exitCode = 1;
+    process.exitCode = await runRaise(sql, process.argv.slice(2));
   } finally {
     await sql.end();
   }

@@ -35,20 +35,24 @@ import { pageOutdatedMessage } from "../page-outdated";
  *    save or a repeat.
  * 2. Release the iPhone build that declares 5 to TestFlight.
  * 3. Confirm testers can install that build.
- * 4. Run `bun run contract:raise 5 --testflight-build <number>` with the
- *    production `DATABASE_URL`.
+ * 4. Hold every production promotion, rollback and alias change for the
+ *    Fitness project, then run `bun run contract:raise 5
+ *    --testflight-build <number> --production-frozen` with the production
+ *    `DATABASE_URL`. It prints when the freeze can end.
  *
  * The raise renames the tables whose rows a newer contract changes, as
  * src/server/fence.ts describes, and leaves tombstones under the earlier
  * names. Deployments from before it then fail every load and save with
  * "Fitness has been updated…", so release forward rather than rolling
- * back to one. It checks production's `/api/contract` before it locks,
- * after the TestFlight check and as the last step before it commits; a
- * failure leaves everything as it was. If production doesn't serve the
- * new minimum afterwards, the command fails: promote a deployment built
- * from current main. Until then, deployments from before the raise fail
- * safely on the tombstones. Each transaction here names the tables for
- * the contract it reads.
+ * back to one. A promotion or rollback during the raise is not allowed.
+ * The raise checks production's `/api/contract` before it locks, after
+ * the TestFlight check and as the last step before it commits, and rolls
+ * back when a check fails, which catches most of them. One that lands in
+ * the moment before the commit leaves production failing loads and saves
+ * on the tombstones, with nothing lost, until a deployment built from
+ * current main is promoted. If production doesn't serve the stored
+ * contract afterwards, the command fails with that step. Each transaction
+ * here names the tables for the contract it reads.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;
