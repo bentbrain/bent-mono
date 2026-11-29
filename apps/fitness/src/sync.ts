@@ -42,11 +42,11 @@ export function useSync(owner: string, transport: Transport) {
     needsRefresh = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
-  // In the staged release their own changes use only the exercises they
-  // know: from #123 Fitness refuses saves that use newer ones until it
-  // serves contract 5, and from then on it refuses those pages' loads.
-  // This page sends both queues and removes an entry, under either key,
-  // only once Fitness has it or the owner discards it.
+  // Their own changes use only the exercises they know: Fitness refuses
+  // saves that use newer ones until it stores contract 5, and from then on
+  // it refuses those pages' loads. This page sends both queues and removes
+  // an entry, under either key, only once Fitness has it or the owner
+  // discards it.
   const prefix = `fitness:pending:v2:${owner}:`;
   const legacyPrefix = `fitness:pending:v1:${owner}:`;
   const forget = useCallback(
