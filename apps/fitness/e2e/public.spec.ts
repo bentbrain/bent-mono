@@ -100,13 +100,15 @@ test.describe("Pebble rendering fallback", () => {
       };
       gl.deleteProgram = function (program) {
         deleteProgram.call(this, program);
-        document.documentElement.dataset.pebbleProgramDeleted = "true";
+        document.documentElement.dataset.pebbleProgramReleased = String(
+          program !== null && !this.isProgram(program),
+        );
       };
     });
     await page.goto("/");
     const root = page.locator("html");
     await expect(root).toHaveAttribute("data-pebble-draw-attempted", "true");
-    await expect(root).toHaveAttribute("data-pebble-program-deleted", "true");
+    await expect(root).toHaveAttribute("data-pebble-program-released", "true");
     await expect(page.locator("canvas[data-pebble-live=default]")).toBeHidden();
     await expect(page.locator("[data-pebble=default]")).toBeVisible();
   });

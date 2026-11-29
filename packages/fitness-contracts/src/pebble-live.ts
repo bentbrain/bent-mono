@@ -89,6 +89,16 @@ function createProgram(gl: Graphics) {
 
 type Mesh = { vertices: WebGLBuffer; triangles: WebGLBuffer; count: number };
 
+function nativeProgramId(value: unknown) {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    typeof value.id === "number"
+  )
+    return value.id;
+}
+
 function clamp(value: number) {
   return Math.max(-1, Math.min(1, value));
 }
@@ -174,6 +184,15 @@ export function createPebbleRenderer(
     gl.drawElements(gl.TRIANGLES, surface.count, gl.UNSIGNED_SHORT, 0);
   }
   function dispose() {
+    const current: unknown = gl.getParameter(gl.CURRENT_PROGRAM);
+    // Expo GL returns a new wrapper for the same native program.
+    const nativeId = nativeProgramId(program);
+    if (
+      current === program ||
+      (nativeId !== undefined && nativeId === nativeProgramId(current))
+    ) {
+      gl.useProgram(null);
+    }
     for (const item of buffers) gl.deleteBuffer(item);
     gl.deleteProgram(program);
   }
