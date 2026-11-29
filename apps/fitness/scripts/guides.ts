@@ -13,6 +13,7 @@
  *   bun scripts/guides.ts approve <id> <round> [--accepted] [--reviewer <name>]
  *                                                    record the owner's approval
  *   bun scripts/guides.ts install <id>                install the approved round
+ *   bun scripts/guides.ts manifest                   rewrite the picture manifest
  *
  * Frames are drawn with OpenAI's image model through `codex exec` and its
  * built-in image tool, signed in with a ChatGPT account. Codex runs in its
@@ -62,6 +63,7 @@ import {
   sourcesDirectory,
 } from "./guide-source";
 import type { GuideSource } from "./guide-source";
+import { picturesIn } from "./guide-assets";
 
 const work =
   process.env.FITNESS_GUIDE_WORK ??
@@ -300,7 +302,10 @@ function panels(id: string, round: string) {
   const poses = new Map(
     rest.flatMap((value, index) => {
       if (rest[index - 1] !== "--pose") return [];
-      const [name, path] = value.split("=") as [string, string];
+      const split = value.indexOf("=");
+      const name = split === -1 ? value : value.slice(0, split);
+      const path = split === -1 ? "" : value.slice(split + 1);
+      if (!path) throw new Error(`--pose ${value} needs a frame and a path.`);
       return [[checked(name, framePattern, "frame"), path] as const];
     }),
   );
@@ -618,6 +623,16 @@ function installFrom(id: string, staging: string) {
       [files.thumbnail, thumbBytes],
       [new URL(`${id}.json`, sourcesDirectory), json(record)],
       [contractGuides, contracts.replace(entry, `$1${revision}$2`)],
+      [
+        new URL("manifest.json", guidesDirectory),
+        json({
+          pictures: sortedPictures({
+            ...picturesIn(guidesDirectory),
+            [`${id}-${revision}.png`]: illustration,
+            [`thumbs/${id}-${revision}.jpg`]: sha256(thumbBytes),
+          }),
+        }),
+      ],
     ];
     for (const [url, contents] of outputs) {
       const path = fileURLToPath(url);
@@ -671,6 +686,20 @@ function installFrom(id: string, staging: string) {
     }
   }
   console.log(`Installed round ${round} of ${id} as ${revision}.`);
+}
+
+const sortedPictures = (pictures: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(pictures).sort(([a], [b]) => a.localeCompare(b)),
+  );
+
+/** Rewrites public/exercise-guides/manifest.json from the pictures there. */
+function manifest() {
+  writeFileSync(
+    new URL("manifest.json", guidesDirectory),
+    json({ pictures: sortedPictures(picturesIn(guidesDirectory)) }),
+  );
+  console.log("Wrote the picture manifest.");
 }
 
 /** Installs through a scratch folder that is removed whatever happens. */
@@ -907,6 +936,7 @@ ${cards.join("\n")}
 }
 
 if (command === "page") page(checked(id, slug, "batch name"), rest);
+else if (command === "manifest") manifest();
 else {
   const exercise = checked(id, slug, "exercise id");
   const round = () => checked(rest[0], roundPattern, "round");

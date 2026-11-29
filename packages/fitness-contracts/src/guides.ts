@@ -50,7 +50,7 @@ export const guides: Guide[] = [
   },
   {
     id: "row",
-    revision: "fb262b6c7f",
+    revision: "efbb8da10e",
     illustrationAlt:
       "Bench-supported one-arm row from the side and front, with one knee and the same-side hand on the bench and the other foot on the floor, showing the hang, the pull toward the hip and the lowering.",
     setup:

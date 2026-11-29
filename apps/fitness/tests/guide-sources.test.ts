@@ -15,6 +15,8 @@ import {
   sourcesDirectory,
   thumbnailChecksum,
 } from "../scripts/guide-source";
+import { picturesIn } from "../scripts/guide-assets";
+import { readFileSync } from "node:fs";
 
 // A guide's text, video, variation, sheet and thumbnail were reviewed
 // together against the video's demonstration. Changing any of them needs a
@@ -57,3 +59,11 @@ for (const guide of guides)
     const [start, end] = source.video.demo;
     expect(end).toBeGreaterThan(start);
   });
+
+test("the picture manifest lists every picture the site serves", () => {
+  const directory = new URL("../public/exercise-guides/", import.meta.url);
+  const manifest = JSON.parse(
+    readFileSync(new URL("manifest.json", directory), "utf8"),
+  ) as { pictures: Record<string, string> };
+  expect(manifest.pictures).toEqual(picturesIn(directory));
+});

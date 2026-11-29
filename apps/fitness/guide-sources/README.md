@@ -25,9 +25,10 @@ Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent
 
 ## Releasing new sheets
 
-Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. iPhone builds load them from the website, so the website must keep serving all of them.
+Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. `public/exercise-guides/manifest.json` lists them all with their hashes, and the site serves it. iPhone builds load the pictures from the website, so the website must keep serving every one of them.
 
 - `node apps/fitness/scripts/check-guide-assets.ts <https origin>` checks that a deployment serves every picture in the checkout byte for byte. For a protected candidate, put a Vercel protection bypass token in an environment variable and add `--bypass-env <NAME>`.
 - Release the website before an iPhone build that uses new revisions. The iPhone release workflow runs the check against production before building and again before submitting.
-- `scripts/release-vercel.mjs` releases only current main and refuses a Fitness promotion unless its runtime receipt records `guideAssets: true` from the check against the candidate. To undo a release, revert on main and release forward; don't promote an older deployment.
+- Before promoting a website deployment, run the check against the candidate with `--baseline https://fitness.bent.build`. It also fails when the candidate drops or changes any picture that production's manifest lists. Record `guideAssets: true` in the candidate's runtime receipt; `scripts/release-vercel.mjs` refuses a Fitness promotion without it.
+- `scripts/release-vercel.mjs` releases only current main. To undo a release, revert on main while keeping every picture file, and release forward; don't promote an older deployment.
 - To undo a sheet, install the earlier round again. It gets its own revision, which a new build of both apps uses.
