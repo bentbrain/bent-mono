@@ -438,10 +438,18 @@ test("an agent's report from an illustration sheet waits for the person", async 
     .getByRole("button", { name: "Report a problem with this illustration" })
     .click();
   const form = page.getByRole("dialog", { name: "Report a problem" });
-  await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
+  // A report that doesn't send fails the step with the form's reason.
+  const unsent = act(page, [{ ref: "Send report", action: "press" }]);
+  await ask.getByRole("button", { name: "Allow" }).click();
+  const refused = await unsent;
+  expect(refused.ok).toBe(false);
+  expect(refused.error?.message).toContain("Choose what looks wrong.");
+  await expect(form.getByRole("alert")).toHaveText("Choose what looks wrong.");
+
+  await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
   const sent = act(page, [{ ref: "Send report", action: "press" }]);
   await expect(ask).toContainText(
     "Sends a report about the Goblet squat illustration to the app owner",

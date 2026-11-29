@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { Button } from "@bent/ui/sdk/button";
 import {
   Dialog,
@@ -81,13 +80,13 @@ export function IllustrationReport({
     setOpen(true);
   }
   const close = () => setOpen(false);
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    if (sending) return;
+  /** Sends the report and returns why it didn't send, if it didn't. */
+  async function send(): Promise<string | null> {
+    if (sending) return "The report is still sending.";
     const problem = reportProblem(reason, note);
     if (problem || !reason) {
       setError(problem);
-      return;
+      return problem ?? reportCopy.failed;
     }
     setError(null);
     setSending(true);
@@ -102,12 +101,15 @@ export function IllustrationReport({
           },
         }),
       );
-      if (!current()) return;
-      if (result.status) setSent(result.status);
-      else setError(result.error);
+      if (current()) {
+        if (result.status) setSent(result.status);
+        else setError(result.error);
+      }
+      return result.status ? null : result.error;
     } catch {
-      if (current())
-        setError(navigator.onLine ? reportCopy.failed : reportCopy.offline);
+      const failure = navigator.onLine ? reportCopy.failed : reportCopy.offline;
+      if (current()) setError(failure);
+      return failure;
     } finally {
       if (current()) setSending(false);
     }
@@ -156,7 +158,10 @@ export function IllustrationReport({
             ) : (
               <form
                 className="report-form"
-                onSubmit={(event) => void send(event)}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void send();
+                }}
               >
                 <p className="muted">
                   <strong>{name}</strong> · {reportCopy.intro}
@@ -202,6 +207,16 @@ export function IllustrationReport({
                     disabled={sending}
                     aria-busy={sending || undefined}
                     data-agent-confirm={`Sends a report about the ${name} illustration to the app owner`}
+                    onClick={(event, details) => {
+                      // People submit the form. An agent's press sends here,
+                      // so its step waits for the reply and fails with the
+                      // reason the report didn't send.
+                      if (details.source !== "agent") return;
+                      event.preventDefault();
+                      return send().then((failure) => {
+                        if (failure) throw new Error(failure);
+                      });
+                    }}
                   >
                     {sending ? reportCopy.sending : reportCopy.send}
                   </Button>
