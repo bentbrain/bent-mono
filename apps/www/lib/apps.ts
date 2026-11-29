@@ -65,7 +65,7 @@ export const apps: readonly ShowcaseApp[] = [
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Plan a week of strength sessions, runs and rest days. Start with a dumbbell plan, and once you’re set up, accept a plan an assistant proposes for your equipment. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
+      "Plan a week of strength sessions, runs and rest days. Start with a dumbbell plan, and once you're set up, accept a plan an assistant proposes for your equipment. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
     highlights: [
       "Weekly schedule you can drag to reorganise",
       "Illustrated guides with a video for each catalogue exercise, and written guides for ones your assistant adds",
