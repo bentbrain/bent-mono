@@ -3503,6 +3503,43 @@ test("a change waiting for a load settles by itself once the page is back online
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
 
+test("a page whose first load failed loads again by itself once back online, and settles a waiting change", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // A change Fitness saved and answered without markers waits for a load.
+  const saved = q.change(0, 81.5);
+  await q.queue(saved);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await q.queue({ ...saved, acknowledgedAt: Date.now() });
+  // The page opens while Fitness can't be reached.
+  let refused = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  await page.reload();
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // The connection comes back; nothing else is done on the page.
+  await page.unroute("**/_serverFn/**");
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {

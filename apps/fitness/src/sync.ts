@@ -53,7 +53,9 @@ export function useSync(owner: string, transport: Transport) {
     needsRefresh = useRef(false),
     // Whether the error shown came from losing the connection, which
     // coming back online clears.
-    connectionError = useRef(false);
+    connectionError = useRef(false),
+    // Whether a load has succeeded since the page opened.
+    loaded = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -125,15 +127,17 @@ export function useSync(owner: string, transport: Transport) {
     restore();
     void reload()
       .then(() => {
+        loaded.current = true;
         if (active) setReady(true);
       })
       .catch((e) => {
-        if (active)
-          setError(
-            e instanceof Error
-              ? e.message
-              : "Could not load cloud data. Retry when connected.",
-          );
+        if (!active) return;
+        connectionError.current = e instanceof TypeError || !navigator.onLine;
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Could not load cloud data. Retry when connected.",
+        );
       });
     const network = () => {
       setOnline(navigator.onLine);
@@ -141,7 +145,9 @@ export function useSync(owner: string, transport: Transport) {
       // runs again, so changes waiting for a load settle without a retry.
       if (navigator.onLine && connectionError.current) {
         connectionError.current = false;
-        setError("");
+        // A first load that failed runs again, then the queue flushes.
+        if (loaded.current) setError("");
+        else void retry();
       }
     };
     const storage = (event: StorageEvent) => {
@@ -363,11 +369,13 @@ export function useSync(owner: string, transport: Transport) {
   async function retry() {
     try {
       await reload();
+      loaded.current = true;
       setReady(true);
       // Reading the queue again picks up drafts a failed read left out.
       setError(restoreQueue());
       return true;
     } catch (e) {
+      connectionError.current = e instanceof TypeError || !navigator.onLine;
       setError(e instanceof Error ? e.message : "Could not load your account.");
       return false;
     }
