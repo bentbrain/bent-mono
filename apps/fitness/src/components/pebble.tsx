@@ -95,6 +95,10 @@ function LivePebble({
         if (request !== current || gl.isContextLost()) return;
         renderer = createPebbleRenderer(gl, expression);
         renderer.draw(0, look.current);
+        if (gl.getError() !== gl.NO_ERROR) {
+          stop();
+          return;
+        }
       } catch {
         stop();
         return;

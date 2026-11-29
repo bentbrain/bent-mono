@@ -44,32 +44,47 @@ const fragmentShader = `
 function compile(gl: Graphics, type: number, source: string) {
   const shader = gl.createShader(type);
   if (!shader) throw new Error("Pebble could not allocate a shader.");
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const detail = gl.getShaderInfoLog(shader);
+  try {
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      throw new Error(
+        gl.getShaderInfoLog(shader) || "Pebble could not compile a shader.",
+      );
+    }
+    return shader;
+  } catch (error) {
     gl.deleteShader(shader);
-    throw new Error(detail || "Pebble could not compile a shader.");
+    throw error;
   }
-  return shader;
 }
 
 function createProgram(gl: Graphics) {
   const program = gl.createProgram();
   if (!program) throw new Error("Pebble could not allocate a program.");
-  const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader);
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentShader);
-  gl.attachShader(program, vertex);
-  gl.attachShader(program, fragment);
-  gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const detail = gl.getProgramInfoLog(program);
+  const shaders: WebGLShader[] = [];
+  try {
+    for (const { type, source } of [
+      { type: gl.VERTEX_SHADER, source: vertexShader },
+      { type: gl.FRAGMENT_SHADER, source: fragmentShader },
+    ]) {
+      const shader = compile(gl, type, source);
+      shaders.push(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(
+        gl.getProgramInfoLog(program) || "Pebble could not link its program.",
+      );
+    }
+    return program;
+  } catch (error) {
     gl.deleteProgram(program);
-    throw new Error(detail || "Pebble could not link its program.");
+    throw error;
+  } finally {
+    for (const shader of shaders) gl.deleteShader(shader);
   }
-  return program;
 }
 
 type Mesh = { vertices: WebGLBuffer; triangles: WebGLBuffer; count: number };
