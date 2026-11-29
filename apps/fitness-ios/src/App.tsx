@@ -6,8 +6,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { ApiError } from "./data/api";
 import { deviceCleanup } from "./account/device-cleanup";
-import { confirmSignOut, signOutAndForget } from "./account/sign-out";
-import { unsavedOnThisIPhone } from "./data/storage";
+import { signOutFromAccountError } from "./account/sign-out";
+import { unsavedFor } from "./data/storage";
 import { signOutMessage } from "./screens/settings/rules";
 import { shareJson } from "./screens/settings/share";
 import { haptic } from "./ui/haptics";
@@ -114,14 +114,12 @@ function FindAccount() {
       active = false;
     };
   }, [attempt]);
-  // The sign-in's account isn't known yet, so signing out here deletes
-  // every account's data on this iPhone, as Settings deletes the signed-in
-  // account's, and asks first when any of it hasn't synced.
+  // Signing out here affects only the account the sign-in belongs to.
   function signOut() {
-    const unsaved = unsavedOnThisIPhone();
-    confirmSignOut({
-      unsaved: unsaved.count,
-      message: signOutMessage(unsaved.count),
+    signOutFromAccountError({
+      session,
+      unsavedFor,
+      message: signOutMessage,
       ask: (title, message, choices) => {
         haptic("warning");
         Alert.alert(
@@ -130,11 +128,11 @@ function FindAccount() {
           choices.map((choice) => ({ text: choice.label, style: choice.style, onPress: choice.run })),
         );
       },
-      exportPending: () =>
-        void shareJson("fitness-pending.json", unsaved.export(), "Export pending changes").catch((e: unknown) =>
+      share: (text) =>
+        void shareJson("fitness-pending.json", text, "Export pending changes").catch((e: unknown) =>
           setError(e instanceof Error ? e.message : "Pending changes could not be exported. Try again."),
         ),
-      signOut: () => void signOutAndForget(session, null, deviceCleanup(session)),
+      cleanup: deviceCleanup(session),
     });
   }
   if (!error) return <Loading label="Opening your account" />;

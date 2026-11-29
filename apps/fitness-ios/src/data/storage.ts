@@ -1,15 +1,7 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { FitnessHealth } from "../../modules/fitness-health";
-import {
-  everyAccountUnsaved,
-  forgetAccountIn,
-  forgetAccountsIn,
-  openTables,
-  preparedDatabase,
-  tableDrafts,
-  tableStorage,
-} from "./tables";
+import { accountUnsavedIn, forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
@@ -58,12 +50,7 @@ export function forgetAccount(owner: string) {
   forgetAccountIn(database(), owner);
 }
 
-/** Deletes everything this iPhone keeps for every account. */
-export function forgetEveryAccount() {
-  forgetAccountsIn(database());
-}
-
-/** The changes and typed values waiting on this iPhone for every account. */
-export function unsavedOnThisIPhone() {
-  return everyAccountUnsaved(database());
+/** The changes and typed values waiting on this iPhone for `owner`. */
+export function unsavedFor(owner: string) {
+  return accountUnsavedIn(database(), owner);
 }

@@ -327,38 +327,15 @@ export function forgetAccountIn(db: Database, owner: string) {
   });
 }
 
-/** Deletes everything `db` keeps for every account. Device values stay. */
-export function forgetAccountsIn(db: Database) {
-  const tables = tablesWithAccounts(db);
-  db.withTransactionSync(() => {
-    for (const table of tables) db.runSync(`DELETE FROM ${table}`);
-  });
-}
-
-const ownedItem = z.object({ owner: z.string(), item: z.string() });
-const ownedDraft = z.object({ owner: z.string(), key: z.string(), value: z.string() });
-
 /**
- * The changes and typed values waiting on this iPhone for every account,
- * counted as Settings counts one account's, and their export in the same
- * `fitness-pending-v1` format. A typed value's key names its account when
- * two accounts use the same key.
+ * The changes and typed values waiting on this iPhone for `owner`, counted
+ * as Settings counts them, and their export in the format Settings exports.
  */
-export function everyAccountUnsaved(db: Database) {
-  const pending = db
-    .getAllSync("SELECT owner, item FROM pending_v2 ORDER BY at, operation_id")
-    .map((row) => JSON.parse(ownedItem.parse(row).item) as unknown);
-  const drafts = db
-    .getAllSync("SELECT owner, key, value FROM drafts WHERE key <> ? ORDER BY owner, key", recordsMarker)
-    .map((row) => ownedDraft.parse(row));
+export function accountUnsavedIn(db: Database, owner: string) {
+  const pending = tableStorage(() => db).readPending(owner);
+  const typed = tableDrafts(() => db).all(owner);
   return {
-    count: pending.length + drafts.length,
-    export() {
-      const shared = new Set(
-        drafts.filter((d, i) => drafts.findIndex((other) => other.key === d.key) !== i).map((d) => d.key),
-      );
-      const typed = Object.fromEntries(drafts.map((d) => [shared.has(d.key) ? `${d.owner}:${d.key}` : d.key, d.value]));
-      return JSON.stringify({ format: "fitness-pending-v1", pending, typed }, null, 2);
-    },
+    count: pending.length + Object.keys(typed).length,
+    export: () => JSON.stringify({ format: "fitness-pending-v1", pending, typed }, null, 2),
   };
 }
