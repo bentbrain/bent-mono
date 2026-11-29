@@ -1,0 +1,54 @@
+{
+  "id": "plank",
+  "video": {
+    "id": "fqzUlmyTpJk",
+    "title": "How To: Plank | 3 GOLDEN RULES! (MADE BETTER!)",
+    "channel": "Scott Herman Fitness",
+    "demo": [133, 156]
+  },
+  "variation": {
+    "title": "Forearm plank",
+    "summary": "Forearm plank held on both forearms and toes, with elbows under the shoulders, hands together and the whole body tensed in one straight line.",
+    "equipment": "Floor only, optionally an exercise mat.",
+    "position": "Starts on hands and knees, steps the feet back onto the toes, then lowers onto one forearm at a time. In the hold: forearms on the floor angled inward so the hands meet or clasp, elbows directly under the shoulders, legs straight behind, feet fairly close together on the toes, head, shoulders, hips and ankles in one straight line.",
+    "grip": "Hands together, loosely clasped or touching, forearms forming a narrow V.",
+    "range": "A static hold with no movement once in position. The set starts from hands and knees and ends by lowering the knees to the floor.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Strict side view at floor level showing the straight line from head to ankles and the elbow under the shoulder.",
+      "Camera in front and to one side at low height, showing the forearms in a V with the hands together and the feet close together on the toes."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "On hands and knees, hands under shoulders, about to step the feet back and lower onto the forearms. No arrows."
+      },
+      {
+        "label": "2 · HOLD",
+        "pose": "Full plank on forearms and toes, forearms in a V with hands together, body motionless in one straight line, glutes and legs tensed, neck neutral. No arrows in this row."
+      },
+      {
+        "label": "3 · FINISH",
+        "pose": "Knees lowered back to the floor to end the hold, forearms still down. A small arrow beside the knees points down."
+      }
+    ],
+    "footer": [
+      "Elbows under shoulders",
+      "Whole body tight",
+      "Stop when you sag"
+    ]
+  },
+  "checksums": {
+    "guide": "ad9263f8a1d700d3212f8336638afbc8791ad6fa7bc035390d29f5b10855da77",
+    "source": "5a6da5c9bff157c8d3a137e9214f38acd81af3bbd1b649dff6d49c8021ddbb0b",
+    "illustration": "9b33a2d3522b52a647460c76137a9c6cede5559799598aa69bd756ca50f6c25f",
+    "thumbnail": "2fd1c22335a5cbe7f2214ad6d2558262e9834db3549ac84888af142e208368b4"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 2,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

@@ -21,6 +21,7 @@ import { customPrescription } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { storePlan } from "@bent/fitness-contracts/proposal";
 import { settleWrites, trackWrites } from "./quiescence";
+import { guideImagePath } from "@bent/fitness-contracts/guides";
 const email = "fitness-a+clerk_test@example.com";
 const exportSchema = z.object({ records: z.array(recordSchema) });
 test.afterEach(async ({ context }) => {
@@ -1999,7 +2000,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
   await expect(sheet.locator(".exercise-illustration img")).toHaveAttribute(
     "src",
-    "/exercise-guides/squat.png",
+    guideImagePath("squat"),
   );
   await sheet.getByRole("button", { name: "Close guide" }).click();
   await expect(sheet).toBeHidden();

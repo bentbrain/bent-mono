@@ -1,0 +1,50 @@
+{
+  "id": "incline",
+  "video": {
+    "id": "8iPEnn-ltC8",
+    "title": "How To: Dumbbell Incline Chest Press",
+    "channel": "Scott Herman Fitness",
+    "demo": [114, 136]
+  },
+  "variation": {
+    "title": "Low-incline dumbbell press",
+    "summary": "Dumbbell press on an adjustable bench set to a low incline, lowering the dumbbells to the nipple line and pressing them up and together above the chest.",
+    "equipment": "Adjustable bench with the back pad set to a low incline (about 15–30 degrees) and the seat nearly level, and two dumbbells.",
+    "position": "Head, upper back and hips supported on the bench, chest lifted, shoulder blades back. Both feet flat on the floor and spread for balance.",
+    "grip": "Overhand grip, palms facing toward the feet, handles running across the body (left to right) in every row, wrists straight and stacked over the elbows.",
+    "range": "Bottom: dumbbells beside the chest at the nipple line, elbows bent about 90 degrees and just below the torso, forearms vertical. Top: arms nearly straight with the dumbbells close together above the chest.",
+    "views": ["SIDE VIEW", "HEAD-END VIEW"],
+    "viewDetails": [
+      "Strict side view showing the low incline of the back pad, the level seat, planted feet and the dumbbells lowering to the nipple line, not the collarbones.",
+      "Camera behind the top of the bench looking down the body toward the feet, showing both elbows at about 90 degrees with forearms vertical and the dumbbells coming together at the top."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Top position: arms nearly straight, dumbbells close together above the chest, back on the low incline, feet planted."
+      },
+      {
+        "label": "2 · LOWER",
+        "pose": "Bottom: dumbbells beside the chest at the nipple line, elbows about 90 degrees, forearms vertical. Arrow points down."
+      },
+      {
+        "label": "3 · PRESS",
+        "pose": "Pressing back up and slightly inward to the top. Arrow points up and slightly inward."
+      }
+    ],
+    "footer": ["Low incline", "Lower to mid chest", "Wrists over elbows"]
+  },
+  "checksums": {
+    "guide": "6d112dd2b8a0ce5015ae3b764422e42a46eefd6a87fab238d7bf158ff5deebe2",
+    "source": "53d6226150e428ce55950a0c96c6f3ba9d6ec45a2ab2ecdf6b093863806d3451",
+    "illustration": "e5fa46619bf79b6d4c9fb3f7360671fa8b5ffb94a1fc9c8302fe3064dc318fd7",
+    "thumbnail": "18801538739a4e6f4528882360bc13eb064b07a62304c25d2e4dc60632a1d6e8"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 2,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "id": "curl",
+  "video": {
+    "id": "zC3nLlEvin4",
+    "title": "How To: Dumbbell Hammer Curl",
+    "channel": "Scott Herman Fitness",
+    "demo": [50, 89]
+  },
+  "variation": {
+    "title": "Hammer curl",
+    "summary": "Standing dumbbell hammer curl with both arms together, palms facing in throughout, elbows held slightly in front of the hips.",
+    "equipment": "Two dumbbells.",
+    "position": "Standing tall, feet about shoulder width and flat, knees soft. Elbows held slightly in front of the hips and kept there throughout.",
+    "grip": "Neutral grip, palms facing each other, wrists straight in line with the forearms. With the arms hanging, the handles run front to back; the dumbbells rotate with the forearms as the elbows bend, so the handles stand upright at the top.",
+    "range": "Bottom: arms almost straight with a small bend left at the elbow, dumbbells just in front of the thighs. Top: elbows bent just past 90 degrees, dumbbells in front of the shoulders, upper arms still.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera straight in front at chest height showing both palms facing in and both arms curling together.",
+      "Strict side view showing the elbow held just in front of the hip in every row and the soft knees."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing, arms almost straight with a slight elbow bend, elbows just in front of the hips, dumbbells beside the front of the thighs with handles running front to back, palms in, wrists straight."
+      },
+      {
+        "label": "2 · CURL",
+        "pose": "Top: elbows bent just past 90 degrees, no further, forearms angled up in front of the body, dumbbells in front of the shoulders with handles upright, upper arms still and elbows still just in front of the hips. Arrows point up."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lowering under control back to the slight bend at the bottom. Arrows point down."
+      }
+    ],
+    "footer": ["Palms face in", "Elbows stay put", "No swinging"],
+    "fixed": "the feet, legs, hips, torso and head, and both upper arms with the elbows held just in front of the hips"
+  },
+  "checksums": {
+    "guide": "b284667c4af8552d2b23936ed624fd632dd09468b895cb96597114f817f81018",
+    "source": "f2309ea930e497ea7855199037d756f2009b9815b3845b54663cbc2637b7d624",
+    "illustration": "3ad6165d95b951641d7018eb4568aa019dc5ad040f02197e0c8c09a76a146fb4",
+    "thumbnail": "2a79a49088b12c868236ade214180dcd0ff1d237ac35681a30c9ce5f5b8d0d63"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 8,
+    "result": "accepted",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

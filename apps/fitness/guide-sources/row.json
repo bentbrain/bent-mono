@@ -1,0 +1,55 @@
+{
+  "id": "row",
+  "video": {
+    "id": "KRN38chlkds",
+    "title": "How To: Dumbbell Single-Arm Row (On Bench)",
+    "channel": "Scott Herman Fitness",
+    "demo": [113, 155]
+  },
+  "variation": {
+    "title": "Supported one-arm row",
+    "summary": "Three-point dumbbell row on a flat bench. One knee and the same-side hand rest on the bench; the other foot stands on the floor beside the bench. The free hand rows one dumbbell toward the hip.",
+    "equipment": "One flat bench (low, horizontal, long pad) and one dumbbell held in the free hand.",
+    "position": "The supporting knee kneels on the bench directly under the hip, shin resting along the pad. The same-side hand is planted on the bench directly under the shoulder with that arm straight. The other leg stands on the floor out to the side of the bench, about shoulder width from it, nearly straight with a soft knee, set back far enough that the dumbbell passes in front of it. The back is flat and close to parallel with the bench, neck neutral with the chin tucked, shoulders level and square to the floor. The head stays in line with the spine: the back of the head continues the straight line of the upper back, and the face looks straight down at the floor below the head, not forward.",
+    "grip": "Neutral grip: palm faces the bench, so the dumbbell handle points front to back.",
+    "range": "Bottom: the working arm hangs straight below the shoulder with the shoulder blade slightly stretched forward. Top: the elbow drives up and back past the torso, close to the body, with the dumbbell beside the lower ribs and hip and the shoulder blade pulled back. The torso does not twist.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at bench height from the side of the working arm, a little farther back than the bench so the whole bench is in view. The bench runs left to right across the frame, behind the working arm. The dumbbell travels in front of the bench, nearer the camera than the pad: it hangs below pad height at the bottom, and partway through the rep it passes in front of the pad's front edge. The working arm, the kneeling leg on the bench behind it and the standing leg are all visible. The head is in line with the back, face toward the floor.",
+      "Camera in front of the person at the hand end of the bench, at about bench height, looking along the bench, which recedes away from the camera with its short end facing the viewer. The person faces the camera with the head down. The planted hand sits at the near end of the pad under the shoulder. The dumbbell hangs and travels in the open space beside the bench, never over the pad, with a clear gap between dumbbell and pad in every row. The standing foot is out to the side of the bench."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Knee and hand on the bench, back flat, dumbbell hanging straight below the shoulder with the arm fully extended."
+      },
+      {
+        "label": "2 · ROW",
+        "pose": "Top of the pull: elbow bent and pointing up and back above the torso, upper arm close to the side, dumbbell beside the lower ribs and hip, torso still flat and square. Arrow points up along the dumbbell path."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lowering under control halfway back toward the straight-arm hang, back still flat. Arrow points down."
+      }
+    ],
+    "footer": [
+      "Knee and hand on bench",
+      "Elbow toward hip",
+      "Repeat both sides"
+    ],
+    "fixed": "the bench; the kneeling knee and shin resting on the bench; the planted hand and the straight supporting arm; the standing leg and its foot on the floor; the hips; the flat back; the head and neck"
+  },
+  "checksums": {
+    "guide": "933955627a43672d0b2b3d344f2addf75b9179282405edbd078b980265907af5",
+    "source": "49be8e3cd0aaaf31afea76056a81dd7e9f23ffc1cce1f863662011acedb6e61d",
+    "illustration": "b5f59c36fc07ed852a73bbc9d11bf8a9beca9f953fe8a862d12702881551c56d",
+    "thumbnail": "3cfc8db7949afcb83f862d9494312d658a8bcd131bf70afefac3cbc69af18e9c"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 8,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}
