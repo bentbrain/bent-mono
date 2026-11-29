@@ -6,7 +6,7 @@
  * changes without a new reviewed source.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Guide } from "@bent/fitness-contracts/guides";
@@ -87,8 +87,27 @@ export const guidesDirectory = new URL(
   import.meta.url,
 );
 
+/** A file's contents, or undefined when it doesn't exist. */
+export function readIfPresent(path: string | URL) {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 function parse(path: string | URL, id: string, draft = false) {
-  const json: unknown = JSON.parse(readFileSync(path, "utf8"));
+  return parseText(readFileSync(path, "utf8"), path, id, draft);
+}
+
+function parseText(
+  text: string,
+  path: string | URL,
+  id: string,
+  draft: boolean,
+) {
+  const json: unknown = JSON.parse(text);
   const source = draft
     ? (draftSource.parse(json) as GuideSource)
     : guideSource.parse(json);
@@ -111,8 +130,9 @@ export function readSource(id: string): GuideSource {
   if (!slug.test(id)) throw new Error(`${id} is not a valid exercise id.`);
   const drafts = process.env.FITNESS_GUIDE_SOURCES;
   const draft = drafts ? join(drafts, `${id}.json`) : undefined;
-  return draft && existsSync(draft)
-    ? parse(draft, id, true)
+  const contents = draft ? readIfPresent(draft) : undefined;
+  return draft && contents
+    ? parseText(contents.toString("utf8"), draft, id, true)
     : readCommittedSource(id);
 }
 

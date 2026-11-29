@@ -53,6 +53,7 @@ import {
   illustrationFiles,
   illustrationRevision,
   panelPrompt,
+  readIfPresent,
   readSource,
   sha256,
   slug,
@@ -414,7 +415,7 @@ function thumbnail(sheet: string, thumb: string, top = 590, height = 412) {
  */
 function verdictFor(id: string, round: number | string) {
   const path = join(work, id, `verdict-${round}.md`);
-  const text = existsSync(path) ? readFileSync(path, "utf8").trim() : "";
+  const text = readIfPresent(path)?.toString("utf8").trim() ?? "";
   const [first = "", second = ""] = text.split("\n").map((line) => line.trim());
   const snapshot = /^SNAPSHOT: ([0-9a-f]{64})$/.exec(first)?.[1];
   const verdict = /^VERDICT: (PASS|FAIL)$/.exec(second)?.[1];
@@ -434,9 +435,9 @@ function guideFor(id: string) {
   const guide = guides.find((item) => item.id === id);
   if (guide) return guide;
   const drafts = option("--drafts");
-  const draft = drafts ? join(drafts, `${id}.json`) : undefined;
-  if (draft && existsSync(draft)) {
-    const value = (JSON.parse(readFileSync(draft, "utf8")) as { guide?: Guide })
+  const draft = drafts ? readIfPresent(join(drafts, `${id}.json`)) : undefined;
+  if (draft) {
+    const value = (JSON.parse(draft.toString("utf8")) as { guide?: Guide })
       .guide;
     if (value?.id === id) return value;
   }
@@ -469,8 +470,9 @@ function snapshotOf(
 /** The snapshot of a round's current files. */
 function roundSnapshot(id: string, round: number | string) {
   const sheet = join(work, id, `round-${round}.png`);
-  if (!existsSync(sheet)) throw new Error(`${sheet} doesn't exist.`);
-  return snapshotOf(readFileSync(sheet), guideFor(id), readSource(id));
+  const bytes = readIfPresent(sheet);
+  if (!bytes) throw new Error(`${sheet} doesn't exist.`);
+  return snapshotOf(bytes, guideFor(id), readSource(id));
 }
 
 /**
@@ -543,9 +545,9 @@ const contractGuides = new URL(
  */
 function install(id: string) {
   const approvalPath = join(work, id, "approval.json");
-  if (!existsSync(approvalPath))
-    throw new Error(`Run approve for ${id} before installing it.`);
-  const approval = JSON.parse(readFileSync(approvalPath, "utf8")) as Approval;
+  const saved = readIfPresent(approvalPath);
+  if (!saved) throw new Error(`Run approve for ${id} before installing it.`);
+  const approval = JSON.parse(saved.toString("utf8")) as Approval;
   const round = checked(approval.round, roundPattern, "round");
   if (approval.id !== id)
     throw new Error(`${approvalPath} is for ${approval.id}.`);
@@ -615,9 +617,13 @@ function install(id: string) {
       writeFileSync(temporary, contents);
       const step: (typeof staged)[number] = { path, temporary };
       staged.push(step);
-      if (existsSync(path)) {
-        step.backup = `${path}.${stamp}.old`;
-        copyFileSync(path, step.backup);
+      // Keep the earlier file, if there is one, to restore on failure.
+      const backup = `${path}.${stamp}.old`;
+      try {
+        copyFileSync(path, backup);
+        step.backup = backup;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
     for (const step of staged) {
@@ -666,9 +672,12 @@ function page(batch: string, items: string[]) {
     .map((item) => {
       const [name = item, chosen] = item.split(":");
       const id = checked(name, slug, "exercise id");
-      const files = existsSync(join(work, id))
-        ? readdirSync(join(work, id))
-        : [];
+      let files: string[] = [];
+      try {
+        files = readdirSync(join(work, id));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
       const rounds = files
         .map((file) => /^round-(\d+)\.png$/.exec(file)?.[1])
         .filter((round): round is string => round !== undefined)
@@ -679,14 +688,15 @@ function page(batch: string, items: string[]) {
           ? rounds.at(-1)
           : Number(checked(chosen, roundPattern, "round"));
       const source = readSource(id);
-      const draftFile = drafts ? join(drafts, `${id}.json`) : undefined;
-      const draft =
-        draftFile && existsSync(draftFile)
-          ? (JSON.parse(readFileSync(draftFile, "utf8")) as {
-              guide?: Guide;
-              catalogue?: CatalogueExercise;
-            })
-          : undefined;
+      const draftFile = drafts
+        ? readIfPresent(join(drafts, `${id}.json`))
+        : undefined;
+      const draft = draftFile
+        ? (JSON.parse(draftFile.toString("utf8")) as {
+            guide?: Guide;
+            catalogue?: CatalogueExercise;
+          })
+        : undefined;
       const guide = guides.find((entry) => entry.id === id) ?? draft?.guide;
       const entry = catalogueEntry(id) ?? draft?.catalogue;
       // The sheet installed for the current revision, or the plain file
@@ -698,7 +708,7 @@ function page(batch: string, items: string[]) {
       );
       const sheetPath =
         round === undefined ? liveSource : join(work, id, `round-${round}.png`);
-      const sheet = existsSync(sheetPath) ? readFileSync(sheetPath) : undefined;
+      const sheet = readIfPresent(sheetPath);
       const review =
         round === undefined
           ? { text: "", snapshot: undefined, passed: false }
