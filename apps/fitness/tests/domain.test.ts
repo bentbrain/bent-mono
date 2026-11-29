@@ -638,6 +638,16 @@ describe("typed values shared by open tabs", () => {
       "0:1:value": invalid,
     });
   });
+  test("a discard clears values kept before units were stored, too", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      "workout-v1",
+      JSON.stringify({ "0:0:loadKg": { text: "8", base: "8" } }),
+    );
+    const a = new WorkoutInputStorage(storage, "workout", "workout-v1");
+    a.clearSeen(a.typedNow());
+    expect(storage.getItem("workout-v1")).toBeNull();
+  });
   test("overlapping writes retain both fields and each tab removes only its observed entries", () => {
     const storage = memoryStorage();
     const a = new WorkoutInputStorage(storage, "workout");
@@ -1179,10 +1189,17 @@ describe("approvals bound to a record's version", () => {
           label: `Oats ${mark}a12${mark}`,
         },
         { message: `The person said no to "${mark}k3x9${mark}Removes Oats".` },
+        // A quote and a mark someone typed into a name stay as typed.
+        {
+          message: `The person said no to "${mark}k3x9${mark}Removes Oats "${mark}a12${mark} bowl".`,
+        },
       ]),
     ).toEqual([
       { confirm: "Removes Oats", label: `Oats ${mark}a12${mark}` },
       { message: 'The person said no to "Removes Oats".' },
+      {
+        message: `The person said no to "Removes Oats "${mark}a12${mark} bowl".`,
+      },
     ]);
   });
 });

@@ -112,6 +112,20 @@ function either(first: AbortSignal, second: AbortSignal) {
   return { signal: controller.signal, release };
 }
 
+const changedMessage = (words: string) =>
+  `What "${words}" acts on changed or left the page while the person was deciding, so nothing was done. Send the step again to ask about the current version.`;
+
+/** Whether a control on the page still carries this approval, as UI SDK reads it. */
+function approvedControlPresent(confirm: string) {
+  return Array.from(document.querySelectorAll("[data-agent-confirm]")).some(
+    (element) =>
+      element.isConnected &&
+      (element.getAttribute("data-agent-confirm") ?? "")
+        .trim()
+        .slice(0, 200) === confirm,
+  );
+}
+
 /**
  * The index of the step the person stopped: the last step that ran other
  * than expect, which only reads. Steps after it that change the page are
@@ -175,9 +189,7 @@ function createBridge(): Bridge {
         before.confirm !== step.confirm &&
         approvalWords(before.confirm) === words
       )
-        throw new Error(
-          `What "${words}" acts on changed while the person was deciding. Send the step again to ask about the current version.`,
-        );
+        throw new Error(changedMessage(words));
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
       if (personAsked())
@@ -185,7 +197,12 @@ function createBridge(): Bridge {
           "The person is answering a question in the app. Try again after they answer.",
         );
       signal.addEventListener("abort", closeLater, { once: true });
-      return (await question(words)) && live();
+      if (!(await question(words)) || !live()) return false;
+      // UI SDK presses the control it found, even if it has since left the
+      // page, as when another tab removed its record. Then nothing runs.
+      if (!approvedControlPresent(step.confirm))
+        throw new Error(changedMessage(words));
+      return true;
     },
   });
   const refused = (message = closed, step = 0) => ({

@@ -1041,7 +1041,7 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
-  // A change the person can see in the question is asked about again.
+  // A change to what the person was asked about stops the step.
   await page.goto("/food");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill("Oats");
@@ -1059,9 +1059,9 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await expect(other.locator(".sync-state")).toHaveText("Saved");
   await expect(page.locator(".entries")).toContainText("14g protein");
   await ask.getByRole("button", { name: "Allow" }).click();
-  await expect(ask).toContainText("Removes 350 kcal, 14g protein: Oats");
-  await ask.getByRole("button", { name: "Not now" }).click();
-  expect((await meal).ok).toBe(false);
+  const changed = await meal;
+  expect(changed.ok).toBe(false);
+  expect(changed.error?.message).toContain("while the person was deciding");
   // The page stays inert until the question has closed.
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(
@@ -1102,9 +1102,7 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await ask.getByRole("button", { name: "Allow" }).click();
   const longResult = await longMeal;
   expect(longResult.ok).toBe(false);
-  expect(longResult.error?.message).toContain(
-    "changed while the person was deciding",
-  );
+  expect(longResult.error?.message).toContain("while the person was deciding");
   await expect(
     page.getByRole("button", { name: `Remove ${long}`, exact: true }),
   ).toBeVisible();
@@ -1129,11 +1127,45 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await ask.getByRole("button", { name: "Allow" }).click();
   const result = await weighIn;
   expect(result.ok).toBe(false);
-  expect(result.error?.message).toContain(
-    "changed while the person was deciding",
-  );
+  expect(result.error?.message).toContain("while the person was deciding");
   await expect(
     page.getByRole("button", { name: label ?? "", exact: true }),
   ).toHaveCount(1);
+  await other.close();
+});
+
+test("an assistant's approval does nothing once its record is gone", async ({
+  page,
+}) => {
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  const remove = page.getByRole("button", { name: "Remove Oats", exact: true });
+  await expect(remove).toBeVisible();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const other = await page.context().newPage();
+  await setupClerkTestingToken({ page: other });
+  await other.goto("/food");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  const ask = page.getByRole("alertdialog", {
+    name: "Allow your assistant to do this?",
+  });
+  const waiting = act(page, [{ ref: "Remove Oats", action: "press" }]);
+  await expect(ask).toBeVisible();
+  // The person removes the meal in another tab while deciding here.
+  await other.getByRole("button", { name: "Remove Oats", exact: true }).click();
+  await other
+    .getByRole("alertdialog", { name: "Remove Oats?" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(remove).toHaveCount(0);
+  await ask.getByRole("button", { name: "Allow" }).click();
+  const result = await waiting;
+  expect(result.ok).toBe(false);
+  expect(result.error?.message).toContain("changed or left the page");
   await other.close();
 });

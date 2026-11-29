@@ -70,8 +70,11 @@ export function approvalWords(confirm: string) {
   return end < 0 ? confirm : confirm.slice(end + 1);
 }
 
-// A message from UI SDK quotes an approval after a quote mark.
-const quoted = new RegExp(`"${mark}[0-9a-z]+${mark}`, "g");
+// UI SDK's messages quote an approval in these two places.
+const quoted = new RegExp(
+  `(said no to "|Needs a person: ")${mark}[0-9a-z]+${mark}`,
+  "g",
+);
 
 /**
  * Takes the targets out of approvals in what the assistant reads: each
@@ -83,7 +86,7 @@ export function withoutTargets(value: unknown, key?: string): unknown {
     return key === "confirm"
       ? approvalWords(value)
       : key === "message"
-        ? value.replace(quoted, '"')
+        ? value.replace(quoted, "$1")
         : value;
   if (Array.isArray(value)) return value.map((item) => withoutTargets(item));
   if (value && typeof value === "object")

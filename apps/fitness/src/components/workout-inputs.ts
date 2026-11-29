@@ -226,7 +226,7 @@ export class WorkoutInputStorage {
   constructor(
     private storage: InputStorage,
     private key: string,
-    legacyKey: string | null = null,
+    private legacyKey: string | null = null,
   ) {
     const shared = this.read(key, bufferSchema);
     const legacy = legacyKey
@@ -325,7 +325,12 @@ export class WorkoutInputStorage {
     const kept: string[] = [];
     for (let i = 0; i < this.storage.length; i++) {
       const key = this.storage.key(i);
-      if (key === this.key || key?.startsWith(`${this.key}:entry:`))
+      if (key === null) continue;
+      if (
+        key === this.key ||
+        key === this.legacyKey ||
+        key.startsWith(`${this.key}:entry:`)
+      )
         kept.push(`${key}=${this.storage.getItem(key) ?? ""}`);
     }
     return kept.sort().join("\n");

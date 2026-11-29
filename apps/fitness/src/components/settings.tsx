@@ -957,35 +957,45 @@ export function SettingsEditor({
           </label>
           {uploading && <p role="status">Uploading photo…</p>}
           <div className="photos">
-            {photos.map((p) => (
-              <figure key={p.id}>
-                <img src={`/api/photos/${p.id}`} alt={p.name} loading="lazy" />
-                <figcaption>{p.name}</figcaption>
-                <ConfirmButton
-                  appearance="ghost"
-                  aria-label={`Remove photo ${p.name}`}
-                  question={{
-                    title: "Remove photo?",
-                    description: `Remove photo ${p.name}?`,
-                    confirm: "Remove",
-                  }}
-                  agentConfirm={`Removes the photo ${p.name}`}
-                  onConfirm={async (source) => {
-                    try {
-                      await deletePhoto({ data: p.id });
-                      setPhotos(await listPhotos());
-                    } catch {
-                      const message =
-                        "Photo could not be removed. Retry when connected.";
-                      setError(message);
-                      if (source === "agent") throw new Error(message);
-                    }
-                  }}
-                >
-                  Remove photo
-                </ConfirmButton>
-              </figure>
-            ))}
+            {photos.map((p) => {
+              // Photos that share a name show their place among them, on the
+              // card and in the question, so each one reads differently.
+              const same = photos.filter((other) => other.name === p.name);
+              const name =
+                same.length > 1
+                  ? `${p.name} (${same.indexOf(p) + 1} of ${same.length})`
+                  : p.name;
+              return (
+                <figure key={p.id}>
+                  <img src={`/api/photos/${p.id}`} alt={name} loading="lazy" />
+                  <figcaption>{name}</figcaption>
+                  <ConfirmButton
+                    appearance="ghost"
+                    aria-label={`Remove photo ${name}`}
+                    question={{
+                      title: "Remove photo?",
+                      description: `Remove photo ${name}?`,
+                      confirm: "Remove",
+                    }}
+                    agentConfirm={`Removes the photo ${name}`}
+                    target={p.id}
+                    onConfirm={async (source) => {
+                      try {
+                        await deletePhoto({ data: p.id });
+                        setPhotos(await listPhotos());
+                      } catch {
+                        const message =
+                          "Photo could not be removed. Retry when connected.";
+                        setError(message);
+                        if (source === "agent") throw new Error(message);
+                      }
+                    }}
+                  >
+                    Remove photo
+                  </ConfirmButton>
+                </figure>
+              );
+            })}
           </div>
           <h2 className="section-label">Take your data with you</h2>
           {sync.pending > 0 ? (
