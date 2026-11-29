@@ -1,0 +1,52 @@
+{
+  "id": "squat",
+  "video": {
+    "id": "MeIiIdhvXT4",
+    "title": "How To: Goblet Squat",
+    "channel": "Scott Herman Fitness",
+    "demo": [103, 151]
+  },
+  "variation": {
+    "title": "Goblet squat",
+    "summary": "Goblet squat holding one dumbbell vertically at the upper chest, squatting below parallel and standing to full hip extension.",
+    "equipment": "One dumbbell held vertically, its upper head resting in both cupped palms (palms up, fingers wrapped around the head) just below the chin, touching the upper chest.",
+    "position": "Feet about shoulder width with toes turned slightly out, whole feet flat and heels down. Tall spine, shoulder blades back, chin tucked. Elbows point down and stay close to the body.",
+    "grip": "Both palms cup the underside of the dumbbell's upper head so the handle hangs vertically against the chest.",
+    "range": "Top: standing tall with hips fully extended. Bottom: hips sit back and down until the hip crease is below the knees, knees track out over the toes, heels stay down, torso stays upright and the elbows sit inside the knees.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera straight in front at hip height. Feet stay at the same shoulder-width spots and angle in all three rows; knees track out over the toes at the bottom.",
+      "Strict side view at hip height showing the vertical dumbbell at the chest, the upright torso, the hip crease below the knee at the bottom and flat heels."
+    ],
+    "phases": [
+      {
+        "label": "1 · STAND",
+        "pose": "Standing tall, dumbbell cupped vertically at the upper chest, elbows down."
+      },
+      {
+        "label": "2 · SQUAT",
+        "pose": "Bottom position below parallel: hip crease below the knees, heels down, knees out over toes, torso upright, dumbbell still at the chest. Arrow points down."
+      },
+      {
+        "label": "3 · STAND",
+        "pose": "Driving back up to full standing with hips extended, same foot placement. Arrow points up."
+      }
+    ],
+    "footer": ["Heels down", "Knees follow toes", "Stand tall at the top"]
+  },
+  "thumbTop": 626,
+  "thumbHeight": 372,
+  "checksums": {
+    "guide": "a37f2e9343f3fe5bc4806d5637d1b52aa959c4b1e2707ebae4d1f2e246eedef2",
+    "source": "0654ca086ba9244d25def3a61fe220ef2bb61685aa56857ff79c41619d8be9b8",
+    "illustration": "c927ecdb9ad1721a315fe61f97de77c2069e60af1a483f4c1b583aaa3c64e131",
+    "thumbnail": "16eb8df1808cddaaaeea1b38683ca8aaa6aa7c6cf142ecb36e9f61ecff0e5682"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 4,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

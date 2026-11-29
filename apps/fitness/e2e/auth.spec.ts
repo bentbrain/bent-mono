@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { database } from "../src/server/db";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
+import { guideImagePath } from "@bent/fitness-contracts/guides";
 
 /** Answers the app's own confirmation question in the page. */
 async function answer(page: Page, choice: string) {
@@ -173,10 +174,7 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     page.getByRole("link", { name: /Watch tutorial/ }).first(),
   ).toHaveAttribute("href", "https://www.youtube.com/watch?v=MeIiIdhvXT4");
   const illustrated = page.locator(".exercise-illustration img").first();
-  await expect(illustrated).toHaveAttribute(
-    "src",
-    "/exercise-guides/squat.png",
-  );
+  await expect(illustrated).toHaveAttribute("src", guideImagePath("squat"));
   await expect
     .poll(() =>
       illustrated.evaluate(

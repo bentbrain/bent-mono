@@ -1,5 +1,11 @@
 export type Guide = {
   id: string;
+  /**
+   * The illustration's revision. The sheet and thumbnail are served at paths
+   * that include it, so a changed picture gets a new URL and no app shows a
+   * cached older one.
+   */
+  revision: string;
   setup: string;
   illustrationAlt: string;
   steps: string[];
@@ -10,161 +16,188 @@ export type Guide = {
 export const guides: Guide[] = [
   {
     id: "squat",
+    revision: "29e7c9a82d",
     illustrationAlt:
-      "Goblet squat from the front and side, showing standing, squatting and returning to standing.",
+      "Goblet squat from the front and side, showing standing with the dumbbell cupped at the chest, squatting below parallel and standing again.",
     setup:
-      "Use one light dumbbell held close to your chest. Stand with feet around shoulder width.",
+      "Hold one dumbbell upright against your upper chest, cupping its top end in both palms. Stand with feet about shoulder width, toes turned slightly out.",
     steps: [
-      "Brace your trunk and keep your whole foot on the floor.",
-      "Bend at the hips and knees together. Squat to a depth you can control.",
-      "Press through the floor to stand. Breathe out as you rise.",
+      "Brace your trunk, keep your chest up and keep your whole foot on the floor.",
+      "Sit your hips back and down between your knees, with knees following your toes. Go below parallel if you can keep that position.",
+      "Press through the floor to stand tall with your hips fully straight. Breathe out as you rise.",
     ],
     avoid:
-      "Keep heels down and let knees follow your toes. Reduce depth or load if your back rounds.",
+      "Keep heels down and elbows close. Reduce depth or load if your back rounds or your heels lift.",
     video: "MeIiIdhvXT4",
     credit: "Scott Herman · Goblet squat",
   },
   {
     id: "bench",
+    revision: "ea0b563645",
     illustrationAlt:
-      "Flat dumbbell bench press from the side and head end, showing setup, lowering and pressing with visible elbow joints.",
+      "Flat dumbbell bench press from the side and head end, showing the dumbbells close together above the chest, lowering with the upper arms about 45 degrees from the body and pressing back up.",
     setup:
-      "Set the bench flat. Sit with dumbbells resting on your thighs, then lie back carefully with feet planted.",
+      "Sit on a flat bench with the dumbbells on your thighs, then lie back and bring them over your chest. Plant your feet wide and pull your shoulder blades back and down.",
     steps: [
-      "Draw shoulder blades gently back and down. Keep wrists above elbows.",
-      "Lower the dumbbells beside your chest with elbows slightly tucked.",
-      "Press upward under control, then lower slowly.",
+      "Hold the dumbbells above your chest with your wrists over your elbows.",
+      "Lower them beside your lower chest, upper arms about 45 degrees from your body, until your elbows are just below your torso.",
+      "Press up and slightly in so the dumbbells finish close together above your chest.",
     ],
     avoid:
-      "Use weights you can set up and put down safely. Avoid bouncing, flared elbows and forcing shoulder depth.",
+      "Don't flare your elbows straight out or pin them to your sides. Use weights you can set up and put down safely, and avoid bouncing.",
     video: "Y_7aHqXeCfQ",
     credit: "Scott Herman · Dumbbell bench press",
   },
   {
     id: "row",
+    revision: "efbb8da10e",
     illustrationAlt:
-      "Bench-supported one-arm row from the side and rear three-quarter angle, showing setup, pulling and lowering with both feet on the floor.",
+      "Bench-supported one-arm row from the side and front, with one knee and the same-side hand on the bench and the other foot on the floor, showing the hang, the pull toward the hip and the lowering.",
     setup:
-      "Place one hand on a stable bench. Stagger your feet, hinge at the hips and hold a dumbbell in the free hand.",
+      "Kneel with one knee on a flat bench, under your hip, and put the same hand on the bench under your shoulder with that arm straight. Stand the other foot on the floor out to the side. Hold a dumbbell in your free hand.",
     steps: [
-      "Keep a long, still back and let the weight hang below your shoulder.",
-      "Pull your elbow toward your hip without twisting your torso.",
-      "Lower the dumbbell slowly, then repeat on the other side.",
+      "Keep your back flat and close to parallel with the bench, chin tucked. Let the dumbbell hang below your shoulder.",
+      "Set your shoulder blade, then pull your elbow up and back toward your hip, keeping your torso square.",
+      "Lower slowly until your arm is straight and you feel a stretch across your back. Repeat on the other side.",
     ],
     avoid:
-      "Keep shoulders level. Record the dumbbell weight and the reps for each side.",
+      "Keep shoulders level and avoid twisting or shrugging. Record the dumbbell weight and the reps for each side.",
     video: "KRN38chlkds",
     credit: "Scott Herman · Dumbbell single-arm row on bench",
   },
   {
     id: "rdl",
+    revision: "b064cb2e29",
     illustrationAlt:
-      "Dumbbell Romanian deadlift from the side and front three-quarter angle, showing standing, hinging at the hips and standing again.",
+      "Dumbbell Romanian deadlift from the side and front three-quarter angle, showing standing with the dumbbells in front of the thighs, hinging to mid shin and standing again.",
     setup:
-      "Stand tall with a dumbbell in each hand, feet hip width apart and knees softly bent.",
+      "Stand with feet about shoulder width and a dumbbell in each hand, palms facing your thighs. Bend your knees slightly.",
     steps: [
-      "Brace, then push your hips backward while keeping weights close to your legs.",
-      "Lower only while you can keep a neutral back and feel the hamstrings working.",
-      "Push through your feet and bring hips forward to stand.",
+      "Lift your chest, pull your shoulder blades together and brace your trunk.",
+      "Push your hips back and slide the dumbbells down the front of your legs, keeping your back flat and knees only softly bent. Stop when your hamstrings are fully stretched, around mid shin.",
+      "Drive your hips forward to stand tall. Breathe out and squeeze your glutes at the top.",
     ],
     avoid:
-      "This is a hip hinge. Avoid reaching for the floor or bending your knees into a squat.",
+      "This is a hip hinge, not a squat. Keep the weights close to your legs and stop before your back rounds.",
     video: "FQKfr1YDhEk",
     credit: "Scott Herman · Dumbbell Romanian deadlift",
   },
   {
     id: "raise",
+    revision: "6bef74adec",
     illustrationAlt:
-      "Dumbbell lateral raise from the front and side three-quarter angle, showing setup, raising with soft elbows and lowering.",
+      "Dumbbell lateral raise from the front and rear, showing the dumbbells at the sides, raising the arms out to about chin height and lowering.",
     setup:
-      "Stand with very light dumbbells beside your thighs, elbows slightly bent and trunk steady.",
+      "Stand with feet about hip width and knees slightly bent. Hold light dumbbells at your sides, palms facing in, and set your shoulder blades back and down.",
     steps: [
-      "Raise arms outward and slightly forward in a comfortable arc.",
-      "Stop around shoulder height or lower if needed.",
-      "Lower slowly while keeping your shoulders relaxed.",
+      "Raise both arms out to your sides with soft elbows and straight wrists. Breathe out as you lift.",
+      "Stop with your hands around chin height, palms facing the floor.",
+      "Lower the dumbbells back to your sides under control.",
     ],
-    avoid: "Avoid swinging the weights or shrugging toward your ears.",
+    avoid:
+      "Avoid swinging the weights or shrugging toward your ears. Stop lower if your shoulders hurt.",
     video: "3VcKaXpzqRo",
     credit: "Scott Herman · Lateral raise",
   },
   {
     id: "plank",
+    revision: "17aa5ff4f4",
     illustrationAlt:
-      "Forearm plank from the side and front three-quarter angle, showing kneeling setup, a straight-body hold and lowering the knees to finish.",
+      "Forearm plank from the side and front three-quarter angle, showing the start on hands and knees, a straight-body hold on the forearms and toes and lowering the knees to finish.",
     setup:
-      "Rest on forearms with elbows beneath shoulders. Extend your legs, balancing on your toes.",
+      "Start on your hands and knees. Step your feet back onto your toes, feet close together, then lower onto one forearm at a time with elbows under your shoulders and hands together.",
     steps: [
-      "Squeeze glutes gently and brace your abdomen.",
-      "Keep head, ribs and hips aligned while breathing normally.",
-      "End the hold when your hips sag or you cannot keep the position.",
+      "Tense your glutes, legs, arms and abdomen hard.",
+      "Keep your head, shoulders, hips and ankles in one line. Pull your elbows and toes toward each other without moving them, and keep breathing.",
+      "End the hold when you can no longer keep the tension or your hips start to sag.",
     ],
     avoid:
-      "Log seconds, not reps. Try a shorter hold or place knees on the floor to practise.",
+      "Log seconds, not reps. To practise, hold for less time or keep your knees on the floor.",
     video: "fqzUlmyTpJk",
     credit: "Scott Herman · Plank",
   },
   {
     id: "split",
+    revision: "a40b90dbf7",
     illustrationAlt:
-      "Stationary split squat from the side and front three-quarter angle, showing setup, lowering and rising with both feet on the floor.",
+      "Stationary split squat with dumbbells from the side and front three-quarter angle, showing the split stance, lowering until the back knee nearly touches the floor and rising with the feet in place.",
     setup:
-      "Take a stationary staggered stance with both feet on the floor, wide enough side to side to balance. Practise without weights first.",
+      "Hold a dumbbell at each side. Take one long step back, feet about hip width apart side to side. Keep your front foot flat and your back heel raised.",
     steps: [
-      "Lower your back knee toward the floor while bending the front knee.",
-      "Keep your front foot planted and use a comfortable depth.",
-      "Push through the front foot to rise; complete both sides.",
+      "Lower straight down slowly until your back knee nearly touches the floor, most of your weight through your front foot.",
+      "Keep your torso tall with a slight forward lean and your front foot planted.",
+      "Push through your front foot to rise, keeping a slight bend in the front knee. Complete both sides.",
     ],
     avoid:
-      "Keep feet stationary. Use light fingertip support if balance limits you. The linked video also covers elevated variations; start with both feet on the floor.",
+      "Keep your feet in the same spots for every rep. Practise without weights first, and use light fingertip support if balance limits you.",
     video: "4bNQITw0VdY",
-    credit: "E3 Rehab · Split squat, basic version at 1:09",
+    credit: "E3 Rehab · Split squat, weighted version at 1:34",
   },
   {
     id: "incline",
+    revision: "ba7ee24c9b",
     illustrationAlt:
-      "Low-incline dumbbell press from the side and head end, showing setup, lowering and pressing on a low-angle bench.",
+      "Low-incline dumbbell press from the side and head end, showing the dumbbells above the chest, lowering to the middle of the chest and pressing back up.",
     setup:
-      "Set the bench to a low incline, around 15–30 degrees. Plant feet and support your head and upper back.",
+      "Set the bench to a low incline, around 15–30 degrees. Sit with the dumbbells on your thighs, then lie back with head, upper back and hips on the bench and feet flat.",
     steps: [
-      "Set shoulder blades gently back. Bring dumbbells beside your upper chest.",
-      "Press above your upper chest with wrists stacked over elbows.",
-      "Lower under control to a comfortable depth.",
+      "Lift your chest and set your shoulder blades back. Hold the dumbbells above your chest, wrists over elbows.",
+      "Lower them to the middle of your chest, level with your nipples, with elbows bent about 90 degrees.",
+      "Press up and slightly in, breathing out, so the dumbbells finish close together above your chest.",
     ],
     avoid:
-      "Keep the incline low for this routine. Avoid lifting your hips or straining to get the weights into position.",
+      "Don't lower toward your collarbones. Keep the incline low and your hips on the bench.",
     video: "8iPEnn-ltC8",
     credit: "Scott Herman · Incline dumbbell press",
   },
   {
     id: "press",
+    revision: "6c5b3888ba",
     illustrationAlt:
-      "Seated dumbbell shoulder press from the front and side, showing shoulder-level setup, overhead pressing with soft elbows and lowering against a tall backrest.",
+      "Seated dumbbell shoulder press from the front and side, showing elbows at about 90 degrees with the dumbbells at ear height, pressing overhead and lowering against a tall backrest.",
     setup:
-      "Sit against an upright bench backrest, feet flat. Bring light dumbbells to shoulder level.",
+      "Set the bench upright and sit with hips, back and head against it, feet flat. Lift the dumbbells from your thighs one at a time to ear height, palms facing forward.",
     steps: [
-      "Brace your trunk and keep ribs stacked above your pelvis.",
-      "Press the weights overhead through a comfortable path.",
-      "Lower slowly to shoulder level.",
+      "Brace your trunk and keep your ribs down. Hold your elbows at about 90 degrees, slightly in front of your body.",
+      "Press the dumbbells up until your arms are nearly straight and the weights are close together overhead. Breathe out as you press.",
+      "Lower slowly until your elbows are back at about 90 degrees.",
     ],
     avoid:
-      "Avoid arching your lower back or forcing a painful range. Use a weight you can bring to your shoulders safely.",
+      "Avoid arching your lower back or flaring your elbows straight out to the sides. Use a weight you can bring to your shoulders safely.",
     video: "qEwKCR5JCog",
     credit: "Scott Herman · Dumbbell shoulder press",
   },
   {
     id: "curl",
+    revision: "98c4b0724d",
     illustrationAlt:
-      "Dumbbell hammer curl from the front and side, showing setup, curling with palms facing inward and lowering.",
+      "Dumbbell hammer curl from the front and side, showing palms facing in, curling with the elbows just in front of the hips and lowering.",
     setup:
-      "Stand with a dumbbell in each hand, palms facing inward and elbows beside your ribs.",
+      "Stand with feet about shoulder width and knees soft. Hold a dumbbell in each hand, palms facing in, elbows just in front of your hips.",
     steps: [
-      "Keep upper arms still as you bend elbows and raise the dumbbells.",
-      "Keep palms facing inward throughout.",
-      "Lower slowly without swinging your body.",
+      "Keep your upper arms still and curl both dumbbells until your elbows are just past 90 degrees. Breathe out as you curl.",
+      "Keep your palms facing in and your wrists straight.",
+      "Lower slowly, stopping with a slight bend still in your elbows.",
     ],
     avoid:
-      "Record the weight of one dumbbell. Each arm performs the logged rep count.",
+      "Avoid swinging your body. Record the weight of one dumbbell; each arm does the logged reps.",
     video: "zC3nLlEvin4",
     credit: "Scott Herman · Hammer curl",
   },
 ];
+
+const revisions = new Map(guides.map((guide) => [guide.id, guide.revision]));
+/**
+ * The path of an exercise's illustration sheet. Each revision has its own
+ * file, so a changed sheet never reuses a cached URL, and the files at the
+ * plain `<id>.png` paths stay as earlier app builds expect them.
+ */
+export function guideImagePath(id: string) {
+  const revision = revisions.get(id);
+  return `/exercise-guides/${revision ? `${id}-${revision}` : id}.png`;
+}
+/** The path of an exercise's thumbnail, by revision like its sheet. */
+export function guideThumbPath(id: string) {
+  const revision = revisions.get(id);
+  return `/exercise-guides/thumbs/${revision ? `${id}-${revision}` : id}.jpg`;
+}
