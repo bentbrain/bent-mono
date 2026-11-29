@@ -1290,9 +1290,10 @@ describe("the Deploy Fitness iOS workflow", () => {
       expect(recorded).toBe("The local build job builds 1.0.0 (14) of the qualified commit.");
       expect(JSON.parse(plugin)).toEqual({ token: null, input: true });
       const record = join(root, "build-job.json");
-      expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ sha, version: "1.0.0", buildNumber: "14" });
+      const recordText = readFileSync(record, "utf8");
+      expect(JSON.parse(recordText)).toEqual({ sha, version: "1.0.0", buildNumber: "14" });
+      expect(recordText).not.toContain("synthetic");
       expect(statSync(record).mode & 0o777).toBe(0o600);
-      expect(readFileSync(record, "utf8")).not.toContain("synthetic");
       // A job for another commit stops before the plugin starts.
       rmSync(record);
       const other = runWrapper({ ...input, metadata: { ...input.metadata, gitCommitHash: "b".repeat(40) } });
