@@ -93,7 +93,9 @@ export function AppIndex() {
   useEffect(() => {
     function openFromHash() {
       const id = appIdFromHash(window.location.hash);
-      if (id) setOpenIds((current) => new Set(current).add(id));
+      if (!id) return;
+      setOpenIds((current) => new Set(current).add(id));
+      setHoveredId((current) => (current === id ? null : current));
     }
     openFromHash();
     window.addEventListener("hashchange", openFromHash);
@@ -104,6 +106,12 @@ export function AppIndex() {
     if (!previewVisible) return;
     function hide() {
       setHoveredId(null);
+    }
+    // A resize can leave the preview outside the new viewport, so remove it
+    // at once instead of letting it fade.
+    function unmount() {
+      setHoveredId(null);
+      setPreview(null);
     }
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape") hide();
@@ -130,21 +138,22 @@ export function AppIndex() {
       const app = apps.find((candidate) => candidate.id === row?.dataset.appId);
       if (!app) return hide();
       if (app.id === hoveredId) return;
+      // An open row already shows its screenshots, so let the preview fade.
+      if (openIds.has(app.id)) return hide();
       setHoveredId(app.id);
-      if (!openIds.has(app.id))
-        setPreview(placePreview(app, event.clientX, event.clientY));
+      setPreview(placePreview(app, event.clientX, event.clientY));
     }
     document.addEventListener("keydown", dismiss);
     document.addEventListener("pointermove", track);
     document.documentElement.addEventListener("pointerleave", hide);
     window.addEventListener("scroll", hide, { passive: true });
-    window.addEventListener("resize", hide);
+    window.addEventListener("resize", unmount);
     return () => {
       document.removeEventListener("keydown", dismiss);
       document.removeEventListener("pointermove", track);
       document.documentElement.removeEventListener("pointerleave", hide);
       window.removeEventListener("scroll", hide);
-      window.removeEventListener("resize", hide);
+      window.removeEventListener("resize", unmount);
     };
   }, [previewVisible, hoveredId, openIds]);
 
@@ -154,14 +163,17 @@ export function AppIndex() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
+    // Opening or closing a row ends its hover preview; it returns only when
+    // the pointer next enters a name.
+    setHoveredId((current) => (current === id ? null : current));
   }
 
   function showPreview(event: ReactPointerEvent, app: ShowcaseApp) {
     // While a preview shows, the document pointer tracker handles changes.
-    if (event.pointerType !== "mouse" || previewVisible) return;
+    // An open row already shows its screenshots.
+    if (event.pointerType !== "mouse" || previewVisible || openIds.has(app.id))
+      return;
     setHoveredId(app.id);
-    // An open row already shows its screenshots, so let the old preview fade.
-    if (openIds.has(app.id)) return;
     setPreview(placePreview(app, event.clientX, event.clientY));
   }
 
