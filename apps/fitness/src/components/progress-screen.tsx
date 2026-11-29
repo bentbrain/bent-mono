@@ -338,7 +338,7 @@ export function ProgressScreen() {
             </p>
             {daily.length > 1 && (
               <Sparkline
-                name="Weigh-ins"
+                name="Weigh-in chart"
                 label={`Bodyweight across ${Math.min(daily.length, 30)} recorded dates.`}
                 values={daily.slice(-30).map((point, index, shownDays) => ({
                   key: point.id,

@@ -83,7 +83,7 @@ export function Bodyweight({
         {points.length ? (
           <ChartPopover
             className="weight-chart"
-            name="Weigh-ins"
+            name="Weigh-in chart"
             width={600}
             height={250}
             plot={{ top: 36, bottom: 190 }}

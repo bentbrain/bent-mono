@@ -1,12 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   CSSProperties,
-  KeyboardEvent,
   PointerEvent,
   ReactNode,
   Ref,
   RefObject,
 } from "react";
+import { bindLayer } from "@ui-sdk/core";
+import { createParts } from "@ui-sdk/react/primitive";
+import { chartScrubber } from "./chart-scrubber";
+
+const { Root: ChartSlider } = createParts(chartScrubber, { root: "div" });
 
 /** How a popover row's key looks: the chart line, a dashed line or a bar. */
 type ChartMarker = "line" | "dash" | "bar" | "target";
@@ -56,31 +60,6 @@ export function placeCard({
     left: clamp(left, width - cardWidth),
     top: clamp(anchorY - cardHeight / 2, height - cardHeight),
   };
-}
-
-/** The next selected index for a key, or undefined when the key does nothing. */
-export function keySelection(
-  key: string,
-  selected: number | null,
-  count: number,
-): number | null | undefined {
-  if (!count) return undefined;
-  switch (key) {
-    case "ArrowRight":
-    case "ArrowDown":
-      return selected === null ? 0 : Math.min(count - 1, selected + 1);
-    case "ArrowLeft":
-    case "ArrowUp":
-      return selected === null ? count - 1 : Math.max(0, selected - 1);
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    case "Escape":
-      return selected === null ? undefined : null;
-    default:
-      return undefined;
-  }
 }
 
 /** The popover's text as one sentence, for screen readers. */
@@ -206,7 +185,8 @@ function useCardPlacement(
 
 /**
  * Closes an open card on Escape, wherever focus is, and on a press outside
- * the chart.
+ * the chart. The open chart joins UI SDK's layer stack, so Escape closes a
+ * menu or dialog opened over it first.
  */
 export function useDismiss(
   open: boolean,
@@ -216,19 +196,9 @@ export function useDismiss(
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") latest.current();
-    };
-    const onPress = (event: globalThis.PointerEvent) => {
-      if (!frame.current?.contains(event.target as Node)) latest.current();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPress);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPress);
-    };
+    const element = frame.current;
+    if (!open || !element) return;
+    return bindLayer(element, { onDismiss: () => latest.current() });
   }, [open, frame]);
 }
 
@@ -258,7 +228,7 @@ export function ChartPopover({
   detail: (index: number) => ChartDetail;
   /** The chart's summary, read as the image's name. */
   label: string;
-  /** What the points are, such as "Weigh-ins", read as the slider's name. */
+  /** What the points are, such as "Weigh-in chart", read as the slider's name. */
   name: string;
   className: string;
   /** The cursor's vertical extent, in viewBox units. */
@@ -366,14 +336,6 @@ export function ChartPopover({
     setSelected(current.before);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = keySelection(event.key, selected, points.length);
-    if (next === undefined) return;
-    event.preventDefault();
-    byMouse.current = false;
-    setSelected(next);
-  };
-
   return (
     <div
       className="chart-frame"
@@ -401,17 +363,20 @@ export function ChartPopover({
           </g>
         )}
       </svg>
-      <div
+      <ChartSlider
         className="chart-slider"
-        role="slider"
-        tabIndex={0}
         aria-label={name}
         aria-describedby={hint}
-        aria-valuemin={0}
-        aria-valuemax={points.length}
-        aria-valuenow={(selected ?? -1) + 1}
-        aria-valuetext={shown ? spokenDetail(shown) : "No point selected"}
-        onKeyDown={onKeyDown}
+        value={selected}
+        points={points.map((_, index) => {
+          const each = detail(index);
+          return { title: each.title, text: spokenDetail(each) };
+        })}
+        onValueChange={(next) => {
+          // Keys and an agent's steps make the selection.
+          byMouse.current = false;
+          setSelected(next);
+        }}
         onBlur={() => {
           if (!pressing.current) setSelected(null);
         }}

@@ -267,3 +267,16 @@ textarea.bent-control {
 .bent-disclosure-trigger[data-open]::before {
   transform: rotate(90deg);
 }
+
+/* A meter's track and fill. Set the height and colours with these properties. */
+.bent-meter-track {
+  height: var(--bent-meter-height, 8px);
+  border-radius: 999px;
+  background: var(--bent-meter-track, var(--bent-color-background-light));
+  overflow: hidden;
+}
+.bent-meter-indicator {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--bent-meter-fill, var(--bent-control-accent));
+}

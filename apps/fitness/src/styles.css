@@ -2113,34 +2113,13 @@ small,
   font-size: 0.875rem;
   color: var(--ink-2);
 }
-.food-total progress {
-  display: block;
-  width: 100%;
-  height: 8px;
+.food-total .bent-meter {
   margin: 12px 0 8px;
-  appearance: none;
-  border: 0;
-  border-radius: 999px;
-  background: var(--surface-2);
-  overflow: hidden;
+  --bent-meter-track: var(--surface-2);
+  --bent-meter-fill: var(--accent);
 }
-.food-total progress::-webkit-progress-bar {
-  background: var(--surface-2);
-  border-radius: 999px;
-}
-.food-total progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: 999px;
-}
-.food-total progress::-moz-progress-bar {
-  background: var(--accent);
-  border-radius: 999px;
-}
-.food-total + .food-total progress::-webkit-progress-value {
-  background: var(--done);
-}
-.food-total + .food-total progress::-moz-progress-bar {
-  background: var(--done);
+.food-total + .food-total .bent-meter {
+  --bent-meter-fill: var(--done);
 }
 .food-total small {
   font-size: 0.8125rem;
@@ -2163,18 +2142,13 @@ small,
   font-weight: 400;
   color: var(--ink-2);
 }
-.food-totals.is-nutrients .food-total progress {
-  height: 6px;
+.food-totals.is-nutrients .food-total .bent-meter {
   margin: 8px 0 6px;
+  --bent-meter-height: 6px;
+  --bent-meter-fill: var(--accent);
 }
 .food-totals.is-nutrients .food-total small {
   font-size: 0.75rem;
-}
-.food-totals.is-nutrients .food-total progress::-webkit-progress-value {
-  background: var(--accent);
-}
-.food-totals.is-nutrients .food-total progress::-moz-progress-bar {
-  background: var(--accent);
 }
 .nutrient-settings {
   display: grid;
