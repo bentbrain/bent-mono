@@ -22,3 +22,7 @@ A source record holds:
 6. `bun scripts/guides.ts approve <id> <round>` records the owner's approval. It requires the round's verdict to name the snapshot of the current files and to pass, unless `--accepted` records a round the owner accepted after the review limit. `bun scripts/guides.ts install <id>` copies the approved sheet into a staging folder, checks that copy against the approval, crops the thumbnail from it, and only then writes both at their revision paths, records the checksums and updates the guide's `revision`.
 
 Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent-fitness-guides`) and are never committed. `FITNESS_GUIDE_SOURCES` names a folder of draft source records for exercises not yet in the catalogue.
+
+## Releasing new sheets
+
+Revision files are only ever added. The iPhone app loads each sheet from the website at its revision path, so release the website before an iPhone build that uses new revisions, and don't roll the website back to a deployment older than the newest revision a released iPhone build uses. To undo a sheet, install the earlier round again; it gets its own revision and both apps pick it up.

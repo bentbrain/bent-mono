@@ -36,6 +36,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -581,35 +582,66 @@ function install(id: string) {
     },
   };
   const files = illustrationFiles(id, revision);
-  const lock = join(work, ".install.lock");
+  // One lock per checkout, whatever work folder each install uses.
+  const lock = join(
+    tmpdir(),
+    `fitness-guide-install-${sha256(fileURLToPath(contractGuides)).slice(0, 16)}`,
+  );
   try {
     mkdirSync(lock);
   } catch {
     throw new Error(`Another install is running; remove ${lock} if it isn't.`);
   }
-  const written: { path: URL; before: Buffer | undefined }[] = [];
-  const publish = (path: URL, contents: string | Buffer) => {
-    written.push({
-      path,
-      before: existsSync(path) ? readFileSync(path) : undefined,
-    });
-    writeFileSync(path, contents);
-  };
+  // Every output is written next to its destination first, then published
+  // by rename. A failure restores what it can and reports every step that
+  // couldn't be undone.
+  const stamp = `${process.pid}-${Date.now()}`;
+  const staged: { path: string; temporary: string; backup?: string }[] = [];
+  const published: typeof staged = [];
   try {
     const contracts = readFileSync(contractGuides, "utf8");
-    const entry = new RegExp(`(\\n    id: "${id}",\\n    revision: ")[^"]*(")`);
+    const entry = new RegExp(`(\n    id: "${id}",\n    revision: ")[^"]*(")`);
     if (!entry.test(contracts))
       throw new Error(`Give the ${id} guide a revision field in guides.ts.`);
-    publish(files.sheet, bytes);
-    publish(files.thumbnail, thumbBytes);
-    publish(new URL(`${id}.json`, sourcesDirectory), json(record));
-    publish(contractGuides, contracts.replace(entry, `$1${revision}$2`));
+    const outputs: [URL, string | Buffer][] = [
+      [files.sheet, bytes],
+      [files.thumbnail, thumbBytes],
+      [new URL(`${id}.json`, sourcesDirectory), json(record)],
+      [contractGuides, contracts.replace(entry, `$1${revision}$2`)],
+    ];
+    for (const [url, contents] of outputs) {
+      const path = fileURLToPath(url);
+      const temporary = `${path}.${stamp}.new`;
+      writeFileSync(temporary, contents);
+      const step: (typeof staged)[number] = { path, temporary };
+      staged.push(step);
+      if (existsSync(path)) {
+        step.backup = `${path}.${stamp}.old`;
+        copyFileSync(path, step.backup);
+      }
+    }
+    for (const step of staged) {
+      renameSync(step.temporary, step.path);
+      published.push(step);
+    }
   } catch (error) {
-    for (const { path, before } of written.reverse())
-      if (before === undefined) rmSync(path, { force: true });
-      else writeFileSync(path, before);
+    const failures: string[] = [];
+    for (const step of [...published].reverse())
+      try {
+        if (step.backup) copyFileSync(step.backup, step.path);
+        else rmSync(step.path, { force: true });
+      } catch (undo) {
+        failures.push(`${step.path}: ${String(undo)}`);
+      }
+    if (failures.length)
+      throw new Error(
+        `${String(error)}\nThese files couldn't be restored:\n${failures.join("\n")}`,
+      );
     throw error;
   } finally {
+    for (const step of staged)
+      for (const leftover of [step.temporary, step.backup])
+        if (leftover) rmSync(leftover, { force: true });
     rmSync(lock, { recursive: true, force: true });
   }
   console.log(`Installed round ${round} of ${id} as ${revision}.`);
@@ -625,6 +657,8 @@ function install(id: string) {
 function page(batch: string, items: string[]) {
   const directory = folder("batches", batch);
   const drafts = option("--drafts");
+  // Each card reads its sheet, guide and source once and renders from those
+  // same inputs, so a pass is shown only beside the files it covers.
   const reviewed = items
     .filter(
       (item, index) => items[index - 1] !== "--drafts" && item !== "--drafts",
@@ -644,103 +678,126 @@ function page(batch: string, items: string[]) {
         chosen === undefined
           ? rounds.at(-1)
           : Number(checked(chosen, roundPattern, "round"));
-      const reviews = files.filter((file) => /^verdict-\d+\.md$/.test(file));
+      const source = readSource(id);
+      const draftFile = drafts ? join(drafts, `${id}.json`) : undefined;
+      const draft =
+        draftFile && existsSync(draftFile)
+          ? (JSON.parse(readFileSync(draftFile, "utf8")) as {
+              guide?: Guide;
+              catalogue?: CatalogueExercise;
+            })
+          : undefined;
+      const guide = guides.find((entry) => entry.id === id) ?? draft?.guide;
+      const entry = catalogueEntry(id) ?? draft?.catalogue;
+      // The sheet installed for the current revision, or the plain file
+      // before a guide has one.
+      const liveSource = fileURLToPath(
+        guide?.revision
+          ? illustrationFiles(id, guide.revision).sheet
+          : new URL(`${id}.png`, guidesDirectory),
+      );
+      const sheetPath =
+        round === undefined ? liveSource : join(work, id, `round-${round}.png`);
+      const sheet = existsSync(sheetPath) ? readFileSync(sheetPath) : undefined;
       const review =
         round === undefined
           ? { text: "", snapshot: undefined, passed: false }
           : verdictFor(id, round);
-      // A pass counts only when its snapshot is the files shown on the page.
-      let current: string | undefined;
-      try {
-        current =
-          round === undefined ? undefined : roundSnapshot(id, round).snapshot;
-      } catch {
-        current = undefined;
-      }
       const matches =
-        review.snapshot !== undefined && review.snapshot === current;
-      const verdict = {
-        text: review.text,
-        passed: review.passed && matches,
-        matches,
-      };
-      return { id, round, reviews: reviews.length, verdict };
-    });
-  const cards = reviewed.map(({ id, round, reviews, verdict }) => {
-    const source = readSource(id);
-    const draftFile = drafts ? join(drafts, `${id}.json`) : undefined;
-    const draft =
-      draftFile && existsSync(draftFile)
-        ? (JSON.parse(readFileSync(draftFile, "utf8")) as {
-            guide?: Guide;
-            catalogue?: CatalogueExercise;
-          })
-        : undefined;
-    const guide = guides.find((item) => item.id === id) ?? draft?.guide;
-    const entry = catalogueEntry(id) ?? draft?.catalogue;
-    // The sheet installed for the current revision, or the plain file
-    // before a guide has one.
-    const liveSource = fileURLToPath(
-      guide?.revision
-        ? illustrationFiles(id, guide.revision).sheet
-        : new URL(`${id}.png`, guidesDirectory),
-    );
-    const sheet =
-      round === undefined ? liveSource : join(work, id, `round-${round}.png`);
-    const image = `${id}-sheet.jpg`;
-    run("ffmpeg", [
-      "-loglevel",
-      "error",
-      "-y",
-      "-i",
-      sheet,
-      "-q:v",
-      "3",
-      join(directory, image),
-    ]);
-    const live = existsSync(liveSource) ? `${id}-live.jpg` : undefined;
-    if (live)
-      run("ffmpeg", [
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
+        sheet !== undefined &&
+        guide !== undefined &&
+        review.snapshot !== undefined &&
+        review.snapshot === snapshotOf(sheet, guide, source).snapshot;
+      const key = round === undefined ? `${id}-live` : `${id}-round-${round}`;
+      return {
+        id,
+        key,
+        round,
+        reviews: files.filter((file) => /^verdict-\d+\.md$/.test(file)).length,
+        verdict: {
+          text: review.text,
+          passed: review.passed && matches,
+          matches,
+        },
+        source,
+        guide,
+        entry,
+        sheet,
         liveSource,
-        "-vf",
-        "scale=360:-1",
-        "-q:v",
-        "5",
-        join(directory, live),
-      ]);
-    // Key frames only from this source's exact video and demonstration window.
-    const demoSource = videoFiles(source).demo;
-    const demo = existsSync(demoSource) ? `${id}-frames.jpg` : undefined;
-    if (demo)
+      };
+    });
+  const cards = reviewed.map(
+    ({
+      id,
+      key,
+      round,
+      reviews,
+      verdict,
+      source,
+      guide,
+      entry,
+      sheet,
+      liveSource,
+    }) => {
+      if (!sheet)
+        throw new Error(`${id} has no sheet for round ${round ?? "live"}.`);
+      const image = `${key}-sheet.jpg`;
+      const shown = join(directory, `${key}-sheet.png`);
+      writeFileSync(shown, sheet);
       run("ffmpeg", [
         "-loglevel",
         "error",
         "-y",
         "-i",
-        demoSource,
-        "-vf",
-        "scale=960:-1",
+        shown,
         "-q:v",
-        "5",
-        join(directory, demo),
+        "3",
+        join(directory, image),
       ]);
-    const [start, end] = source.video.demo;
-    const clock = (seconds: number) =>
-      `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    const link = new URL("https://www.youtube.com/watch");
-    link.searchParams.set("v", source.video.id);
-    link.searchParams.set("t", `${start}s`);
-    const status = verdict.passed
-      ? `Passed review in round ${round}`
-      : `Flagged after ${reviews} reviews · showing round ${round ?? "live"}`;
-    const meta = entry
-      ? `${entry.equipment.map((item) => item.replace(/-/g, " ")).join(", ") || "floor"} · ${entry.load} load · ${entry.pattern.replace(/-/g, " ")} · ${entry.level}`
-      : "";
-    return `<article id="${escape(id)}" class="card${verdict.passed ? "" : " flagged"}">
+      rmSync(shown);
+      const live = existsSync(liveSource) ? `${id}-installed.jpg` : undefined;
+      if (live)
+        run("ffmpeg", [
+          "-loglevel",
+          "error",
+          "-y",
+          "-i",
+          liveSource,
+          "-vf",
+          "scale=360:-1",
+          "-q:v",
+          "5",
+          join(directory, live),
+        ]);
+      // Key frames only from this source's exact video and demonstration window.
+      const demoSource = videoFiles(source).demo;
+      const demo = existsSync(demoSource) ? `${key}-frames.jpg` : undefined;
+      if (demo)
+        run("ffmpeg", [
+          "-loglevel",
+          "error",
+          "-y",
+          "-i",
+          demoSource,
+          "-vf",
+          "scale=960:-1",
+          "-q:v",
+          "5",
+          join(directory, demo),
+        ]);
+      const [start, end] = source.video.demo;
+      const clock = (seconds: number) =>
+        `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      const link = new URL("https://www.youtube.com/watch");
+      link.searchParams.set("v", source.video.id);
+      link.searchParams.set("t", `${start}s`);
+      const status = verdict.passed
+        ? `Passed review in round ${round}`
+        : `Flagged after ${reviews} reviews · showing round ${round ?? "live"}`;
+      const meta = entry
+        ? `${entry.equipment.map((item) => item.replace(/-/g, " ")).join(", ") || "floor"} · ${entry.load} load · ${entry.pattern.replace(/-/g, " ")} · ${entry.level}`
+        : "";
+      return `<article id="${escape(key)}" class="card${verdict.passed ? "" : " flagged"}">
   <header><h2>${escape(source.variation.title)}</h2><span class="status">${escape(status)}</span></header>
   <p class="meta">${escape(meta)}</p>
   <div class="pair">
@@ -754,7 +811,8 @@ function page(batch: string, items: string[]) {
     </div>
   </div>
 </article>`;
-  });
+    },
+  );
   const flagged = reviewed.filter((item) => !item.verdict.passed);
   const html = `<title>Exercise guide review</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -793,7 +851,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Menlo
 <div class="band">
 <h1>Exercise guide review · ${escape(batch)}</h1>
 <p class="lede">${reviewed.length - flagged.length} of ${reviewed.length} sheets passed the independent review. ${flagged.length ? `${flagged.length} reached the review limit and need your decision.` : ""} Each sheet sits beside its video, opened at the demonstration, and key frames from that demonstration.</p>
-<ul class="tally">${reviewed.map((item) => `<li><a class="${item.verdict.passed ? "" : "flag"}" href="#${escape(item.id)}">${escape(readSource(item.id).variation.title)}</a></li>`).join("")}</ul>
+<ul class="tally">${reviewed.map((item) => `<li><a class="${item.verdict.passed ? "" : "flag"}" href="#${escape(item.key)}">${escape(item.source.variation.title)}${item.round === undefined ? "" : ` · round ${item.round}`}</a></li>`).join("")}</ul>
 ${cards.join("\n")}
 </div>`;
   const path = join(directory, "index.html");
