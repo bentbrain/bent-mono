@@ -125,6 +125,24 @@ describe.skipIf(!configured)("illustration reports", () => {
     expect(await rows()).toHaveLength(1);
   });
 
+  test("accept any sheet Fitness serves, including one whose guide a newer build has", async () => {
+    // The website serves this sheet before its catalogue entry reaches the
+    // guides here, and an iPhone build that has the guide can report it.
+    const staged = "barbell-back-squat-2028c2c7f9";
+    const sheet = `${staged}.png`;
+    const manifest = (await Bun.file(
+      new URL("../public/exercise-guides/manifest.json", import.meta.url),
+    ).json()) as { pictures: Record<string, string> };
+    expect(Object.keys(manifest.pictures)).toContain(sheet);
+    const response = await report({
+      exercise: "barbell-back-squat",
+      revision: "2028c2c7f9",
+      reason: "body",
+    });
+    expect(response.status).toBe(200);
+    expect(await body(response)).toEqual({ status: "sent" });
+  });
+
   test("refuse exercises without an illustration, sheets Fitness doesn't serve and bad bodies", async () => {
     const custom = await report({
       exercise: "custom-cable-face-pull",
