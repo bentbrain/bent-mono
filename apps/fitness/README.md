@@ -1,14 +1,14 @@
 # Fitness
 
-Plan dumbbell strength sessions and runs, log workouts with a rest timer, and track food and bodyweight. Open [fitness.bent.build](https://fitness.bent.build) with an invited account. The same account works in [bent Fitness](../fitness-ios/README.md), the iPhone app.
+Plan strength sessions and runs, log workouts with a rest timer, and track food and bodyweight. Open [fitness.bent.build](https://fitness.bent.build) with an invited account. The same account works in [bent Fitness](../fitness-ios/README.md), the iPhone app.
 
 <img src="../www/assets/screenshots/fitness-desktop.webp" width="720" alt="Fitness week view on desktop with two completed sessions, today's Strength B workout, weekly totals and the exercise list.">
 
 ## What it does
 
-- **Week.** A repeating A/B dumbbell plan with runs and rest days. Drag sessions to other days, or reset the week to the repeating plan.
+- **Week.** A repeating week of strength sessions, runs and rest days. New accounts start with an A/B dumbbell plan. Once you're set up, you can accept a plan an assistant proposes for your equipment. Drag sessions to other days, or reset the week to the repeating plan.
 - **Workouts.** Log each set with weight, reps or seconds and reps in reserve. Rest and session timers keep running across reloads. Once every set reaches the top of its range on each side, at the same load, with control and two or more reps in reserve, Fitness suggests the next step: the next dumbbell or kettlebell size you have, a set increment on a barbell, machine or cable, a stronger band, or a harder variation for timed exercises. Suggestions and Last time prefer the latest session that recorded the exercise the same way: reps or seconds, each side or not, and the same load type.
-- **Exercises.** Each included exercise has setup steps, form cues, a six-panel illustration and a YouTube tutorial. The illustrations are AI-generated, so watch the video before trying a new movement. An assistant can also write an exercise for your account when the catalogue has nothing that fits: it shows as "Written by your assistant", with written steps and a link to find a demonstration on YouTube. When the catalogue adds that exercise, its page offers to switch your routines to the illustrated guide, and your earlier results carry over.
+- **Exercises.** The catalogue has nine dumbbell exercises and a forearm plank. Each has setup steps, form cues, a YouTube tutorial and a six-panel AI-generated illustration based on the video, so watch the video before trying a new movement. When the catalogue has nothing that fits, an assistant can propose an exercise written for your account, using equipment such as a barbell, machine, cable, kettlebell or band. It shows as "Written by your assistant", with written steps and a link to find a demonstration on YouTube. When the catalogue adds the same exercise, recorded the same way, its page can offer Use the illustrated guide. That switches your routines and planned sessions to the catalogue entry, and earlier results recorded the same way count toward it. [docs/assistants.md](docs/assistants.md#custom-exercises) lists the conditions.
 - **Food.** Calories and protein against your targets, plus carbs, fat and fibre if you track them. Saved meals log in one tap.
 - **Progress.** Sessions by week, best sets per exercise and a bodyweight trend. Correct, remove or restore past workouts.
 - **Assistants.** ChatGPT, Claude and other MCP clients can log food, weigh-ins and runs, change targets, and propose a training plan for you to accept.
@@ -42,6 +42,7 @@ Or send the assistant to `https://fitness.bent.build/llms.txt`, which explains h
 - [docs/assistants.md](docs/assistants.md): the MCP server, scopes, Clerk setup, plan proposals and browser agents.
 - [docs/app-api.md](docs/app-api.md): `/api/app`, which the iPhone app uses.
 - [docs/apple-health.md](docs/apple-health.md): Health import, device keys, enrolling iPhones and the Apple Shortcut.
+- [guide-sources/README.md](guide-sources/README.md): adding a catalogue exercise's guide, illustration and source record. Give its entry in `packages/fitness-contracts/src/catalogue.ts` the `aliases` it goes by, so an assistant-written exercise under one of those names can match it.
 - `/privacy` is the iPhone app's privacy policy and works without signing in.
 
 ## Checks and release

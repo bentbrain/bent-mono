@@ -2,7 +2,7 @@
 
 The Next.js landing website for [bent.build](https://bent.build) and `www.bent.build`.
 
-- Showcases every application on the bent.build subdomains with desktop and phone previews, access notes, links to each live site and, for apps in this repository, their GitHub folder.
+- Lists every application on the bent.build subdomains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots, a description, access notes, a link to the live site and, for apps in this repository, their GitHub folder.
 - Stores each app's metadata, screenshots and source URL in [`lib/apps.ts`](lib/apps.ts), rendered by `components/showcase`.
 - Bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 - Sends page views, clicks, referrers, UTM parameters and visitor location to the PostHog `bent.build` project. [`instrumentation-client.ts`](instrumentation-client.ts) starts PostHog when `NEXT_PUBLIC_POSTHOG_KEY` is set, and `next.config.ts` routes its requests through `/ingest` on the site's own domain.

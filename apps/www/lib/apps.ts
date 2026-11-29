@@ -43,7 +43,6 @@ export type ShowcaseApp = Readonly<{
   id: AppId;
   name: string;
   tagline: string;
-  category: string;
   domain: string;
   access: string;
   description: string;
@@ -60,15 +59,14 @@ export const apps: readonly ShowcaseApp[] = [
     name: "Fitness",
     tagline:
       "Workout planner, food log and bodyweight tracker for the web and iPhone.",
-    category: "Health & fitness",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Plan a week of dumbbell strength sessions, runs and rest days. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
+      "Plan a week of strength sessions, runs and rest days. Start with a dumbbell plan, and once you're set up, accept a plan an assistant proposes for your equipment. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
     highlights: [
       "Weekly schedule you can drag to reorganise",
-      "Setup, form cues, illustrations and a video for each included exercise",
+      "Illustrated guides with a video for each catalogue exercise, and written guides for custom exercises in plans you accept",
       "Food log with saved meals, plus carbs, fat and fibre if you track them",
       "Strength history, bodyweight trend and data export",
       "AI assistants log food and runs, and propose training plans for you to accept",
@@ -85,10 +83,103 @@ export const apps: readonly ShowcaseApp[] = [
     },
   },
   {
+    id: "shop",
+    name: "Shop",
+    tagline: "T-shirts and totes printed with your photo.",
+    domain: "shop.bent.build",
+    access: "Open to everyone. Ships to Australia only.",
+    description:
+      "Buy a design from the shop, or make your own on a phone: take or upload a photo, adjust the background and effect, then order it on a t-shirt or tote.",
+    highlights: [
+      "Design editor on phones; desktop shows a QR code to continue on a phone",
+      "Live t-shirt and tote previews",
+      "Share a design by its link",
+      "Change the delivery address or cancel from an email link for one hour after ordering",
+    ],
+    desktop: {
+      image: shopDesktop,
+      alt: "Shop product page on desktop with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
+    },
+    mobile: {
+      image: shopMobile,
+      alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
+    },
+  },
+  {
+    id: "toolbar",
+    name: "Feedback toolbar",
+    tagline: "Comment threads on website elements, with coding-agent requests.",
+    domain: "toolbar.bent.build",
+    access: "Sign in with GitHub",
+    source: `${sourceRoot}/apps/toolbar`,
+    description:
+      "Add a script tag to a website. Project members can then pin comment threads to page elements, reply and react, and send work requests to a coding agent on their own computer. The agent posts its results back to the thread.",
+    highlights: [
+      "Works with any web framework",
+      "Runs in an iframe, separate from the site's styles",
+      "Project members can use it on registered website origins",
+      "Open source under the MIT license",
+    ],
+    desktop: {
+      image: toolbarDesktop,
+      alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
+    },
+    mobile: {
+      image: toolbarMobile,
+      alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
+      statusBar: "#f8f7f3",
+    },
+  },
+  {
+    id: "jp",
+    name: "Japan blog",
+    tagline: "Travel blog from a trip to Japan.",
+    domain: "jp.bent.build",
+    access: "Open to everyone",
+    source: `${sourceRoot}/apps/jp`,
+    description:
+      "Posts with photos and videos, a gallery you can filter by category and a map of geotagged photos and videos in and around Japan. Subscribe by email to get new posts.",
+    highlights: [
+      "Map of geotagged photos and videos in and around Japan",
+      "Gallery filtered by category",
+      "Email updates for new posts",
+    ],
+    desktop: {
+      image: jpDesktop,
+      alt: "Japan blog on desktop with the email signup, a map of Japan with photo pins and three recent posts.",
+    },
+    mobile: {
+      image: jpMobile,
+      alt: "Japan blog on a phone with the email signup, the photo map and the latest post.",
+    },
+  },
+  {
+    id: "home",
+    name: "Home",
+    tagline: "3D model of an apartment with adjustable lighting.",
+    domain: "home.bent.build",
+    access: "Open to everyone",
+    source: `${sourceRoot}/apps/home`,
+    description:
+      "An isometric 3D apartment with furniture, two cats and sunlight that follows the time of day. Turn the view in 90-degree steps and dim the lounge and bedroom lights. The lights are a simulation in your browser.",
+    highlights: [
+      "Four camera angles",
+      "Lounge and bedroom brightness sliders",
+      "Daylight based on the current time",
+    ],
+    desktop: {
+      image: homeDesktop,
+      alt: "Home on desktop with the isometric apartment, rotation arrows and lounge and bedroom light sliders.",
+    },
+    mobile: {
+      image: homeMobile,
+      alt: "Home on a phone with the isometric apartment, rotation arrows and lounge and bedroom light sliders.",
+    },
+  },
+  {
     id: "trackmap",
     name: "Trackmap",
     tagline: "Turns a GPS activity file into a rotating 3D route.",
-    category: "Sports",
     domain: "trackmap.bent.build",
     access: "Open to everyone",
     source: `${sourceRoot}/apps/trackmap`,
@@ -110,82 +201,9 @@ export const apps: readonly ShowcaseApp[] = [
     },
   },
   {
-    id: "shop",
-    name: "Shop",
-    tagline: "T-shirts and totes printed with your photo.",
-    category: "Shopping",
-    domain: "shop.bent.build",
-    access: "Open to everyone. Ships to Australia only.",
-    description:
-      "Buy a design from the shop, or make your own on a phone: take or upload a photo, adjust the background and effect, then order it on a t-shirt or tote.",
-    highlights: [
-      "Design editor on phones; desktop shows a QR code to continue on a phone",
-      "Live t-shirt and tote previews",
-      "Share a design by its link",
-      "Change the delivery address or cancel from an email link for one hour after ordering",
-    ],
-    desktop: {
-      image: shopDesktop,
-      alt: "Shop product page on desktop with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
-    },
-    mobile: {
-      image: shopMobile,
-      alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
-    },
-  },
-  {
-    id: "home",
-    name: "Home",
-    tagline: "3D model of an apartment with adjustable lighting.",
-    category: "Lifestyle",
-    domain: "home.bent.build",
-    access: "Open to everyone",
-    source: `${sourceRoot}/apps/home`,
-    description:
-      "An isometric 3D apartment with furniture, two cats and sunlight that follows the time of day. Turn the view in 90-degree steps and dim the lounge and bedroom lights. The lights are a simulation in your browser.",
-    highlights: [
-      "Four camera angles",
-      "Lounge and bedroom brightness sliders",
-      "Daylight based on the current time",
-    ],
-    desktop: {
-      image: homeDesktop,
-      alt: "Home on desktop with the isometric apartment, rotation arrows and lounge and bedroom light sliders.",
-    },
-    mobile: {
-      image: homeMobile,
-      alt: "Home on a phone with the isometric apartment, rotation arrows and lounge and bedroom light sliders.",
-    },
-  },
-  {
-    id: "jp",
-    name: "Japan blog",
-    tagline: "Travel blog from a trip to Japan.",
-    category: "Travel",
-    domain: "jp.bent.build",
-    access: "Open to everyone",
-    source: `${sourceRoot}/apps/jp`,
-    description:
-      "Posts with photos and videos, a gallery you can filter by category and a map of geotagged photos and videos in and around Japan. Subscribe by email to get new posts.",
-    highlights: [
-      "Map of geotagged photos and videos in and around Japan",
-      "Gallery filtered by category",
-      "Email updates for new posts",
-    ],
-    desktop: {
-      image: jpDesktop,
-      alt: "Japan blog on desktop with the email signup, a map of Japan with photo pins and three recent posts.",
-    },
-    mobile: {
-      image: jpMobile,
-      alt: "Japan blog on a phone with the email signup, the photo map and the latest post.",
-    },
-  },
-  {
     id: "stay",
     name: "Stay",
     tagline: "Apartment guide for invited guests.",
-    category: "Travel",
     domain: "stay.bent.build",
     access: "Invited guests only",
     source: `${sourceRoot}/apps/stay`,
@@ -210,7 +228,6 @@ export const apps: readonly ShowcaseApp[] = [
     id: "drive",
     name: "Drive",
     tagline: "Read-only Tesla status in ChatGPT.",
-    category: "Utilities",
     domain: "drive.bent.build",
     access: "Invited GitHub accounts, plus a Tesla account",
     source: `${sourceRoot}/products/drive`,
@@ -234,36 +251,9 @@ export const apps: readonly ShowcaseApp[] = [
     },
   },
   {
-    id: "toolbar",
-    name: "Feedback toolbar",
-    tagline: "Comment threads on website elements, with coding-agent requests.",
-    category: "Developer tools",
-    domain: "toolbar.bent.build",
-    access: "Sign in with GitHub",
-    source: `${sourceRoot}/apps/toolbar`,
-    description:
-      "Add a script tag to a website. Project members can then pin comment threads to page elements, reply and react, and send work requests to a coding agent on their own computer. The agent posts its results back to the thread.",
-    highlights: [
-      "Works with any web framework",
-      "Runs in an iframe, separate from the site's styles",
-      "Project members can use it on registered website origins",
-      "Open source under the MIT license",
-    ],
-    desktop: {
-      image: toolbarDesktop,
-      alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
-    },
-    mobile: {
-      image: toolbarMobile,
-      alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
-      statusBar: "#f8f7f3",
-    },
-  },
-  {
     id: "collage",
     name: "Maya's Collages",
     tagline: "Collage editor and public feed.",
-    category: "Art",
     domain: "maya-collage.bent.build",
     access: "Public feed. Sign in to make collages.",
     source: `${sourceRoot}/apps/collage`,
