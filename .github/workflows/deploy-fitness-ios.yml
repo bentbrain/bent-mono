@@ -1,6 +1,6 @@
-# Builds an exact main commit on EAS and submits it to TestFlight. Dispatch it
-# for the current main commit once Quality has passed, then approve the
-# fitness-ios-production environment.
+# Builds an exact main commit on this runner with `eas build --local` and
+# submits it to TestFlight. Dispatch it for the current main commit once
+# Quality has passed, then approve the fitness-ios-production environment.
 name: Deploy Fitness iOS
 on:
   workflow_dispatch:
@@ -57,19 +57,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-initial.json"
-      - name: Check the release config and install the pinned EAS CLI
+      - name: Check the release config and install the pinned EAS CLI and local build plugin
         timeout-minutes: 10
         run: |
           set -euo pipefail
           checks="$GITHUB_WORKSPACE/apps/fitness-ios/scripts/release-ios.mjs"
           node "$checks" check-config --out "$RUNNER_TEMP/release-config.json" --static-dir "$RUNNER_TEMP/eas-static"
           version="$(node -p 'require(process.argv[1]).easCliVersion' "$RUNNER_TEMP/release-config.json")"
-          mkdir -p "$RUNNER_TEMP/eas-cli"
+          mkdir -p "$RUNNER_TEMP/eas-cli" "$RUNNER_TEMP/eas-plugin"
           cd "$RUNNER_TEMP/eas-cli"
           npm install --prefix "$RUNNER_TEMP/eas-cli" --no-audit --no-fund --ignore-scripts "eas-cli@$version"
+          cd "$RUNNER_TEMP/eas-plugin"
+          npm install --prefix "$RUNNER_TEMP/eas-plugin" --no-audit --no-fund --ignore-scripts \
+            "eas-cli-local-build-plugin@$version"
           installed="$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/package.json")"
           test "$installed" = "$version"
-          node "$checks" check-profile --eas-package "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/package.json"
+          node "$checks" check-profile --eas-package "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/package.json" \
+            --plugin-package "$RUNNER_TEMP/eas-plugin/node_modules/eas-cli-local-build-plugin/package.json"
       # Each EAS CLI step writes the CLI's stdout and stderr to private files, since its messages
       # can carry signed URLs or account details, and shows only a fixed message and exit code.
       - name: Read the production EAS environment
@@ -155,8 +159,18 @@ jobs:
         run: >-
           node apps/fitness-ios/scripts/release-ios.mjs check-no-submissions --build-list "$RUNNER_TEMP/eas-existing.json"
           --sha "$RELEASE_SHA" --file "$RUNNER_TEMP/eas-existing-submissions.json"
+      - name: Require that no earlier release run submitted the commit
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/fitness-ios/scripts/release-ios.mjs check-no-earlier-submit --sha "$RELEASE_SHA"
       # The workspace is installed only for the build, after the EAS steps that hold the token run from the static directory.
       - uses: ./.github/actions/setup
+      - name: Select Xcode 26.6
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          node apps/fitness-ios/scripts/native.mjs xcode 26.6
       - name: Require a clean checkout of the exact commit
         run: |
           set -euo pipefail
@@ -173,60 +187,59 @@ jobs:
           set -euo pipefail
           node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-build.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-build.json"
-      - name: Build on EAS
+      # The build runs here, on the runner, with the pinned local build plugin. EAS
+      # resolves the signing credentials, the next build number and the production
+      # environment for it, and the plugin builds without the Expo token.
+      - name: Build on the runner
+        id: build
         timeout-minutes: 150
         working-directory: apps/fitness-ios
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_NO_DOTENV: "1"
           EAS_SKIP_AUTO_FINGERPRINT: "1"
+          EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/apps/fitness-ios/scripts/local-build-plugin.sh
+          EAS_LOCAL_BUILD_WORKINGDIR: ${{ runner.temp }}/eas-local
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/ipa"
+          status=0
+          node "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/bin/run" build --local --profile production --platform ios \
+            --non-interactive --output "$RUNNER_TEMP/ipa/app.ipa" > "$RUNNER_TEMP/eas-build.out" 2> "$RUNNER_TEMP/eas-build.err" || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "eas build failed (exit $status)." >&2
+            exit 1
+          fi
+      - name: Show where the build stopped
+        if: failure() && steps.build.outcome == 'failure'
+        run: node apps/fitness-ios/scripts/release-ios.mjs build-phase --log "$RUNNER_TEMP/eas-build.out"
+      - name: Read the build number EAS assigned
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/eas-static
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_NO_VCS: "1"
+          EAS_PROJECT_ROOT: ${{ runner.temp }}/eas-static
+          EXPO_NO_DOTENV: "1"
           NO_COLOR: "1"
         run: |
           set -euo pipefail
           umask 077
           status=0
-          node "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/bin/run" build --profile production --platform ios \
-            --non-interactive --json --wait > "$RUNNER_TEMP/eas-build.json" 2> "$RUNNER_TEMP/eas-build.err" || status=$?
+          node "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/bin/run" build:version:get --platform ios --profile production \
+            --json --non-interactive > "$RUNNER_TEMP/eas-version.json" 2> "$RUNNER_TEMP/eas-version.err" || status=$?
           if [[ "$status" -ne 0 ]]; then
-            echo "eas build failed (exit $status)." >&2
+            echo "eas build:version:get failed (exit $status)." >&2
             exit 1
           fi
       - name: Verify the build and its signed archive
-        id: verify
         timeout-minutes: 30
-        run: |
-          set -euo pipefail
-          checks="apps/fitness-ios/scripts/release-ios.mjs"
-          downloads="$RUNNER_TEMP/ipa"
-          node "$checks" check-build --sha "$RELEASE_SHA" --build-file "$RUNNER_TEMP/eas-build.json" \
-            --downloads-dir "$downloads" --out "$RUNNER_TEMP/build.json"
-          # Each signed URL is in a private curl config, never on the command line or in a log.
-          # curl follows at most five HTTPS redirects, and only its exit code is shown.
-          download() {
-            local status=0
-            curl -q --fail --silent --location --max-redirs 5 --proto '=https' --proto-redir '=https' --globoff \
-              --max-time "$2" --config "$1" 2>/dev/null || status=$?
-            return "$status"
-          }
-          status=0
-          download "$downloads/archive.curlrc" 1200 || status=$?
-          if [[ "$status" -ne 0 ]]; then
-            echo "The build archive could not be downloaded (curl exit $status)." >&2
-            exit 1
-          fi
-          for config in "$downloads"/log-*.curlrc; do
-            [[ -e "$config" ]] || continue
-            status=0
-            download "$config" 120 || status=$?
-            if [[ "$status" -ne 0 ]]; then
-              echo "A build log could not be downloaded (curl exit $status)." >&2
-            fi
-          done
-          node "$checks" verify-archive --archive "$downloads/app.ipa" --logs-dir "$downloads/logs" \
-            --build "$RUNNER_TEMP/build.json" --oauth-file "$RUNNER_TEMP/oauth.json" --work-dir "$downloads/work" \
-            --out "$RUNNER_TEMP/verified.json"
-          build_id="$(node "$checks" build-id --file "$RUNNER_TEMP/verified.json")"
-          echo "build_id=$build_id" >> "$GITHUB_OUTPUT"
+        run: >-
+          node apps/fitness-ios/scripts/release-ios.mjs verify-archive --archive "$RUNNER_TEMP/ipa/app.ipa"
+          --log "$RUNNER_TEMP/eas-build.out" --version-file "$RUNNER_TEMP/eas-version.json"
+          --oauth-file "$RUNNER_TEMP/oauth.json" --work-dir "$RUNNER_TEMP/ipa/work" --out "$RUNNER_TEMP/verified.json"
       - name: Read the production EAS environment again
         timeout-minutes: 5
         working-directory: ${{ runner.temp }}/eas-static
@@ -256,13 +269,11 @@ jobs:
           RELEASE_OAUTH_CLIENT_ID="$(node "$checks" oauth-value --oauth-file "$oauth" --name clientId)"
           export RELEASE_OAUTH_ISSUER RELEASE_OAUTH_CLIENT_ID
           node "$checks" admit --current-env-file "$RUNNER_TEMP/eas-env-post.txt" --check-privacy
-      - name: Prepare the submission lookup for this build
-        env:
-          BUILD_ID: ${{ steps.verify.outputs.build_id }}
+      - name: Prepare the lookup of the app's submissions
         run: >-
-          node apps/fitness-ios/scripts/release-ios.mjs submissions-query --build-id "$BUILD_ID"
-          --out "$RUNNER_TEMP/eas-build-query.json"
-      - name: List this build's submissions
+          node apps/fitness-ios/scripts/release-ios.mjs app-submissions-query
+          --out "$RUNNER_TEMP/eas-submissions-query.json"
+      - name: List the app's submissions before submitting
         timeout-minutes: 5
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -272,18 +283,12 @@ jobs:
           status=0
           printf 'Authorization: Bearer %s\n' "$EXPO_TOKEN" | curl -q --fail --silent --proto '=https' \
             --max-time 60 --header @- --header 'Content-Type: application/json' \
-            --data "@$RUNNER_TEMP/eas-build-query.json" https://api.expo.dev/graphql \
-            > "$RUNNER_TEMP/eas-build-submissions.json" 2>/dev/null || status=$?
+            --data "@$RUNNER_TEMP/eas-submissions-query.json" https://api.expo.dev/graphql \
+            > "$RUNNER_TEMP/eas-submissions-before.json" 2>/dev/null || status=$?
           if [[ "$status" -ne 0 ]]; then
-            echo "EAS could not list the build's submissions (curl exit $status)." >&2
+            echo "EAS could not list the app's submissions (curl exit $status)." >&2
             exit 1
           fi
-      - name: Require no submission of this build
-        env:
-          BUILD_ID: ${{ steps.verify.outputs.build_id }}
-        run: >-
-          node apps/fitness-ios/scripts/release-ios.mjs check-no-submissions --build-id "$BUILD_ID"
-          --file "$RUNNER_TEMP/eas-build-submissions.json"
       - name: Require production to still serve the build's guide pictures
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build
@@ -304,13 +309,12 @@ jobs:
           EAS_PROJECT_ROOT: ${{ runner.temp }}/eas-static
           EXPO_NO_DOTENV: "1"
           NO_COLOR: "1"
-          BUILD_ID: ${{ steps.verify.outputs.build_id }}
         run: |
           set -euo pipefail
           umask 077
           status=0
           node "$RUNNER_TEMP/eas-cli/node_modules/eas-cli/bin/run" submit --profile production --platform ios \
-            --id "$BUILD_ID" --no-auto-testflight-setup --non-interactive --wait \
+            --path "$RUNNER_TEMP/ipa/app.ipa" --no-auto-testflight-setup --non-interactive --wait \
             > "$RUNNER_TEMP/eas-submit.out" 2> "$RUNNER_TEMP/eas-submit.err" || status=$?
           if [[ "$status" -ne 0 ]]; then
             echo "eas submit failed (exit $status)." >&2
@@ -326,18 +330,16 @@ jobs:
           status=0
           printf 'Authorization: Bearer %s\n' "$EXPO_TOKEN" | curl -q --fail --silent --proto '=https' \
             --max-time 60 --header @- --header 'Content-Type: application/json' \
-            --data "@$RUNNER_TEMP/eas-build-query.json" https://api.expo.dev/graphql \
+            --data "@$RUNNER_TEMP/eas-submissions-query.json" https://api.expo.dev/graphql \
             > "$RUNNER_TEMP/eas-submitted.json" 2>/dev/null || status=$?
           if [[ "$status" -ne 0 ]]; then
-            echo "EAS could not list the build's submission (curl exit $status)." >&2
+            echo "EAS could not list the app's submissions (curl exit $status)." >&2
             exit 1
           fi
       - name: Report the submission
-        env:
-          BUILD_ID: ${{ steps.verify.outputs.build_id }}
         run: >-
-          node apps/fitness-ios/scripts/release-ios.mjs submission-status --build-id "$BUILD_ID"
-          --file "$RUNNER_TEMP/eas-submitted.json"
+          node apps/fitness-ios/scripts/release-ios.mjs submission-status
+          --before "$RUNNER_TEMP/eas-submissions-before.json" --file "$RUNNER_TEMP/eas-submitted.json"
       - name: Summarize the release
         run: >-
           node apps/fitness-ios/scripts/release-ios.mjs summary --file "$RUNNER_TEMP/verified.json"
@@ -345,9 +347,11 @@ jobs:
       - name: Remove build files
         if: always()
         run: >-
-          rm -rf "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/eas-build.json" "$RUNNER_TEMP/eas-build.err"
+          rm -rf "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/eas-local" "$RUNNER_TEMP/eas-build.out" "$RUNNER_TEMP/eas-build.err"
+          "$RUNNER_TEMP/eas-version.json" "$RUNNER_TEMP/eas-version.err"
           "$RUNNER_TEMP/eas-existing.json" "$RUNNER_TEMP/eas-existing.err" "$RUNNER_TEMP/eas-existing-query.json"
           "$RUNNER_TEMP/eas-existing-submissions.json" "$RUNNER_TEMP/eas-env-pre.txt" "$RUNNER_TEMP/eas-env-pre.err"
-          "$RUNNER_TEMP/eas-env-post.txt" "$RUNNER_TEMP/eas-env-post.err" "$RUNNER_TEMP/eas-build-query.json"
-          "$RUNNER_TEMP/eas-build-submissions.json" "$RUNNER_TEMP/eas-submit.out" "$RUNNER_TEMP/eas-submit.err"
-          "$RUNNER_TEMP/eas-submitted.json" "$RUNNER_TEMP/oauth.json" "$RUNNER_TEMP/eas-cli" "$RUNNER_TEMP/eas-static"
+          "$RUNNER_TEMP/eas-env-post.txt" "$RUNNER_TEMP/eas-env-post.err" "$RUNNER_TEMP/eas-submissions-query.json"
+          "$RUNNER_TEMP/eas-submissions-before.json" "$RUNNER_TEMP/eas-submit.out" "$RUNNER_TEMP/eas-submit.err"
+          "$RUNNER_TEMP/eas-submitted.json" "$RUNNER_TEMP/oauth.json" "$RUNNER_TEMP/eas-cli" "$RUNNER_TEMP/eas-plugin"
+          "$RUNNER_TEMP/eas-static"
