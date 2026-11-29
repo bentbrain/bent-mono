@@ -1,0 +1,145 @@
+import { Database as SQLite } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
+import type { RecordEntry } from "@bent/fitness-contracts/domain";
+import { forgetAccountIn, openTables, tableStorage } from "../src/data/tables";
+import type { Database } from "../src/data/tables";
+import type { Pending } from "../src/data/sync-engine";
+
+const owner = "user_synthetic";
+const other = "user_other";
+const records: RecordEntry[] = [
+  {
+    id: settingsId,
+    revision: 3,
+    data: defaultSettings("2026-11-02", "Australia/Brisbane"),
+    updatedAt: "2026-11-20T00:00:00.000Z",
+  },
+];
+const change = (operationId: string, at: number): Pending => ({
+  request: {
+    operationId,
+    id: "00000000-0000-4000-8000-0000000000b1",
+    revision: 0,
+    data: { kind: "weight", date: "2026-11-20", kg: 80 },
+  },
+  at,
+});
+const operation = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+/** expo-sqlite's synchronous calls over an in-memory bun:sqlite database. */
+function device() {
+  const sqlite = new SQLite(":memory:");
+  const db: Database = {
+    execSync: (source) => void sqlite.exec(source),
+    runSync: (source, ...params) => sqlite.query(source).run(...params),
+    getFirstSync: (source, ...params) => sqlite.query(source).get(...params) ?? null,
+    getAllSync: (source, ...params) => sqlite.query(source).all(...params),
+    withTransactionSync: (task) => sqlite.transaction(task)(),
+  };
+  const rows = (table: string) => sqlite.query(`SELECT * FROM ${table} ORDER BY 1`).all();
+  return { sqlite, db, rows };
+}
+
+/** The tables a build before records contract 5 keeps, with its rows. */
+function olderBuild(sqlite: SQLite, queued: Pending[], snapshot = records) {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pending (
+      operation_id TEXT PRIMARY KEY NOT NULL,
+      owner TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      item TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
+    CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+  `);
+  sqlite.query("INSERT OR REPLACE INTO snapshots (owner, records) VALUES (?, ?)").run(owner, JSON.stringify(snapshot));
+  for (const item of queued)
+    sqlite
+      .query("INSERT INTO pending (operation_id, owner, at, item) VALUES (?, ?, ?, ?)")
+      .run(item.request.operationId, owner, item.at, JSON.stringify(item));
+  sqlite.query("INSERT OR REPLACE INTO drafts (owner, key, value) VALUES (?, ?, ?)").run(owner, "typed", "12");
+  sqlite.query("INSERT OR REPLACE INTO device (key, value) VALUES (?, ?)").run("reminders", "on");
+}
+
+describe("device storage", () => {
+  test("a fresh install keeps records, queued changes and the stored contract in its own tables", () => {
+    const { db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readContract(owner)).toBeNull();
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(2), 2));
+    storage.addPending(owner, change(operation(1), 1));
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readContract(owner)).toBe(5);
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
+    storage.acknowledge(owner, operation(1), []);
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(storage.readPending(owner)).toHaveLength(1);
+    storage.removePending(owner, operation(2));
+    expect(storage.readPending(owner)).toEqual([]);
+    // Nothing goes where builds before contract 5 look.
+    const tables = rows("sqlite_master").map((row) => (row as { name: string }).name);
+    expect(tables).not.toContain("snapshots");
+    expect(tables).not.toContain("pending");
+  });
+
+  test("opening moves an older build's snapshot and queue in, and leaves it nothing to read or send", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1), change(operation(2), 2)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
+    expect(rows("snapshots")).toEqual([]);
+    expect(rows("pending")).toEqual([]);
+    // Drafts and this iPhone's settings stay where every build reads them.
+    expect(rows("drafts")).toEqual([{ owner, key: "typed", value: "12" }]);
+    expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
+  });
+
+  test("opening again moves only what an older build added since", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, [], 5);
+    storage.acknowledge(owner, operation(1), []);
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(storage.readPending(owner)).toEqual([]);
+
+    // An older build installed over this one queues a change, then this
+    // build is installed again.
+    olderBuild(sqlite, [change(operation(3), 3)]);
+    openTables(db);
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(3)]);
+    // This build's snapshot stays; the next load replaces it.
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(rows("snapshots")).toEqual([]);
+    expect(rows("pending")).toEqual([]);
+  });
+
+  test("signing out deletes the account's snapshot, queue, drafts and contract", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.writeSnapshot(other, records, 4);
+    storage.addPending(other, change(operation(2), 2));
+    forgetAccountIn(db, owner);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    expect(rows("drafts")).toEqual([]);
+    // Other accounts and this iPhone's settings stay.
+    expect(storage.readSnapshot(other)).toEqual(records);
+    expect(storage.readPending(other)).toHaveLength(1);
+    expect(storage.readContract(other)).toBe(4);
+    expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
+  });
+});
