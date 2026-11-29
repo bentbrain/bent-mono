@@ -42,7 +42,8 @@ export default ts.config(
           },
         ]),
         {
-          selector: "ImportExpression[source.value=/^@base-ui\\//]",
+          selector:
+            "ImportExpression[source.value=/^(@base-ui\\/|@bent\\/ui\\/(button|field)$)/]",
           message:
             "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
         },

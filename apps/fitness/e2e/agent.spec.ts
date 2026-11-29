@@ -454,14 +454,29 @@ test("an agent reaches every control by its name, or its region and name", async
     .getByRole("link", { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ \w+ \d{4}/ })
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   expect(days).toHaveLength(7);
+  // Where a strength session's plan is the next session's link.
+  const plans: string[] = [];
   for (const day of days) {
     await settled(day ?? "/");
     await check(`week ${day}`);
+    plans.push(
+      ...(
+        await page
+          .getByRole("link", { name: /, next on / })
+          .evaluateAll((links) =>
+            links.map((link) => link.getAttribute("href")),
+          )
+      ).filter((href): href is string => !!href?.startsWith("/plan")),
+    );
   }
   expect(
     [...named].some((label) => /, next on /.test(label)),
     "a rest day shows the next session's link",
   ).toBe(true);
+  expect(
+    plans.length,
+    "a rest day's next session is a strength plan",
+  ).toBeGreaterThan(0);
   // Sheets and the plan and workout screens behind the next session. Next
   // week always has days to move.
   await settled("/");
@@ -472,10 +487,7 @@ test("an agent reaches every control by its name, or its region and name", async
   await check("reorganise week sheet");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page
-    .getByRole("link", { name: /, next on / })
-    .first()
-    .click();
+  await settled(plans[0] ?? "/plan");
   await expect(page).toHaveURL(/\/plan\?/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await expect(
