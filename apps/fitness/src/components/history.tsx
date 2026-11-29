@@ -234,7 +234,7 @@ export function History() {
                   aria-label={`Remove ${label}`}
                   question={removeQuestion(originalEntry)}
                   agentConfirm={`Removes ${label} from History and weight suggestions`}
-                  target={`${originalEntry.id}:${correction?.revision ?? 0}`}
+                  target={`${originalEntry.id}:${correction?.id ?? ""}:${correction?.revision ?? 0}`}
                   onConfirm={(source) => remove(originalEntry, source)}
                 >
                   Remove workout

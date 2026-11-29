@@ -2956,3 +2956,25 @@ test("a question about a record closes when another tab changes it", async ({
   await expect(page.locator(".entries")).toContainText("400");
   await other.close();
 });
+
+test("discarding a draft asks again when another tab types into it", async ({
+  page,
+}) => {
+  const workoutId = await startPastWorkout(page);
+  const other = await openSecondTab(page, `/workout?workoutId=${workoutId}`);
+  await page.getByText("Discard this workout", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Discard draft", exact: true })
+    .click();
+  const question = page.getByRole("alertdialog", {
+    name: "Discard this workout?",
+  });
+  await expect(question).toBeVisible();
+  // A value typed in the other tab stays on this device, unsaved.
+  await other
+    .getByRole("spinbutton", { name: "Goblet squat set 1 reps", exact: true })
+    .fill("9");
+  await expect(question).toBeHidden();
+  await expect(page).toHaveURL(/\/workout\?workoutId=/);
+  await other.close();
+});

@@ -58,6 +58,7 @@ export function WorkoutEditor({
     legacyStorageKey: legacyWorkoutInputKey(owner, entry.id),
     save: (next) => sync.put(next, entry.id),
   });
+  const typedHere = inputs.typedOnDevice();
   useEffect(() => {
     setInputPending(inputs.pending);
   }, [inputs.pending, setInputPending]);
@@ -270,9 +271,17 @@ export function WorkoutEditor({
             confirm: "Discard draft",
           }}
           agentConfirm="Discards this unfinished workout and the values typed on this device"
-          // Acts on the draft the person saw, not one changed elsewhere.
-          target={`${entry.id}:${draftRevision}`}
+          // Acts on the draft and typed values the person saw, not ones
+          // changed elsewhere, such as values typed in another tab.
+          target={`${entry.id}:${draftRevision}:${typedHere}`}
           onConfirm={(source) => {
+            if (inputs.typedOnDevice() !== typedHere) {
+              if (source === "agent")
+                throw new Error(
+                  "Values were typed in another tab while the person was deciding, so the draft wasn't discarded.",
+                );
+              return;
+            }
             if (sync.put(null, entry.id, draftRevision)) {
               inputs.clear();
               onDiscard();

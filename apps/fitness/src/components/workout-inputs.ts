@@ -320,6 +320,16 @@ export class WorkoutInputStorage {
     this.migrations = [];
     this.previous = next;
   }
+  /** Every value kept on this device for the workout, from every tab, as stored now. */
+  typedNow() {
+    const kept: string[] = [];
+    for (let i = 0; i < this.storage.length; i++) {
+      const key = this.storage.key(i);
+      if (key === this.key || key?.startsWith(`${this.key}:entry:`))
+        kept.push(`${key}=${this.storage.getItem(key) ?? ""}`);
+    }
+    return kept.sort().join("\n");
+  }
   clear() {
     // Explicit discard clears entries present now, while preserving anything
     // another editor appends after this snapshot is taken.
@@ -380,6 +390,17 @@ export function useWorkoutInputs({
   const [message, setMessage] = useState<{ place: string; text: string }>();
   const [storageError, setStorageError] = useState("");
   const latest = useRef({ workout, buffer, save, units });
+  // Another tab's typing changes what a discard would remove, so it renders.
+  const [, setStored] = useState(0);
+  useEffect(() => {
+    if (!storageKey) return;
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(storageKey))
+        setStored((count) => count + 1);
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [storageKey]);
   // Why the last save the editor asked for didn't happen.
   const problem = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -539,6 +560,10 @@ export function useWorkoutInputs({
     const kept = latest.current.buffer[key];
     return kept && shownText(key, kept, latest.current.units);
   }
+  /** Every value kept on this device for the workout, from every tab. */
+  function typedOnDevice() {
+    return storage?.typedNow() ?? "";
+  }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
     write({}, true);
@@ -563,6 +588,7 @@ export function useWorkoutInputs({
     setText,
     saveNow,
     typed,
+    typedOnDevice,
     failure,
     commit,
     clear,

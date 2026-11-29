@@ -222,10 +222,8 @@ test("an agent's remove asks the person once, and their own question stays hidde
   ]);
   expect(toggled.ok, toggled.error?.message).toBe(true);
   const marked = (await snapshot(page)).find((entry) => entry.label === label);
-  // The words before the invisible separator; the target follows it.
-  expect(marked?.confirm?.split("\u2063")[0]).toBe(
-    "Removes the saved meal 1: Oats",
-  );
+  // The assistant reads the words alone, without the version they're bound to.
+  expect(marked?.confirm).toBe("Removes the saved meal 1: Oats");
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -1064,8 +1062,51 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await expect(ask).toContainText("Removes Oats, 350 kcal, 14g protein");
   await ask.getByRole("button", { name: "Not now" }).click();
   expect((await meal).ok).toBe(false);
+  // The page stays inert until the question has closed.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Remove Oats", exact: true }),
+  ).toBeVisible();
+  // A long name can't push the record's version out of what UI SDK
+  // compares: a change the words don't show still refuses the step.
+  await page.goto("/settings");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Track carbs").check();
+  await page
+    .getByRole("button", { name: "Save settings", exact: true })
+    .click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const long = `Oats ${"with berries ".repeat(13)}`.slice(0, 160).trim();
+  await page.getByLabel("Meal or snack").fill(long);
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByLabel("Carbs · g, optional").fill("20");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: `Remove ${long}`, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await other.goto("/food");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  const longMeal = act(page, [{ ref: `Remove ${long}`, action: "press" }]);
+  await expect(ask).toBeVisible();
+  await other
+    .getByRole("button", { name: `Edit ${long}`, exact: true })
+    .click();
+  await other.getByLabel("Carbs · g, optional").fill("30");
+  await other.getByRole("button", { name: "Save food changes" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".entries")).toContainText("30g carbs");
+  await ask.getByRole("button", { name: "Allow" }).click();
+  const longResult = await longMeal;
+  expect(longResult.ok).toBe(false);
+  expect(longResult.error?.message).toContain(
+    "changed while the person was deciding",
+  );
+  await expect(
+    page.getByRole("button", { name: `Remove ${long}`, exact: true }),
   ).toBeVisible();
   // A change the question's words don't show refuses the step instead.
   await page.goto("/body");

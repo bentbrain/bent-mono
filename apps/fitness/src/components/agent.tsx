@@ -20,7 +20,7 @@ import {
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
 import { useRouterState } from "@tanstack/react-router";
-import { approvalWords } from "./confirm";
+import { approvalWords, withoutTargets } from "./confirm";
 
 type Request = { action: string };
 type Execute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -202,7 +202,8 @@ function createBridge(): Bridge {
     return run;
   };
   const tools: Tools = {
-    snapshot: async () => (live() ? agent.snapshot() : []),
+    // What the assistant reads names approvals by their words alone.
+    snapshot: async () => (live() ? withoutTargets(agent.snapshot()) : []),
     query: (input) => {
       const request = queryInput.safeParse(input ?? {});
       if (!request.success)
@@ -210,7 +211,7 @@ function createBridge(): Bridge {
       return inTurn(async () => {
         if (!live()) return { error: closed };
         const found = await agent.query(request.data);
-        return live() ? found : { error: closed };
+        return live() ? withoutTargets(found) : { error: closed };
       });
     },
     act: (input, options) => {
@@ -243,14 +244,14 @@ function createBridge(): Bridge {
           // ask first, like expect, may have run after it; they don't count.
           if (agentStayed() && live()) {
             const step = stoppedAt(request.data.steps, result.steps);
-            return {
+            return withoutTargets({
               ...result,
               ok: false,
               steps: result.steps.filter((done) => done.step <= step),
               error: { step, message: stayedMessage },
-            };
+            });
           }
-          return live() ? result : refused();
+          return live() ? withoutTargets(result) : refused();
         } finally {
           end();
           release();

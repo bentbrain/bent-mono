@@ -49,12 +49,38 @@ function dismissPerson() {
   ask.controller.close();
 }
 
-/** Separates an approval's words from the target it's bound to. */
-const targetSeparator = "\u2063";
+/** Marks the target an approval is bound to, at the start of its text. */
+const mark = "\u2063";
 
-/** The words of an approval, without the target it's bound to. */
+/** A short code for a target, so it stays within the text UI SDK compares. */
+function code(target: string) {
+  let hash = 5381;
+  for (let i = 0; i < target.length; i++)
+    hash = (hash * 33) ^ target.charCodeAt(i);
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * The words of an approval, without the target it's bound to. Only a
+ * leading mark pair counts, so a mark someone typed into a name stays text.
+ */
 export function approvalWords(confirm: string) {
-  return confirm.split(targetSeparator)[0] ?? confirm;
+  if (!confirm.startsWith(mark)) return confirm;
+  const end = confirm.indexOf(mark, 1);
+  return end < 0 ? confirm : confirm.slice(end + 1);
+}
+
+const targets = new RegExp(`${mark}[0-9a-z]+${mark}`, "g");
+
+/** Takes the targets out of approvals in what the assistant reads. */
+export function withoutTargets(value: unknown): unknown {
+  if (typeof value === "string") return value.replace(targets, "");
+  if (Array.isArray(value)) return value.map(withoutTargets);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, withoutTargets(item)]),
+    );
+  return value;
 }
 
 /** Navigation a press starts, rather than Back or Forward. */
@@ -109,11 +135,11 @@ export function ConfirmButton({
   return (
     <Button
       {...props}
-      // UI SDK checks this text again before the press runs, so the target
-      // after an invisible separator binds the approval to it.
+      // UI SDK checks this text again before the press runs, and compares
+      // its first 200 characters, so the target's code leads it.
       data-agent-confirm={
         when
-          ? `${agentConfirm}${target ? `${targetSeparator}${target}` : ""}`
+          ? `${target ? `${mark}${code(target)}${mark}` : ""}${agentConfirm}`
           : undefined
       }
       onClick={async (_event, details) => {
