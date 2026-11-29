@@ -254,7 +254,8 @@ test("starting a workout runs elapsed time and preserves timers and draft across
   await expect(rest.locator("strong")).toHaveText(/^(2:00|1:\d{2})$/);
   if (!(await page.getByLabel("New rest length", { exact: true }).isVisible()))
     await page.getByText("Rest controls", { exact: true }).click();
-  await page.getByLabel("New rest length", { exact: true }).selectOption("75");
+  await page.getByRole("combobox", { name: "New rest length" }).click();
+  await page.getByRole("option", { name: "1:15", exact: true }).click();
   await page
     .getByRole("button", { name: "Start new 1:15 rest", exact: true })
     .click();
@@ -760,7 +761,8 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
   await expect(finish).toBeDisabled();
   // Rest end is shown, announced and vibrates.
   await page.getByText("Rest controls", { exact: true }).click();
-  await page.getByLabel("New rest length", { exact: true }).selectOption("30");
+  await page.getByRole("combobox", { name: "New rest length" }).click();
+  await page.getByRole("option", { name: "0:30", exact: true }).click();
   await page
     .getByRole("button", { name: "Start new 0:30 rest", exact: true })
     .click();

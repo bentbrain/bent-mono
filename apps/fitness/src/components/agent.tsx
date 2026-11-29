@@ -1,6 +1,7 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
+import { agentRefusal, startAgentCall } from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -114,6 +115,11 @@ function createBridge(): Bridge {
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
+      const reason =
+        step.label === undefined
+          ? undefined
+          : agentRefusal(step.label, step.action, step.args);
+      if (reason) throw new Error(reason);
       if (!step.confirm) return true;
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
@@ -167,10 +173,12 @@ function createBridge(): Bridge {
           cancel ?? new AbortController().signal,
           lifetime.signal,
         );
+        const end = startAgentCall();
         try {
           const result = await agent.act(request.data, { signal });
           return live() ? result : refused();
         } finally {
+          end();
           release();
         }
       });

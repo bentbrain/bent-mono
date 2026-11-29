@@ -1,5 +1,6 @@
-import { Field, FieldLabel, Input, Segments } from "@bent/ui/sdk/field";
+import { Field, FieldLabel, Input, Segments, Select } from "@bent/ui/sdk/field";
 import type { ComponentProps, ReactNode } from "react";
+import { useAgentCheck } from "./agent-hooks";
 
 /** Words that tell repeated controls apart for screen readers and agents, after the visible label. */
 export function Hidden({ children }: { children: ReactNode }) {
@@ -23,9 +24,11 @@ const decimal = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
 
 /** Whether a value suits the field's type, range, step and whether it's required. */
 export function fits(
-  value: string,
+  value: unknown,
   { type, min, max, step, required, maxLength, keepFilled }: Limits,
 ) {
+  // The SDK passes an agent's argument through unchecked.
+  if (typeof value !== "string") return false;
   if (value === "") return !required && !keepFilled;
   if (maxLength !== undefined && value.length > maxLength) return false;
   if (type !== "date" && type !== "number") {
@@ -115,6 +118,33 @@ export function TextField({
           defaultValue === undefined ? undefined : String(defaultValue)
         }
       />
+    </Field>
+  );
+}
+
+// The popup can render outside the page's private section.
+const privatePopup = {
+  "data-feedback-private": true,
+  "data-feedback-redact": true,
+};
+
+/** A labelled list of choices in a popup, kept private from page capture tools. */
+export function SelectField({
+  label,
+  ...props
+}: Omit<ComponentProps<typeof Select>, "contentProps"> & { label: string }) {
+  // UI SDK lets an agent clear or blank a select even when it needs a choice.
+  useAgentCheck(label, (action, args) =>
+    props.required &&
+    (action === "clear" ||
+      (action === "setValue" && (args[0] === "" || args[0] === null)))
+      ? `${label} needs a choice, so it can't be cleared or left blank.`
+      : undefined,
+  );
+  return (
+    <Field>
+      <FieldLabel>{label}</FieldLabel>
+      <Select {...props} contentProps={privatePopup} />
     </Field>
   );
 }

@@ -74,7 +74,9 @@ Nothing changes until the owner opens `/proposal` and accepts. That page shows t
 
 ## Browser agents
 
-While you're signed in, the Week, Exercises, Food, Progress and Settings screens register `snapshot`, `query` and `act` tools through WebMCP (`document.modelContext`), using the [UI SDK](https://ui-sdk.dev) agent bridge. An agent built into the browser finds controls by their accessible names and uses the same buttons, links and fields you do.
+While you're signed in, the Week, Exercises, Food, Progress and Settings screens register `snapshot`, `query` and `act` tools through WebMCP (`document.modelContext`), using the [UI SDK](https://ui-sdk.dev) agent bridge. An agent built into the browser finds controls by their accessible names and uses the same buttons, links and fields you do. When a name matches more than one control, the step fails and lists each control's ref, and the agent can send the step again with one of them.
+
+On the workout screen, the agent can enter set values, tick Controlled, mark sets Done or Skip, write session notes and choose a rest length once Rest controls is open. Its set values and notes save straight away and must be written the way the field shows them, such as `12.5`. Values you've typed stay on this device until you leave the set or field. The agent is told when a value it asks for is one you typed and haven't saved, and it can't clear a set value or the rest length.
 
 Controls marked `data-agent-confirm`, such as exporting data, accepting a plan or choosing the cloud version in a conflict, wait until you choose Allow in the app. The agent can't see or answer that question, and the step is refused while another modal sheet is open. Signing out removes the tools; a call still running then returns no page content and its remaining steps are refused. The account pages under `/account` register no tools. Tool names change on every registration, so read the tool list again after reloading or signing in.
 
