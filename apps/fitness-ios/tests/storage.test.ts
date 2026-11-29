@@ -12,6 +12,8 @@ import {
 } from "../src/data/tables";
 import type { Database } from "../src/data/tables";
 import type { Pending } from "../src/data/sync-engine";
+import { SyncEngine as OlderEngine } from "./fixtures/contract-4/sync-engine";
+import type { SyncStorage as OlderStorage } from "./fixtures/contract-4/sync-engine";
 
 const owner = "user_synthetic";
 const other = "user_other";
@@ -196,6 +198,74 @@ describe("device storage", () => {
       expect(olderSnapshot(other.sqlite)).toEqual(saved);
     }
     expect(otherStorage.readContract(owner)).toBe(4);
+  });
+
+  test("an older build installed over this one opens with the copy, or shows its update message, never a spinner", async () => {
+    // Builds before contract 5, with their own storage queries and engine,
+    // against a Fitness that asks them to update.
+    const older = (sqlite: SQLite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pending (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+      `);
+      const storage: OlderStorage = {
+        readSnapshot: (o) => {
+          const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(o) as {
+            records: string;
+          } | null;
+          return row ? (JSON.parse(row.records) as RecordEntry[]) : null;
+        },
+        writeSnapshot: () => undefined,
+        readPending: () => [],
+        addPending: () => undefined,
+        removePending: () => undefined,
+        acknowledge: () => undefined,
+      };
+      return new OlderEngine({
+        owner,
+        storage,
+        transport: {
+          load: async () => {
+            throw new Error(
+              "Update bent Fitness to the latest version to keep syncing. Changes on this iPhone stay queued until then.",
+            );
+          },
+          save: async () => {
+            throw new Error("Update bent Fitness to the latest version to keep syncing.");
+          },
+        },
+      });
+    };
+    // What the older build shows, as its App decides it.
+    const screen = (state: ReturnType<OlderEngine["getState"]>) => {
+      if (!state.ready) return state.error || !state.online ? "update message" : "opening";
+      if (!state.settings) return state.loaded || !state.online ? "onboarding" : "spinner";
+      return "plan";
+    };
+
+    // Set up before the raise: the copy holds the settings, so it opens.
+    const set = device();
+    openTables(set.db);
+    tableStorage(() => set.db).writeSnapshot(owner, records, 4);
+    const opened = older(set.sqlite);
+    await opened.start();
+    expect(screen(opened.getState())).toBe("plan");
+
+    // A snapshot without settings, as before onboarding, leaves no copy.
+    const empty = device();
+    openTables(empty.db);
+    const storage = tableStorage(() => empty.db);
+    storage.writeSnapshot(owner, records, 4);
+    storage.writeSnapshot(owner, [], 4);
+    expect(olderSnapshot(empty.sqlite)).toBeNull();
+    const updating = older(empty.sqlite);
+    await updating.start();
+    expect(screen(updating.getState())).toBe("update message");
+    // A copy of `[]` would have kept it on the spinner.
+    empty.sqlite.query("INSERT INTO snapshots (owner, records) VALUES (?, '[]')").run(owner);
+    const trapped = older(empty.sqlite);
+    await trapped.start();
+    expect(screen(trapped.getState())).toBe("spinner");
   });
 
   test("an account first used after the raise leaves older builds no snapshot", () => {

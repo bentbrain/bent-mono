@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { recordSchema } from "@bent/fitness-contracts/domain";
+import { recordSchema, settingsId } from "@bent/fitness-contracts/domain";
 import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
 
@@ -94,15 +94,27 @@ function mark(db: Database, owner: string) {
  * last load. From contract 5 on, the copy stops, and the last one stays.
  */
 const mirroredBelow = 5;
-function mirror(db: Database, owner: string, records: string, contract?: number) {
+/**
+ * Builds before contract 5 open with any snapshot they find and wait for
+ * its settings, so a copy without the settings record would keep them on
+ * "Opening your plan". Such a snapshot removes the copy instead, and an
+ * older build then shows its own update message.
+ */
+const hasSettings = (records: readonly unknown[]) =>
+  records.some((r) => typeof r === "object" && r !== null && Reflect.get(r, "id") === settingsId);
+function mirror(db: Database, owner: string, records: readonly unknown[], text: string, contract?: number) {
   const [row] = db.getAllSync("SELECT contract FROM contracts WHERE owner = ?", owner);
   const stored = contract ?? (row ? contractRow.parse(row).contract : 1);
   if (stored >= mirroredBelow) return;
   db.runSync("CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL)");
+  if (!hasSettings(records)) {
+    db.runSync("DELETE FROM snapshots WHERE owner = ?", owner);
+    return;
+  }
   db.runSync(
     "INSERT INTO snapshots (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
     owner,
-    records,
+    text,
   );
 }
 
@@ -204,7 +216,7 @@ export function tableStorage(db: () => Database): SyncStorage {
           owner,
           contract,
         );
-        mirror(db(), owner, text);
+        mirror(db(), owner, records, text);
       });
     },
     readPending(owner) {
@@ -253,7 +265,7 @@ export function tableStorage(db: () => Database): SyncStorage {
           // A reply without the contract comes from a release before it,
           // which stores only records older builds read; the records held
           // here follow the contract the last load named.
-          mirror(db(), owner, text);
+          mirror(db(), owner, records, text);
           return;
         }
         db().runSync(
@@ -263,7 +275,7 @@ export function tableStorage(db: () => Database): SyncStorage {
         );
         // The reply's own contract decides, since a save can return records
         // stored after the last load.
-        mirror(db(), owner, text, contract);
+        mirror(db(), owner, records, text, contract);
       });
     },
   };
