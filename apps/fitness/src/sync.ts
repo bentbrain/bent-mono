@@ -55,7 +55,11 @@ export function useSync(owner: string, transport: Transport) {
     // coming back online clears.
     connectionError = useRef(false),
     // Whether a load has succeeded since the page opened.
-    loaded = useRef(false);
+    loaded = useRef(false),
+    // Whether a first load is in flight, and whether the page came back
+    // online while it was, so a late failure still runs it again.
+    opening = useRef(false),
+    cameOnline = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -125,22 +129,28 @@ export function useSync(owner: string, transport: Transport) {
       if (problem) setError(problem);
     }
     restore();
+    opening.current = true;
+    cameOnline.current = false;
     void reload()
       .then(() => {
+        opening.current = false;
         loaded.current = true;
         if (active) setReady(true);
       })
       .catch((e) => {
+        opening.current = false;
         if (!active) return;
-        connectionError.current = e instanceof TypeError || !navigator.onLine;
         setError(
           e instanceof Error
             ? e.message
             : "Could not load cloud data. Retry when connected.",
         );
+        openingFailed(e);
       });
-    const network = () => {
+    const network = (event?: Event) => {
       setOnline(navigator.onLine);
+      if (event?.type === "online" && opening.current)
+        cameOnline.current = true;
       // Back online, a send or load that failed for want of a connection
       // runs again, so changes waiting for a load settle without a retry.
       if (navigator.onLine && connectionError.current) {
@@ -366,17 +376,41 @@ export function useSync(owner: string, transport: Transport) {
       return false;
     }
   }
+  /**
+   * After a first load fails for want of a connection: runs it again at
+   * once when the page came back online while it was in flight, and
+   * otherwise waits for the page to come back online.
+   */
+  function openingFailed(error: unknown) {
+    const fromConnection = error instanceof TypeError || !navigator.onLine;
+    if (fromConnection && cameOnline.current && navigator.onLine) {
+      cameOnline.current = false;
+      connectionError.current = false;
+      void retry();
+      return;
+    }
+    connectionError.current = fromConnection;
+  }
   async function retry() {
+    const first = !loaded.current;
+    if (first) {
+      opening.current = true;
+      cameOnline.current = false;
+    }
     try {
       await reload();
+      opening.current = false;
       loaded.current = true;
       setReady(true);
       // Reading the queue again picks up drafts a failed read left out.
       setError(restoreQueue());
       return true;
     } catch (e) {
-      connectionError.current = e instanceof TypeError || !navigator.onLine;
+      opening.current = false;
       setError(e instanceof Error ? e.message : "Could not load your account.");
+      if (first) openingFailed(e);
+      else
+        connectionError.current = e instanceof TypeError || !navigator.onLine;
       return false;
     }
   }

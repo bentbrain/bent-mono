@@ -3540,6 +3540,62 @@ test("a page whose first load failed loads again by itself once back online, and
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
 
+/** Whether `url` calls the server function that loads an account's records. */
+function isLoad(url: string) {
+  const id = new URL(url).pathname.split("/_serverFn/")[1] ?? "";
+  try {
+    const name: unknown = Reflect.get(
+      JSON.parse(Buffer.from(id, "base64url").toString()) as object,
+      "export",
+    );
+    return typeof name === "string" && name.startsWith("load_");
+  } catch {
+    return false;
+  }
+}
+
+test("a page back online before its first load fails loads again by itself when the failure arrives", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const saved = q.change(0, 81.5);
+  await q.queue(saved);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await q.queue({ ...saved, acknowledgedAt: Date.now() });
+  // Record loads that start before the test releases them hang, then fail.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let releasing = false;
+  let held = 0;
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (releasing || !isLoad(route.request().url())) return route.continue();
+    held += 1;
+    await released;
+    await route.abort();
+    failed += 1;
+  });
+  await page.reload();
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // The connection drops and comes back while those loads are still
+  // going (Chromium's offline mode would fail them at once), then they fail.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  releasing = true;
+  release();
+  await expect.poll(() => failed).toBe(held);
+  await page.unroute("**/_serverFn/**");
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {
