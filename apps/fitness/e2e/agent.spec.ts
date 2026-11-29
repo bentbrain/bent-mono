@@ -276,6 +276,16 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(slider).toHaveAttribute("aria-valuemax", "3");
   await expect(slider).toHaveAttribute("aria-valuenow", "3");
   await expect(card).toContainText("Tue 6 Jan 2026");
+  // Saving a new weight for that date updates what the slider reads.
+  await other.getByLabel("Date", { exact: true }).fill("2026-01-06");
+  await other.getByLabel("Weight · kg", { exact: true }).fill("72");
+  await other.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(card).toContainText("72.0 kg");
+  await expect(slider).toHaveAttribute(
+    "aria-valuetext",
+    /^Tue 6 Jan 2026: Weigh-in 72\.0 kg,/,
+  );
   await other.getByRole("button", { name: "All weigh-ins" }).click();
   await other
     .getByRole("button", { name: "Remove weigh-in Tue 6 Jan 2026" })

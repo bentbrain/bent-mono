@@ -397,6 +397,8 @@ export function ChartPopover({
         aria-describedby={hint}
         value={selected}
         count={points.length}
+        // From this render, so an edited point reads its new values.
+        text={shown ? spokenDetail(shown) : undefined}
         point={(index) => {
           const each = detail(index);
           return { title: each.title, text: spokenDetail(each) };

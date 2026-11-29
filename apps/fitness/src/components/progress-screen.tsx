@@ -113,19 +113,6 @@ function Sparkline({
   );
 }
 
-/**
- * Each point's key: its date and its place among the series' sessions on
- * that date, which stay the same as later sessions are added.
- */
-function sessionKeys(points: { date: string }[]) {
-  const seen = new Map<string, number>();
-  return points.map(({ date }) => {
-    const place = seen.get(date) ?? 0;
-    seen.set(date, place + 1);
-    return `${date}:${place}`;
-  });
-}
-
 function StrengthCard({
   series,
   units,
@@ -170,7 +157,6 @@ function StrengthCard({
       ? "Timed"
       : `Reps · ${loadTypeWording(series.load, units).tag}`
   }${series.side ? " · each side" : ""}`;
-  const keys = sessionKeys(series.points);
   return (
     <article className="strength-card">
       <header>
@@ -185,10 +171,21 @@ function StrengthCard({
           <Sparkline
             // Cards that share a name, like a timed and a counted plank,
             // add what they measure, so an agent can name either chart.
-            name={`${series.name} sessions${shared ? ` (${variant})` : ""}`}
+            // Each side comes first, so no name sits inside another.
+            name={`${series.name} sessions${
+              shared
+                ? ` (${series.side ? "each side, " : ""}${
+                    series.mode === "seconds"
+                      ? "timed"
+                      : `reps, ${loadTypeWording(series.load, units).tag.toLowerCase()}`
+                  })`
+                : ""
+            }`}
             label={`${series.name}: ${measure}, ${series.points.length} sessions from ${pointText(first, series, units)} to ${pointText(latest, series, units)}.`}
             values={series.points.map((point, index) => ({
-              key: keys[index] ?? String(index),
+              // The workout, which keeps the selection on its session when
+              // another session on the same date is removed.
+              key: point.workoutId ?? `${point.date}:${index}`,
               value: byLoad ? displayLoad(point.loadKg, units) : point.value,
               detail: () => strengthDetail(series, index, units),
             }))}

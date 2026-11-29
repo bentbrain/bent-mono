@@ -51,8 +51,10 @@ type ChartScrubberOptions = {
   onPick?: () => void;
   /** How many points the chart has. */
   count?: number;
-  /** Describes one point. Only the selected point is read while scrubbing. */
+  /** Describes one point, for an agent's items and steps. */
   point?: (index: number) => ChartPoint;
+  /** What the slider reads for the selected point. */
+  text?: string;
 };
 
 type Item = { value: number; label: string; title: string };
@@ -105,15 +107,18 @@ export const chartScrubber = definePrimitive({
     onPick: "callback",
     count: "number",
     point: "value",
+    text: "string",
   },
   controlled: ["value"],
   state: (options: ChartScrubberOptions) => ({
     value: options.value ?? null,
     count: options.count ?? 0,
+    text: options.text ?? "",
   }),
   sync: (options) => ({
     ...(options.value === undefined ? {} : { value: options.value }),
     count: options.count ?? 0,
+    text: options.text ?? "",
   }),
   api: (context) => {
     const change = createChange(context);
@@ -135,8 +140,6 @@ export const chartScrubber = definePrimitive({
     return {
       /** Every point, as the agent's items. */
       points,
-      /** What the slider reads for a point. */
-      text: (index: number) => describe(index).text,
       /** Selects a point by its index, its text or its title. */
       select: (point: number | string, event?: Event) =>
         set(
@@ -169,13 +172,13 @@ export const chartScrubber = definePrimitive({
         "End",
         "Escape",
       ],
-      attrs: (state, { api }) => ({
+      attrs: (state) => ({
         tabindex: "0",
         "aria-valuemin": "0",
         "aria-valuemax": String(state.count),
         "aria-valuenow": String((state.value ?? -1) + 1),
         "aria-valuetext":
-          state.value === null ? "No point selected" : api.text(state.value),
+          state.value === null ? "No point selected" : state.text,
       }),
       on: {
         keydown: (event, { api }) => api.keydown(event),
