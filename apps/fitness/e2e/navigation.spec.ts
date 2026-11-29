@@ -3679,6 +3679,16 @@ test("Retry connection runs the load a failed pass left due once, and again when
   failing = false;
   await page.getByRole("button", { name: "Retry connection" }).click();
   await expect.poll(() => loadsAfter).toBe(1);
+  // Counts the storage events this tab receives for the probe; the page's
+  // own listener, added first, has run by the time one is counted.
+  await page.evaluate(() => {
+    window.addEventListener("storage", (event) => {
+      if (event.key?.endsWith(":probe"))
+        document.body.dataset.probes = String(
+          Number(document.body.dataset.probes ?? "0") + 1,
+        );
+    });
+  });
   const other = await context.newPage();
   await other.goto("/privacy");
   // An empty entry fires the storage event and holds no change.
@@ -3687,6 +3697,7 @@ test("Retry connection runs the load a failed pass left due once, and again when
     localStorage.removeItem(key);
   }, `fitness:pending:v2:${owner}:probe`);
   await other.close();
+  await expect(page.locator("body")).toHaveAttribute("data-probes", "2");
   release();
   await expect.poll(() => loadsAfter).toBe(2);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
