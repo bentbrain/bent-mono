@@ -3,7 +3,6 @@ import {
   RaiseRefused,
   checkProduction,
   checkTestFlight,
-  declaredContract,
   loggedBuild,
   raiseArguments,
 } from "../scripts/contract-raise";
@@ -71,11 +70,6 @@ test("production must serve a deployment that understands the contract", async (
   await expect(
     checkProduction(5, () => Promise.reject(new TypeError("offline"))),
   ).rejects.toThrow("Couldn't reach");
-});
-
-test("the declared contract is read from the app contract source", () => {
-  expect(declaredContract("/** x */\nexport const appContract = 5;\n")).toBe(5);
-  expect(declaredContract("export const appContract = four;")).toBeUndefined();
 });
 
 test("the build number is the one the archive check logged", () => {

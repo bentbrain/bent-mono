@@ -21,6 +21,7 @@
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
 import { fenceTables, lockBusy } from "../src/server/fence";
+import { declaredContract } from "./records-contract";
 
 const production = "https://fitness.bent.build";
 const repository = "bentbrain/bent-mono";
@@ -93,12 +94,6 @@ export async function checkProduction(target: number, get: Fetch = fetch) {
       `Production understands records contract ${parsed.data.highest}. Release a website that understands ${target} first.`,
     );
   return parsed.data;
-}
-
-/** The `appContract` a copy of packages/fitness-contracts/src/app.ts declares. */
-export function declaredContract(source: string) {
-  const match = /^export const appContract = (\d+);$/m.exec(source);
-  return match ? Number(match[1]) : undefined;
 }
 
 type Gh = (path: string, raw?: boolean) => Promise<string>;
