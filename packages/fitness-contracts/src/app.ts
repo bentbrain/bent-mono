@@ -43,11 +43,87 @@ const contractThreeSettings = [
   "kettlebellsKg",
   "incrementsKg",
 ] as const;
+/**
+ * Catalogue exercises each contract adds. Builds before it don't know
+ * them, so they'd record their weights as one dumbbell and show no guide.
+ * Fitness refuses saves that use them until it serves that contract.
+ */
+const addedExercises: Record<number, readonly string[]> = {
+  5: [
+    "barbell-back-squat",
+    "barbell-bench-press",
+    "barbell-deadlift",
+    "barbell-romanian-deadlift",
+    "pull-up",
+    "dip",
+    "lat-pulldown",
+    "triceps-pushdown",
+    "barbell-overhead-press",
+    "barbell-bent-over-row",
+    "barbell-hip-thrust",
+    "leg-press",
+    "leg-extension",
+    "lying-leg-curl",
+    "machine-chest-press",
+    "machine-shoulder-press",
+    "seated-cable-row",
+    "face-pull",
+    "cable-fly",
+    "pallof-press",
+  ],
+};
+const exerciseContracts = new Map(
+  Object.entries(addedExercises).flatMap(([contract, ids]) =>
+    ids.map((id) => [id, Number(contract)] as const),
+  ),
+);
+/** The oldest contract whose builds know catalogue exercise `id`. */
+export function exerciseContract(id: string) {
+  return exerciseContracts.get(id) ?? 1;
+}
+/**
+ * The exercises a build can save while Fitness stores records up to
+ * `contract` (`AppRecords.contract`). Saves of the others would be refused
+ * until Fitness serves the contract that added them.
+ */
+export function storedExercises<T extends { id: string }>(
+  items: readonly T[],
+  contract: number,
+): T[] {
+  return items.filter((item) => exerciseContract(item.id) <= contract);
+}
+const routineIds = (routine: Routine | null | undefined) =>
+  routine?.exercises.map((exercise) => exercise.id) ?? [];
 const hasLoad = (exercise: Exercise) => exercise.load !== undefined;
 const routineHasLoad = (routine: Routine | null | undefined) =>
   routine?.exercises.some(hasLoad) ?? false;
 /** The oldest contract that can read `data`. */
 export function requiredContract(data: Entity): number {
+  return Math.max(
+    dataContract(data),
+    ...exerciseIds(data).map(exerciseContract),
+  );
+}
+/** Every exercise id `data` refers to. */
+function exerciseIds(data: Entity): string[] {
+  if (data.kind === "settings")
+    return [
+      ...data.routines.flatMap(routineIds),
+      ...Object.values(data.dayPlans ?? {}).flatMap((plan) =>
+        routineIds(plan.routine),
+      ),
+      ...Object.values(data.exerciseLinks ?? {}),
+    ];
+  const workout =
+    data.kind === "workout"
+      ? data
+      : data.kind === "workoutCorrection"
+        ? data.replacement
+        : null;
+  return workout?.exercises.map((item) => item.prescription.id) ?? [];
+}
+/** The oldest contract that reads every field `data` uses. */
+function dataContract(data: Entity): number {
   if (data.kind === "settings") {
     if (data.customExercises !== undefined || data.exerciseLinks !== undefined)
       return 4;

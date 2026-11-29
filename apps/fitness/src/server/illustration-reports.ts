@@ -18,7 +18,9 @@ export class ReportRuleError extends Error {}
 /**
  * Every sheet Fitness serves, as `<id>-<revision>`. Released builds keep
  * showing the revisions they shipped with, and the manifest keeps each of
- * them, so a report of any sheet an app can show is accepted.
+ * them, so a report of any sheet an app can show is accepted. An iPhone
+ * build can show a sheet before this release's catalogue has its guide,
+ * so reports follow the manifest rather than the guides here.
  */
 const sheets = new Set(
   Object.keys(manifest.pictures).flatMap((path) => {
@@ -26,7 +28,7 @@ const sheets = new Set(
     return match?.[1] ? [match[1]] : [];
   }),
 );
-const reportable = new Set(guides.map((guide) => guide.id));
+const reportable = new Set([...sheets].map((sheet) => sheet.slice(0, -11)));
 
 /**
  * Saves a report the website sent for `sentFor`, the account its page
