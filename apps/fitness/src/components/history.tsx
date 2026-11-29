@@ -10,7 +10,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Workout } from "@bent/fitness-contracts/domain";
 import { useAccount } from "./account-context";
-import { ConfirmButton, confirmAction } from "./confirm";
+import { ConfirmButton, confirmLeave } from "./confirm";
 import { ExerciseList, InputNotices, NotesField } from "./workout";
 import { useWorkoutInputs } from "./workout-inputs";
 import { ProgressTabs } from "./progress-screen";
@@ -354,7 +354,7 @@ function CorrectionEditor({
   useBlocker({
     shouldBlockFn: async () =>
       dirty &&
-      !(await confirmAction({
+      !(await confirmLeave({
         title: "Leave without saving this correction?",
         confirm: "Leave",
         cancel: "Keep editing",

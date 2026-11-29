@@ -9,6 +9,7 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@bent/ui/sdk/button";
 import type { ComponentProps } from "react";
+import { noteLeave, startPersonQuestion } from "./agent-hooks";
 
 /** A question for the person, worded as the iPhone app asks it. */
 export type Question = {
@@ -22,9 +23,23 @@ export type Question = {
 
 const ask = createConfirm<Question>();
 
-/** Asks the person in the page, and resolves true when they agree. */
-export function confirmAction(question: Question) {
-  return ask(question);
+async function askPerson(question: Question) {
+  const end = startPersonQuestion();
+  try {
+    return await ask(question);
+  } finally {
+    end();
+  }
+}
+
+/**
+ * Asks before leaving unsaved changes. When a browser agent's step led here,
+ * its call waits for the answer and fails if the person stays.
+ */
+export function confirmLeave(question: Question) {
+  const answer = askPerson(question);
+  noteLeave(answer);
+  return answer;
 }
 
 /**
@@ -52,7 +67,7 @@ export function ConfirmButton({
       {...props}
       data-agent-confirm={when ? agentConfirm : undefined}
       onClick={async (_event, details) => {
-        if (when && details.source !== "agent" && !(await ask(question)))
+        if (when && details.source !== "agent" && !(await askPerson(question)))
           return;
         await onConfirm(details.source);
       }}
@@ -61,7 +76,7 @@ export function ConfirmButton({
 }
 
 /**
- * Where `confirmAction` asks. Agents can't see or answer it: their steps on
+ * Where the app asks the person. Agents can't see or answer it: their steps on
  * marked controls are approved in the assistant's own question.
  */
 export function ConfirmDialog() {
@@ -72,6 +87,7 @@ export function ConfirmDialog() {
         className="agent-confirm"
         data-agent-hidden
         data-feedback-private
+        data-feedback-redact
       >
         {(state) => (
           <>

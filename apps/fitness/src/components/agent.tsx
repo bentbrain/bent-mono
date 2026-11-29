@@ -1,7 +1,13 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
-import { agentRefusal, startAgentCall } from "./agent-hooks";
+import {
+  agentRefusal,
+  onPersonAsked,
+  personAsked,
+  startAgentCall,
+  watchLeaves,
+} from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -11,6 +17,7 @@ import {
   AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
+import { useRouterState } from "@tanstack/react-router";
 
 type Request = { action: string };
 type Execute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -20,6 +27,8 @@ type Bridge = {
   ask: ReturnType<typeof createConfirm<Request>>;
   lifetime: AbortSignal;
   end: () => void;
+  /** Answers no to any question the assistant is waiting on, and closes it. */
+  dismiss: () => void;
   /** The suffix of the bridge's tool names, once registered. */
   id?: string;
 };
@@ -112,6 +121,23 @@ function createBridge(): Bridge {
   const closeLater = () => queueMicrotask(() => ask.controller.close());
   const lifetime = new AbortController();
   const live = () => !lifetime.signal.aborted;
+  // Closing the dialog doesn't answer it, so a dismissal answers no itself.
+  const waiting = new Set<() => void>();
+  const dismiss = () => {
+    for (const refuse of waiting) refuse();
+    closeLater();
+  };
+  const question = (action: string) => {
+    let refuse = (): void => undefined;
+    return new Promise<boolean>((resolve) => {
+      refuse = () => resolve(false);
+      waiting.add(refuse);
+      ask({ action }).then(resolve, refuse);
+    }).finally(() => waiting.delete(refuse));
+  };
+  // The person's own question goes in front, and the assistant's step that
+  // was waiting is refused.
+  const stopClosing = onPersonAsked(dismiss);
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
@@ -123,8 +149,12 @@ function createBridge(): Bridge {
       if (!step.confirm) return true;
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
+      if (personAsked())
+        throw new Error(
+          "The person is answering a question in the app. Try again after they answer.",
+        );
       signal.addEventListener("abort", closeLater, { once: true });
-      return (await ask({ action: step.confirm })) && live();
+      return (await question(step.confirm)) && live();
     },
   });
   const refused = (message = closed, step = 0) => ({
@@ -174,10 +204,27 @@ function createBridge(): Bridge {
           lifetime.signal,
         );
         const end = startAgentCall();
+        const leaving = watchLeaves();
         try {
           const result = await agent.act(request.data, { signal });
+          leaving.stop();
+          // A call whose steps went through and left unsaved changes waits for
+          // the person's answer. A call that failed already reports why.
+          if (result.ok)
+            for (const answer of leaving.asked)
+              if (!(await answer) && live())
+                return {
+                  ...result,
+                  ok: false,
+                  error: {
+                    step: Math.max(0, result.steps.length - 1),
+                    message:
+                      "The person chose to keep their unsaved changes, so the page didn't change.",
+                  },
+                };
           return live() ? result : refused();
         } finally {
+          leaving.stop();
           end();
           release();
         }
@@ -200,9 +247,11 @@ function createBridge(): Bridge {
     tools,
     ask,
     lifetime: lifetime.signal,
+    dismiss,
     end: () => {
       lifetime.abort();
-      closeLater();
+      stopClosing();
+      dismiss();
     },
   };
 }
@@ -242,6 +291,11 @@ function registerBrowserTools(bridge: Bridge, signal: AbortSignal) {
 export function AgentBridge() {
   const [bridge, setBridge] = useState<Bridge>();
   const current = useRef<Bridge>(undefined);
+  const href = useRouterState({ select: (state) => state.location.href });
+  // A question about the page before isn't about this one.
+  useEffect(() => {
+    bridge?.dismiss();
+  }, [bridge, href]);
   useEffect(() => {
     const next = createBridge();
     current.current = next;

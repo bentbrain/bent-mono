@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
@@ -220,10 +220,12 @@ export function ExerciseHelp({
   prescription?: Exercise;
 }) {
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const name = guideFor(id) ? nameFor(id) : (prescription?.name ?? nameFor(id));
   return (
     <>
       <Button
+        ref={opener}
         className="help-button"
         aria-label={`How to do ${name}`}
         aria-haspopup="dialog"
@@ -234,7 +236,13 @@ export function ExerciseHelp({
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogBackdrop className="sheet-backdrop" />
-        <DialogContent className="sheet">
+        <DialogContent
+          className="sheet"
+          // The sheet renders outside the screen, so it carries its own privacy marks.
+          data-feedback-private
+          data-feedback-redact
+          finalFocus={() => opener.current}
+        >
           <div className="sheet-body">
             <div className="sheet-head">
               <DialogTitle>{name}</DialogTitle>

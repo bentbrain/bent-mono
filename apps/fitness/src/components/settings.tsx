@@ -27,7 +27,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ChoiceField, download, Hidden, TextField } from "./fields";
 import { deletePhoto, listPhotos, uploadPhoto } from "../server/photos";
 import { useAccount } from "./account-context";
-import { ConfirmButton, confirmAction } from "./confirm";
+import { ConfirmButton, confirmLeave } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 import { flushSync } from "react-dom";
 function formatDumbbells(values: number[], units: Settings["units"]) {
@@ -169,7 +169,7 @@ export function SettingsEditor({
   useBlocker({
     shouldBlockFn: async () =>
       dirty &&
-      !(await confirmAction({
+      !(await confirmLeave({
         title: "Discard unsaved changes?",
         description: "Leave Settings and discard your unsaved changes?",
         confirm: "Discard",

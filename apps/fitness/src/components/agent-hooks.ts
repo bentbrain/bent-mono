@@ -24,6 +24,61 @@ export function startAgentCall() {
   };
 }
 
+let asking = 0;
+const closers = new Set<() => void>();
+const leaves = new Set<(answer: Promise<boolean>) => void>();
+
+/**
+ * Runs `close` whenever the app asks the person something itself, so a
+ * question the assistant is waiting on doesn't sit under it. Returns a
+ * function that stops it.
+ */
+export function onPersonAsked(close: () => void) {
+  closers.add(close);
+  return () => {
+    closers.delete(close);
+  };
+}
+
+/**
+ * Marks a question to the person as open until the returned function runs,
+ * and closes any question the assistant is waiting on.
+ */
+export function startPersonQuestion() {
+  for (const close of closers) close();
+  asking++;
+  let ended = false;
+  return () => {
+    if (!ended) asking--;
+    ended = true;
+  };
+}
+
+/** Whether the app is asking the person something. */
+export function personAsked() {
+  return asking > 0;
+}
+
+/** Tells the calls watching that the person was asked about leaving unsaved changes. */
+export function noteLeave(answer: Promise<boolean>) {
+  for (const watch of leaves) watch(answer);
+}
+
+/** Collects the questions about leaving unsaved changes asked until `stop` runs. */
+export function watchLeaves() {
+  const asked: Promise<boolean>[] = [];
+  const watch = (answer: Promise<boolean>) => {
+    asked.push(answer);
+  };
+  leaves.add(watch);
+  return {
+    asked,
+    stop: () => {
+      leaves.delete(watch);
+    },
+  };
+}
+
 /**
  * Whether focus moving to `next` is an agent's doing: UI SDK opens a popup,
  * like a select's list or a question to the person, while an agent's call

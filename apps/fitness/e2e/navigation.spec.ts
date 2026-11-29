@@ -1922,6 +1922,8 @@ test("the week board selects days in place, keeps date context and starts today'
     .click();
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
   await expect(sheet).toContainText("Strength A · 3 × 8–12 reps · 2:00 rest");
+  // The sheet renders outside the screen and keeps its own privacy marks.
+  await expect(sheet).toHaveAttribute("data-feedback-redact");
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(/\/\?date=2026-01-09$/);
@@ -2233,6 +2235,7 @@ test("reorganise days manually preserves the next week and recovers after reload
   const rows = panel.getByRole("listitem");
   await expect(rows).toHaveCount(7);
   await expect(panel.getByText("No changes yet.")).toBeVisible();
+  await expect(panel).toHaveAttribute("data-feedback-redact");
   await expect(
     panel.getByRole("button", { name: "Save week", exact: true }),
   ).toBeDisabled();

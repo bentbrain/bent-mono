@@ -46,6 +46,7 @@ const rowDay = (day: string) =>
 export function ReorganiseWeek({ monday }: { monday: string }) {
   const { sync, settings, today } = useAccount();
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [order, setOrder] = useState<string[]>([]);
   const [picked, setPicked] = useState<string>();
@@ -72,6 +73,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   return (
     <div className="reorganise-week">
       <Button
+        ref={opener}
         className="text-link"
         disabled={!canReorganise(settings, movable)}
         onClick={() => {
@@ -101,7 +103,8 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
             "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
           confirm: "Reset week",
         }}
-        agentConfirm="Resets this week to the repeating schedule"
+        // Names the week, so an approval for one week can't reset another.
+        agentConfirm={`Resets ${formatShortDate(days[0] ?? monday)} – ${formatShortDate(days[6] ?? monday)} to the repeating schedule`}
         onConfirm={(source) => {
           const latest = sync.latest(settingsId);
           if (
@@ -137,7 +140,13 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         }}
       >
         <DialogBackdrop className="sheet-backdrop" />
-        <DialogContent className="sheet">
+        <DialogContent
+          className="sheet"
+          // The sheet renders outside the screen, so it carries its own privacy marks.
+          data-feedback-private
+          data-feedback-redact
+          finalFocus={() => opener.current}
+        >
           <div className="sheet-body">
             <div className="sheet-head">
               <DialogTitle>Reorganise week</DialogTitle>
