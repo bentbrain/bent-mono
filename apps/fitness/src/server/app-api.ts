@@ -6,12 +6,17 @@ import {
 } from "@bent/fitness-contracts";
 import type { ApiErrorCode } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
+import { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { z } from "zod";
 import { invitedEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
 import { deviceClientIds } from "./config";
 import { minimumAppContract } from "./contract";
 import { exportResponse } from "./export";
+import {
+  ReportRuleError,
+  saveIllustrationReport,
+} from "./illustration-reports";
 import {
   PhotoRuleError,
   photoList,
@@ -26,7 +31,8 @@ import { StoreRuleError, loadRecords, saveRecord } from "./store";
  * an OAuth access token that Clerk issued to one of the app's OAuth
  * applications (`FITNESS_DEVICE_CLIENT_IDS`) for the MCP endpoint. Reads
  * need `fitness:read`. Saving a record needs both scopes, since its reply
- * can carry the current record. Photo changes need `fitness:write`. API
+ * can carry the current record. Photo changes and illustration reports need
+ * `fitness:write`. API
  * keys, device keys, other OAuth clients and browser sessions are refused.
  */
 type Need = "read" | "write";
@@ -36,7 +42,11 @@ const noStore = { "Cache-Control": "no-store" };
  * can run to several megabytes, so record changes may use the 4.5 MB a
  * Vercel function accepts. Photos are at most 2 MB before base64.
  */
-const limits = { record: 4.5 * 1024 * 1024, photo: 3 * 1024 * 1024 };
+const limits = {
+  record: 4.5 * 1024 * 1024,
+  photo: 3 * 1024 * 1024,
+  report: 8 * 1024,
+};
 /** The time authentication may take in all, Clerk lookups included. */
 const timing = { authMs: 10_000 };
 const defaultTiming = { ...timing };
@@ -193,7 +203,11 @@ async function guarded(work: () => Promise<Response>) {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof StoreRuleError || error instanceof PhotoRuleError)
+    if (
+      error instanceof StoreRuleError ||
+      error instanceof PhotoRuleError ||
+      error instanceof ReportRuleError
+    )
       return failure(error.message, "invalid_request", 422);
     console.error("fitness.app.failed", {
       name: error instanceof Error ? error.name : typeof error,
@@ -268,6 +282,21 @@ export async function handlePhotoDelete(request: Request, id: string) {
   if (!parsed.success)
     return failure("Photo not found.", "invalid_request", 404);
   return guarded(async () => json(await photoRemove(auth.owner, parsed.data)));
+}
+
+/**
+ * `POST /api/app/illustration-reports`: reports that an exercise
+ * illustration looks wrong. The reply's `status` is `updated` when the
+ * account already had an open report of that sheet.
+ */
+export async function handleIllustrationReport(request: Request) {
+  const auth = await authenticateApp(request, ["write"]);
+  if (!auth.ok) return auth.response;
+  const body = await readJson(request, limits.report, IllustrationReport);
+  if (!body.ok) return body.response;
+  return guarded(async () =>
+    json(await saveIllustrationReport(auth.owner, body.value)),
+  );
 }
 
 /** `GET /api/app/export`: the `bent-fitness-v1` account export. */

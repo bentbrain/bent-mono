@@ -51,6 +51,7 @@ const paths = {
     </>
   ),
   grip: <path d="M5 8h14M5 12h14M5 16h14" />,
+  flag: <path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" />,
   run: (
     <>
       <circle cx="15" cy="4.5" r="2" />

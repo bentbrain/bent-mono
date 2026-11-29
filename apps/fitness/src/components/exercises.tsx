@@ -36,6 +36,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
+import { IllustrationReport } from "./illustration-report";
 
 const guideFor = (id: string) => guides.find((guide) => guide.id === id);
 const nameFor = (settings: Settings, id: string) =>
@@ -349,6 +350,11 @@ function ExerciseDetail({
           AI-generated reference. Compare both views with the written cues and
           video demonstration.
         </figcaption>
+        <IllustrationReport
+          exercise={guide.id}
+          revision={guide.revision}
+          name={nameFor(settings, id)}
+        />
       </figure>
       <div className="exercise-copy">
         <Button

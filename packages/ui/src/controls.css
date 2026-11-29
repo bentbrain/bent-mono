@@ -155,6 +155,7 @@ textarea.bent-control {
 }
 .bent-segment:focus-visible,
 .bent-checkbox:focus-visible,
+.bent-radio:focus-visible,
 .bent-select-trigger:focus-visible {
   outline: 2px solid var(--bent-control-accent, var(--bent-color-accent-light));
   outline-offset: 3px;
@@ -195,7 +196,44 @@ textarea.bent-control {
     var(--bent-control-background, var(--bent-color-background-light));
   transform: translateY(-1px) rotate(45deg);
 }
+.bent-radios {
+  display: grid;
+  gap: 4px;
+}
+.bent-radio-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.bent-radio {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: var(--bent-border-width) solid currentColor;
+  border-radius: 50%;
+  background: var(
+    --bent-control-background,
+    var(--bent-color-background-light)
+  );
+  color: inherit;
+  cursor: pointer;
+}
+.bent-radio[data-checked] {
+  border-color: var(--bent-control-accent, var(--bent-color-accent-light));
+}
+.bent-radio-indicator {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bent-control-accent, var(--bent-color-accent-light));
+}
 .bent-checkbox[data-disabled],
+.bent-radio[data-disabled],
 .bent-segment[data-disabled],
 .bent-select-trigger[data-disabled] {
   opacity: 0.45;

@@ -4,7 +4,7 @@ The bent Fitness iPhone app reads and changes the account through `/api/app`.
 
 ## Authentication
 
-Send an OAuth access token as `Authorization: Bearer <token>`. The token must name the MCP endpoint as its audience, come from an OAuth application listed in `FITNESS_DEVICE_CLIENT_IDS` and belong to an invited account. Reads need `fitness:read`. Saving a record needs `fitness:read` and `fitness:write`, and photo changes need `fitness:write`. API keys, device keys, other OAuth applications and browser cookies are refused.
+Send an OAuth access token as `Authorization: Bearer <token>`. The token must name the MCP endpoint as its audience, come from an OAuth application listed in `FITNESS_DEVICE_CLIENT_IDS` and belong to an invited account. Reads need `fitness:read`. Saving a record needs `fitness:read` and `fitness:write`, and photo changes and illustration reports need `fitness:write`. API keys, device keys, other OAuth applications and browser cookies are refused.
 
 ## Contract version
 
@@ -23,6 +23,7 @@ A request without the header counts as version 1. An older build gets `426` aski
 - `GET /api/app/records` returns `{"owner", "records", "contract"}`: every record in the account, and in `contract` the minimum records version Fitness serves, which the app compares with its own before offering newer fields.
 - `POST /api/app/records` saves one change: `{"id", "revision", "operationId", "data"}`, with `data: null` to remove the record. It returns `{"status": "saved", "record"}`, or `{"status": "conflict", "current"}` when the revision is out of date. Once a save succeeds, repeating it with the same `operationId` returns the first reply, and reusing that ID for a different mutation gets `422`. A conflict records nothing, so retry it with a new ID after loading the current record.
 - `GET /api/app/photos` lists equipment photos as `{"photos": [{"id", "name", "type"}]}`. `POST /api/app/photos` saves one as `{"id", "name", "type", "base64"}`, once per `id`. Photos are JPEG, PNG or WebP up to 2 MB, and an account keeps up to 20. `GET` and `DELETE /api/app/photos/<id>` read and remove one.
+- `POST /api/app/illustration-reports` reports that an exercise illustration looks wrong: `{"exercise", "revision", "reason", "note"}`, where `revision` is the guide's illustration revision the app shows, `reason` is `video`, `body`, `equipment`, `labels` or `other`, and `note` is optional text up to 280 characters, required for `other`. It returns `{"status": "sent"}`, or `{"status": "updated"}` when the account already had an open report of that sheet, which now has the new reason and note. An exercise without an illustration, or a revision Fitness doesn't serve, gets `422`.
 - `GET /api/app/export` returns the same `bent-fitness-v1` file as Settings → Export.
 
 ## Errors
@@ -34,7 +35,7 @@ A request without the header counts as version 1. An older build gets `426` aski
 | `403 client_not_allowed` | The token's OAuth application isn't in `FITNESS_DEVICE_CLIENT_IDS`                              |
 | `403 insufficient_scope` | The token lacks a scope the route needs                                                         |
 | `403 not_invited`        | The account's verified primary email isn't on the invitation list                               |
-| `413 payload_too_large`  | A record change over 4.5 MB, or a photo request body over 3 MB                                  |
-| `422 invalid_request`    | A record or photo rule refused the change; `error` is safe to show                              |
+| `413 payload_too_large`  | A record change over 4.5 MB, a photo request body over 3 MB or a report over 8 KB               |
+| `422 invalid_request`    | A record, photo or report rule refused the change; `error` is safe to show                      |
 | `426`                    | The app is older than Fitness serves. Update it; queued changes stay on the phone               |
 | `503 auth_unavailable`   | Clerk didn't answer within 10 seconds, or account services aren't configured. Try again shortly |

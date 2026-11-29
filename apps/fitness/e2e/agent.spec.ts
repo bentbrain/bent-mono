@@ -108,13 +108,16 @@ test.beforeEach(async ({ page, context }) => {
     .parse(await response.json());
   const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
   try {
-    // Plan proposals reference the account. Databases that haven't had
-    // the proposals table applied yet have none to remove.
-    const [{ proposals }] =
-      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals`;
+    // Plan proposals and illustration reports reference the account.
+    // Databases that haven't had those tables applied yet have none to
+    // remove.
+    const [{ proposals, reports }] =
+      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
     for (const user of users) {
       if (proposals)
         await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
+      if (reports)
+        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
@@ -424,6 +427,28 @@ test("each page load registers tools under names of its own", async ({
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const second = await toolNames(page);
   expect(second.filter((name) => first.includes(name))).toEqual([]);
+});
+
+test("an agent's report from an illustration sheet waits for the person", async ({
+  page,
+}) => {
+  await page.goto("/guides?exercise=squat");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page
+    .getByRole("button", { name: "Report a problem with this illustration" })
+    .click();
+  const form = page.getByRole("dialog", { name: "Report a problem" });
+  await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
+  const ask = page.getByRole("alertdialog", {
+    name: "Allow your assistant to do this?",
+  });
+  const sent = act(page, [{ ref: "Send report", action: "press" }]);
+  await expect(ask).toContainText(
+    "Sends a report about the Goblet squat illustration to the app owner",
+  );
+  await ask.getByRole("button", { name: "Allow" }).click();
+  expect((await sent).ok).toBe(true);
+  await expect(form.getByRole("status")).toContainText("Report sent");
 });
 
 test("an agent's marked step is refused while a native modal is open", async ({

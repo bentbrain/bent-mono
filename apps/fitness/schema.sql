@@ -166,3 +166,25 @@ CREATE TABLE IF NOT EXISTS fitness_custom_exercise_demand (
   last_requested date NOT NULL DEFAULT current_date,
   PRIMARY KEY (name, equipment, load, pattern)
 );
+-- Reports that an exercise illustration looks wrong. A row holds the
+-- exercise, the revision of the sheet the person was viewing, one of the
+-- report reasons in @bent/fitness-contracts/reports and an optional note.
+-- status is open until the app owner resolves it with
+-- scripts/illustration-reports.ts. Each account has at most one open report
+-- per sheet revision; reporting that sheet again replaces its reason and
+-- note.
+CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+  exercise text NOT NULL CHECK (exercise ~ '^[a-z0-9-]{1,80}$'),
+  revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{10}$'),
+  reason text NOT NULL CHECK (reason IN ('video','body','equipment','labels','other')),
+  note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 280),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  CHECK ((status = 'open') = (resolved_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
