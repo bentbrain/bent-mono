@@ -13,11 +13,12 @@
 //   submissions-query --build-list <eas build:list JSON> --sha <sha> --out <path>
 //   check-no-submissions --build-list <path> --sha <sha> --file <EAS GraphQL reply>
 //   check-no-earlier-submit --sha <sha>   (reads GH_TOKEN, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT)
-//   build-phase --log <eas build output>
-//   verify-archive --archive <ipa> --log <eas build output> --version-file <eas build:version:get JSON>
+//   record-build-job --sha <sha> --out <path>   (reads EAS_LOCAL_BUILD_PLUGIN_INPUT, from local-build-plugin.sh)
+//   build-phase --log <eas build log>
+//   verify-archive --archive <ipa> --log <eas build log> --expected <record-build-job output>
 //                  --oauth-file <path> --work-dir <dir> --out <path>
-//   app-submissions-query --out <path>
-//   submission-status --before <EAS GraphQL reply> --file <EAS GraphQL reply>
+//   submission-query --submit-output <eas submit output> --out <path>
+//   submission-status --query <submission-query output> --file <EAS GraphQL reply>
 //   summary --file <verify-archive output> --sha <sha> [--status <status>]
 //
 // Nothing here prints the build output or a provider's reply: build-phase
@@ -629,13 +630,41 @@ export function summary(value) {
 }
 
 /**
- * The iOS build number EAS holds for the app, from `eas build:version:get
- * --json`. The build takes the next number before it starts, so this is the
- * number the archive must carry.
+ * What the build must produce, from the job the EAS CLI hands the local
+ * build plugin: a production store build of `sha` for iOS, with the build
+ * number EAS assigned it and the app version from the app config.
  */
-export function remoteBuildNumber(reply) {
-  if (!isBundleVersion(reply?.buildNumber)) fail("EAS reported a malformed build number.");
-  return reply.buildNumber;
+export function buildJobRecord(input, sha) {
+  const { job, metadata } = input ?? {};
+  if (
+    job?.platform !== "ios" ||
+    metadata?.buildProfile !== "production" ||
+    metadata.distribution !== "store" ||
+    metadata.gitCommitHash !== sha ||
+    !job.secrets?.buildCredentials
+  )
+    fail("The local build job is not a production store build of the qualified commit.");
+  const buildNumber = job.version?.buildNumber;
+  const version = metadata.appVersion;
+  if (!isBundleVersion(buildNumber) || metadata.appBuildVersion !== buildNumber || !isBundleVersion(version))
+    fail("The local build job has a malformed version or build number.");
+  return { sha, version, buildNumber };
+}
+
+/** A build job record read back from its file, checked again. */
+export function buildJobRecordFromFile(record) {
+  if (!SHA.test(record?.sha ?? "") || !isBundleVersion(record.version) || !isBundleVersion(record.buildNumber))
+    fail("The build job record holds a value that is not a commit or an app version.");
+  return { sha: record.sha, version: record.version, buildNumber: record.buildNumber };
+}
+
+/** The local build job from the plugin's input variable: base64 JSON, as the EAS CLI encodes it. */
+export function decodeBuildJob(encoded) {
+  try {
+    return JSON.parse(Buffer.from(String(encoded), "base64").toString("utf8"));
+  } catch {
+    return fail("The local build job was not valid base64 JSON.");
+  }
 }
 
 /**
@@ -870,56 +899,52 @@ export function checkNoSubmissions(reply, buildIds) {
 /** The submission statuses EAS reports. */
 const submissionStatuses = new Set(["AWAITING_BUILD", "IN_QUEUE", "IN_PROGRESS", "FINISHED", "ERRORED", "CANCELED"]);
 
-/** At most this many of the app's latest iOS submissions are compared. */
-export const appSubmissionsLimit = 20;
-
 /**
- * The EAS GraphQL request for the app's latest iOS submissions, newest
- * first, sent by curl in a step with the Expo token before and after the
- * submission.
+ * The ID of the submission `eas submit` made, from its captured output, which
+ * prints the submission's page on expo.dev. Exactly one submission of this
+ * project must appear there.
  */
-export function appSubmissionsQuery(projectId) {
-  if (!isUuid(projectId)) fail("Pass the EAS project ID.");
+export function submissionIdFrom(output, { owner, slug }) {
+  const page = new RegExp(
+    `https://expo\\.dev/accounts/${owner}/projects/${slug}/submissions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f-])`,
+    "gi",
+  );
+  const ids = new Set([...String(output).replace(ansi, "").matchAll(page)].map((match) => match[1].toLowerCase()));
+  if (ids.size !== 1) fail("The EAS submit output does not name exactly one submission of this project.");
+  return [...ids][0];
+}
+
+/** The EAS GraphQL request for one submission, sent by curl in a step with the Expo token. */
+export function submissionQuery(submissionId) {
+  if (!isUuid(submissionId)) fail("Pass the EAS submission ID.");
   return {
-    query: `query AppSubmissions($appId: String!) { app { byId(appId: $appId) { id submissions(filter: { platform: IOS }, offset: 0, limit: ${appSubmissionsLimit}) { id status } } } }`,
-    variables: { appId: projectId },
+    query: "query Submission($id: ID!) { submissions { byId(submissionId: $id) { id status platform app { id } } } }",
+    variables: { id: submissionId },
   };
 }
 
-/** The app's submissions from the GraphQL reply, each a UUID with a known status. */
-function appSubmissions(reply, projectId) {
-  if (reply?.errors?.length) fail("EAS could not list the app's submissions.");
-  const app = reply?.data?.app?.byId;
-  if (!app || app.id !== projectId || !Array.isArray(app.submissions)) fail("EAS did not list the app's submissions.");
-  for (const submission of app.submissions)
-    if (!isUuid(submission?.id) || !submissionStatuses.has(submission.status))
-      fail("EAS reported a malformed submission.");
-  return app.submissions;
+/** The submission this run made, as safe values: its ID and status, for this project's iOS app. */
+export function submissionStatus(reply, submissionId, projectId) {
+  if (reply?.errors?.length) fail("EAS could not read the submission.");
+  const submission = reply?.data?.submissions?.byId;
+  if (submission?.id !== submissionId || submission.platform !== "IOS" || submission.app?.id !== projectId)
+    fail("EAS did not report this run's iOS submission.");
+  if (!submissionStatuses.has(submission.status)) fail("EAS reported a malformed submission.");
+  return { submissionId, status: submission.status };
 }
 
 /**
- * The submission this run made: the one submission EAS lists after it that
- * it did not list before, as safe values, its ID and status.
+ * Checks the archive the local build wrote against its log and the version
+ * and build number its job named, and returns the build's safe summary.
  */
-export function newSubmission(before, after, projectId) {
-  const earlier = new Set(appSubmissions(before, projectId).map((submission) => submission.id));
-  const added = appSubmissions(after, projectId).filter((submission) => !earlier.has(submission.id));
-  if (added.length !== 1) fail("EAS does not list exactly one new submission of the app.");
-  return { submissionId: added[0].id, status: added[0].status };
-}
-
-/**
- * Checks the archive the local build wrote against its output and the build
- * number EAS assigned, and returns the build's safe summary.
- */
-async function verifyArchive({ archive, log, buildNumber, oauth, workDir }) {
+async function verifyArchive({ archive, log, expected, oauth, workDir }) {
   checkXcodeLog(await readFile(log, "utf8"));
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const artifact = await checkArchive(archive, workDir, oauth);
   if (!isBundleVersion(artifact.version) || !isBundleVersion(artifact.buildNumber))
     fail("The archive's version or build number is not in Apple's format.");
-  if (artifact.buildNumber !== buildNumber)
-    fail("The archive's build number is not the one EAS assigned to this build.");
+  if (artifact.buildNumber !== expected.buildNumber || artifact.version !== expected.version)
+    fail("The archive's version or build number is not the one its build job named.");
   return summary({ status: "built", version: artifact.version, buildNumber: artifact.buildNumber });
 }
 
@@ -1109,33 +1134,41 @@ const commands = {
     const phase = lastBuildPhase(await readFile(required(found, "--log"), "utf8"));
     console.log(phase ? `The local build stopped in ${phase}.` : "The local build output names no build phase.");
   },
+  async "record-build-job"(argv) {
+    const found = options(argv, { values: ["--sha", "--out"] });
+    const record = buildJobRecord(decodeBuildJob(process.env.EAS_LOCAL_BUILD_PLUGIN_INPUT), requireSha(found["--sha"]));
+    await writeFile(required(found, "--out"), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    console.log(`The local build job builds ${record.version} (${record.buildNumber}) of the qualified commit.`);
+  },
   async "verify-archive"(argv) {
     const found = options(argv, {
-      values: ["--archive", "--log", "--version-file", "--oauth-file", "--work-dir", "--out"],
+      values: ["--archive", "--log", "--expected", "--oauth-file", "--work-dir", "--out"],
     });
+    const expected = buildJobRecordFromFile(await readResponse(required(found, "--expected"), "The build job record"));
     const result = await verifyArchive({
       archive: resolve(required(found, "--archive")),
       log: resolve(required(found, "--log")),
-      buildNumber: remoteBuildNumber(
-        await readResponse(required(found, "--version-file"), "The EAS build number response"),
-      ),
+      expected,
       oauth: await readOAuthFile(found),
       workDir: resolve(required(found, "--work-dir")),
     });
     await writeJson(required(found, "--out"), result);
     console.log(JSON.stringify(result));
   },
-  async "app-submissions-query"(argv) {
-    const found = options(argv, { values: ["--out"] });
-    const { projectId } = await configSummary();
-    await writeFile(required(found, "--out"), `${JSON.stringify(appSubmissionsQuery(projectId))}\n`, { mode: 0o600 });
+  async "submission-query"(argv) {
+    const found = options(argv, { values: ["--submit-output", "--out"] });
+    const { metadata } = await configSummary();
+    const id = submissionIdFrom(await readFile(required(found, "--submit-output"), "utf8"), metadata);
+    await writeFile(required(found, "--out"), `${JSON.stringify(submissionQuery(id))}\n`, { mode: 0o600 });
   },
   async "submission-status"(argv) {
-    const found = options(argv, { values: ["--before", "--file"] });
+    const found = options(argv, { values: ["--query", "--file"] });
     const { projectId } = await configSummary();
-    const { submissionId, status } = newSubmission(
-      await readResponse(required(found, "--before"), "The earlier EAS submissions response"),
-      await readResponse(required(found, "--file"), "The EAS submissions response"),
+    const query = await readResponse(required(found, "--query"), "The submission lookup");
+    const id = isUuid(query?.variables?.id) ? query.variables.id : fail("The submission lookup names no submission.");
+    const { submissionId, status } = submissionStatus(
+      await readResponse(required(found, "--file"), "The EAS submission response"),
+      id,
       projectId,
     );
     console.log(`EAS submission ${submissionId}: ${status}.`);
