@@ -4,6 +4,9 @@ import { database } from "./db";
 import { proposalOf } from "./store";
 import { requireReader, storedContractReadOnly } from "./contract";
 
+/** Thrown inside an export's snapshot once the client stops the download. */
+class ExportCancelled extends Error {}
+
 const reportRow = z.object({
   exercise: z.string(),
   revision: z.string(),
@@ -25,11 +28,21 @@ const reportRow = z.object({
 export async function exportResponse(owner: string, reader?: number) {
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
+  // A download the client stops ends the snapshot early; nothing is sent
+  // to the stream after that.
+  let cancelled = false;
   const stream = new ReadableStream<Uint8Array>({
     start(started) {
       controller = started;
     },
+    cancel() {
+      cancelled = true;
+    },
   });
+  const push = (chunk: Uint8Array) => {
+    if (cancelled) throw new ExportCancelled();
+    controller.enqueue(chunk);
+  };
   let ready = () => {};
   let refuse: (error: unknown) => void = () => {};
   const decided = new Promise<void>((resolve, reject) => {
@@ -41,7 +54,7 @@ export async function exportResponse(owner: string, reader?: number) {
       const { tables, minimum } = await storedContractReadOnly(sql);
       requireReader(reader, minimum);
       ready();
-      controller.enqueue(
+      push(
         encoder.encode(
           '{"format":"bent-fitness-v1","exportedAt":' +
             JSON.stringify(new Date().toISOString()) +
@@ -57,35 +70,31 @@ export async function exportResponse(owner: string, reader?: number) {
             ...row,
             updatedAt: z.coerce.date().parse(row.updated_at).toISOString(),
           });
-          controller.enqueue(
-            encoder.encode(separator + JSON.stringify(record)),
-          );
+          push(encoder.encode(separator + JSON.stringify(record)));
           separator = ",";
         }
       }
       // Plan proposals assistants made, with their status, outside the
       // synced records.
-      controller.enqueue(encoder.encode('],"planProposals":['));
+      push(encoder.encode('],"planProposals":['));
       separator = "";
       for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM ${sql(tables.proposals)} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         25,
       )) {
         for (const row of rows) {
-          controller.enqueue(
-            encoder.encode(separator + JSON.stringify(proposalOf(row))),
-          );
+          push(encoder.encode(separator + JSON.stringify(proposalOf(row))));
           separator = ",";
         }
       }
       // Reports the owner sent about exercise illustrations.
-      controller.enqueue(encoder.encode('],"illustrationReports":['));
+      push(encoder.encode('],"illustrationReports":['));
       separator = "";
       for await (const rows of sql`SELECT exercise,revision,reason,note,status,created_at,updated_at,resolved_at FROM fitness_illustration_reports WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         25,
       )) {
         for (const row of rows) {
           const report = reportRow.parse(row);
-          controller.enqueue(
+          push(
             encoder.encode(
               separator +
                 JSON.stringify({
@@ -103,7 +112,7 @@ export async function exportResponse(owner: string, reader?: number) {
           separator = ",";
         }
       }
-      controller.enqueue(encoder.encode('],"photos":['));
+      push(encoder.encode('],"photos":['));
       separator = "";
       for await (const rows of sql`SELECT id,name,content_type,bytes FROM fitness_photos WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         1,
@@ -117,7 +126,7 @@ export async function exportResponse(owner: string, reader?: number) {
               bytes: z.instanceof(Uint8Array),
             })
             .parse(row);
-          controller.enqueue(
+          push(
             encoder.encode(
               separator +
                 JSON.stringify({
@@ -131,17 +140,20 @@ export async function exportResponse(owner: string, reader?: number) {
           separator = ",";
         }
       }
-      controller.enqueue(encoder.encode("]}"));
+      push(encoder.encode("]}"));
     })
     .then(
-      () => controller.close(),
+      () => {
+        if (!cancelled) controller.close();
+      },
       (error: unknown) => {
         // Before the reply, the error decides its status; after, it ends
-        // the download.
+        // the download, unless the client already stopped it.
         refuse(error);
-        controller.error(error);
+        if (!cancelled) controller.error(error);
       },
-    );
+    )
+    .catch(() => undefined);
   await decided;
   return new Response(stream, {
     headers: {

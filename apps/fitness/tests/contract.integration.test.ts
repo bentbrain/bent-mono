@@ -498,6 +498,91 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "an export the client stops ends without an unhandled error",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      // Stopped as the export finishes, and part way through a longer one.
+      for (const records of [1, 61]) {
+        for (let i = 1; i < records; i++)
+          await saveRecord(owner, {
+            operationId: crypto.randomUUID(),
+            id: crypto.randomUUID(),
+            revision: 0,
+            data: {
+              kind: "meal",
+              date: "2026-11-20",
+              name: `Meal ${i}`,
+              calories: 400,
+              protein: 20,
+            },
+          });
+        const response = await exportResponse(owner, 5);
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("The export has no body.");
+        expect((await reader.read()).done).toBe(false);
+        await reader.cancel();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(unhandled).toEqual([]);
+        // The snapshot's connection is free again.
+        expect((await loadServed(owner, 5)).records).toHaveLength(records);
+      }
+      // Stopped just as the last part arrives, before the export closes:
+      // a stream that throws, as streams do, on a close after a cancel.
+      const Original = globalThis.ReadableStream;
+      const decoder = new TextDecoder();
+      class StoppedAtTheEnd<R> extends Original<R> {
+        constructor(source?: UnderlyingDefaultSource<R>) {
+          let stopped = false;
+          super({
+            ...source,
+            start(controller) {
+              const enqueue = controller.enqueue.bind(controller);
+              const close = controller.close.bind(controller);
+              controller.enqueue = (chunk?: R) => {
+                if (stopped)
+                  throw new TypeError(
+                    "Invalid state: Controller is already closed",
+                  );
+                enqueue(chunk);
+                if (
+                  chunk instanceof Uint8Array &&
+                  decoder.decode(chunk) === "]}"
+                ) {
+                  stopped = true;
+                  void source?.cancel?.("stopped");
+                }
+              };
+              controller.close = () => {
+                if (stopped)
+                  throw new TypeError(
+                    "Invalid state: Controller is already closed",
+                  );
+                close();
+              };
+              return source?.start?.(controller);
+            },
+          });
+        }
+      }
+      globalThis.ReadableStream = StoppedAtTheEnd as typeof ReadableStream;
+      try {
+        await exportResponse(owner, 5);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      } finally {
+        globalThis.ReadableStream = Original;
+      }
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
+  },
+);
+
+test.skipIf(!configured)(
   "keys, indexes and constraints keep working under the new names",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
