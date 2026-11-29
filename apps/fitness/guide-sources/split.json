@@ -1,0 +1,51 @@
+{
+  "id": "split",
+  "video": {
+    "id": "4bNQITw0VdY",
+    "title": "How To Perform PERFECT Split Squats (Everything You Need To Know)",
+    "channel": "E3 Rehab",
+    "demo": [94, 101]
+  },
+  "variation": {
+    "title": "Stationary split squat",
+    "summary": "Stationary split squat on the floor with a dumbbell hanging in each hand: a long split stance with the front foot flat and the rear heel raised, lowering straight down until the back knee nearly touches the floor.",
+    "equipment": "Two dumbbells held at the sides.",
+    "position": "One long step back from a shoulder-width stance, so the feet are staggered front to back and about hip width apart side to side. Front foot flat, rear foot on the ball with the heel raised. Torso tall with a slight forward lean, arms hanging straight at the sides. The feet stay in the same spots for every rep.",
+    "grip": "Neutral grip, palms facing the body, dumbbells hanging beside the hips.",
+    "range": "Top: standing tall in the split stance with only a small bend in the front knee. Bottom: lowered until the back knee is just above or lightly touching the floor, front knee over the front foot with the shin angled slightly forward, most weight through the front foot. Both foot contacts stay exactly where they were.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Strict side view showing the long stance, front foot flat, rear heel raised, and the body moving straight down and up without the feet moving.",
+      "Camera in front and to one side at hip height, showing the hip-width side-to-side spacing of the feet and the dumbbells hanging at both sides."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Split stance at the top, dumbbells at the sides, front foot flat, rear heel up."
+      },
+      {
+        "label": "2 · LOWER",
+        "pose": "Bottom: back knee just above the floor, front knee bent about 90 degrees over the front foot, torso tall with a slight forward lean, dumbbells still hanging straight. Arrow points down."
+      },
+      {
+        "label": "3 · RISE",
+        "pose": "Pushing through the front foot back to the top, feet in the same spots. Arrow points up."
+      }
+    ],
+    "footer": ["Feet stay put", "Rear heel up", "Lower straight down"],
+    "fixed": "both feet and shoes and their exact contact points on the floor (front foot flat, rear foot on the ball with the heel raised)"
+  },
+  "checksums": {
+    "guide": "0501c6ed76f84a9df5f624b2bfc6d2e65af5a306784b5d638a3856403449e88e",
+    "source": "73c3abb22bd3384e26990f3177418e6fdc1d444cad022cb8c60fe6743411612a",
+    "illustration": "9082c70f9ddc942201184b92153be214c59b904f93980fad20d3596e81539e22",
+    "thumbnail": "3c32bd1ae11fa7e4df5537e01e8e1a24878a4c2b7969abfd11df26f3f71adccb"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 8,
+    "result": "accepted",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

@@ -22,7 +22,11 @@ import {
   libraryExercises,
   linkToCatalogue,
 } from "@bent/fitness-contracts/custom";
-import { guides } from "@bent/fitness-contracts/guides";
+import {
+  guideImagePath,
+  guides,
+  guideThumbPath,
+} from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
@@ -65,7 +69,7 @@ export function ExerciseThumb({ id }: { id: string }) {
   return guideFor(id) ? (
     <span className="exercise-thumb">
       <img
-        src={`/exercise-guides/thumbs/${id}.jpg`}
+        src={guideThumbPath(id)}
         alt=""
         width={512}
         height={206}
@@ -319,14 +323,14 @@ function ExerciseDetail({
         <Button
           render={
             <a
-              href={`/exercise-guides/${guide.id}.png`}
+              href={guideImagePath(guide.id)}
               target="_blank"
               rel="noreferrer"
             />
           }
         >
           <img
-            src={`/exercise-guides/${guide.id}.png`}
+            src={guideImagePath(guide.id)}
             alt={guide.illustrationAlt}
             width={1024}
             height={1536}

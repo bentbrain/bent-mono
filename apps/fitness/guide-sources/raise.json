@@ -1,0 +1,51 @@
+{
+  "id": "raise",
+  "video": {
+    "id": "3VcKaXpzqRo",
+    "title": "How To: Dumbbell Side Lateral Raise",
+    "channel": "Scott Herman Fitness",
+    "demo": [67, 87]
+  },
+  "variation": {
+    "title": "Lateral raise",
+    "summary": "Standing dumbbell lateral raise starting with the dumbbells beside the thighs and raising both arms out to the sides to about chin height.",
+    "equipment": "Two light dumbbells.",
+    "position": "Standing with feet about hip width, knees slightly bent, torso upright with shoulder blades held together and down.",
+    "grip": "Dumbbells hang beside the thighs with palms facing in. Wrists stay straight. As the arms rise the palms turn toward the floor.",
+    "range": "Bottom: arms at the sides with a soft elbow bend. Top: arms out to the sides in line with the body, elbows softly bent, hands and dumbbells around chin height, just above shoulder level, palms down. Shoulders stay down, no shrug.",
+    "views": ["FRONT VIEW", "REAR VIEW"],
+    "viewDetails": [
+      "Camera straight in front at chest height showing both arms rising out to the sides in the plane of the body and the hands finishing around chin height.",
+      "Camera straight behind at chest height showing the shoulder blades held together and down and the arms out to the sides."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing, dumbbells beside the thighs, palms in, soft elbows."
+      },
+      {
+        "label": "2 · RAISE",
+        "pose": "Top position: arms out to the sides, soft elbows, dumbbells around chin height, palms facing the floor, shoulders down. Arrows point up and out."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lowering the arms back down to the sides under control. Arrows point down."
+      }
+    ],
+    "footer": ["Lead with the elbows", "Up to chin height", "No shrugging"],
+    "fixed": "the feet, legs, hips, torso, head and neck; the shoulders stay down"
+  },
+  "checksums": {
+    "guide": "ffb686638db819bd42a536e699621292a77db83f024e170b30f0e1f388f4dafa",
+    "source": "b9afe4d3c38c6ab0619cc4b6c242a711e9bd591b12b58ff83e33fed48db98cb9",
+    "illustration": "34aff2e888f9ac845347ff7262449d84c8dc84e49c8623263d9eb7010638aec4",
+    "thumbnail": "559e4cb89ad42aede2c88a96392cfc261555ed2e4ce3d53a0fb6366dd6ae3a11"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 7,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

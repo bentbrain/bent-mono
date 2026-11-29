@@ -1215,6 +1215,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     const noSubmittedBuild = index(/check-no-submissions --build-list/);
     const setup = index(/\.github\/actions\/setup/);
     const clean = index(/Require a clean checkout/);
+    const guidePictures = index(/Require production to serve the build's guide pictures/);
     const requalifyBuild = index(/quality-build\.json/);
     const easBuild = index(/ build --profile production/);
     const verify = index(/verify-archive/);
@@ -1222,6 +1223,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     const buildQuery = index(/submissions-query --build-id/);
     const buildLookup = index(/eas-build-submissions\.json" 2>\/dev\/null/);
     const noSubmission = index(/check-no-submissions --build-id/);
+    const guidePicturesSubmit = index(/Require production to still serve the build's guide pictures/);
     const requalifySubmit = index(/quality-submit\.json/);
     const submit = index(/ submit --profile production/);
     const order = [
@@ -1235,6 +1237,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       noSubmittedBuild,
       setup,
       clean,
+      guidePictures,
       requalifyBuild,
       easBuild,
       verify,
@@ -1242,6 +1245,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       buildQuery,
       buildLookup,
       noSubmission,
+      guidePicturesSubmit,
       requalifySubmit,
       submit,
     ];
@@ -1250,6 +1254,9 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(easBuild).toBe(requalifyBuild + 1);
     expect(submit).toBe(requalifySubmit + 1);
     for (const position of [requalifyBuild, requalifySubmit]) expect(steps[position].run).toContain("same-quality");
+    // Production serves the build's guide pictures before it's built and again before it's submitted.
+    for (const position of [guidePictures, guidePicturesSubmit])
+      expect(steps[position].run).toBe("node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build");
     expect(steps[readmit].run).toContain("--check-privacy");
     expect(steps[easBuild]["timeout-minutes"]).toBe(150);
     // A commit with no earlier build sends no lookup.

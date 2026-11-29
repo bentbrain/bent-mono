@@ -1,0 +1,51 @@
+{
+  "id": "press",
+  "video": {
+    "id": "qEwKCR5JCog",
+    "title": "How To: Dumbbell Shoulder Press",
+    "channel": "Scott Herman Fitness",
+    "demo": [71, 83]
+  },
+  "variation": {
+    "title": "Seated dumbbell shoulder press",
+    "summary": "Seated dumbbell shoulder press on a near-upright bench, palms forward, from elbows at about 90 degrees slightly in front of the body to arms nearly straight overhead.",
+    "equipment": "Adjustable bench with the back pad at its highest, near-upright setting and the seat nearly level, and two dumbbells.",
+    "position": "Seated with hips, back and head against the pad, feet flat on the floor and apart, ribs down and trunk braced.",
+    "grip": "Overhand grip, palms facing forward, wrists straight and stacked over the elbows.",
+    "range": "Bottom: elbows bent about 90 degrees, slightly in front of the torso rather than flared straight out to the sides, upper arms about level with the shoulders, dumbbells beside the head at about ear height, forearms vertical. Top: arms nearly straight overhead with a soft elbow and the dumbbells closer together above the head.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera straight in front at chest height showing both elbows at about 90 degrees at the bottom with forearms vertical, and the dumbbells closer together at the top.",
+      "Strict side view showing the back and head on the upright pad, the elbows slightly in front of the torso at the bottom and the arms nearly straight overhead at the top."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Bottom position: dumbbells at ear height, elbows about 90 degrees and slightly forward, back and head on the pad."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Top: arms nearly straight overhead, soft elbows, dumbbells close together above the head. Arrows point up."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lowering under control back to elbows at about 90 degrees. Arrows point down."
+      }
+    ],
+    "footer": ["Elbows slightly forward", "Back to 90°", "Ribs down"]
+  },
+  "thumbTop": 570,
+  "checksums": {
+    "guide": "17439f03b6280e85821a3ca5582944df56f03a63d0840ab9b06e674216c1b9f7",
+    "source": "2841c9b30e0fee99928beab54c082f96ba1fbd3395365caed94b8970f7f9dfeb",
+    "illustration": "4c9340e6981d45d5b468be5c22d46f7d8adf0b44c2a77376e0d84a84b233dd15",
+    "thumbnail": "a73fa7de509f408ff122eab5203ca65bcaabe3b2d6004ca792975e2214f9bf6d"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 1,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

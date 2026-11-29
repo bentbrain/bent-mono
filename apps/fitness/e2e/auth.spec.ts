@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { database } from "../src/server/db";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
+import { guideImagePath } from "@bent/fitness-contracts/guides";
 const syntheticEmails = [
   "fitness-a+clerk_test@example.com",
   "fitness-b+clerk_test@example.com",
@@ -166,10 +167,7 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     page.getByRole("link", { name: /Watch tutorial/ }).first(),
   ).toHaveAttribute("href", "https://www.youtube.com/watch?v=MeIiIdhvXT4");
   const illustrated = page.locator(".exercise-illustration img").first();
-  await expect(illustrated).toHaveAttribute(
-    "src",
-    "/exercise-guides/squat.png",
-  );
+  await expect(illustrated).toHaveAttribute("src", guideImagePath("squat"));
   await expect
     .poll(() =>
       illustrated.evaluate(

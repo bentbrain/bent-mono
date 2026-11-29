@@ -1,0 +1,51 @@
+{
+  "id": "rdl",
+  "video": {
+    "id": "FQKfr1YDhEk",
+    "title": "How To: Dumbbell Romanian Deadlift",
+    "channel": "Scott Herman Fitness",
+    "demo": [64, 93]
+  },
+  "variation": {
+    "title": "Dumbbell Romanian deadlift",
+    "summary": "Dumbbell Romanian deadlift: a hip hinge holding two dumbbells in front of the thighs with an overhand grip, lowering them close to the legs to about mid shin and standing tall again.",
+    "equipment": "Two dumbbells.",
+    "position": "Standing with feet about shoulder width and flat. Knees bent only slightly, about 15–20 degrees, and EXACTLY the same small bend in all three rows: the knees do not bend further as the body hinges, and the shins stay vertical. Chest up, shoulder blades together, trunk braced, neutral spine and neck.",
+    "grip": "Overhand grip, palms facing the legs, dumbbells horizontal in front of the thighs.",
+    "range": "Top: standing tall, dumbbells against the front of the thighs. Bottom: hips pushed far back, torso hinged well forward with a flat back, shins nearly vertical, dumbbells lowered close along the front of the legs to about mid shin.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Strict side view showing the flat back, hips far behind the heels at the bottom, nearly vertical shins and the dumbbells travelling straight down close to the legs.",
+      "Camera in front and to one side at hip height, showing the overhand grip with palms toward the legs and both dumbbells in front of the thighs and shins."
+    ],
+    "phases": [
+      {
+        "label": "1 · STAND",
+        "pose": "Standing tall, soft knees, dumbbells in an overhand grip against the front of the thighs."
+      },
+      {
+        "label": "2 · HINGE",
+        "pose": "Bottom of the hinge: hips pushed far back behind the heels, flat back nearly horizontal, shoulders roughly above the hands, arms hanging straight down, dumbbells touching or almost touching the front of the shins at mid-shin height, knees still at the same slight bend as row 1 with vertical shins. Arrow at the hips points back."
+      },
+      {
+        "label": "3 · STAND",
+        "pose": "Driving the hips forward to stand tall again, dumbbells sliding up the front of the legs. Arrow points up."
+      }
+    ],
+    "footer": ["Hips back", "Weights close to legs", "Flat back"],
+    "fixed": "both feet and shoes, which stay flat in the same spots, and the knees, which keep the same slight bend with vertical shins"
+  },
+  "checksums": {
+    "guide": "0e87f817daa45246340e42134052bbdc0d9cf16953a06c6fa5708f55cc572e9a",
+    "source": "91fade2d12281e1c59c8bd571b086a9feae6664da60bd8a03e3bc52b03ad5911",
+    "illustration": "5b02b1f6aa69d9fff96da9344b29edd519c86f7747860a32bb965a1eb2fce817",
+    "thumbnail": "7b2b35de26d047ec6e4fe658ddac96b6468493e8724f33057e352997b46c9e7f"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 8,
+    "result": "accepted",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}
