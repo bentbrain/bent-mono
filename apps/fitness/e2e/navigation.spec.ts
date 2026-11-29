@@ -3540,6 +3540,48 @@ test("a page whose first load failed loads again by itself once back online, and
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
 
+test("a save that fails after the page came back online is sent again by itself", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Saves that start before the test releases them hang, then fail.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let releasing = false;
+  let held = 0;
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (releasing || route.request().method() !== "POST")
+      return route.continue();
+    held += 1;
+    await released;
+    await route.abort();
+    failed += 1;
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect.poll(() => held).toBe(1);
+  // The connection drops and comes back while the save is still going
+  // (Chromium's offline mode would fail it at once), then it fails.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  releasing = true;
+  release();
+  await expect.poll(() => failed).toBe(1);
+  await page.unroute("**/_serverFn/**");
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // Fitness has the weigh-in.
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+});
+
 const outdated =
   "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
 

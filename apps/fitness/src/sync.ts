@@ -50,6 +50,8 @@ export function useSync(owner: string, transport: Transport) {
   const [online, setOnline] = useState(true);
   // The newest records contract Fitness stores, from its last load.
   const [storedContract, setStoredContract] = useState(1);
+  // Counts passes run again after a failure that came back online.
+  const [sendAgain, setSendAgain] = useState(0);
   const queue = useRef<Pending[]>([]),
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
@@ -63,7 +65,10 @@ export function useSync(owner: string, transport: Transport) {
     // Whether a first load is in flight, and whether the page came back
     // online while it was, so a late failure still runs it again.
     opening = useRef(false),
-    cameOnline = useRef(false);
+    cameOnline = useRef(false),
+    // Whether the page came back online while a pass of saves and loads
+    // was in flight, so a late failure runs the pass again.
+    sendingCameOnline = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -180,8 +185,10 @@ export function useSync(owner: string, transport: Transport) {
       });
     const network = (event?: Event) => {
       setOnline(navigator.onLine);
-      if (event?.type === "online" && opening.current)
-        cameOnline.current = true;
+      if (event?.type === "online") {
+        if (opening.current) cameOnline.current = true;
+        if (busy.current) sendingCameOnline.current = true;
+      }
       // Back online, a send or load that failed for want of a connection
       // runs again, so changes waiting for a load settle without a retry.
       if (navigator.onLine && connectionError.current) {
@@ -245,6 +252,7 @@ export function useSync(owner: string, transport: Transport) {
   const flush = useCallback(async () => {
     if (busy.current || !ready || !online || conflict) return;
     busy.current = true;
+    sendingCameOnline.current = false;
     setSaving(true);
     connectionError.current = false;
     // Changes waiting for a load settle with the load this flush runs.
@@ -306,7 +314,13 @@ export function useSync(owner: string, transport: Transport) {
       }
     } catch (e) {
       // A request that couldn't reach Fitness fails with a TypeError.
-      connectionError.current = e instanceof TypeError || !navigator.onLine;
+      const fromConnection = e instanceof TypeError || !navigator.onLine;
+      // Back online while the pass was in flight: it runs again.
+      if (fromConnection && sendingCameOnline.current && navigator.onLine) {
+        setSendAgain((count) => count + 1);
+        return;
+      }
+      connectionError.current = fromConnection;
       setError(
         connectionError.current
           ? e instanceof Error
@@ -331,7 +345,7 @@ export function useSync(owner: string, transport: Transport) {
   ]);
   useEffect(() => {
     if (!error) void flush();
-  }, [pending, flush, error]);
+  }, [pending, flush, error, sendAgain]);
   // Changes waiting for a load stay out of view: the load shows how
   // Fitness has them.
   const visible = pending.reduce((list, p) => {
