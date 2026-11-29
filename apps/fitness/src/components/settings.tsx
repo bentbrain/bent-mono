@@ -752,7 +752,9 @@ export function SettingsEditor({
                             description: `Remove ${ex.name} from this routine?`,
                             confirm: "Remove",
                           }}
-                          agentConfirm={`Removes ${ex.name} from ${routine.name}`}
+                          // Places first, so a long or shared name can't hide them.
+                          agentConfirm={`Removes exercise ${ei + 1} of routine ${ri + 1}, ${ex.name}`}
+                          target={`${routine.id}:${ei}:${ex.id}`}
                           onConfirm={() =>
                             changeRoutine({
                               ...routine,
@@ -816,7 +818,8 @@ export function SettingsEditor({
                       description: `Remove ${routine.name}? Recorded workouts keep their original exercises.`,
                       confirm: "Remove",
                     }}
-                    agentConfirm={`Removes the routine ${routine.name}`}
+                    agentConfirm={`Removes routine ${ri + 1}, ${routine.name}`}
+                    target={`${routine.id}:${JSON.stringify(routine)}`}
                     onConfirm={() =>
                       update({
                         routines: draft.routines.filter((_, i) => i !== ri),

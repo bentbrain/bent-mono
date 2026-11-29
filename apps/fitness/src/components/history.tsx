@@ -70,6 +70,12 @@ export function History() {
         `${original.data.name} on ${formatDate(original.data.date)}`,
     ),
   );
+  const removedApprovals = approvalNames(
+    removed.map(({ original }) => ({
+      date: original.data.date,
+      name: original.data.name,
+    })),
+  );
   const original = correcting ? originals.get(correcting) : undefined;
   if (original)
     return (
@@ -101,6 +107,12 @@ export function History() {
       (record) =>
         `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`,
     ),
+  );
+  const sessionApprovals = approvalNames(
+    sessions.map((record) => ({
+      date: record.data.date,
+      name: record.data.kind === "run" ? "Easy run" : record.data.name,
+    })),
   );
   const restoreQuestion = (name: string) => ({
     title: "Restore original results?",
@@ -158,6 +170,7 @@ export function History() {
       )}
       {sessions.map((record, index) => {
         const label = sessionLabels[index] ?? "";
+        const approval = sessionApprovals[index] ?? label;
         if (record.data.kind === "run")
           return (
             <article className="card history-entry" key={record.id}>
@@ -251,7 +264,7 @@ export function History() {
                     appearance="ghost"
                     aria-label={`Restore original results for ${label}`}
                     question={restoreQuestion(label)}
-                    agentConfirm={`Restores the original results for ${label} and removes your correction`}
+                    agentConfirm={`Restores the original results for ${approval} and removes your correction`}
                     target={seenTarget(correction)}
                     onConfirm={(source) => restore(correction, label, source)}
                   >
@@ -262,7 +275,7 @@ export function History() {
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
                   question={removeQuestion(label)}
-                  agentConfirm={`Removes ${label} from History and weight suggestions`}
+                  agentConfirm={`Removes ${approval} from History and weight suggestions`}
                   target={`${originalEntry.id}:${correction ? seenTarget(correction) : ""}`}
                   onConfirm={(source) => remove(originalEntry, source)}
                 >
@@ -282,6 +295,7 @@ export function History() {
           </p>
           {removed.map(({ correction }, index) => {
             const label = removedLabels[index] ?? "";
+            const approval = removedApprovals[index] ?? label;
             return (
               <div className="list-row" key={correction.id}>
                 <span>{label}</span>
@@ -289,7 +303,7 @@ export function History() {
                   appearance="ghost"
                   aria-label={`Restore ${label}`}
                   question={restoreQuestion(label)}
-                  agentConfirm={`Restores the original results for ${label}`}
+                  agentConfirm={`Restores the original results for ${approval}`}
                   target={seenTarget(correction)}
                   onConfirm={(source) => restore(correction, label, source)}
                 >
@@ -590,5 +604,23 @@ export function withPlaces(labels: string[]) {
     return same.length > 1
       ? `${label} (${same.indexOf(index) + 1} of ${same.length})`
       : label;
+  });
+}
+
+/**
+ * How approvals name sessions, within the 200 characters UI SDK shows: the
+ * date and, for sessions that read the same, their place come first, then
+ * the name, shortened, so a long name can't hide which session it is.
+ */
+export function approvalNames(sessions: { date: string; name: string }[]) {
+  const keys = sessions.map(({ date, name }) => `${date}:${name}`);
+  return sessions.map(({ date, name }, index) => {
+    const same = keys.flatMap((key, at) => (key === keys[index] ? [at] : []));
+    const place =
+      same.length > 1
+        ? `, session ${same.indexOf(index) + 1} of ${same.length}`
+        : "";
+    const short = name.length > 60 ? `${name.slice(0, 59)}…` : name;
+    return `${formatDate(date)}${place}: ${short}`;
   });
 }

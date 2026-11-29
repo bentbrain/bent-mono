@@ -30,7 +30,7 @@ import {
 import { isPublicPage } from "../src/public-pages";
 import { fits } from "../src/components/fields";
 import { setNames } from "../src/components/workout";
-import { withPlaces } from "../src/components/history";
+import { approvalNames, withPlaces } from "../src/components/history";
 import { approvalWords, withoutTargets } from "../src/components/confirm";
 import {
   matchKey,
@@ -1220,6 +1220,16 @@ describe("history labels", () => {
       "Easy run on Sun",
       "Strength A on Sun (2 of 2)",
     ]);
+  });
+  test("approvals name a session's day and place before a shortened name", () => {
+    const long = "Strength ".repeat(18).trim();
+    const names = approvalNames([
+      { date: "2026-11-29", name: long },
+      { date: "2026-11-29", name: long },
+    ]);
+    expect(names[0]).not.toBe(names[1]);
+    expect(names[1]).toMatch(/^Sun 29 Nov 2026, session 2 of 2: Strength/);
+    for (const name of names) expect(name.length).toBeLessThan(120);
   });
 });
 
