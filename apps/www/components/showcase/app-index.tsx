@@ -102,16 +102,23 @@ export function AppIndex() {
     return () => window.removeEventListener("hashchange", openFromHash);
   }, []);
 
+  const previewMounted = preview !== null;
+  useEffect(() => {
+    if (!previewMounted) return;
+    // A resize can leave the preview outside the new viewport, so remove it
+    // at once, including while it fades out.
+    function unmount() {
+      setHoveredId(null);
+      setPreview(null);
+    }
+    window.addEventListener("resize", unmount);
+    return () => window.removeEventListener("resize", unmount);
+  }, [previewMounted]);
+
   useEffect(() => {
     if (!previewVisible) return;
     function hide() {
       setHoveredId(null);
-    }
-    // A resize can leave the preview outside the new viewport, so remove it
-    // at once instead of letting it fade.
-    function unmount() {
-      setHoveredId(null);
-      setPreview(null);
     }
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape") hide();
@@ -147,13 +154,11 @@ export function AppIndex() {
     document.addEventListener("pointermove", track);
     document.documentElement.addEventListener("pointerleave", hide);
     window.addEventListener("scroll", hide, { passive: true });
-    window.addEventListener("resize", unmount);
     return () => {
       document.removeEventListener("keydown", dismiss);
       document.removeEventListener("pointermove", track);
       document.documentElement.removeEventListener("pointerleave", hide);
       window.removeEventListener("scroll", hide);
-      window.removeEventListener("resize", unmount);
     };
   }, [previewVisible, hoveredId, openIds]);
 
