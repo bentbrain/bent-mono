@@ -50,7 +50,10 @@ export function useSync(owner: string, transport: Transport) {
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
-    needsRefresh = useRef(false);
+    needsRefresh = useRef(false),
+    // Whether the error shown came from losing the connection, which
+    // coming back online clears.
+    connectionError = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -132,7 +135,15 @@ export function useSync(owner: string, transport: Transport) {
               : "Could not load cloud data. Retry when connected.",
           );
       });
-    const network = () => setOnline(navigator.onLine);
+    const network = () => {
+      setOnline(navigator.onLine);
+      // Back online, a send or load that failed for want of a connection
+      // runs again, so changes waiting for a load settle without a retry.
+      if (navigator.onLine && connectionError.current) {
+        connectionError.current = false;
+        setError("");
+      }
+    };
     const storage = (event: StorageEvent) => {
       if (
         event.key?.startsWith(prefix) ||
@@ -188,6 +199,10 @@ export function useSync(owner: string, transport: Transport) {
     if (busy.current || !ready || !online || conflict) return;
     busy.current = true;
     setSaving(true);
+    connectionError.current = false;
+    // Changes waiting for a load settle with the load this flush runs.
+    if (queue.current.some((p) => p.acknowledgedAt !== undefined))
+      needsRefresh.current = true;
     try {
       let conflicted = false;
       // Another page can queue or send changes during a refresh. Its
@@ -242,6 +257,8 @@ export function useSync(owner: string, transport: Transport) {
         await reload();
       }
     } catch (e) {
+      // A request that couldn't reach Fitness fails with a TypeError.
+      connectionError.current = e instanceof TypeError || !navigator.onLine;
       setError(
         e instanceof Error
           ? e.message

@@ -3476,6 +3476,33 @@ test("an unsent change an older page queued is kept until a load shows it when F
   await expect(page.locator(".big-number")).toHaveText("81.5 kg");
 });
 
+test("a change waiting for a load settles by itself once the page is back online", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Fitness answers without markers, then the load after the save fails.
+  const counts = await olderReplies(page, markers);
+  const waiting = q.change(0, 81.5);
+  await q.queue(waiting);
+  await page.reload();
+  await expect
+    .poll(() => q.stored(waiting, "v2"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  await page.unroute("**/_serverFn/**");
+  // The connection drops and comes back; nothing else is done on the page.
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {

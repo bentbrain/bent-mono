@@ -724,6 +724,33 @@ describe("sync engine", () => {
     expect(device.storage.readSnapshot(owner)?.some((r) => r.id === id)).toBe(true);
   });
 
+  test("a change waiting for a load settles on the next flush once Fitness is reachable", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now: () => ++clock });
+    await engine.start();
+    const id = "52525252-5252-4252-8252-525252525252";
+    withoutMarkers(fitness);
+    // The load after the save fails, so the change waits.
+    const loads = failAfter(fitness, 0);
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(loads()).toBe(1);
+    expect(engine.getState().pending).toBe(1);
+    expect(engine.getState().online).toBe(false);
+    // Only waiting changes are queued: the retry the app runs every 30
+    // seconds, which flushes while anything is pending, loads and settles it.
+    const state = engine.getState();
+    expect(state.pending > 0 && !state.saving && !state.conflict && !state.rejected).toBe(true);
+    fitness.transport.load = loadOf(fitness);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().online).toBe(true);
+    expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+    expect(device.pending.get(owner)).toEqual([]);
+  });
+
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {
     const fitness = fakeFitness([settingsRecord]);
     const device = memoryStorage();

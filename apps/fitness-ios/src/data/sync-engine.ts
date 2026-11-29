@@ -288,6 +288,7 @@ export class SyncEngine {
     // Once the queue is sent, the account is loaded again, so changes other
     // devices made while it was sending show on the iPhone.
     let saved = false;
+    let offline = false;
     try {
       for (let item = this.unsent()[0]; item; item = this.unsent()[0]) {
         const sending = item;
@@ -322,14 +323,17 @@ export class SyncEngine {
     } catch (error) {
       // A refusal or error shows at once, before reconciling.
       this.fail(error, "Save failed. Your pending changes stay on this iPhone.");
-      if (error instanceof OfflineError) saved = false;
+      offline = error instanceof OfflineError;
     } finally {
       this.emit({ saving: false });
     }
     // Reconcile after any acknowledged save, even when a later change was
-    // refused. A failed reconcile load never replaces a refusal, a conflict
-    // or an error already shown; the next load reconciles instead.
-    if (saved && !this.stopped) {
+    // refused, and while changes wait for a load, so a flush settles them
+    // without one being asked for. A failed reconcile load never replaces a
+    // refusal, a conflict or an error already shown; the next flush or load
+    // reconciles instead.
+    const waiting = this.queue.some((p) => p.acknowledgedAt !== undefined);
+    if ((saved || waiting) && !offline && !this.stopped) {
       try {
         await this.reload();
         if (!this.stopped) this.emit(this.reached());
