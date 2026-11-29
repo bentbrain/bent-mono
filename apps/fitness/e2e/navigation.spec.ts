@@ -3626,6 +3626,41 @@ test("the load after a save, when it fails for want of a connection, runs once t
   await page.unroute("**/_serverFn/**");
 });
 
+test("Retry connection runs the load a failed pass left due, once", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await openBodyweight(page);
+  // The save goes through; the load after it fails.
+  let saved = false;
+  let failing = true;
+  let loadsAfter = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      saved = true;
+      return route.continue();
+    }
+    if (!saved || !isLoad(request.url())) return route.continue();
+    if (failing) return route.abort();
+    loadsAfter += 1;
+    return route.continue();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  failing = false;
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect.poll(() => loadsAfter).toBe(1);
+  // No second load follows it.
+  await page.waitForTimeout(1500);
+  expect(loadsAfter).toBe(1);
+  await page.unroute("**/_serverFn/**");
+});
+
 const outdated =
   "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
 

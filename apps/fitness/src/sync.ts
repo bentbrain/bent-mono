@@ -452,6 +452,10 @@ export function useSync(owner: string, transport: Transport) {
       opening.current = true;
       cameOnline.current = false;
     }
+    // This load is the refresh a failed pass left due; a refresh another
+    // page asks for while it runs stays due.
+    const due = needsRefresh.current;
+    needsRefresh.current = false;
     try {
       await reload();
       opening.current = false;
@@ -462,6 +466,7 @@ export function useSync(owner: string, transport: Transport) {
       return true;
     } catch (e) {
       opening.current = false;
+      if (due) needsRefresh.current = true;
       setError(e instanceof Error ? e.message : "Could not load your account.");
       if (first) openingFailed(e);
       else
