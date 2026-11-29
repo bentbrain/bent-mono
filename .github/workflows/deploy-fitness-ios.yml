@@ -284,6 +284,9 @@ jobs:
         run: >-
           node apps/fitness-ios/scripts/release-ios.mjs check-no-submissions --build-id "$BUILD_ID"
           --file "$RUNNER_TEMP/eas-build-submissions.json"
+      - name: Require production to still serve the build's guide pictures
+        timeout-minutes: 5
+        run: node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build
       - name: Qualify again immediately before submitting
         timeout-minutes: 5
         env:

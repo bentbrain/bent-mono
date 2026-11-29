@@ -222,6 +222,9 @@ function image(
   for (const [path] of attached)
     if (!existsSync(path)) throw new Error(`${path} doesn't exist.`);
   const references = attached.map(([path]) => path);
+  // A new image is drawn to its own file and replaces `output` only once it
+  // exists, so an earlier image is never kept in its place.
+  const temporary = `${output}.${process.pid}-${Date.now()}.png`;
   const instruction = [
     "Use your built-in image generation tool exactly once.",
     edit
@@ -231,14 +234,14 @@ function image(
       ([, role], index) => `Attached image ${index + 1} is ${role}.`,
     ),
     "Pass the prompt verbatim. Do not add to it, shorten it or describe the result. Do nothing else.",
-    `When the image is saved, copy that PNG file to ${output} and reply with that path only.`,
+    `When the image is saved, copy that PNG file to ${temporary} and reply with that path only.`,
     "",
     "PROMPT:",
     prompt,
   ].join("\n");
   // The image service occasionally refuses a harmless exercise frame; one
   // retry usually succeeds.
-  for (let attempt = 1; attempt <= 2 && !existsSync(output); attempt++)
+  for (let attempt = 1; attempt <= 2 && !existsSync(temporary); attempt++)
     run("codex", [
       "exec",
       "--skip-git-repo-check",
@@ -250,7 +253,9 @@ function image(
       "--",
       instruction,
     ]);
-  if (!existsSync(output)) throw new Error(`No image was saved to ${output}.`);
+  if (!existsSync(temporary))
+    throw new Error(`No image was saved for ${output}.`);
+  renameSync(temporary, output);
 }
 
 /**
@@ -324,7 +329,6 @@ function panels(id: string, round: string) {
           : phase === 1
             ? panelPrompt(source, view === 1 ? 0 : 1, 0) + notes
             : `Edit the attached exercise illustration frame to show the next phase of the movement.\n\nKeep EXACTLY as they are: the camera, framing and scale, the white background, the person's face, build and clothing, the equipment and its position, and these parts of the body, which do not move in this exercise: ${source.variation.fixed ?? "everything the movement doesn't move"}.\n\nChange only the moving parts so the frame shows: ${source.variation.phases[phase - 1]!.pose}\n\nAdd one small cobalt-blue arrow beside the moving part, pointing along its real path in this camera view. No text, letters or numbers.${notes}`;
-        writeFileSync(output.replace(/\.png$/, ".prompt.txt"), prompt);
         image(
           prompt,
           output,
@@ -337,6 +341,7 @@ function panels(id: string, round: string) {
                 }
               : { edit: first, pose: poses.get(name) },
         );
+        writeFileSync(output.replace(/\.png$/, ".prompt.txt"), prompt);
       });
     }
   // The first view's first frame comes first; the second view's first frame
@@ -547,7 +552,7 @@ const contractGuides = new URL(
  * Sheets and thumbnails go to paths named by their revision; earlier files
  * stay in place for app builds that use them.
  */
-function install(id: string) {
+function installFrom(id: string, staging: string) {
   const approvalPath = join(work, id, "approval.json");
   const saved = readIfPresent(approvalPath);
   if (!saved) throw new Error(`Run approve for ${id} before installing it.`);
@@ -557,7 +562,6 @@ function install(id: string) {
     throw new Error(`${approvalPath} is for ${approval.id}.`);
   const guide = guides.find((item) => item.id === id);
   if (!guide) throw new Error(`Add the ${id} guide to guides.ts first.`);
-  const staging = mkdtempSync(join(tmpdir(), "guide-"));
   const sheet = join(staging, `${id}.png`);
   copyFileSync(join(work, id, `round-${round}.png`), sheet);
   const bytes = readFileSync(sheet);
@@ -669,6 +673,16 @@ function install(id: string) {
   console.log(`Installed round ${round} of ${id} as ${revision}.`);
 }
 
+/** Installs through a scratch folder that is removed whatever happens. */
+function install(id: string) {
+  const staging = mkdtempSync(join(tmpdir(), "guide-"));
+  try {
+    installFrom(id, staging);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 /**
  * A review page with each candidate sheet beside its video, key frames,
  * guide and the review of the round shown. Name an exercise as `<id>` for
@@ -677,13 +691,6 @@ function install(id: string) {
  * Images are copied next to the page so the folder can be shared as it is.
  */
 function page(batch: string, items: string[]) {
-  // Each run writes a new folder, and its page last, so an earlier page
-  // never points at images from a later run.
-  const directory = folder(
-    "batches",
-    batch,
-    new Date().toISOString().replace(/[:.]/g, "-"),
-  );
   const drafts = option("--drafts");
   // Each card reads its sheet, guide and source once and renders from those
   // same inputs, so a pass is shown only beside the files it covers.
@@ -758,6 +765,14 @@ function page(batch: string, items: string[]) {
         liveSource,
       };
     });
+  const keys = reviewed.map((item) => item.key);
+  const repeated = keys.find((key, index) => keys.indexOf(key) !== index);
+  if (repeated) throw new Error(`${repeated} is listed more than once.`);
+  // Each run writes a new folder of its own, and its page last, so an
+  // earlier page never points at images from a later run.
+  const directory = mkdtempSync(
+    join(folder("batches", batch), `${new Date().toISOString().slice(0, 10)}-`),
+  );
   const cards = reviewed.map(
     ({
       id,

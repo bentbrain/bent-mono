@@ -1,52 +1,65 @@
 /**
- * Checks that a Fitness deployment serves every guide sheet and thumbnail at
- * its revision path with the reviewed bytes. iPhone builds load these paths
- * from the website, so run it before submitting a build and before promoting
- * a website deployment, including a rollback:
+ * Checks that a Fitness deployment serves every guide picture in this
+ * checkout byte for byte: each revision's sheet and thumbnail, earlier
+ * revisions that released builds still use, and the plain `<id>.png` files
+ * that the earliest builds load. iPhone builds load these from the website,
+ * so run it before building and before submitting an iPhone build, and
+ * before promoting a website deployment:
  *
- *   node apps/fitness/scripts/check-guide-assets.ts <origin> [--header "Name: value"]...
+ *   node apps/fitness/scripts/check-guide-assets.ts <https origin> [--bypass-env <NAME>]
  *
- * `--header` adds a request header, such as a deployment protection bypass
- * for a candidate that isn't public yet.
+ * `--bypass-env` names an environment variable holding a Vercel deployment
+ * protection bypass token for a candidate that isn't public yet; the token
+ * never appears on the command line, and redirects are refused so it can't
+ * reach another host.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import {
-  guideImagePath,
-  guides,
-  guideThumbPath,
-} from "../../../packages/fitness-contracts/src/guides.ts";
+import { readdirSync, readFileSync } from "node:fs";
 
 const [origin, ...rest] = process.argv.slice(2);
-if (!origin || !/^https?:\/\/[^/]+$/.test(origin))
+if (!origin || !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin))
   throw new Error(
-    "Name the deployment origin, such as https://fitness.bent.build.",
+    "Name the deployment's HTTPS origin, such as https://fitness.bent.build.",
   );
 const headers = new Headers();
-rest.forEach((value, index) => {
-  if (rest[index - 1] !== "--header") return;
-  const split = value.indexOf(":");
-  if (split < 1) throw new Error(`${value} isn't a "Name: value" header.`);
-  headers.set(value.slice(0, split).trim(), value.slice(split + 1).trim());
-});
+const bypassIndex = rest.indexOf("--bypass-env");
+if (bypassIndex !== -1) {
+  const name = rest[bypassIndex + 1] ?? "";
+  const token = process.env[name];
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !token)
+    throw new Error(
+      "--bypass-env names an environment variable holding the token.",
+    );
+  headers.set("x-vercel-protection-bypass", token);
+}
+
+const directory = new URL("../public/exercise-guides/", import.meta.url);
+const pictures = [
+  ...readdirSync(directory)
+    .filter((name) => name.endsWith(".png"))
+    .map((name) => name),
+  ...readdirSync(new URL("thumbs/", directory))
+    .filter((name) => name.endsWith(".jpg"))
+    .map((name) => `thumbs/${name}`),
+].sort();
 
 const failures: string[] = [];
-for (const guide of guides) {
-  const record = JSON.parse(
-    readFileSync(
-      new URL(`../guide-sources/${guide.id}.json`, import.meta.url),
-      "utf8",
-    ),
-  ) as { checksums: { illustration: string; thumbnail: string } };
-  for (const [path, expected] of [
-    [guideImagePath(guide.id), record.checksums.illustration],
-    [guideThumbPath(guide.id), record.checksums.thumbnail],
-  ] as const) {
-    const response = await fetch(new URL(path, origin), { headers });
+for (const picture of pictures) {
+  const expected = createHash("sha256")
+    .update(readFileSync(new URL(picture, directory)))
+    .digest("hex");
+  const path = `/exercise-guides/${picture}`;
+  try {
+    const response = await fetch(new URL(path, origin), {
+      headers,
+      redirect: "error",
+    });
     const bytes = Buffer.from(await response.arrayBuffer());
-    const actual = createHash("sha256").update(bytes).digest("hex");
     if (!response.ok) failures.push(`${path}: HTTP ${response.status}`);
-    else if (actual !== expected) failures.push(`${path}: different bytes`);
+    else if (createHash("sha256").update(bytes).digest("hex") !== expected)
+      failures.push(`${path}: different bytes`);
+  } catch (error) {
+    failures.push(`${path}: ${String(error)}`);
   }
 }
 if (failures.length) {
@@ -54,4 +67,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`- ${failure}`);
   process.exit(1);
 }
-console.log(`${origin} serves all ${guides.length * 2} guide pictures.`);
+console.log(`${origin} serves all ${pictures.length} guide pictures.`);
