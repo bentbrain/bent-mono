@@ -196,6 +196,39 @@ describe("device storage", () => {
     expect(storage.readSnapshot(owner)).toBeNull();
   });
 
+  test("an older build's export of pending changes includes the changes this build queued", () => {
+    const { sqlite, db } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.addPending(owner, change(operation(2), 2));
+    storage.addPending(owner, change(operation(3), 3));
+    storage.acknowledge(owner, operation(2), records);
+    storage.addPending(owner, change(operation(4), 4));
+    storage.removePending(owner, operation(4));
+    // An older build's export, as builds before records contract 5 make it:
+    // its own queue, which is empty here, and every draft.
+    const typed = Object.fromEntries(
+      sqlite
+        .query("SELECT key, value FROM drafts WHERE owner = ? ORDER BY key")
+        .all(owner)
+        .map((row) => {
+          const { key, value } = row as { key: string; value: string };
+          return [key, value];
+        }),
+    );
+    const exported = JSON.parse(JSON.stringify({ format: "fitness-pending-v1", pending: [], typed }, null, 2)) as {
+      typed: Record<string, string>;
+    };
+    expect(Object.keys(exported.typed)).toEqual([recordsMarker, "typed"]);
+    const marker = JSON.parse(exported.typed[recordsMarker] ?? "") as { note: string; pending: Pending[] };
+    expect(marker.note).toBe("Changes a newer bent Fitness build had not saved yet.");
+    expect(marker.pending).toEqual([change(operation(1), 1), change(operation(3), 3)]);
+    expect(marker.pending).toEqual(storage.readPending(owner));
+    // This build never counts or exports the marker as a typed value.
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
+  });
+
   test("this build's drafts leave out the marker and can't remove it", () => {
     const { db, rows } = device();
     openTables(db);

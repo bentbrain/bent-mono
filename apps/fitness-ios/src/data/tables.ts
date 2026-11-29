@@ -4,6 +4,7 @@ import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
 
 type Value = string | number | null;
+const rowSchema = z.object({ item: z.string() });
 /** The synchronous SQLite calls the app makes, as expo-sqlite provides them. */
 export type Database = {
   execSync(source: string): void;
@@ -52,10 +53,34 @@ const legacyTables = ["snapshots", "pending"] as const;
  * build keeps an account's records it keeps this draft too. When an older
  * build signs out, deleting the draft deletes this build's records,
  * queue and stored contract for the account in the same statement.
- * Older builds count it among the typed values waiting on this iPhone.
+ * Older builds count it among the typed values waiting on this iPhone and
+ * export it with them, so its value holds a copy of the account's queued
+ * changes, kept current with every change to the queue: an older build's
+ * export of pending changes includes the ones this build hadn't sent.
  */
 export const recordsMarker = "fitness:records:v2";
-const markerValue = "This iPhone keeps this account's records for bent Fitness.";
+const markerNote = "Changes a newer bent Fitness build had not saved yet.";
+
+/** The marker's value for `owner`: a note and the account's queue. */
+function markerValue(db: Database, owner: string) {
+  const pending = db
+    .getAllSync("SELECT item FROM pending_v2 WHERE owner = ? ORDER BY at, operation_id", owner)
+    .map((row): unknown => JSON.parse(rowSchema.parse(row).item));
+  return JSON.stringify({ note: markerNote, pending });
+}
+
+/**
+ * Marks that this build keeps records for `owner`, with the account's
+ * current queue. An update, never a delete, so the trigger doesn't fire.
+ */
+function mark(db: Database, owner: string) {
+  db.runSync(
+    "INSERT INTO drafts (owner, key, value) VALUES (?, ?, ?) ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value",
+    owner,
+    recordsMarker,
+    markerValue(db, owner),
+  );
+}
 
 /**
  * Creates the tables, then moves any snapshots and queued changes an older
@@ -115,24 +140,20 @@ export function openTables(db: Database) {
     // Drafts left for it now were typed since, so they stay.
     for (const table of ["snapshots_v2", "pending_v2", "contracts"])
       db.runSync(`DELETE FROM ${table} WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)`, recordsMarker);
+    // The markers copy the queues as they are after the move.
+    for (const row of db.getAllSync("SELECT owner FROM drafts WHERE key = ?", recordsMarker))
+      mark(db, z.object({ owner: z.string() }).parse(row).owner);
   });
 }
 
 /** Marks the accounts whose rows an older build left in `table`. */
 function markMoved(db: Database, table: (typeof legacyTables)[number]) {
   db.runSync(
-    `INSERT OR IGNORE INTO drafts (owner, key, value) SELECT DISTINCT owner, ?, ? FROM ${table}`,
+    `INSERT OR IGNORE INTO drafts (owner, key, value) SELECT DISTINCT owner, ?, '' FROM ${table}`,
     recordsMarker,
-    markerValue,
   );
 }
 
-/** Marks that this build keeps records for `owner`. */
-function mark(db: Database, owner: string) {
-  db.runSync("INSERT OR IGNORE INTO drafts (owner, key, value) VALUES (?, ?, ?)", owner, recordsMarker, markerValue);
-}
-
-const rowSchema = z.object({ item: z.string() });
 const recordsRow = z.object({ records: z.string() });
 const contractRow = z.object({ contract: z.number().int().positive() });
 
@@ -168,7 +189,6 @@ export function tableStorage(db: () => Database): SyncStorage {
     },
     addPending(owner, item) {
       db().withTransactionSync(() => {
-        mark(db(), owner);
         db().runSync(
           "INSERT INTO pending_v2 (operation_id, owner, at, item) VALUES (?, ?, ?, ?)",
           item.request.operationId,
@@ -176,6 +196,7 @@ export function tableStorage(db: () => Database): SyncStorage {
           item.at,
           JSON.stringify(item),
         );
+        mark(db(), owner);
       });
     },
     readContract(owner) {
@@ -183,7 +204,10 @@ export function tableStorage(db: () => Database): SyncStorage {
       return row ? contractRow.parse(row).contract : null;
     },
     removePending(owner, operationId) {
-      db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);
+      db().withTransactionSync(() => {
+        db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);
+        mark(db(), owner);
+      });
     },
     acknowledge(owner, operationId, records) {
       db().withTransactionSync(() => {
