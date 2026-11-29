@@ -70,6 +70,16 @@ test("production must serve a deployment that understands the contract", async (
   await expect(
     checkProduction(5, () => Promise.reject(new TypeError("offline"))),
   ).rejects.toThrow("Couldn't reach");
+  // A production that doesn't answer in time is refused too.
+  const silent = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) =>
+      init.signal?.addEventListener("abort", () =>
+        reject(new Error("timed out")),
+      ),
+    );
+  await expect(checkProduction(5, silent, 20)).rejects.toThrow(
+    "Couldn't reach",
+  );
 });
 
 test("the build number is the one the archive check logged", () => {

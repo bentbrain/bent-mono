@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import postgres from "postgres";
 import { isolatedSchema } from "./isolated-schema";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -17,7 +18,7 @@ const {
 const { StoreRuleError, loadRecords, loadServed, saveRecord } =
   await import("../src/server/store");
 const { exportResponse } = await import("../src/server/export");
-const { raiseContract, raiseStored, RaiseRefused } =
+const { raiseContract, raiseStored, RaiseRefused, RaiseUnconfirmed } =
   await import("../scripts/contract-raise");
 const { lockBusy } = await import("../src/server/fence");
 const { defaultSettings, settingsId } =
@@ -709,7 +710,80 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "the raise command never lowers the contract, checks production and TestFlight before locking, and reads production afterwards",
+  "the raise checks production with every lock held, and a rollback in the meantime leaves everything as it was",
+  async () => {
+    const args = ["5", "--testflight-build", "15"];
+    const gh = github([run(sha("a"), 1)], {
+      [sha("a")]: { contract: 5, build: "15", compare: "identical" },
+    }).gh;
+    const relkind = async (table: string) =>
+      (
+        await database()`SELECT relkind FROM pg_class WHERE oid = to_regclass(${table})`
+      )[0]?.relkind;
+    // The check before committing reaches the real handler while the
+    // raise holds the stored contract and the tables. It answers with the
+    // contract from before the raise, without waiting for it.
+    const other = postgres(isolated.url, {
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+    });
+    let held = false;
+    let checks = 0;
+    const raised = await raiseContract(database(), args, {
+      gh,
+      get: async () => {
+        checks += 1;
+        if (checks === 3) {
+          const busy =
+            await other`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE NOWAIT`.catch(
+              (error: unknown) => error,
+            );
+          held = lockBusy(busy);
+          const reply = await handleContractStatus();
+          expect(await reply.clone().json()).toMatchObject({
+            highest: 5,
+            minimum: 4,
+          });
+          return reply;
+        }
+        return handleContractStatus();
+      },
+    });
+    expect(held).toBe(true);
+    expect(raised).toContain("now serves records contract 5 and up.");
+    expect(await relkind("fitness_records")).toBe("v");
+
+    // Production rolled back to a deployment without /api/contract while
+    // GitHub was checked, or with the raise ready to commit.
+    for (const failing of [2, 3]) {
+      await storeContractForTests(4);
+      let call = 0;
+      await expect(
+        raiseContract(database(), args, {
+          gh,
+          get: () => {
+            call += 1;
+            return call === failing
+              ? Promise.resolve(new Response("Not found", { status: 404 }))
+              : handleContractStatus();
+          },
+        }),
+      ).rejects.toThrow(
+        failing === 3
+          ? "answered 404. Release a website that reports its records contract first. Checked with the raise ready to commit, so nothing changed."
+          : "answered 404",
+      );
+      expect(await minimumAppContract()).toBe(4);
+      expect(await relkind("fitness_records")).toBe("r");
+      expect(await relkind("fitness_records_c5")).toBeUndefined();
+    }
+    await other.end();
+  },
+);
+
+test.skipIf(!configured)(
+  "the raise command never lowers the contract, checks production and TestFlight, and fails unless production serves the raise afterwards",
   async () => {
     const refuse = () => Promise.reject(new Error("Not checked"));
     const args = (target: string, build = "15") => [
@@ -748,21 +822,31 @@ test.skipIf(!configured)(
     expect(await minimumAppContract()).toBe(4);
 
     // When production still reports the earlier minimum afterwards, the
-    // database raised may not be production's.
-    const unchanged = await raiseContract(database(), args("5"), ready());
-    expect(unchanged).toStartWith("Raised the records contract from 4 to 5.");
-    expect(unchanged).toContain(
-      "doesn't report records contract 5 yet (it reports 4). The database this command raised may not be production's",
+    // raise has committed and fails with the recovery step.
+    const unconfirmed = raiseContract(database(), args("5"), ready());
+    await expect(unconfirmed).rejects.toThrow(RaiseUnconfirmed);
+    const message = await unconfirmed.catch((error: unknown) =>
+      error instanceof Error ? error.message : "",
     );
-    // When it reports the new minimum, the raise says so.
+    expect(message).toStartWith("Raised the records contract from 4 to 5.");
+    expect(message).toContain(
+      "https://fitness.bent.build doesn't serve records contract 5; it reports 4.\nPromote a deployment built from current main now to release forward.",
+    );
+    expect(await minimumAppContract()).toBe(5);
+    // When production, here the real handler on the raised database,
+    // serves the new minimum, the raise says so.
     await storeContractForTests(4);
-    let reads = 0;
-    const confirmed = await raiseContract(
-      database(),
-      args("5"),
-      ready(() => (++reads > 1 ? 5 : 4)),
-    );
-    expect(reads).toBe(2);
+    const calls: string[] = [];
+    const confirmed = await raiseContract(database(), args("5"), {
+      ...ready(),
+      get: (url, init) => {
+        calls.push(url);
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        return handleContractStatus();
+      },
+    });
+    // Before the lock, after GitHub, before committing, and afterwards.
+    expect(calls).toHaveLength(4);
     expect(confirmed).toContain(
       "https://fitness.bent.build now serves records contract 5 and up.",
     );

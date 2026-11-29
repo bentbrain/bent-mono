@@ -15,8 +15,11 @@
  * contract, leaves tombstones under the earlier names, and stores the new
  * contract. Code written for an earlier contract, in any deployment,
  * preview or build, then fails with "Fitness has been updated…" instead
- * of reading or saving records. Afterwards it reads production's
- * /api/contract again to show production serves the new minimum.
+ * of reading or saving records. It checks production again after the
+ * TestFlight check, and once more as the last step before it commits, so
+ * a rollback to an earlier deployment in the meantime leaves everything
+ * as it was. Afterwards it reads production's /api/contract again and
+ * fails, with the recovery step, unless production serves the new minimum.
  */
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
@@ -28,8 +31,10 @@ const repository = "bentbrain/bent-mono";
 const workflow = "deploy-fitness-ios.yml";
 const contractSource = "packages/fitness-contracts/src/app.ts";
 
-/** A refusal with the reason to show. */
+/** A refusal with the reason to show. Nothing changed. */
 export class RaiseRefused extends Error {}
+/** The raise committed, but production doesn't serve the new minimum. */
+export class RaiseUnconfirmed extends Error {}
 
 const positive = (value: string | undefined) => {
   const number = Number(value);
@@ -68,14 +73,23 @@ const status = z.object({
 });
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-/** Refuses unless production serves a deployment that understands `target`. */
-export async function checkProduction(target: number, get: Fetch = fetch) {
+/**
+ * Refuses unless production serves a deployment that understands `target`,
+ * answering within `timeoutMs`. Its `/api/contract` reads the stored
+ * contract without a lock, so it answers while a raise holds it.
+ */
+export async function checkProduction(
+  target: number,
+  get: Fetch = fetch,
+  timeoutMs = 5000,
+) {
   const url = `${production}/api/contract`;
   let response: Response;
   try {
     response = await get(url, {
       redirect: "manual",
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new RaiseRefused(`Couldn't reach ${url}. Try again shortly.`);
@@ -312,17 +326,18 @@ export async function storedContract(sql: Sql, retry: RaiseRetry = {}) {
  * contract first, without waiting, and holds new loads and saves until it
  * commits. It then moves the fenced tables to
  * their names for `target`, leaving tombstones under the earlier names,
- * and writes the new contract. Nothing outside the database is awaited
- * while the lock is held. Every statement waits at most `lockTimeoutMs`
- * for a lock; while the stored contract or the tables stay busy, the
- * transaction rolls back and runs again after a growing pause, up to
- * `attempts` times.
+ * and writes the new contract. Every statement waits at most
+ * `lockTimeoutMs` for a lock; while the stored contract or the tables stay
+ * busy, the transaction rolls back and runs again after a growing pause,
+ * up to `attempts` times. With every lock held, `beforeCommit` runs last;
+ * when it throws, the transaction rolls back with nothing changed.
  */
 export async function raiseStored(
   sql: Sql,
   target: number,
   testflightBuild: number | null,
   retry: RaiseRetry = {},
+  beforeCommit: () => Promise<unknown> = () => Promise.resolve(),
 ) {
   return withLockRetry(
     sql,
@@ -339,6 +354,7 @@ export async function raiseStored(
       if (before >= target) return { before, after: before };
       await fenceTables(tx, before, target);
       await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
+      await beforeCommit();
       return { before, after: target };
     },
     retry,
@@ -355,10 +371,28 @@ export async function raiseContract(
   const stored = await storedContract(sql, checks.retry);
   if (stored >= target)
     return `Fitness already stores records contract ${stored}. Nothing changed.`;
-  // Every outside check runs before the lock is taken.
   const served = await checkProduction(target, checks.get);
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
-  const raised = await raiseStored(sql, target, testflightBuild, checks.retry);
+  // Production may have been rolled back while GitHub was checked, and
+  // again before the raise commits.
+  await checkProduction(target, checks.get);
+  const raised = await raiseStored(
+    sql,
+    target,
+    testflightBuild,
+    checks.retry,
+    async () => {
+      try {
+        await checkProduction(target, checks.get);
+      } catch (error) {
+        throw error instanceof RaiseRefused
+          ? new RaiseRefused(
+              `${error.message} Checked with the raise ready to commit, so nothing changed.`,
+            )
+          : error;
+      }
+    },
+  );
   if (raised.after === raised.before)
     return `Fitness already stores records contract ${raised.before}. Nothing changed.`;
   const lines = [
@@ -371,10 +405,15 @@ export async function raiseContract(
   } catch {
     after = undefined;
   }
+  if (after?.minimum !== raised.after) {
+    lines.push(
+      `https://fitness.bent.build doesn't serve records contract ${raised.after}${after ? `; it reports ${after.minimum}` : ""}.`,
+      `Promote a deployment built from current main now to release forward. Until then, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost. If production already runs current main, check that DATABASE_URL names production's database.`,
+    );
+    throw new RaiseUnconfirmed(lines.join("\n"));
+  }
   lines.push(
-    after?.minimum === raised.after
-      ? `https://fitness.bent.build now serves records contract ${raised.after} and up.`
-      : `https://fitness.bent.build doesn't report records contract ${raised.after} yet${after ? ` (it reports ${after.minimum})` : ""}. The database this command raised may not be production's; check DATABASE_URL.`,
+    `https://fitness.bent.build now serves records contract ${raised.after} and up.`,
     'Deployments from before the raise now refuse records with "Fitness has been updated…". Release forward rather than rolling back to one.',
   );
   return lines.join("\n");
@@ -388,7 +427,8 @@ if (import.meta.main) {
   try {
     console.log(await raiseContract(sql, process.argv.slice(2)));
   } catch (error) {
-    if (!(error instanceof RaiseRefused)) throw error;
+    if (!(error instanceof RaiseRefused || error instanceof RaiseUnconfirmed))
+      throw error;
     console.error(error.message);
     process.exitCode = 1;
   } finally {

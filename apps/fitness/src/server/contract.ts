@@ -42,8 +42,13 @@ import { pageOutdatedMessage } from "../page-outdated";
  * src/server/fence.ts describes, and leaves tombstones under the earlier
  * names. Deployments from before it then fail every load and save with
  * "Fitness has been updated…", so release forward rather than rolling
- * back to one. Each transaction here names the tables for the contract it
- * reads.
+ * back to one. It checks production's `/api/contract` before it locks,
+ * after the TestFlight check and as the last step before it commits; a
+ * failure leaves everything as it was. If production doesn't serve the
+ * new minimum afterwards, the command fails: promote a deployment built
+ * from current main. Until then, deployments from before the raise fail
+ * safely on the tombstones. Each transaction here names the tables for
+ * the contract it reads.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;
@@ -134,14 +139,20 @@ export function storedContractReadOnly(sql: TransactionSql) {
   return readStored(sql, false);
 }
 /**
- * The oldest records contract Fitness serves now, read as `storedContract`
- * reads it. Outside a transaction it holds no lock.
+ * The oldest records contract Fitness serves now. In a transaction it is
+ * read as `storedContract` reads it. Outside one it is a plain read that
+ * takes no lock, so it answers at once while a raise holds the stored
+ * contract, with the value from before the raise until it commits. Callers
+ * outside a transaction use it only to answer early: every load and save
+ * reads the stored contract again under its lock.
  */
 export async function minimumAppContract(
   sql: Sql | TransactionSql = database(),
 ) {
   const stored =
-    "savepoint" in sql ? await storedContract(sql) : await readStored(sql);
+    "savepoint" in sql
+      ? await storedContract(sql)
+      : await readStored(sql, false);
   return stored.minimum;
 }
 /**
@@ -220,8 +231,10 @@ function deploymentId() {
 /**
  * `GET /api/contract`: the highest records contract this deployment
  * understands, the minimum it serves now and the Vercel deployment that
- * answered. Anyone can read it; the contract raise checks it before it
- * changes the stored value.
+ * answered. Anyone can read it. It reads the stored contract without a
+ * lock, so the contract raise can check it while it holds the stored
+ * contract, before it commits. It answers 503 when the database holds no
+ * stored contract, or one newer than this deployment understands.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
