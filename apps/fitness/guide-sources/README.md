@@ -1,0 +1,24 @@
+# Exercise guide sources
+
+Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`), an illustration sheet (`public/exercise-guides/<id>.png` with a thumbnail in `thumbs/`) and a source record here. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
+
+A source record holds:
+
+- `video`: the YouTube video, its channel and the seconds where the clearest demonstration reps run. Use videos that allow embedding.
+- `variation`: the variation seen in those frames, covering equipment, body position and support, grip, range of motion, the two camera angles, the three phases, the footer cues and what stays still during the movement.
+- `thumbTop` and `thumbHeight`: where row 2 sits on the sheet, when it isn't at the standard position.
+- `checksums`: the reviewed guide text and illustration.
+- `review`: the reviewer, the number of review rounds, whether the sheet `passed` review or the owner `accepted` the closest round after the review limit, and the dates of the last review and the owner's approval.
+
+`tests/guide-sources.test.ts` fails when a guide, its video or its sheet changes without a new reviewed record, and when a catalogue exercise has no guide or record.
+
+## Adding or redrawing a guide
+
+1. Choose the video first, then watch its demonstration and write the `variation` from what the demonstrator does. Write the guide's setup, steps and cues from the same frames.
+2. `bun scripts/guides.ts frames <id>` downloads the video and cuts a key-frame grid of the demonstration.
+3. `bun scripts/guides.ts panels <id> 1` draws the sheet one frame at a time with OpenAI's image model through `codex exec`. Each view's first frame is drawn, and its other frames are edits that move only what the exercise moves. `--pose v1-2=<still.png>` adds a still from the video as a pose reference for a frame. `bun scripts/guides.ts compose <id> 1` lays the frames out with typeset labels.
+4. An independent reviewer compares the sheet with the guide text, the variation and the key frames: anatomy, equipment, grip, stance, range of motion, the three phases and the labels. A failed round redraws only the frames the review names: `panels <id> <next round> --base <previous round> --only <frames> --fix-file <notes>`, where a note line starting `[v1-2]` applies to that frame only. After four reviewed rounds the exercise goes to the owner.
+5. `bun scripts/guides.ts page <batch> <id>...` builds a review page that shows each sheet beside its video link, key frames and guide. The owner approves the batch.
+6. `bun scripts/guides.ts install <id> <round> <rounds reviewed> <reviewer>` copies the sheet into place, crops the thumbnail and records the checksums. Add `--accepted` for a sheet the owner accepted after the review limit.
+
+Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent-fitness-guides`) and are never committed. `FITNESS_GUIDE_SOURCES` names a folder of draft source records for exercises not yet in the catalogue.
