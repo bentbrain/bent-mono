@@ -68,6 +68,7 @@ describe("library order", () => {
       "incline",
       "press",
       "curl",
+      ...exercises.slice(10).map((item) => item.id),
     ]);
   });
 
@@ -95,9 +96,9 @@ describe("library order", () => {
   });
 
   test("adds the account's written exercises after the catalogue", () => {
-    const facePull = {
-      id: "custom-cable-face-pull",
-      name: "Cable face pull",
+    const highRow = {
+      id: "custom-cable-high-row",
+      name: "Cable high row",
       equipment: ["cable-station" as const],
       load: "cable" as const,
       pattern: "horizontal-pull" as const,
@@ -112,12 +113,12 @@ describe("library order", () => {
       steps: ["Pull toward your face."],
       avoid: "Avoid shrugging.",
     };
-    const order = libraryOrder({ routines, customExercises: [facePull] });
-    expect(order.at(-1)).toMatchObject({ id: facePull.id, load: "cable", sets: 3 });
-    expect(measuredExercise({ routines, customExercises: [facePull] }, facePull.id)?.rest).toBe(75);
-    expect(exerciseTags(customPrescription(facePull))).toEqual(["Reps", "Stack weight"]);
-    expect(demonstrationUrl("Cable face pull")).toBe(
-      "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+    const order = libraryOrder({ routines, customExercises: [highRow] });
+    expect(order.at(-1)).toMatchObject({ id: highRow.id, load: "cable", sets: 3 });
+    expect(measuredExercise({ routines, customExercises: [highRow] }, highRow.id)?.rest).toBe(75);
+    expect(exerciseTags(customPrescription(highRow))).toEqual(["Reps", "Stack weight"]);
+    expect(demonstrationUrl("Cable high row")).toBe(
+      "https://www.youtube.com/results?search_query=Cable%20high%20row%20exercise%20demonstration",
     );
   });
 });

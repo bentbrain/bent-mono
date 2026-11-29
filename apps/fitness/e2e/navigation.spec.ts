@@ -8,6 +8,7 @@ import {
 import { mkdir } from "node:fs/promises";
 import postgres from "postgres";
 import { z } from "zod";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
 import {
   addDays,
   mondayOf,
@@ -2038,7 +2039,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  await expect(page.locator(".exercise-tile")).toHaveCount(10);
+  await expect(page.locator(".exercise-tile")).toHaveCount(catalogue.length);
   await page.getByRole("link", { name: /^Supported one-arm row/ }).click();
   await expect(page).toHaveURL(/\/guides\?exercise=row$/);
   await expect(
@@ -2078,7 +2079,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
   await expect(sheet.locator(".exercise-illustration img")).toHaveAttribute(
     "src",
-    guideImagePath("squat"),
+    guideImagePath("squat") ?? "",
   );
   await sheet.getByRole("button", { name: "Close guide" }).click();
   await expect(sheet).toBeHidden();
@@ -2828,9 +2829,9 @@ test("reorganise rejects a stale plan when another tab saves settings", async ({
   await other.close();
 });
 
-const facePull: CustomExercise = {
-  id: "custom-cable-face-pull",
-  name: "Cable face pull",
+const highRow: CustomExercise = {
+  id: "custom-cable-high-row",
+  name: "Cable high row",
   equipment: ["cable-station"],
   load: "cable",
   pattern: "horizontal-pull",
@@ -2842,7 +2843,7 @@ const facePull: CustomExercise = {
   max: 15,
   rest: 75,
   setup: "Set a rope at upper chest height and hold one end in each hand.",
-  steps: ["Pull the rope toward your face.", "Return slowly."],
+  steps: ["Pull the rope toward your upper chest.", "Return slowly."],
   avoid: "Avoid leaning back.",
 };
 /** Stores `custom` in the synthetic account's settings and first routine. */
@@ -2873,30 +2874,32 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   page,
 }) => {
   const sideRaise: CustomExercise = {
-    ...facePull,
+    ...highRow,
     id: "custom-side-raise",
     name: "Side raise",
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "isolation",
   };
-  await writeCustomExercises(page, [facePull, sideRaise]);
+  await writeCustomExercises(page, [highRow, sideRaise]);
   await page.goto("/guides");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const tile = page.getByRole("link", { name: /^Cable face pull/ });
+  const tile = page.getByRole("link", { name: /^Cable high row/ });
   await expect(tile).toContainText("Written by your assistant");
   await tile.click();
-  await expect(page).toHaveURL(/exercise=custom-cable-face-pull/);
+  await expect(page).toHaveURL(/exercise=custom-cable-high-row/);
   await expect(
-    page.getByRole("heading", { name: "Cable face pull", level: 1 }),
+    page.getByRole("heading", { name: "Cable high row", level: 1 }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Find a demonstration/ }),
   ).toHaveAttribute(
     "href",
-    "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+    "https://www.youtube.com/results?search_query=Cable%20high%20row%20exercise%20demonstration",
   );
-  await expect(page.getByText("Pull the rope toward your face.")).toBeVisible();
+  await expect(
+    page.getByText("Pull the rope toward your upper chest."),
+  ).toBeVisible();
   await expect(page.getByText("3 × 12–15 reps · Stack weight")).toBeVisible();
   await expect(
     page.getByText("A guide with pictures is available"),
@@ -2912,7 +2915,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
-  expect(saved.customExercises?.map((e) => e.id)).toEqual([facePull.id]);
+  expect(saved.customExercises?.map((e) => e.id)).toEqual([highRow.id]);
   expect(saved.exerciseLinks).toEqual({ [sideRaise.id]: "raise" });
   expect(saved.routines[0]?.exercises.map((e) => e.id)).toEqual([
     "squat",
@@ -2921,7 +2924,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
     "rdl",
     "raise",
     "plank",
-    facePull.id,
+    highRow.id,
   ]);
 });
 
@@ -3086,6 +3089,111 @@ test("an illustration takes one problem report per sheet, from its page or a gui
   }
 });
 
+test("a current page sends the changes an older page queued", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  // Pages from releases before records contract 5 queue under v1.
+  const legacy = `fitness:pending:v1:${owner}:`;
+  // Fitness keeps one weigh-in a day.
+  const weighIn = (date: string, at: number) => ({
+    request: {
+      id: crypto.randomUUID(),
+      revision: 0,
+      operationId: crypto.randomUUID(),
+      data: { kind: "weight", date, kg: 81.5 },
+    },
+    at,
+  });
+  const queue = (target: Page, item: ReturnType<typeof weighIn>) =>
+    target.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: legacy + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const saved = async (id: string) =>
+    (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+
+  // Queued before this page opened.
+  const before = weighIn("2026-01-05", Date.now());
+  await queue(page, before);
+  await page.reload();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect.poll(() => saved(before.request.id)).toBe(true);
+  await expect.poll(pendingKeys).toEqual([]);
+
+  // Queued by another tab while this page is open.
+  const other = await context.newPage();
+  await other.goto("/privacy");
+  const during = weighIn("2026-01-04", Date.now() + 1);
+  await queue(other, during);
+  await expect.poll(() => saved(during.request.id)).toBe(true);
+  await expect.poll(pendingKeys).toEqual([]);
+  await other.close();
+});
+
+test("catalogue exercises without an illustration show their written guide and video", async ({
+  page,
+}) => {
+  const legPress = guides.find((guide) => guide.id === "leg-press");
+  if (!legPress) throw Error("Missing the leg press guide");
+  const facePull: CustomExercise = {
+    ...highRow,
+    id: "custom-face-pull",
+    name: "Face pull",
+  };
+  await writeCustomExercises(page, [facePull]);
+  await page.goto("/guides");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const tile = page.getByRole("link", { name: /^Seated leg press/ });
+  await expect(tile.locator(".exercise-thumb.is-empty")).toHaveCount(1);
+  await expect(tile).not.toContainText("Written by your assistant");
+  await tile.click();
+  await expect(page).toHaveURL(/exercise=leg-press$/);
+  await expect(
+    page.getByRole("heading", { name: "Seated leg press", level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator(".exercise-page .eyebrow")).toHaveText(
+    "Exercise guide",
+  );
+  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Watch tutorial/ }),
+  ).toHaveAttribute(
+    "href",
+    `https://www.youtube.com/watch?v=${legPress.video}`,
+  );
+  await expect(page.getByText(legPress.setup)).toBeVisible();
+  await expect(page.getByText("Written by your assistant")).toHaveCount(0);
+
+  // A written face pull switches to the catalogue's face pull, which has
+  // no illustration yet.
+  await page.goto(`/guides?exercise=${facePull.id}`);
+  await expect(
+    page.getByRole("heading", { name: "A catalogue guide is available" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Cable face pull has a written guide and a tutorial video."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Use the catalogue guide" }).click();
+  await expect(page).toHaveURL(/exercise=face-pull$/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Watch tutorial/ }),
+  ).toBeVisible();
+  const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
+  if (saved?.kind !== "settings") throw Error("Missing settings");
+  expect(saved.exerciseLinks).toEqual({ [facePull.id]: "face-pull" });
+});
+
 test("a proposal shows the exercises an assistant wrote and accepting saves them", async ({
   page,
 }) => {
@@ -3093,13 +3201,13 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   const plan = storePlan({
     summary: "Upper and lower sessions with a cable station.",
     schedule: ["strength", "rest", "rest", "rest", "strength", "rest", "rest"],
-    customExercises: [facePull],
+    customExercises: [highRow],
     routines: [
       {
         name: "Upper",
         exercises: [
           { id: "bench", sets: 3, min: 8, max: 12 },
-          { id: facePull.id, sets: 3, min: 12, max: 15 },
+          { id: highRow.id, sets: 3, min: 12, max: 15 },
         ],
       },
       { name: "Lower", exercises: [{ id: "squat", sets: 3, min: 8, max: 12 }] },
@@ -3114,7 +3222,7 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
     page.getByRole("heading", { name: "New training plan" }),
   ).toBeVisible();
   const exercise = page.locator(".proposal-exercise", {
-    hasText: "Cable face pull",
+    hasText: "Cable high row",
   });
   await expect(exercise).toContainText("Written by your assistant");
   await expect(exercise).toContainText("3 × 12–15 reps · Stack weight");
@@ -3122,17 +3230,17 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await expect(
     written.getByRole("heading", { name: "Written by your assistant" }),
   ).toBeVisible();
-  await written.getByText("Cable face pull").click();
+  await written.getByText("Cable high row").click();
   await expect(
-    written.getByText("Pull the rope toward your face."),
+    written.getByText("Pull the rope toward your upper chest."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Accept plan" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
-  expect(saved.customExercises).toEqual([facePull]);
-  await page.goto(`/guides?exercise=${facePull.id}`);
+  expect(saved.customExercises).toEqual([highRow]);
+  await page.goto(`/guides?exercise=${highRow.id}`);
   await expect(page.getByText("Written by your assistant")).toBeVisible();
 });
 

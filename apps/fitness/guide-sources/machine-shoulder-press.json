@@ -1,0 +1,48 @@
+{
+  "id": "machine-shoulder-press",
+  "video": {
+    "id": "BAZkFGeUy5U",
+    "title": "Shoulder Press Machine | Tutorial for Gym Beginners",
+    "channel": "Tim Bullici",
+    "demo": [119, 131]
+  },
+  "variation": {
+    "title": "Machine shoulder press",
+    "summary": "Seated machine shoulder press using the wide handles. The lifter sits upright against the backrest and presses the handles from just below ear level to straight arms overhead.",
+    "equipment": "A seated shoulder press: padded backrest reclined slightly and a seat on one short post, and two wide handles, one above each shoulder, with no other grips. Each handle is the end of one continuous rigid grey arm that runs back over the shoulder and passes behind the backrest, where the rest of the machine is hidden; the arm swings up and down with the handle and stays connected behind the backrest in every pose. Nothing else is drawn: no upright frame, tower, weight stack or cables behind or beside the seat.",
+    "position": "Sitting upright with back and hips against the backrest, feet flat on the floor. Hands start just above shoulder height, a little wider than the shoulders.",
+    "grip": "Wide handles held with palms facing forward, wrists straight, forearms vertical with elbows directly under the hands.",
+    "range": "Bottom: hands just below ear level, elbows bent under the hands. Top: arms straight overhead with a soft elbow, hands above the shoulders. Torso and hips stay against the pad.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera at chest height directly in front, framed on the lifter, seat and handles, showing both handles level, forearms vertical with elbows under the hands and the arms finishing straight overhead.",
+      "Camera at shoulder height in a true side profile (the lifter faces the side edge of the frame), framed on the lifter, seat and handles, so the two handles overlap at the same height and depth. Shows the backrest, hips on the seat and the hands moving straight up above the shoulders."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Seated upright, both wide handles just above the shoulders and just below ear level, forearms upright with elbows directly under the hands."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Arms straight overhead with soft elbows, handles well above the head with clear space between head and hands, head and back still against the backrest at the same height as SET. Arrow points up."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Handles halfway down, level with the top of the head, elbows bent about 90 degrees and directly under the hands, lowering under control. Arrow points down."
+      }
+    ],
+    "footer": [
+      "Handles above shoulders",
+      "Elbows under hands",
+      "Lower to ear level"
+    ],
+    "fixed": "the seat and its post, the backrest, the torso and head against the backrest at the same height, the feet, and the handles' and arms' shape"
+  },
+  "checksums": {
+    "guide": "fbf4939c8013fe911d4aaf30dba992de24e2ad0465331f538e374b3855cc85fa",
+    "source": "90db4e0e76719593238c8339f30ce255a9a4be8145cd7976a088185b5deb1d40",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

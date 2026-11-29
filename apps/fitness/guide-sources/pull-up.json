@@ -1,0 +1,51 @@
+{
+  "id": "pull-up",
+  "video": {
+    "id": "ylVmNQlKdAI",
+    "title": "How To: Pull Up | 3 GOLDEN RULES! (MADE BETTER!)",
+    "channel": "Scott Herman Fitness",
+    "demo": [33, 63]
+  },
+  "variation": {
+    "title": "Pull-up",
+    "summary": "Strict overhand pull-up on a fixed bar. The lifter pulls from a dead hang until the chest rises close to the bar, then lowers back to a dead hang.",
+    "equipment": "A fixed horizontal pull-up bar high enough for the lifter to hang with straight arms and feet off the floor.",
+    "position": "Hanging below the bar, knees slightly bent with the ankles crossed behind the body, glutes and abs braced, body still. No swing.",
+    "grip": "Overhand grip, palms facing forward, hands a little outside shoulder width, thumbs around the bar.",
+    "range": "Bottom: dead hang with arms fully straight. Top: elbows bent and pulled down to the sides, chin above the bar and chest close to it. The body stays straight and still.",
+    "views": ["REAR VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera behind the lifter at shoulder height of the hanging body, showing the grip width, elbows driving down to the sides and the back muscles working.",
+      "Camera from the side at chest height, showing the straight body line, the dead hang and the chest rising toward the bar."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Dead hang below the bar, arms straight, body tight, feet off the floor."
+      },
+      {
+        "label": "2 · PULL",
+        "pose": "Top: chin over the bar, chest close to the bar, elbows down at the sides, body straight. Arrow points up."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Body lowered halfway, arms half straight, heading back to a dead hang. Arrow points down."
+      }
+    ],
+    "footer": ["Start from a dead hang", "Chest to the bar", "No swinging"],
+    "fixed": "the bar, the grip width, the crossed ankles and the slight knee bend"
+  },
+  "checksums": {
+    "guide": "64f3d42fdbc59cb84f3fa88db96308b548e00b0ffe3f22aa18b08b05a77ce3b9",
+    "source": "dc2043e08c5e5b4c6e55fa70e5a903bf7d20c50428f8a21fb72dd1371ea29a3d",
+    "illustration": "65469a676f1bf13d7f74fc219fc24b8ebac5d1345859ad5af882377c4a72102c",
+    "thumbnail": "724f0e3ab55cbcc00b8bff384ab4b1436007c70c52b70423e8afec860173cd3a"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 6,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

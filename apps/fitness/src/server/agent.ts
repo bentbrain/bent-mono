@@ -40,6 +40,7 @@ import {
   equipmentNames,
   equipmentTypes,
 } from "@bent/fitness-contracts/catalogue";
+import { guideIllustrated } from "@bent/fitness-contracts/guides";
 import { requiredContract } from "@bent/fitness-contracts";
 import { reviewPlan, storePlan } from "@bent/fitness-contracts/proposal";
 import type {
@@ -784,6 +785,8 @@ export function listExercises() {
     exercises: catalogue.map((e) => ({
       id: e.id,
       name: e.name,
+      aliases: e.aliases ?? [],
+      illustrated: guideIllustrated(e.id),
       equipment: e.equipment,
       load: e.load,
       pattern: e.pattern,

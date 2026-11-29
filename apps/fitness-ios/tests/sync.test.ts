@@ -11,9 +11,14 @@ const meal = (name: string) => ({ kind: "meal" as const, date: "2026-11-20", nam
 function memoryStorage() {
   const snapshots = new Map<string, RecordEntry[]>();
   const pending = new Map<string, Pending[]>();
+  const contracts = new Map<string, number>();
   const storage: SyncStorage = {
+    readContract: (o) => contracts.get(o) ?? null,
     readSnapshot: (o) => snapshots.get(o) ?? null,
-    writeSnapshot: (o, records) => void snapshots.set(o, records),
+    writeSnapshot: (o, records, contract) => {
+      snapshots.set(o, records);
+      contracts.set(o, contract);
+    },
     readPending: (o) => [...(pending.get(o) ?? [])],
     addPending: (o, item) => void pending.set(o, [...(pending.get(o) ?? []), item]),
     removePending: (o, id) =>
@@ -29,7 +34,7 @@ function memoryStorage() {
       snapshots.set(o, records);
     },
   };
-  return { storage, snapshots, pending };
+  return { storage, snapshots, pending, contracts };
 }
 
 /** A synthetic Fitness: records by ID with revisions, and an optional outage. */
@@ -100,6 +105,28 @@ describe("sync engine", () => {
     fitness.transport.load = async () => ({ ...(await load()), contract: 2 });
     await engine.refresh();
     expect(engine.getState().storedContract).toBe(2);
+  });
+
+  test("keeps the records contract Fitness last stored for the next launch offline", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    const load = fitness.transport.load;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 5 });
+    await new SyncEngine({ owner, transport: fitness.transport, storage: device.storage }).start();
+    expect(device.contracts.get(owner)).toBe(5);
+
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await reopened.start();
+    expect(reopened.getState().online).toBe(false);
+    expect(reopened.getState().storedContract).toBe(5);
+
+    // A Fitness that stores an older contract replaces the kept one.
+    fitness.state.offline = false;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 4 });
+    await reopened.refresh();
+    expect(reopened.getState().storedContract).toBe(4);
+    expect(device.contracts.get(owner)).toBe(4);
   });
 
   test("opens offline from the snapshot and sends queued changes when Fitness answers", async () => {
@@ -179,7 +206,7 @@ describe("sync engine", () => {
     const fitness = fakeFitness([settingsRecord]);
     fitness.state.offline = true;
     const device = memoryStorage();
-    device.storage.writeSnapshot(owner, [settingsRecord]);
+    device.storage.writeSnapshot(owner, [settingsRecord], 1);
     const engine = new SyncEngine({
       owner,
       transport: fitness.transport,

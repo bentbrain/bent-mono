@@ -1,0 +1,48 @@
+{
+  "id": "machine-chest-press",
+  "video": {
+    "id": "gNBU7hmW2EU",
+    "title": "Chest Press Machine Tutorial | Beginner’s Guide to Gym Machines (Build Muscle & Strength)",
+    "channel": "Tim Bullici",
+    "demo": [160, 176]
+  },
+  "variation": {
+    "title": "Machine chest press",
+    "summary": "Seated machine chest press with horizontal handles. The lifter sits upright against the backrest and presses the handles straight forward from beside the lower chest to straight arms.",
+    "equipment": "A seated chest press: padded backrest reclined slightly and a seat on one short post, and two horizontal handles, one beside each side of the lower edge of the chest. Each handle is the front end of a rigid grey arm that runs back along the outside of the arm and passes behind the backrest, where the rest of the machine is hidden. Nothing else is drawn: no upright frame, tower, weight stack or cables behind or beside the seat.",
+    "position": "Sitting upright, back and head against the backrest, chest lifted, shoulder blades squeezed back. Feet flat on the floor. Handles level with the lower edge of the chest (just below the chest muscles), never at the stomach.",
+    "grip": "Overhand grip on the lower horizontal grips, palms facing down, wrists straight, elbows directly behind the hands and below shoulder height.",
+    "range": "Start: hands beside the lower chest, elbows bent and behind the body line. Finish: arms straight in front at lower-chest height. The upper back stays on the pad.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at shoulder height in a true side profile (the lifter faces the side edge of the frame), framed on the lifter, seat and handles, so the two handles overlap at the same height and depth. Shows the backrest, handles at lower-chest height and the arm moving from bent to straight with the elbow behind the hand.",
+      "Camera at chest height directly in front, framed on the lifter, seat and handles, showing both handles level, wrists straight and elbows tucked rather than flared."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Seated tall, hands on the handles beside the lower edge of the chest, elbows bent, below shoulder height and directly behind the hands, not flared."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Arms straight forward at lower-chest height, handles at the same height as in SET, upper back still on the pad. Arrow points forward along the arms (toward the camera in a front view, drawn in perspective)."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Handles halfway between the chest and the straight-arm position, level with the lower chest, elbows bent about 90 degrees, directly behind the hands and not flared, returning under control. Arrow points back toward the chest (away from the camera in a front view, drawn in perspective)."
+      }
+    ],
+    "footer": [
+      "Handles at lower chest",
+      "Elbows behind hands",
+      "Back on the pad"
+    ],
+    "fixed": "the seat and its post, the backrest, the torso and head against the backrest, the feet, the handle height at the lower chest, and the handles' horizontal shape"
+  },
+  "checksums": {
+    "guide": "4753fdb3dc76e6828a4756f1b0364740299f79e7c88aa2dbae3b5790e73e38a0",
+    "source": "8dc6bc845ac9d3bab72251dbeefd84b64dc4abcf8bdab32845b709cb3f159f0c",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

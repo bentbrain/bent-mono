@@ -467,6 +467,32 @@ describe("proposals with custom exercises", () => {
         "Cable high row: give each custom exercise its own id.",
       ]);
   });
+  test("a stored proposal keeps a custom exercise the catalogue added later", () => {
+    // Stored before the catalogue had the face pull; the owner can accept it
+    // and switch to the catalogue entry afterwards.
+    const facePull = { ...highRow, id: "custom-face-pull", name: "Face pull" };
+    const plan = storePlan(
+      {
+        ...proposal,
+        customExercises: [facePull],
+        routines: [
+          {
+            name: "Upper",
+            exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+          },
+        ],
+      },
+      ids,
+    );
+    const settings = defaultSettings("2026-11-02", "UTC");
+    expect(reviewPlan(settings, plan, today).ok).toBe(false);
+    const stored = reviewPlan(settings, plan, today, [], { stored: true });
+    if (!stored.ok) throw new Error(JSON.stringify(stored.errors));
+    expect(stored.settings.customExercises).toEqual([facePull]);
+    expect(catalogueLinkFor(stored.settings, facePull.id)?.entry.id).toBe(
+      "face-pull",
+    );
+  });
   test("an unknown custom id is an error", () => {
     const check = reviewPlan(
       defaultSettings("2026-11-02", "UTC"),

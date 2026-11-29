@@ -1,0 +1,48 @@
+{
+  "id": "leg-press",
+  "video": {
+    "id": "uRFWe2nOUjg",
+    "title": "Leg Press Machine Tutorial | Beginner’s Guide to Gym Machines (Build Muscle & Strength)",
+    "channel": "Tim Bullici",
+    "demo": [165, 200]
+  },
+  "variation": {
+    "title": "Seated leg press",
+    "summary": "Seated leg press with a reclined backrest and a moving vertical footplate. The lifter sits back against the pad and presses the footplate away from a 90-degree knee bend to nearly straight legs.",
+    "equipment": "A seated leg press: padded reclined backrest and seat on a low fixed base, a handle beside each side of the seat, and a large flat footplate in front of the feet. The footplate hangs like a pendulum from one rigid arm whose upper end turns on a round hub at the top of a fixed upright post. The post stands on the base just beyond the footplate, on the side away from the lifter, with its hub a little higher than the top of the plate, so pressing swings the plate away from the lifter and slightly upward along that arc. Nothing else is drawn: no tower, weight stack or cables behind or beside the seat.",
+    "position": "Sitting with back and hips against the reclined pads. Feet flat on the middle of the footplate, hip width apart, toes pointing up. Knees in line with the feet. Hands holding the side handles.",
+    "grip": "Both hands hold the handles beside the seat.",
+    "range": "Start: knees bent to about 90 degrees, thighs angled toward the chest, both soles flat on the plate. Finish: legs pressed out and slightly upward until almost straight with visibly soft knees, soles still flat. The seat and torso do not move.",
+    "views": ["SIDE VIEW", "HIGH THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at seat height directly from the side, framed on the lifter, seat and footplate, showing the reclined backrest, the 90-degree knee bend at the start and the nearly straight legs at the finish, with the footplate moving away.",
+      "Camera above and beside the seat, a little behind the lifter's shoulder, looking down along the legs toward the footplate, so the foot surface of the plate with both shoes flat on it, hip width apart, and the knees in line with the feet are clearly visible. Framed on the lifter, seat, footplate and post."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Back on the pad, feet flat on the footplate, knees bent to about 90 degrees, hands on the side handles."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Legs extended until almost straight with soft knees, footplate pushed away, back and hips still on the pads. Arrow points toward the footplate."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Footplate and knees halfway between the SET and PRESS positions: knees bent about 135 degrees, soles flat, back and hips on the pads, returning under control. Arrow points back toward the body."
+      }
+    ],
+    "footer": [
+      "Knees at 90 degrees",
+      "Press through whole foot",
+      "Soft knees at top"
+    ],
+    "fixed": "the base, the seat and backrest, the torso and hips against the pads, the hands on the handles, the upright post and its hub, and the arm's length and its fixed angle to the footplate (the arm and plate only swing about the hub)"
+  },
+  "checksums": {
+    "guide": "d60f8895161fae0fbbfebc604f1cad335bced695f1079ba702dbec3bcf87d269",
+    "source": "78eba016a4a5a909cf3284906d4a9f9c10056a9b6adb57b9a1c51c585b2e7e86",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

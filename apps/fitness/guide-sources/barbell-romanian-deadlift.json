@@ -1,0 +1,50 @@
+{
+  "id": "barbell-romanian-deadlift",
+  "video": {
+    "id": "3VXmecChYYM",
+    "title": "How to do the ROMANIAN DEADLIFT! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [40, 82]
+  },
+  "variation": {
+    "title": "Barbell Romanian deadlift",
+    "summary": "Barbell Romanian deadlift starting from standing. The lifter hinges at the hips with soft knees and vertical shins, lowers the bar close to the legs to mid-shin, then drives the hips forward to stand.",
+    "equipment": "One loaded Olympic barbell.",
+    "position": "Feet shoulder width, toes slightly out, bar over the middle of the foot. Knees slightly bent and staying in the same place; shins stay vertical. Back flat and lats tight, neck neutral, eyes looking down at the bottom.",
+    "grip": "Overhand grip, palms facing the thighs, hands just outside the thighs, arms straight.",
+    "range": "Top: standing tall, bar against the upper thighs. Bottom: hips pushed far back, torso leaning forward close to horizontal with a flat back, bar at mid-shin directly over mid-foot, shins vertical. The bar travels in a straight vertical line close to the legs.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at knee height directly from the side, showing the hips moving back, vertical shins, flat back and the bar at mid-shin over mid-foot.",
+      "Camera in front and to one side at hip height, showing shoulder-width feet, the grip just outside the thighs and the bar level."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing tall with the bar against the upper thighs, chest up, knees soft."
+      },
+      {
+        "label": "2 · HINGE",
+        "pose": "Bottom: hips back, flat back, torso close to horizontal, shins vertical, bar at mid-shin over mid-foot. Arrow points down along the legs."
+      },
+      {
+        "label": "3 · STAND",
+        "pose": "Rising halfway with the hips driving forward, bar at knee height and close to the legs. Arrow points up."
+      }
+    ],
+    "footer": ["Hips back", "Shins vertical", "Bar to mid-shin"]
+  },
+  "checksums": {
+    "guide": "fefd34b62da4ab81d0fcfc932d2192ab184986f56f17c5e05aa8432919a58bc8",
+    "source": "7c43fafc95f572e01d8ebed76a9dc40ab47dc01bae3f0f5687238cce02fd9b8e",
+    "illustration": "5c3ec7952971720398bc6ab7ddbbfb1e5c53233885c06534279f1a4b0b01011f",
+    "thumbnail": "da9542f9670a277be896fa2d641aa50712a4a4f8a26181ad20daba8789005410"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 1,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

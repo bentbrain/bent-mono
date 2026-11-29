@@ -202,12 +202,17 @@ export function proposedPrescription(
  * recorded workouts in `records`, for a different movement or way of
  * recording is an error. The result keeps every custom exercise the account
  * had, with the proposal's added or rewritten, up to the account's limit.
+ *
+ * Set `stored` for a proposal saved earlier: the catalogue may have added
+ * one of its custom exercises since, and the owner can still accept it and
+ * switch to the catalogue entry afterwards.
  */
 export function reviewPlan(
   current: Settings,
   plan: StoredPlan,
   today: string,
   records: readonly RecordEntry[] = [],
+  { stored = false }: { stored?: boolean } = {},
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
   // Recorded workouts keep the custom exercises they used, so an id stays
@@ -267,7 +272,7 @@ export function reviewPlan(
         path: at,
         message: `${custom.name} isn't in any routine. Use it in a routine or leave it out.`,
       });
-    const match = catalogueMatch(custom);
+    const match = stored ? undefined : catalogueMatch(custom);
     if (match)
       errors.push({
         path: at,

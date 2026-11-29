@@ -255,7 +255,12 @@ test.skipIf(!configured)(
       {},
       z.object({
         exercises: z.array(
-          z.object({ id: z.string(), equipment: z.array(z.string()) }),
+          z.object({
+            id: z.string(),
+            aliases: z.array(z.string()),
+            illustrated: z.boolean(),
+            equipment: z.array(z.string()),
+          }),
         ),
         equipment: z.array(z.object({ id: z.string(), name: z.string() })),
       }),
@@ -263,6 +268,13 @@ test.skipIf(!configured)(
     expect(listed.exercises.map((e) => e.id)).toEqual(
       catalogue.map((e) => e.id),
     );
+    expect(listed.exercises.find((e) => e.id === "squat")).toMatchObject({
+      aliases: ["Dumbbell goblet squat"],
+      illustrated: true,
+    });
+    expect(listed.exercises.find((e) => e.id === "leg-press")).toMatchObject({
+      illustrated: false,
+    });
     expect(listed.equipment.find((e) => e.id === "dumbbells")?.name).toBe(
       "Dumbbells",
     );

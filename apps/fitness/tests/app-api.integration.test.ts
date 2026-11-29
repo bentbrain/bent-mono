@@ -136,15 +136,15 @@ test("app routes ask builds older than the minimum contract to update", async ()
   } finally {
     setMinimumAppContractForTests();
   }
-  // Fitness serves contract 4 and newer, so contract 3 builds update too.
-  const three = await api.handleRecordsLoad(
+  // Fitness serves contract 5 and newer, so contract 4 builds update too.
+  const four = await api.handleRecordsLoad(
     fakeBearer(
       token(),
-      { headers: { "X-Fitness-Contract": "3" } },
+      { headers: { "X-Fitness-Contract": "4" } },
       "/api/app/records",
     ),
   );
-  expect(three.status).toBe(426);
+  expect(four.status).toBe(426);
 });
 
 describe.skipIf(!configured)("app API", () => {
@@ -170,8 +170,9 @@ describe.skipIf(!configured)("app API", () => {
     expect(loaded.records.map((r) => r.id)).toEqual([settingsId]);
     // The app offers nutrient fields once Fitness says it stores contract 2,
     // Fitness stores the planning profile and load types from 3, and
-    // custom exercises from 4.
-    expect(loaded.contract).toBe(4);
+    // custom exercises from 4 and the catalogue exercises contract 5 added
+    // from 5.
+    expect(loaded.contract).toBe(5);
   });
 
   test("saves a mutation once, and reports a conflict with the current record", async () => {
@@ -309,6 +310,8 @@ describe.skipIf(!configured)("app API", () => {
       const squat = await save(lifts, 4, "4");
       expect(squat.status).toBe(422);
       expect((await body(squat)).error).toContain("can't read yet");
+      setMinimumAppContractForTests(5);
+      expect((await body(await save(lifts, 4, "5"))).status).toBe("saved");
     } finally {
       setMinimumAppContractForTests();
     }

@@ -18,13 +18,16 @@ import type { Entity, Exercise, Routine } from "./domain";
  * - 4: exercises an assistant writes for the account (`customExercises` in
  *   settings), with their written guides, and `exerciseLinks` from those
  *   the owner switched to a catalogue entry.
+ * - 5: twenty more catalogue exercises for barbells, machines, cables and
+ *   bodyweight, and guides without an illustration, which show their
+ *   written steps and tutorial video.
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
  * declares it. A build declaring a contract declares everything earlier
  * ones add.
  */
-export const appContract = 4;
+export const appContract = 5;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -44,9 +47,8 @@ const contractThreeSettings = [
   "incrementsKg",
 ] as const;
 /**
- * Catalogue exercises each contract adds. Builds before it don't know
+ * Catalogue exercises each contract added. Builds before it don't know
  * them, so they'd record their weights as one dumbbell and show no guide.
- * Fitness refuses saves that use them until it serves that contract.
  */
 const addedExercises: Record<number, readonly string[]> = {
   5: [

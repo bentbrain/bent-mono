@@ -500,8 +500,9 @@ describe("plan check", () => {
 
 describe("app contract", () => {
   test("reads the declared contract and treats a missing one as 1", () => {
-    // Builds declare 4 only once their screens show custom exercises.
-    expect(appContract).toBe(4);
+    // Builds declare 5 only once their screens show the catalogue exercises
+    // contract 5 added, including guides without an illustration.
+    expect(appContract).toBe(5);
     expect(requestContract(null)).toBe(1);
     expect(requestContract("2")).toBe(2);
     expect(requestContract("two")).toBe(1);

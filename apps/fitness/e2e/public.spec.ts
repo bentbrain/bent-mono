@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { guideImagePath, guideThumbPath } from "@bent/fitness-contracts/guides";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
+import {
+  guideIllustrated,
+  guideImagePath,
+  guideThumbPath,
+} from "@bent/fitness-contracts/guides";
 
 // Exercise WebGL on the local test pages even on runners without a GPU.
 test.use({
@@ -219,28 +224,31 @@ test("keeps iPhone sync routes closed without provider configuration", async ({
   expect(await healthImport.json()).toMatchObject({ code: "unauthorized" });
 });
 
-test("serves the ten multi-angle exercise illustrations and their thumbnails", async ({
+test("serves every catalogue exercise's illustration and thumbnail", async ({
   request,
 }) => {
-  for (const exercise of [
-    "squat",
-    "bench",
-    "row",
-    "rdl",
-    "raise",
-    "plank",
-    "split",
-    "incline",
-    "press",
-    "curl",
-  ]) {
-    const response = await request.get(guideImagePath(exercise));
+  const illustrated = catalogue.filter((entry) => guideIllustrated(entry.id));
+  expect(illustrated.length).toBeGreaterThan(0);
+  for (const { id } of catalogue) {
+    const sheet = guideImagePath(id);
+    const thumbnail = guideThumbPath(id);
+    expect({
+      id,
+      sheet: Boolean(sheet),
+      thumbnail: Boolean(thumbnail),
+    }).toEqual({
+      id,
+      sheet: guideIllustrated(id),
+      thumbnail: guideIllustrated(id),
+    });
+    if (!sheet || !thumbnail) continue;
+    const response = await request.get(sheet);
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain("image/png");
     expect((await response.body()).subarray(0, 8).toString("hex")).toBe(
       "89504e470d0a1a0a",
     );
-    const thumb = await request.get(guideThumbPath(exercise));
+    const thumb = await request.get(thumbnail);
     expect(thumb.status()).toBe(200);
     expect(thumb.headers()["content-type"]).toContain("image/jpeg");
     expect((await thumb.body()).byteLength).toBeLessThan(60000);

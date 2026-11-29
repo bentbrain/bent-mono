@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { requireOwner } from "./auth";
+import { pageLoad, pageSave, requireCurrentPage } from "./contract";
 import { loadRecords, saveRecord } from "./store";
 import {
   assistantEndpoint,
@@ -22,10 +22,16 @@ export const readiness = createServerFn({ method: "GET" }).handler(() => {
       planScopeEnabled() && endpoint !== null && publicEndpoint(endpoint),
   };
 });
-export const load = createServerFn({ method: "GET" }).handler(async () => {
-  const owner = await requireOwner();
-  return { owner, records: await loadRecords(owner) };
-});
+export const load = createServerFn({ method: "GET" })
+  .validator(pageLoad)
+  .handler(async ({ data }) => {
+    requireCurrentPage(data?.contract);
+    const owner = await requireOwner();
+    return { owner, records: await loadRecords(owner) };
+  });
 export const save = createServerFn({ method: "POST" })
-  .validator(mutationSchema)
-  .handler(async ({ data }) => saveRecord(await requireOwner(), data));
+  .validator(pageSave)
+  .handler(async ({ data }) => {
+    requireCurrentPage(data.contract);
+    return saveRecord(await requireOwner(), data.request);
+  });

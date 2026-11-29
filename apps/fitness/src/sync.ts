@@ -33,22 +33,50 @@ export function useSync(owner: string, transport: Transport) {
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
     needsRefresh = useRef(false);
-  const prefix = `fitness:pending:v1:${owner}:`;
+  // Pages from releases before records contract 5 queue under v1 and
+  // can't read v2, so they never show a change that uses newer exercises.
+  // In the staged release their own changes use only the exercises they
+  // know: from #123 Fitness refuses saves that use newer ones until it
+  // serves contract 5, and from then on it refuses those pages' loads.
+  // This page sends both queues and removes an entry, under either key,
+  // only once Fitness has it or the owner discards it.
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const legacyPrefix = `fitness:pending:v1:${owner}:`;
+  const forget = useCallback(
+    (operationId: string) => {
+      localStorage.removeItem(prefix + operationId);
+      localStorage.removeItem(legacyPrefix + operationId);
+    },
+    [legacyPrefix, prefix],
+  );
   const readPending = useCallback(() => {
-    const items: Pending[] = [];
+    const items = new Map<string, Pending>();
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix)) {
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
         const raw = localStorage.getItem(key);
-        if (raw) items.push(pendingSchema.parse(JSON.parse(raw)));
+        if (raw) {
+          const item = pendingSchema.parse(JSON.parse(raw));
+          items.set(item.request.operationId, item);
+        }
       }
     }
-    return items.sort(
+    return [...items.values()].sort(
       (a, b) =>
         a.at - b.at ||
         a.request.operationId.localeCompare(b.request.operationId),
     );
-  }, [prefix]);
+  }, [legacyPrefix, prefix]);
+  /** Reads both queues; a message when an entry can't be read. */
+  const restoreQueue = useCallback(() => {
+    try {
+      queue.current = readPending();
+      setPending(queue.current);
+      return "";
+    } catch {
+      return "A saved draft could not be read. Export the browser drafts before clearing them.";
+    }
+  }, [readPending]);
   const reload = useCallback(async () => {
     const result = await transport.load();
     if (result.owner !== owner)
@@ -59,14 +87,8 @@ export function useSync(owner: string, transport: Transport) {
   useEffect(() => {
     let active = true;
     function restore() {
-      try {
-        queue.current = readPending();
-        setPending(queue.current);
-      } catch {
-        setError(
-          "A saved draft could not be read. Export the browser drafts before clearing them.",
-        );
-      }
+      const problem = restoreQueue();
+      if (problem) setError(problem);
     }
     restore();
     void reload()
@@ -83,7 +105,10 @@ export function useSync(owner: string, transport: Transport) {
       });
     const network = () => setOnline(navigator.onLine);
     const storage = (event: StorageEvent) => {
-      if (event.key?.startsWith(prefix)) {
+      if (
+        event.key?.startsWith(prefix) ||
+        event.key?.startsWith(legacyPrefix)
+      ) {
         restore();
         needsRefresh.current = true;
       }
@@ -105,33 +130,45 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("storage", storage);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [prefix, readPending, reload]);
+  }, [legacyPrefix, prefix, reload, restoreQueue]);
   const flush = useCallback(async () => {
     if (busy.current || !ready || !online || conflict) return;
     busy.current = true;
     setSaving(true);
     try {
-      while (queue.current[0]) {
-        const item = queue.current[0];
-        const result = await transport.save(item.request);
-        if (result.status === "conflict") {
-          conflictId.current = item.request.id;
-          setConflict(result);
-          setError(
-            "This record changed on another device. Review both versions before continuing.",
-          );
+      let conflicted = false;
+      // Another page can queue or send changes during a refresh. Its
+      // storage event asks for another refresh, so send and refresh again
+      // until none is due.
+      for (;;) {
+        while (queue.current[0]) {
+          const item = queue.current[0];
+          const result = await transport.save(item.request);
+          if (result.status === "conflict") {
+            conflictId.current = item.request.id;
+            setConflict(result);
+            setError(
+              "This record changed on another device. Review both versions before continuing.",
+            );
+            conflicted = true;
+            break;
+          }
+          const next = cloud.current.filter((r) => r.id !== item.request.id);
+          if (result.record) next.push(result.record);
+          cloud.current = next;
+          setRecords(next);
+          forget(item.request.operationId);
+          queue.current = readPending();
+          setPending(queue.current);
+          setError("");
+        }
+        if (conflicted || !needsRefresh.current) {
+          if (needsRefresh.current) {
+            needsRefresh.current = false;
+            await reload();
+          }
           break;
         }
-        const next = cloud.current.filter((r) => r.id !== item.request.id);
-        if (result.record) next.push(result.record);
-        cloud.current = next;
-        setRecords(next);
-        localStorage.removeItem(prefix + item.request.operationId);
-        queue.current = readPending();
-        setPending(queue.current);
-        setError("");
-      }
-      if (needsRefresh.current) {
         needsRefresh.current = false;
         await reload();
       }
@@ -145,7 +182,7 @@ export function useSync(owner: string, transport: Transport) {
       busy.current = false;
       setSaving(false);
     }
-  }, [conflict, online, prefix, readPending, ready, reload, transport]);
+  }, [conflict, forget, online, readPending, ready, reload, transport]);
   useEffect(() => {
     if (!error) void flush();
   }, [pending, flush, error]);
@@ -228,7 +265,8 @@ export function useSync(owner: string, transport: Transport) {
     try {
       await reload();
       setReady(true);
-      setError("");
+      // Reading the queue again picks up drafts a failed read left out.
+      setError(restoreQueue());
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your account.");
@@ -239,7 +277,7 @@ export function useSync(owner: string, transport: Transport) {
     const id = conflictId.current;
     if (!id) return;
     for (const item of queue.current.filter((p) => p.request.id === id))
-      localStorage.removeItem(prefix + item.request.operationId);
+      forget(item.request.operationId);
     queue.current = readPending();
     setPending(queue.current);
     if (await retry()) {
@@ -252,7 +290,7 @@ export function useSync(owner: string, transport: Transport) {
     const browserDrafts: { key: string; raw: string | null }[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix))
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
         browserDrafts.push({ key, raw: localStorage.getItem(key) });
     }
     return JSON.stringify(

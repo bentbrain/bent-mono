@@ -35,11 +35,13 @@ function database() {
     CREATE INDEX IF NOT EXISTS pending_owner ON pending (owner, at);
     CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
     CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS contracts (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
   `);
   return db;
 }
 
 const rowSchema = z.object({ item: z.string() });
+const contractRow = z.object({ contract: z.number().int().positive() });
 const draftRow = z.object({ key: z.string(), value: z.string() });
 
 export const sqliteStorage: SyncStorage = {
@@ -47,12 +49,20 @@ export const sqliteStorage: SyncStorage = {
     const row = database().getFirstSync<{ records: string }>("SELECT records FROM snapshots WHERE owner = ?", owner);
     return row ? z.array(recordSchema).parse(JSON.parse(row.records)) : null;
   },
-  writeSnapshot(owner, records) {
-    database().runSync(
-      "INSERT INTO snapshots (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
-      owner,
-      JSON.stringify(records),
-    );
+  writeSnapshot(owner, records, contract) {
+    const sql = database();
+    sql.withTransactionSync(() => {
+      sql.runSync(
+        "INSERT INTO snapshots (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
+        owner,
+        JSON.stringify(records),
+      );
+      sql.runSync(
+        "INSERT INTO contracts (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
+        owner,
+        contract,
+      );
+    });
   },
   readPending(owner) {
     return database()
@@ -67,6 +77,10 @@ export const sqliteStorage: SyncStorage = {
       item.at,
       JSON.stringify(item),
     );
+  },
+  readContract(owner) {
+    const row = database().getFirstSync("SELECT contract FROM contracts WHERE owner = ?", owner);
+    return row ? contractRow.parse(row).contract : null;
   },
   removePending(owner, operationId) {
     database().runSync("DELETE FROM pending WHERE owner = ? AND operation_id = ?", owner, operationId);
@@ -136,5 +150,6 @@ export function forgetAccount(owner: string) {
     sql.runSync("DELETE FROM snapshots WHERE owner = ?", owner);
     sql.runSync("DELETE FROM pending WHERE owner = ?", owner);
     sql.runSync("DELETE FROM drafts WHERE owner = ?", owner);
+    sql.runSync("DELETE FROM contracts WHERE owner = ?", owner);
   });
 }

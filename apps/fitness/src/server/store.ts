@@ -179,6 +179,7 @@ export async function decideProposal(
         proposal.plan.customExercises?.length
           ? await workoutRecords(sql, owner)
           : [],
+        { stored: true },
       );
       if (!check.ok)
         throw new StoreRuleError(

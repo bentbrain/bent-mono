@@ -1,0 +1,44 @@
+{
+  "id": "barbell-bent-over-row",
+  "video": {
+    "id": "FWJR5Ve8bnQ",
+    "title": "How to do the BENT-OVER BARBELL ROW! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [52, 104]
+  },
+  "variation": {
+    "title": "Barbell bent-over row",
+    "summary": "Overhand barbell row with a shoulder-width grip from a hip hinge. The torso stays leaned well forward with a flat back while the bar is pulled from straight arms to the lower torso.",
+    "equipment": "One loaded Olympic barbell.",
+    "position": "Feet just outside hip width, toes slightly out, knees softly bent with shins vertical. Hips pushed back so the torso leans well forward, about 30 to 45 degrees above horizontal, back flat, neck neutral with eyes looking at the floor a little ahead. The bar hangs below the shoulders over the middle of the foot.",
+    "grip": "Overhand grip on the bar's shaft well inside the plates, palms facing the legs, hands about shoulder width, thumbs around the bar.",
+    "range": "Bottom: arms straight, bar below the shoulders around knee height, shoulder blades spread. Top: elbows driven back past the torso and close to the sides, bar touching the lower torso between the lower ribs and the belly button, shoulder blades squeezed together. The torso angle does not change.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at hip height directly from the side, showing the fixed torso angle, the flat back, the vertical shins and the bar path from below the shoulders to the lower torso.",
+      "Camera in front and to one side at knee height, showing the grip about shoulder width, the bar level and the elbows staying close to the body."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Hinged forward with a flat back, arms straight, bar hanging below the shoulders at about knee height."
+      },
+      {
+        "label": "2 · ROW",
+        "pose": "Top: elbows back past the torso, bar touching the lower torso, shoulder blades squeezed, torso angle unchanged. Arrow points up toward the body."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Bar halfway back down toward straight arms, back still flat. Arrow points down."
+      }
+    ],
+    "footer": ["Hinge and hold", "Elbows to hips", "Bar to lower torso"],
+    "fixed": "both feet and shoes, the knee bend, the hip hinge and the torso angle (30 to 45 degrees above horizontal), the head and neck, and the plate size"
+  },
+  "checksums": {
+    "guide": "3bf1b38c6b49163031f69be2451878425ca450447df516b7cf601233cfb85d47",
+    "source": "1cbe276a3036a58d26c9233b11a0273a640e274d274942bfc18903d8ee2f100d",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

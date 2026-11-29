@@ -24,12 +24,15 @@ export type Transport = {
 /** Device storage for one account's snapshot and queue. */
 export type SyncStorage = {
   readSnapshot(owner: string): RecordEntry[] | null;
-  writeSnapshot(owner: string, records: RecordEntry[]): void;
+  /** Stores loaded records and the records contract Fitness stores, together. */
+  writeSnapshot(owner: string, records: RecordEntry[], contract: number): void;
   readPending(owner: string): Pending[];
   addPending(owner: string, item: Pending): void;
   removePending(owner: string, operationId: string): void;
   /** Removes a saved change from the queue and stores the records it produced, together. */
   acknowledge(owner: string, operationId: string, records: RecordEntry[]): void;
+  /** The records contract Fitness last said it stores, or null before it has. */
+  readContract(owner: string): number | null;
 };
 
 /** Thrown by a transport when Fitness could not be reached. */
@@ -55,7 +58,7 @@ export type SyncState = {
   ready: boolean;
   /** True once Fitness answered a load in this session. */
   loaded: boolean;
-  /** The newest records contract Fitness stores, from its last answer in this session; 1 until then. */
+  /** The newest records contract Fitness stores, from its last answer, kept on this iPhone; 1 until Fitness first says. */
   storedContract: number;
   error: string;
   conflict: (SaveResult & { status: "conflict" }) | null;
@@ -165,6 +168,8 @@ export class SyncEngine {
     try {
       this.readQueue();
       const cached = this.storage.readSnapshot(this.owner);
+      const contract = this.storage.readContract(this.owner);
+      if (contract !== null) this.base = { ...this.base, storedContract: contract };
       if (cached) {
         this.cloud = z.array(recordSchema).parse(cached);
         this.emit({ ready: true });
@@ -209,9 +214,12 @@ export class SyncEngine {
       const result = await this.transport.load();
       if (this.stopped) return;
       if (result.owner !== this.owner) throw new Error("Your account changed. Sign in again to continue.");
-      this.cloud = z.array(recordSchema).parse(result.records);
-      this.storage.writeSnapshot(this.owner, this.cloud);
-      this.base = { ...this.base, storedContract: result.contract ?? 1 };
+      const records = z.array(recordSchema).parse(result.records);
+      const contract = result.contract ?? 1;
+      // The records and contract change together, on the iPhone and here.
+      this.storage.writeSnapshot(this.owner, records, contract);
+      this.cloud = records;
+      this.base = { ...this.base, storedContract: contract };
     });
   }
 

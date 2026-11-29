@@ -164,7 +164,7 @@ export function instructions(access: AgentAccess) {
       "To set up or change the user's training, ask about their goal, training experience, the days a week and minutes a session they have, the equipment they can use and any injuries or movements to avoid. Then call fitness_get_training_plan and fitness_list_exercises, build a plan from catalogue exercises that fit their equipment and time, and call fitness_propose_plan.",
       ...(customExercisesSaved()
         ? [
-            "Use catalogue exercises wherever one fits, since they come with pictures and a video. When none fits, write a custom exercise in the proposal's customExercises with clear setup, steps and what to watch for. The user sees it as written by you, with a link to search for a demonstration.",
+            "Use catalogue exercises wherever one fits, since they come with written steps and a tutorial video, and most with pictures. When none fits, write a custom exercise in the proposal's customExercises with clear setup, steps and what to watch for. The user sees it as written by you, with a link to search for a demonstration.",
           ]
         : []),
       "A proposal changes nothing until the user accepts it in Fitness. Tell them what the plan contains and any warnings it returned, and give them the review link.",
@@ -402,7 +402,7 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
       {
         title: "List exercises",
         description: customExercisesSaved()
-          ? "Lists the catalogue exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have. Prefer these: they have pictures and a video. Write a custom exercise in fitness_propose_plan only when none fits."
+          ? "Lists the catalogue exercises a plan can use, with their other names, whether their guide has pictures, the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have. Prefer these: each has written steps and a tutorial video, and most have pictures. Write a custom exercise in fitness_propose_plan only when none fits."
           : "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
         inputSchema: {},
         annotations: read,

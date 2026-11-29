@@ -12,7 +12,9 @@ import { UserButton, SignInButton, useAuth } from "@clerk/tanstack-react-start";
 import { Button } from "@bent/ui/sdk/button";
 import { AgentBridge } from "./agent";
 import { ConfirmDialog } from "./confirm";
+import { appContract } from "@bent/fitness-contracts";
 import { localDate, settingsId } from "@bent/fitness-contracts/domain";
+import type { Mutation } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
 import { useSync } from "../sync";
 import { download } from "./fields";
@@ -25,10 +27,12 @@ import { Ket } from "./ket";
 import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
+// Each call names the records contract this page was built with, so
+// Fitness can ask an older page to reload before it misreads records.
 const transport = {
-  load: () => load(),
-  save: (request: Parameters<typeof save>[0]["data"]) =>
-    save({ data: request }),
+  load: () => load({ data: { contract: appContract } }),
+  save: (request: Mutation) =>
+    save({ data: { request, contract: appContract } }),
 };
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
