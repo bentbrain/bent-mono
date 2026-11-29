@@ -414,12 +414,16 @@ export function useWorkoutInputs({
   useEffect(() => {
     if (!storageKey) return;
     const changed = (event: StorageEvent) => {
-      if (event.key === null || event.key.startsWith(storageKey))
+      if (
+        event.key === null ||
+        event.key.startsWith(storageKey) ||
+        event.key === legacyStorageKey
+      )
         setStored((count) => count + 1);
     };
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
-  }, [storageKey]);
+  }, [storageKey, legacyStorageKey]);
   // Why the last save the editor asked for didn't happen.
   const problem = useRef<string>(undefined);
   useLayoutEffect(() => {

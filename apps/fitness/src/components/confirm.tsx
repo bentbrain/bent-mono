@@ -70,10 +70,9 @@ export function approvalWords(confirm: string) {
   return end < 0 ? confirm : confirm.slice(end + 1);
 }
 
-// UI SDK's messages quote an approval in these two places.
+// UI SDK's messages start by quoting an approval in one of these ways.
 const quoted = new RegExp(
-  `(said no to "|Needs a person: ")${mark}[0-9a-z]+${mark}`,
-  "g",
+  `^(The person said no to "|Needs a person: ")${mark}[0-9a-z]+${mark}`,
 );
 
 /**

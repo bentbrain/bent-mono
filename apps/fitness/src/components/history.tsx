@@ -64,6 +64,12 @@ export function History() {
       ? [{ correction, original }]
       : [];
   });
+  const removedLabels = withPlaces(
+    removed.map(
+      ({ original }) =>
+        `${original.data.name} on ${formatDate(original.data.date)}`,
+    ),
+  );
   const original = correcting ? originals.get(correcting) : undefined;
   if (original)
     return (
@@ -83,11 +89,19 @@ export function History() {
         "The change didn't save. The save status at the top of the page shows why.",
       );
   }
-  const removeQuestion = (workout: WorkoutEntry) => ({
+  const removeQuestion = (label: string) => ({
     title: "Remove workout?",
-    description: `Remove ${workout.data.name} on ${formatDate(workout.data.date)} from History and weight suggestions? You can restore it from Removed workouts.`,
+    description: `Remove ${label} from History and weight suggestions? You can restore it from Removed workouts.`,
     confirm: "Remove",
   });
+  // Sessions that read the same show their place among them, on the card
+  // and in every question, so each one names a single session.
+  const sessionLabels = withPlaces(
+    sessions.map(
+      (record) =>
+        `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`,
+    ),
+  );
   const restoreQuestion = (name: string) => ({
     title: "Restore original results?",
     description: `Restore the original recorded results for ${name}? Your correction will be removed.`,
@@ -143,7 +157,7 @@ export function History() {
         </p>
       )}
       {sessions.map((record, index) => {
-        const label = `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`;
+        const label = sessionLabels[index] ?? "";
         if (record.data.kind === "run")
           return (
             <article className="card history-entry" key={record.id}>
@@ -199,6 +213,7 @@ export function History() {
             summary={
               <>
                 {formatDate(workout.date)} · {workout.name}
+                {label.match(/ \(\d+ of \d+\)$/)?.[0]}
                 {correction && <span className="tag">Corrected</span>}
               </>
             }
@@ -246,7 +261,7 @@ export function History() {
                 <ConfirmButton
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
-                  question={removeQuestion(originalEntry)}
+                  question={removeQuestion(label)}
                   agentConfirm={`Removes ${label} from History and weight suggestions`}
                   target={`${originalEntry.id}:${correction ? seenTarget(correction) : ""}`}
                   onConfirm={(source) => remove(originalEntry, source)}
@@ -265,8 +280,8 @@ export function History() {
             These workouts are hidden from History, your schedule and weight
             suggestions. Your account export keeps the original results.
           </p>
-          {removed.map(({ correction, original: entry }) => {
-            const label = `${entry.data.name} on ${formatDate(entry.data.date)}`;
+          {removed.map(({ correction }, index) => {
+            const label = removedLabels[index] ?? "";
             return (
               <div className="list-row" key={correction.id}>
                 <span>{label}</span>
@@ -566,4 +581,14 @@ function runWords(records: RecordEntry[], index: number) {
   return same.length > 1
     ? `${words(own)} (${same.indexOf(own) + 1} of ${same.length} that read the same)`
     : words(own);
+}
+
+/** Adds " (N of M)" to labels that more than one item shares, in order. */
+export function withPlaces(labels: string[]) {
+  return labels.map((label, index) => {
+    const same = labels.flatMap((other, at) => (other === label ? [at] : []));
+    return same.length > 1
+      ? `${label} (${same.indexOf(index) + 1} of ${same.length})`
+      : label;
+  });
 }

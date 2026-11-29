@@ -30,6 +30,7 @@ import {
 import { isPublicPage } from "../src/public-pages";
 import { fits } from "../src/components/fields";
 import { setNames } from "../src/components/workout";
+import { withPlaces } from "../src/components/history";
 import { approvalWords, withoutTargets } from "../src/components/confirm";
 import {
   matchKey,
@@ -1193,6 +1194,9 @@ describe("approvals bound to a record's version", () => {
         {
           message: `The person said no to "${mark}k3x9${mark}Removes Oats "${mark}a12${mark} bowl".`,
         },
+        {
+          message: `The person said no to "${mark}k3x9${mark}Removes said no to "${mark}a12${mark}".`,
+        },
       ]),
     ).toEqual([
       { confirm: "Removes Oats", label: `Oats ${mark}a12${mark}` },
@@ -1200,6 +1204,21 @@ describe("approvals bound to a record's version", () => {
       {
         message: `The person said no to "Removes Oats "${mark}a12${mark} bowl".`,
       },
+      {
+        message: `The person said no to "Removes said no to "${mark}a12${mark}".`,
+      },
+    ]);
+  });
+});
+
+describe("history labels", () => {
+  test("labels that read the same show their place among them", () => {
+    expect(
+      withPlaces(["Strength A on Sun", "Easy run on Sun", "Strength A on Sun"]),
+    ).toEqual([
+      "Strength A on Sun (1 of 2)",
+      "Easy run on Sun",
+      "Strength A on Sun (2 of 2)",
     ]);
   });
 });

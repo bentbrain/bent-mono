@@ -489,7 +489,9 @@ export function SettingsEditor({
                     description: `Remove ${item.name} from your equipment?`,
                     confirm: "Remove",
                   }}
-                  agentConfirm={`Removes ${item.name} from your equipment`}
+                  // Its place tells items that share a name apart.
+                  agentConfirm={`Removes item ${i + 1} of your equipment list, ${item.name}`}
+                  target={`${i}:${JSON.stringify(item)}`}
                   onConfirm={() =>
                     update({
                       equipment: draft.equipment.filter((_, j) => i !== j),
