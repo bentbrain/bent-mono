@@ -28,7 +28,7 @@ struct WorkoutActivityWidget: Widget {
           Label {
             Text(view.leadingTitle).font(.caption.weight(.semibold)).lineLimit(1)
           } icon: {
-            Image(systemName: view.symbol)
+            WidgetPebble(expression: view.expression, size: 18)
           }
           .foregroundStyle(accentDark)
           .padding(.leading, 4)
@@ -55,11 +55,11 @@ struct WorkoutActivityWidget: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        Image(systemName: view.symbol).foregroundStyle(accentDark)
+        WidgetPebble(expression: view.expression, size: 18)
       } compactTrailing: {
         view.compact.foregroundStyle(view.counting ? accentDark : .primary)
       } minimal: {
-        Image(systemName: view.symbol).foregroundStyle(accentDark)
+        WidgetPebble(expression: view.expression, size: 18)
       }
       .keylineTint(accentDark)
     }
@@ -83,12 +83,9 @@ struct Content {
   /// The countdown to the end of the whole hold, while it runs.
   var finalTimer: ClosedRange<Date>? { counting ? state.finalTimer : nil }
 
-  var symbol: String {
-    switch state.phase {
-    case "rest": return ended ? "checkmark.circle.fill" : "timer"
-    case "ready", "hold": return ended ? "checkmark.circle.fill" : "stopwatch"
-    default: return "dumbbell.fill"
-    }
+  var expression: PebbleExpression {
+    if ended { return .wink }
+    return state.phase == "rest" && counting ? .rest : .focus
   }
   var leadingTitle: String { ended ? state.doneTitle : state.phase == "lift" ? context.attributes.workoutName : state.title }
   var headline: String { ended ? state.doneTitle : state.exercise }
@@ -130,7 +127,7 @@ struct LockScreenView: View {
     let tint = scheme == .dark ? accentDark : accent
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 6) {
-        Image(systemName: "dumbbell.fill").foregroundStyle(tint)
+        WidgetPebble(expression: view.expression, size: 22)
         Text(context.attributes.workoutName).font(.footnote.weight(.semibold)).lineLimit(1)
         Spacer(minLength: 8)
         Text(context.attributes.startedAt, style: .timer)

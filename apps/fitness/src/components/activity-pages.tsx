@@ -1,3 +1,5 @@
+import { workoutCompletedTitle } from "@bent/fitness-contracts/pebble";
+import { Pebble } from "./pebble";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -217,7 +219,8 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
   if (entry.data.finishedAt)
     return (
       <section className="page-head">
-        <h1>Workout completed</h1>
+        <Pebble expression="celebrate" motion size={104} />
+        <h1>{workoutCompletedTitle}</h1>
         <p>
           View your results in History. Check the save status before closing the
           app.
@@ -247,6 +250,7 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
           void navigate({
             to: "/history",
             search: dateSearch(workoutDate, today),
+            state: { fitnessCompletedWorkout: workoutId },
             replace: true,
           })
         }

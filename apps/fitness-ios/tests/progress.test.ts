@@ -469,16 +469,22 @@ describe("correction inputs", () => {
 });
 
 describe("history notice", () => {
-  test("notifies subscribers of changes", () => {
+  test("notifies subscribers of new messages and distinct workout completions", () => {
     const notice = createNotice();
     let calls = 0;
     const stop = notice.subscribe(() => calls++);
     notice.set("Saved");
     notice.set("Saved");
-    expect(notice.get()).toBe("Saved");
+    expect(notice.get()?.message).toBe("Saved");
     expect(calls).toBe(1);
+    notice.set("Workout completed", "workout-a");
+    notice.set("Workout completed", "workout-a");
+    notice.set("Workout completed", "workout-b");
+    expect(notice.get()).toEqual({ message: "Workout completed", workoutId: "workout-b" });
+    expect(calls).toBe(3);
     stop();
     notice.set("");
-    expect(calls).toBe(1);
+    expect(notice.get()).toBeNull();
+    expect(calls).toBe(3);
   });
 });

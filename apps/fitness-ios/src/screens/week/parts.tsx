@@ -1,3 +1,5 @@
+import { dayPebble } from "@bent/fitness-contracts/pebble";
+import { Pebble } from "../../ui/Pebble";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { formatDate } from "@bent/fitness-contracts/domain";
@@ -74,9 +76,12 @@ export function ResumePanel({ record }: { record: RecordEntry }) {
           {formatDate(workout.date)}
         </AppText>
       </View>
-      <AppText textRole="title" weight="bold" accessibilityRole="header">
-        {workout.name}
-      </AppText>
+      <View className="flex-row items-center justify-between gap-2.5">
+        <AppText textRole="title" weight="bold" accessibilityRole="header" className="flex-1">
+          {workout.name}
+        </AppText>
+        <Pebble expression={dayPebble("inProgress")} motion size={84} />
+      </View>
       <View className="flex-row gap-4">
         <AppText
           textRole="footnote"

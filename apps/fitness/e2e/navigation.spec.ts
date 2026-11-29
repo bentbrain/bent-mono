@@ -383,6 +383,30 @@ test("finishing a workout opens history and browser Back keeps it completed", as
   await expect(
     page.locator("details[open] summary", { hasText: "Mon 5 Jan 2026" }),
   ).toContainText("Strength A");
+  const completion = page
+    .getByRole("status")
+    .filter({ hasText: "Workout completed" });
+  await expect(completion).toBeVisible();
+  const label = "Strength A on Mon 5 Jan 2026";
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page
+    .getByRole("button", { name: `Remove ${label}`, exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Removed ${label}.` }),
+  ).toBeVisible();
+  await expect(completion).toHaveCount(0);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page
+    .getByRole("button", { name: `Restore ${label}`, exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: `Restored the original results for ${label}.` }),
+  ).toBeVisible();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(completion).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(/\/plan\?date=2026-01-05/);
   await expect(page.locator(".plan-summary")).toContainText(
