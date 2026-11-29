@@ -31,8 +31,15 @@ import { Checkbox } from "@bent/ui/sdk/field";
 import { TextField } from "./fields";
 import { Icon } from "./icons";
 import { savedMealLabels } from "./meal-names";
-import { EditConflict, editStatus } from "./record-edit";
+import {
+  EditConflict,
+  editStatus,
+  removeSeen,
+  seenTarget,
+} from "./record-edit";
 import type { Opened } from "./record-edit";
+import { ConfirmButton } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 type Meal = Extract<Entity, { kind: "meal" }>;
 export function Nutrition({
   sync,
@@ -374,7 +381,7 @@ export function Nutrition({
       {meals.length ? (
         <ul className="entries">
           {meals.map(
-            (r) =>
+            (r, index) =>
               r.data.kind === "meal" && (
                 <li className="list-row" key={r.id}>
                   <div>
@@ -391,17 +398,25 @@ export function Nutrition({
                   >
                     Edit
                   </Button>
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={`Remove ${r.data.name}`}
-                    onClick={() =>
-                      window.confirm(
-                        `Remove ${r.data.kind === "regular" || r.data.kind === "meal" ? r.data.name : "this entry"}?`,
-                      ) && sync.put(null, r.id, r.revision)
-                    }
+                    question={{
+                      title: `Remove ${r.data.name}?`,
+                      confirm: "Remove",
+                    }}
+                    // Its calories and day tell same-name entries apart.
+                    agentConfirm={`Removes ${entryWords(meals, index)} from ${formatDate(date)}`}
+                    target={seenTarget(r)}
+                    onConfirm={(source) => {
+                      if (!removeSeen(sync, r) && source === "agent")
+                        throw new Error(
+                          "The entry wasn't removed. The save status at the top of the page shows why.",
+                        );
+                    }}
                   >
                     Remove
-                  </Button>
+                  </ConfirmButton>
                 </li>
               ),
           )}
@@ -430,8 +445,7 @@ export function Nutrition({
           </Button>
         </p>
         {regulars.length > 0 && (
-          <details className="manage-meals">
-            <summary>Manage saved meals</summary>
+          <Disclosure className="manage-meals" summary="Manage saved meals">
             <ul className="saved-list">
               {regulars.map((r) => (
                 <li className="saved-row" key={r.id}>
@@ -439,20 +453,30 @@ export function Nutrition({
                     <strong>{r.data.name}</strong>
                     <p>{foodSummary(r.data, tracked)}</p>
                   </div>
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={labels.get(r.id)?.remove}
-                    onClick={() =>
-                      window.confirm(`Remove ${r.data.name}?`) &&
-                      sync.put(null, r.id, r.revision)
-                    }
+                    question={{
+                      title: `Remove ${r.data.name}?`,
+                      description: "Food you already logged stays on its day.",
+                      confirm: "Remove",
+                    }}
+                    // The control's own words, which tell same-name meals apart.
+                    agentConfirm={`Removes the ${(labels.get(r.id)?.remove ?? `Remove saved meal ${r.data.name}`).replace(/^Remove /, "")}`}
+                    target={seenTarget(r)}
+                    onConfirm={(source) => {
+                      if (!removeSeen(sync, r) && source === "agent")
+                        throw new Error(
+                          "The saved meal wasn't removed. The save status at the top of the page shows why.",
+                        );
+                    }}
                   >
                     Remove
-                  </Button>
+                  </ConfirmButton>
                 </li>
               ))}
             </ul>
-          </details>
+          </Disclosure>
         )}
       </aside>
     </section>
@@ -548,4 +572,23 @@ function DayStrip({
       </div>
     </div>
   );
+}
+
+/**
+ * How an approval names a logged entry, within the 200 characters UI SDK
+ * shows: its place among entries that read the same, then its calories and
+ * protein, then its name, shortened, so a long name can't hide the rest.
+ */
+function entryWords(entries: { data: Entity }[], index: number) {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const words = ({ data }: { data: Entity }) =>
+    data.kind === "meal"
+      ? `${round(data.calories)} kcal, ${round(data.protein)}g protein: ${data.name.length > 60 ? `${data.name.slice(0, 59)}…` : data.name}`
+      : "this entry";
+  const own = entries[index];
+  if (!own) return "this entry";
+  const same = entries.filter((entry) => words(entry) === words(own));
+  return same.length > 1
+    ? `entry ${same.indexOf(own) + 1} of ${same.length} that read the same, ${words(own)}`
+    : words(own);
 }

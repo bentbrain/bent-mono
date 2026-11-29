@@ -30,6 +30,9 @@ import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
+import { ConfirmButton } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { editStatus, seenTarget } from "./record-edit";
 
 type SetEntry = Workout["exercises"][number]["sets"][number];
 const restNoticeSeconds = 10 * 60;
@@ -48,6 +51,8 @@ export function WorkoutEditor({
   onDiscard: () => void;
 }) {
   const workout = entry.data;
+  // The revision of the draft this render shows.
+  const draftRevision = entry.revision;
   const { owner, setInputPending } = useAccount();
   const inputs = useWorkoutInputs({
     workout,
@@ -56,6 +61,7 @@ export function WorkoutEditor({
     legacyStorageKey: legacyWorkoutInputKey(owner, entry.id),
     save: (next) => sync.put(next, entry.id),
   });
+  const typedHere = inputs.typedOnDevice();
   useEffect(() => {
     setInputPending(inputs.pending);
   }, [inputs.pending, setInputPending]);
@@ -178,8 +184,7 @@ export function WorkoutEditor({
           </p>
         )}
       </div>
-      <details className="rest-controls">
-        <summary>Rest controls</summary>
+      <Disclosure className="rest-controls" summary="Rest controls">
         <div className="timer-actions">
           <SelectField
             label="New rest length"
@@ -209,7 +214,7 @@ export function WorkoutEditor({
           Rest starts when you mark a set Done. Your elapsed timer runs from the
           session start.
         </p>
-      </details>
+      </Disclosure>
       <p className="session-guidance">
         Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in
         reserve.{" "}
@@ -259,26 +264,44 @@ export function WorkoutEditor({
           Saved.
         </p>
       </div>
-      <details>
-        <summary>Discard this workout</summary>
+      <Disclosure summary="Discard this workout">
         <p>This removes the draft. Completed history stays available.</p>
-        <Button
+        <ConfirmButton
           appearance="outline"
-          onClick={() => {
+          question={{
+            title: "Discard this workout?",
+            description:
+              "Discard this unfinished workout and the values typed on this device?",
+            confirm: "Discard draft",
+          }}
+          agentConfirm="Discards this unfinished workout and the values typed on this device"
+          // Acts on the draft and typed values the person saw, not ones
+          // changed elsewhere, such as values typed in another tab.
+          target={`${seenTarget(entry)}:${typedHere}`}
+          onConfirm={(source) => {
             if (
-              window.confirm(
-                "Discard this unfinished workout and the values typed on this device?",
-              ) &&
-              sync.put(null, entry.id)
+              inputs.typedOnDevice() !== typedHere ||
+              editStatus(entry, sync.latest(entry.id)) !== "current"
             ) {
-              inputs.clear();
-              onDiscard();
+              if (source === "agent")
+                throw new Error(
+                  "The draft changed while the person was deciding, so it wasn't discarded.",
+                );
+              return;
             }
+            if (sync.put(null, entry.id, draftRevision)) {
+              // Only the values the person saw; a value typed since stays.
+              inputs.clearSeen(typedHere);
+              onDiscard();
+            } else if (source === "agent")
+              throw new Error(
+                "The draft wasn't discarded. The save status at the top of the page shows why.",
+              );
           }}
         >
           Discard draft
-        </Button>
-      </details>
+        </ConfirmButton>
+      </Disclosure>
     </section>
   );
 }

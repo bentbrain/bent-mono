@@ -1,7 +1,15 @@
 import { useEffect, useInsertionEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { agentTools, createAgent } from "@ui-sdk/react/agent";
-import { agentRefusal, startAgentCall } from "./agent-hooks";
+import {
+  agentRefusal,
+  onPersonAsked,
+  personAsked,
+  startAgentCall,
+  watchAgentClicks,
+  agentStayed,
+  forgetStayed,
+} from "./agent-hooks";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -11,6 +19,8 @@ import {
   AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
+import { useRouterState } from "@tanstack/react-router";
+import { approvalWords, withoutTargets } from "./confirm";
 
 type Request = { action: string };
 type Execute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -20,6 +30,8 @@ type Bridge = {
   ask: ReturnType<typeof createConfirm<Request>>;
   lifetime: AbortSignal;
   end: () => void;
+  /** Answers no to any question the assistant is waiting on, and closes it. */
+  dismiss: () => void;
   /** The suffix of the bridge's tool names, once registered. */
   id?: string;
 };
@@ -39,6 +51,8 @@ declare global {
   }
 }
 
+const stayedMessage =
+  "The person chose to keep their unsaved changes, so the page didn't change.";
 const closed =
   "This Fitness account is no longer open. Ask the person to open it again.";
 const actInput = z.strictObject({
@@ -98,6 +112,32 @@ function either(first: AbortSignal, second: AbortSignal) {
   return { signal: controller.signal, release };
 }
 
+const changedMessage = (words: string) =>
+  `What "${words}" acts on changed or left the page while the person was deciding, so nothing was done. Send the step again to ask about the current version.`;
+
+/** Whether a control on the page still carries this approval, as UI SDK reads it. */
+function approvalOf(element: Element) {
+  return (element.getAttribute("data-agent-confirm") ?? "")
+    .trim()
+    .slice(0, 200);
+}
+
+function approvedControl(confirm: string) {
+  return Array.from(document.querySelectorAll("[data-agent-confirm]")).find(
+    (element) => element.isConnected && approvalOf(element) === confirm,
+  );
+}
+
+/**
+ * The index of the step the person stopped: the last step that ran other
+ * than expect, which only reads. Steps after it that change the page are
+ * refused before they run.
+ */
+function stoppedAt(steps: { action: string }[], done: { step: number }[]) {
+  const changes = done.filter(({ step }) => steps[step]?.action !== "expect");
+  return changes.at(-1)?.step ?? 0;
+}
+
 /**
  * The agent tools for one signed-in account. Calls run one at a time, and
  * each checks the account is still open before it reads the page. Once the
@@ -112,19 +152,62 @@ function createBridge(): Bridge {
   const closeLater = () => queueMicrotask(() => ask.controller.close());
   const lifetime = new AbortController();
   const live = () => !lifetime.signal.aborted;
+  // Closing the dialog doesn't answer it, so a dismissal answers no itself.
+  const waiting = new Set<() => void>();
+  const dismiss = () => {
+    for (const refuse of waiting) refuse();
+    closeLater();
+  };
+  const question = (action: string) => {
+    let refuse = (): void => undefined;
+    return new Promise<boolean>((resolve) => {
+      refuse = () => resolve(false);
+      waiting.add(refuse);
+      ask({ action }).then(resolve, refuse);
+    }).finally(() => waiting.delete(refuse));
+  };
+  // The person's own question goes in front, and the assistant's step that
+  // was waiting is refused.
+  const stopClosing = onPersonAsked(dismiss);
+  let lastAsked: { ref: string; confirm: string } | undefined;
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
+      // The steps after a press the person stopped don't run on the wrong page.
+      if (agentStayed()) throw new Error(stayedMessage);
       const reason =
         step.label === undefined
           ? undefined
           : agentRefusal(step.label, step.action, step.args);
       if (reason) throw new Error(reason);
       if (!step.confirm) return true;
+      // UI SDK asks again when the approval's text changed while the person
+      // was deciding. Its words being the same means the record changed.
+      const words = approvalWords(step.confirm);
+      const before = lastAsked;
+      lastAsked = { ref: step.ref, confirm: step.confirm };
+      if (
+        before?.ref === step.ref &&
+        before.confirm !== step.confirm &&
+        approvalWords(before.confirm) === words
+      )
+        throw new Error(changedMessage(words));
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
+      if (personAsked())
+        throw new Error(
+          "The person is answering a question in the app. Try again after they answer.",
+        );
+      // UI SDK presses the control it found, even after it has left the page,
+      // as when another tab removed its record or the section redrew it.
+      // Then nothing runs, so the person approves that control alone.
+      const control = approvedControl(step.confirm);
+      if (!control) throw new Error(changedMessage(words));
       signal.addEventListener("abort", closeLater, { once: true });
-      return (await ask({ action: step.confirm })) && live();
+      if (!(await question(words)) || !live()) return false;
+      if (!control.isConnected || approvalOf(control) !== step.confirm)
+        throw new Error(changedMessage(words));
+      return true;
     },
   });
   const refused = (message = closed, step = 0) => ({
@@ -141,7 +224,8 @@ function createBridge(): Bridge {
     return run;
   };
   const tools: Tools = {
-    snapshot: async () => (live() ? agent.snapshot() : []),
+    // What the assistant reads names approvals by their words alone.
+    snapshot: async () => (live() ? withoutTargets(agent.snapshot()) : []),
     query: (input) => {
       const request = queryInput.safeParse(input ?? {});
       if (!request.success)
@@ -149,7 +233,7 @@ function createBridge(): Bridge {
       return inTurn(async () => {
         if (!live()) return { error: closed };
         const found = await agent.query(request.data);
-        return live() ? found : { error: closed };
+        return live() ? withoutTargets(found) : { error: closed };
       });
     },
     act: (input, options) => {
@@ -174,9 +258,22 @@ function createBridge(): Bridge {
           lifetime.signal,
         );
         const end = startAgentCall();
+        forgetStayed();
+        lastAsked = undefined;
         try {
           const result = await agent.act(request.data, { signal });
-          return live() ? result : refused();
+          // The call stops at the press the person stopped. Steps that don't
+          // ask first, like expect, may have run after it; they don't count.
+          if (agentStayed() && live()) {
+            const step = stoppedAt(request.data.steps, result.steps);
+            return withoutTargets({
+              ...result,
+              ok: false,
+              steps: result.steps.filter((done) => done.step <= step),
+              error: { step, message: stayedMessage },
+            });
+          }
+          return live() ? withoutTargets(result) : refused();
         } finally {
           end();
           release();
@@ -200,9 +297,11 @@ function createBridge(): Bridge {
     tools,
     ask,
     lifetime: lifetime.signal,
+    dismiss,
     end: () => {
       lifetime.abort();
-      closeLater();
+      stopClosing();
+      dismiss();
     },
   };
 }
@@ -242,6 +341,12 @@ function registerBrowserTools(bridge: Bridge, signal: AbortSignal) {
 export function AgentBridge() {
   const [bridge, setBridge] = useState<Bridge>();
   const current = useRef<Bridge>(undefined);
+  const href = useRouterState({ select: (state) => state.location.href });
+  // A question about the page before isn't about this one.
+  useEffect(() => {
+    bridge?.dismiss();
+  }, [bridge, href]);
+  useEffect(() => watchAgentClicks(), []);
   useEffect(() => {
     const next = createBridge();
     current.current = next;

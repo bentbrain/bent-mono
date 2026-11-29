@@ -14,6 +14,9 @@ import { weighInDetail } from "./chart-details";
 import { DateBar } from "./date-bar";
 import { TextField } from "./fields";
 import { ProgressTabs } from "./progress-screen";
+import { ConfirmButton } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { removeSeen, seenTarget } from "./record-edit";
 export function Bodyweight({
   sync,
   date,
@@ -25,7 +28,11 @@ export function Bodyweight({
 }) {
   const [error, setError] = useState("");
   const weights = sync.records
-    .flatMap((r) => (r.data.kind === "weight" ? [{ ...r.data, id: r.id }] : []))
+    .flatMap((r) =>
+      r.data.kind === "weight"
+        ? [{ ...r.data, id: r.id, revision: r.revision, record: r }]
+        : [],
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
   const daily = weights.filter(
     (w, i) => weights.findLastIndex((v) => v.date === w.date) === i,
@@ -205,27 +212,36 @@ export function Bodyweight({
         </Button>
         {error && <p role="alert">{error}</p>}
       </form>
-      <details>
-        <summary>All weigh-ins</summary>
+      <Disclosure summary="All weigh-ins">
         {[...daily].reverse().map((w) => (
           <div className="list-row" key={w.id}>
             <span>{formatDate(w.date)}</span>
             <strong>
               {displayLoad(w.kg, settings.units)} {settings.units}
             </strong>
-            <Button
+            <ConfirmButton
               appearance="ghost"
               aria-label={`Remove weigh-in ${formatDate(w.date)}`}
-              onClick={() =>
-                window.confirm(`Remove weigh-in for ${formatDate(w.date)}?`) &&
-                sync.put(null, w.id)
-              }
+              question={{
+                title: "Remove weigh-in?",
+                description: `Remove weigh-in for ${formatDate(w.date)}?`,
+                confirm: "Remove",
+              }}
+              agentConfirm={`Removes the weigh-in for ${formatDate(w.date)}`}
+              // Acts on the weigh-in the person saw, not a newer one.
+              target={seenTarget(w.record)}
+              onConfirm={(source) => {
+                if (!removeSeen(sync, w.record) && source === "agent")
+                  throw new Error(
+                    "The weigh-in wasn't removed. The save status at the top of the page shows why.",
+                  );
+              }}
             >
               Remove
-            </Button>
+            </ConfirmButton>
           </div>
         ))}
-      </details>
+      </Disclosure>
       <p className="muted">
         Compare trends over 2–3 weeks under similar weighing conditions.
         Carbohydrate changes and starting creatine can change water weight. Give

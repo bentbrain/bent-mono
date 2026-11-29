@@ -29,6 +29,9 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ChoiceField, download, Hidden, TextField } from "./fields";
 import { deletePhoto, listPhotos, uploadPhoto } from "../server/photos";
 import { useAccount } from "./account-context";
+import { ConfirmButton, confirmLeave } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { flushSync } from "react-dom";
 function formatDumbbells(values: number[], units: Settings["units"]) {
   return values.map((value) => displayLoad(value, units)).join(", ");
 }
@@ -158,6 +161,7 @@ export function SettingsEditor({
   );
   const [dumbbellError, setDumbbellError] = useState("");
   const [errorField, setErrorField] = useState<string>();
+  const [openRoutines, setOpenRoutines] = useState<string[]>([]);
   const form = useRef<HTMLFormElement>(null);
   const [exporting, setExporting] = useState(false);
   const summary = useRef<HTMLDivElement>(null);
@@ -165,9 +169,9 @@ export function SettingsEditor({
     JSON.stringify(draft) !== JSON.stringify(savedDraft) ||
     dumbbellText !== formatDumbbells(savedDraft.dumbbellsKg, savedDraft.units);
   useBlocker({
-    shouldBlockFn: () =>
+    shouldBlockFn: ({ action }) =>
       dirty &&
-      !window.confirm("Leave Settings and discard your unsaved changes?"),
+      !confirmLeave("Leave Settings and discard your unsaved changes?", action),
     enableBeforeUnload: dirty,
   });
   function showError(message: string, field?: string) {
@@ -176,9 +180,12 @@ export function SettingsEditor({
     requestAnimationFrame(() => summary.current?.focus());
   }
   function goToField(id: string) {
-    const element = document.getElementById(id);
-    element?.closest("details")?.setAttribute("open", "");
-    element?.focus();
+    // A routine's fields are named after it, like routine-0 or sets-0-2.
+    const index = /^(?:routine|sets|min|max|rest)-(\d+)/.exec(id)?.[1];
+    const routine = index === undefined ? undefined : draft.routines[+index];
+    if (routine && !openRoutines.includes(routine.id))
+      flushSync(() => setOpenRoutines((ids) => [...ids, routine.id]));
+    document.getElementById(id)?.focus();
   }
   /** Saves the draft, or shows and returns why it can't be saved. */
   function save(): string | undefined {
@@ -476,19 +483,24 @@ export function SettingsEditor({
                     })
                   }
                 />
-                <Button
+                <ConfirmButton
                   appearance="ghost"
-                  onClick={() =>
-                    window.confirm(
-                      `Remove ${item.name} from your equipment?`,
-                    ) &&
+                  question={{
+                    title: "Remove equipment?",
+                    description: `Remove ${item.name} from your equipment?`,
+                    confirm: "Remove",
+                  }}
+                  // Its place tells items that share a name apart.
+                  agentConfirm={`Removes item ${i + 1} of your equipment list, ${item.name}`}
+                  target={`${i}:${JSON.stringify(item)}`}
+                  onConfirm={() =>
                     update({
                       equipment: draft.equipment.filter((_, j) => i !== j),
                     })
                   }
                 >
                   Remove equipment<Hidden>{`equipment ${i + 1}`}</Hidden>
-                </Button>
+                </ConfirmButton>
               </div>
             ))}
             <Button
@@ -570,10 +582,19 @@ export function SettingsEditor({
                 });
               }
               return (
-                <details className="card routine-editor" key={routine.id}>
-                  <summary>
-                    {routine.name} · {routine.exercises.length} exercises
-                  </summary>
+                <Disclosure
+                  className="card routine-editor"
+                  key={routine.id}
+                  open={openRoutines.includes(routine.id)}
+                  onOpenChange={(open) =>
+                    setOpenRoutines((ids) =>
+                      open
+                        ? [...ids, routine.id]
+                        : ids.filter((id) => id !== routine.id),
+                    )
+                  }
+                  summary={`${routine.name} · ${routine.exercises.length} exercises`}
+                >
                   <TextField
                     label="Routine name"
                     context={`routine ${ri + 1}`}
@@ -725,12 +746,17 @@ export function SettingsEditor({
                           checked={ex.side}
                           onCheckedChange={(side) => change({ side })}
                         />
-                        <Button
+                        <ConfirmButton
                           appearance="ghost"
-                          onClick={() =>
-                            window.confirm(
-                              `Remove ${ex.name} from this routine?`,
-                            ) &&
+                          question={{
+                            title: "Remove exercise?",
+                            description: `Remove ${ex.name} from this routine?`,
+                            confirm: "Remove",
+                          }}
+                          // Places first, so a long or shared name can't hide them.
+                          agentConfirm={`Removes exercise ${ei + 1} of routine ${ri + 1}, ${ex.name}`}
+                          target={`${routine.id}:${ei}:${ex.id}`}
+                          onConfirm={() =>
                             changeRoutine({
                               ...routine,
                               exercises: routine.exercises.filter(
@@ -740,7 +766,7 @@ export function SettingsEditor({
                           }
                         >
                           Remove exercise<Hidden>{at}</Hidden>
-                        </Button>
+                        </ConfirmButton>
                       </fieldset>
                     );
                   })}
@@ -786,20 +812,24 @@ export function SettingsEditor({
                       })}
                     </MenuContent>
                   </Menu>
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
-                    onClick={() =>
-                      window.confirm(
-                        `Remove ${routine.name}? Recorded workouts keep their original exercises.`,
-                      ) &&
+                    question={{
+                      title: "Remove routine?",
+                      description: `Remove ${routine.name}? Recorded workouts keep their original exercises.`,
+                      confirm: "Remove",
+                    }}
+                    agentConfirm={`Removes routine ${ri + 1}, ${routine.name}`}
+                    target={`${routine.id}:${JSON.stringify(routine)}`}
+                    onConfirm={() =>
                       update({
                         routines: draft.routines.filter((_, i) => i !== ri),
                       })
                     }
                   >
                     Remove routine<Hidden>{where}</Hidden>
-                  </Button>
-                </details>
+                  </ConfirmButton>
+                </Disclosure>
               );
             })}
             <Button
@@ -933,29 +963,45 @@ export function SettingsEditor({
           </label>
           {uploading && <p role="status">Uploading photo…</p>}
           <div className="photos">
-            {photos.map((p) => (
-              <figure key={p.id}>
-                <img src={`/api/photos/${p.id}`} alt={p.name} loading="lazy" />
-                <figcaption>{p.name}</figcaption>
-                <Button
-                  appearance="ghost"
-                  aria-label={`Remove photo ${p.name}`}
-                  onClick={async () => {
-                    try {
-                      if (!window.confirm(`Remove photo ${p.name}?`)) return;
-                      await deletePhoto({ data: p.id });
-                      setPhotos(await listPhotos());
-                    } catch {
-                      setError(
-                        "Photo could not be removed. Retry when connected.",
-                      );
-                    }
-                  }}
-                >
-                  Remove photo
-                </Button>
-              </figure>
-            ))}
+            {photos.map((p) => {
+              // Photos that share a name show their place among them, on the
+              // card and in the question, so each one reads differently.
+              const same = photos.filter((other) => other.name === p.name);
+              const name =
+                same.length > 1
+                  ? `${p.name} (${same.indexOf(p) + 1} of ${same.length})`
+                  : p.name;
+              return (
+                <figure key={p.id}>
+                  <img src={`/api/photos/${p.id}`} alt={name} loading="lazy" />
+                  <figcaption>{name}</figcaption>
+                  <ConfirmButton
+                    appearance="ghost"
+                    aria-label={`Remove photo ${name}`}
+                    question={{
+                      title: "Remove photo?",
+                      description: `Remove photo ${name}?`,
+                      confirm: "Remove",
+                    }}
+                    agentConfirm={`Removes the photo ${name}`}
+                    target={p.id}
+                    onConfirm={async (source) => {
+                      try {
+                        await deletePhoto({ data: p.id });
+                        setPhotos(await listPhotos());
+                      } catch {
+                        const message =
+                          "Photo could not be removed. Retry when connected.";
+                        setError(message);
+                        if (source === "agent") throw new Error(message);
+                      }
+                    }}
+                  >
+                    Remove photo
+                  </ConfirmButton>
+                </figure>
+              );
+            })}
           </div>
           <h2 className="section-label">Take your data with you</h2>
           {sync.pending > 0 ? (

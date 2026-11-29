@@ -239,3 +239,31 @@ textarea.bent-control {
   opacity: 0.45;
   cursor: default;
 }
+.bent-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* The same marker a summary shows: it points right closed and down open. */
+.bent-disclosure-trigger::before {
+  content: "";
+  flex: none;
+  border-style: solid;
+  border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.15s;
+}
+.bent-disclosure-trigger[data-open]::before {
+  transform: rotate(90deg);
+}

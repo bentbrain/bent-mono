@@ -16,6 +16,7 @@ import { decidePlanProposal, planProposal } from "../server/proposals";
 import { useAccount } from "./account-context";
 import { ExerciseThumb, prescriptionText, writtenLabel } from "./exercises";
 import { Icon } from "./icons";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 
 type Review = Awaited<ReturnType<typeof planProposal>>;
 const weekdays = [
@@ -232,8 +233,11 @@ export function ProposalScreen() {
             pictures.
           </p>
           {written.map((exercise) => (
-            <details className="proposal-guide card" key={exercise.id}>
-              <summary>{exercise.name}</summary>
+            <Disclosure
+              className="proposal-guide card"
+              key={exercise.id}
+              summary={exercise.name}
+            >
               <h3>Set up</h3>
               <p>{exercise.setup}</p>
               <h3>Move</h3>
@@ -244,7 +248,7 @@ export function ProposalScreen() {
               </ol>
               <h3>Watch for</h3>
               <p>{exercise.avoid}</p>
-            </details>
+            </Disclosure>
           ))}
         </section>
       )}

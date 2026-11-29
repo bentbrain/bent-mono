@@ -10,6 +10,13 @@ import { database } from "../src/server/db";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
 import { guideImagePath } from "@bent/fitness-contracts/guides";
+
+/** Answers the app's own confirmation question in the page. */
+async function answer(page: Page, choice: string) {
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: choice, exact: true }).click();
+  await expect(question).toBeHidden();
+}
 const syntheticEmails = [
   "fitness-a+clerk_test@example.com",
   "fitness-b+clerk_test@example.com",
@@ -371,10 +378,10 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     .click();
   await page.getByRole("link", { name: "Resume workout", exact: true }).click();
   await page.getByText("Discard this workout", { exact: true }).click();
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: "Discard draft", exact: true })
     .click();
+  await answer(page, "Discard draft");
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   await expect(
     page.getByText("No training days are scheduled.", { exact: false }),

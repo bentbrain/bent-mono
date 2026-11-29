@@ -30,6 +30,8 @@ import {
 import { isPublicPage } from "../src/public-pages";
 import { fits } from "../src/components/fields";
 import { setNames } from "../src/components/workout";
+import { approvalNames, withPlaces } from "../src/components/history";
+import { approvalWords, withoutTargets } from "../src/components/confirm";
 import {
   matchKey,
   savedMealLabels,
@@ -625,6 +627,28 @@ describe("typed values shared by open tabs", () => {
       },
     };
   }
+  test("a discard clears only the values it checked, not ones typed after", () => {
+    const storage = memoryStorage();
+    const a = new WorkoutInputStorage(storage, "workout");
+    a.write({ "0:0:value": invalid });
+    const checked = a.typedNow();
+    // Another tab types between the check and the clearing.
+    new WorkoutInputStorage(storage, "workout").write({ "0:1:value": invalid });
+    a.clearSeen(checked);
+    expect(new WorkoutInputStorage(storage, "workout").buffer).toEqual({
+      "0:1:value": invalid,
+    });
+  });
+  test("a discard clears values kept before units were stored, too", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      "workout-v1",
+      JSON.stringify({ "0:0:loadKg": { text: "8", base: "8" } }),
+    );
+    const a = new WorkoutInputStorage(storage, "workout", "workout-v1");
+    a.clearSeen(a.typedNow());
+    expect(storage.getItem("workout-v1")).toBeNull();
+  });
   test("overlapping writes retain both fields and each tab removes only its observed entries", () => {
     const storage = memoryStorage();
     const a = new WorkoutInputStorage(storage, "workout");
@@ -1146,6 +1170,77 @@ describe("saved meal variant names", () => {
           if (mine !== other)
             expect(` ${other} `.includes(` ${mine} `)).toBe(false);
     }
+  });
+});
+
+describe("approvals bound to a record's version", () => {
+  const mark = "\u2063";
+  test("the person and the assistant read an approval's words alone", () => {
+    expect(approvalWords(`${mark}k3x9${mark}Removes Oats`)).toBe(
+      "Removes Oats",
+    );
+    // A mark someone typed into a name stays text.
+    expect(approvalWords(`Removes Oats${mark}a12${mark} bowl`)).toBe(
+      `Removes Oats${mark}a12${mark} bowl`,
+    );
+    expect(
+      withoutTargets([
+        {
+          confirm: `${mark}k3x9${mark}Removes Oats`,
+          label: `Oats ${mark}a12${mark}`,
+        },
+        { message: `The person said no to "${mark}k3x9${mark}Removes Oats".` },
+        // A quote and a mark someone typed into a name stay as typed.
+        {
+          message: `The person said no to "${mark}k3x9${mark}Removes Oats "${mark}a12${mark} bowl".`,
+        },
+        {
+          message: `The person said no to "${mark}k3x9${mark}Removes said no to "${mark}a12${mark}".`,
+        },
+      ]),
+    ).toEqual([
+      { confirm: "Removes Oats", label: `Oats ${mark}a12${mark}` },
+      { message: 'The person said no to "Removes Oats".' },
+      {
+        message: `The person said no to "Removes Oats "${mark}a12${mark} bowl".`,
+      },
+      {
+        message: `The person said no to "Removes said no to "${mark}a12${mark}".`,
+      },
+    ]);
+  });
+});
+
+describe("history labels", () => {
+  test("labels that read the same show their place among them", () => {
+    expect(
+      withPlaces(["Strength A on Sun", "Easy run on Sun", "Strength A on Sun"]),
+    ).toEqual([
+      "Strength A on Sun (1 of 2)",
+      "Easy run on Sun",
+      "Strength A on Sun (2 of 2)",
+    ]);
+  });
+  test("approvals name a session's day and place before a shortened name", () => {
+    const long = "Strength ".repeat(18).trim();
+    const names = approvalNames([
+      { date: "2026-11-29", name: long },
+      { date: "2026-11-29", name: long },
+    ]);
+    expect(names[0]).not.toBe(names[1]);
+    expect(names[1]).toMatch(/^Sun 29 Nov 2026, session 2 of 2: Strength/);
+    for (const name of names) expect(name.length).toBeLessThan(120);
+  });
+  test("long names that shorten to the same words show their place", () => {
+    const start = "Strength ".repeat(8);
+    const names = approvalNames([
+      { date: "2026-11-29", name: `${start}Upper body` },
+      { date: "2026-11-29", name: `${start}Lower body` },
+      { date: "2026-11-29", name: "Easy run" },
+    ]);
+    expect(names[0]).toMatch(/^Sun 29 Nov 2026, session 1 of 2: Strength/);
+    expect(names[1]).toMatch(/^Sun 29 Nov 2026, session 2 of 2: Strength/);
+    expect(names[2]).toBe("Sun 29 Nov 2026: Easy run");
   });
 });
 

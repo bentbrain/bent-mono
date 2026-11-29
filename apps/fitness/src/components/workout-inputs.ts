@@ -226,7 +226,7 @@ export class WorkoutInputStorage {
   constructor(
     private storage: InputStorage,
     private key: string,
-    legacyKey: string | null = null,
+    private legacyKey: string | null = null,
   ) {
     const shared = this.read(key, bufferSchema);
     const legacy = legacyKey
@@ -320,6 +320,35 @@ export class WorkoutInputStorage {
     this.migrations = [];
     this.previous = next;
   }
+  /** Every value kept on this device for the workout, from every tab, as stored now. */
+  typedNow() {
+    const kept: string[] = [];
+    for (let i = 0; i < this.storage.length; i++) {
+      const key = this.storage.key(i);
+      if (key === null) continue;
+      if (
+        key === this.key ||
+        key === this.legacyKey ||
+        key.startsWith(`${this.key}:entry:`)
+      )
+        kept.push(`${key}=${this.storage.getItem(key) ?? ""}`);
+    }
+    return kept.sort().join("\n");
+  }
+  /**
+   * Clears the values in a snapshot from typedNow, and no others, so a value
+   * another tab adds after the snapshot stays.
+   */
+  clearSeen(seen: string) {
+    for (const line of seen ? seen.split("\n") : []) {
+      const split = line.indexOf("=");
+      const key = line.slice(0, split);
+      if (this.storage.getItem(key) === line.slice(split + 1))
+        this.storage.removeItem(key);
+    }
+    this.observed.clear();
+    this.previous = {};
+  }
   clear() {
     // Explicit discard clears entries present now, while preserving anything
     // another editor appends after this snapshot is taken.
@@ -380,6 +409,21 @@ export function useWorkoutInputs({
   const [message, setMessage] = useState<{ place: string; text: string }>();
   const [storageError, setStorageError] = useState("");
   const latest = useRef({ workout, buffer, save, units });
+  // Another tab's typing changes what a discard would remove, so it renders.
+  const [, setStored] = useState(0);
+  useEffect(() => {
+    if (!storageKey) return;
+    const changed = (event: StorageEvent) => {
+      if (
+        event.key === null ||
+        event.key.startsWith(storageKey) ||
+        event.key === legacyStorageKey
+      )
+        setStored((count) => count + 1);
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [storageKey, legacyStorageKey]);
   // Why the last save the editor asked for didn't happen.
   const problem = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -539,6 +583,18 @@ export function useWorkoutInputs({
     const kept = latest.current.buffer[key];
     return kept && shownText(key, kept, latest.current.units);
   }
+  /** Every value kept on this device for the workout, from every tab. */
+  function typedOnDevice() {
+    return storage?.typedNow() ?? "";
+  }
+  /** Removes the typed values in a snapshot from typedOnDevice, in every tab. */
+  function clearSeen(seen: string) {
+    storage?.clearSeen(seen);
+    latest.current = { ...latest.current, buffer: {} };
+    setBuffer({});
+    setErrors({});
+    setHeld([]);
+  }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
     write({}, true);
@@ -563,6 +619,8 @@ export function useWorkoutInputs({
     setText,
     saveNow,
     typed,
+    typedOnDevice,
+    clearSeen,
     failure,
     commit,
     clear,

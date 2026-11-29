@@ -10,11 +10,19 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Workout } from "@bent/fitness-contracts/domain";
 import { useAccount } from "./account-context";
+import { ConfirmButton, confirmLeave } from "./confirm";
 import { ExerciseList, InputNotices, NotesField } from "./workout";
 import { useWorkoutInputs } from "./workout-inputs";
 import { ProgressTabs } from "./progress-screen";
-import { correctionStatus, EditConflict } from "./record-edit";
+import {
+  correctionStatus,
+  EditConflict,
+  editStatus,
+  removeSeen,
+  seenTarget,
+} from "./record-edit";
 import type { OpenedCorrection } from "./record-edit";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 
 import { workoutCompletedTitle } from "@bent/fitness-contracts/pebble";
 import { Pebble } from "./pebble";
@@ -68,6 +76,18 @@ export function History() {
       ? [{ correction, original }]
       : [];
   });
+  const removedLabels = withPlaces(
+    removed.map(
+      ({ original }) =>
+        `${original.data.name} on ${formatDate(original.data.date)}`,
+    ),
+  );
+  const removedApprovals = approvalNames(
+    removed.map(({ original }) => ({
+      date: original.data.date,
+      name: original.data.name,
+    })),
+  );
   const original = correcting ? originals.get(correcting) : undefined;
   if (original)
     return (
@@ -80,14 +100,47 @@ export function History() {
         }}
       />
     );
-  function remove(workout: WorkoutEntry) {
+  /** A failed save fails an agent's press with the reason; a person sees it above. */
+  function failed(source: string | undefined) {
+    if (source === "agent")
+      throw new Error(
+        "The change didn't save. The save status at the top of the page shows why.",
+      );
+  }
+  const removeQuestion = (label: string) => ({
+    title: "Remove workout?",
+    description: `Remove ${label} from History and weight suggestions? You can restore it from Removed workouts.`,
+    confirm: "Remove",
+  });
+  // Sessions that read the same show their place among them, on the card
+  // and in every question, so each one names a single session.
+  const sessionLabels = withPlaces(
+    sessions.map(
+      (record) =>
+        `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`,
+    ),
+  );
+  const sessionApprovals = approvalNames(
+    sessions.map((record) => ({
+      date: record.data.date,
+      name: record.data.kind === "run" ? "Easy run" : record.data.name,
+    })),
+  );
+  const restoreQuestion = (name: string) => ({
+    title: "Restore original results?",
+    description: `Restore the original recorded results for ${name}? Your correction will be removed.`,
+    confirm: "Restore",
+  });
+  function remove(workout: WorkoutEntry, source: string | undefined) {
     const correction = corrections.get(workout.id);
+    // The correction the person saw must still be the current one.
     if (
-      !window.confirm(
-        `Remove ${workout.data.name} on ${formatDate(workout.data.date)} from History and weight suggestions? You can restore it from Removed workouts.`,
-      )
-    )
+      correction &&
+      editStatus(correction, sync.latest(correction.id)) !== "current"
+    ) {
+      failed(source);
       return;
+    }
     if (
       sync.put(
         {
@@ -103,15 +156,16 @@ export function History() {
       setNotice(
         `Removed ${workout.data.name} on ${formatDate(workout.data.date)}.`,
       );
+    else failed(source);
   }
-  function restore(correction: CorrectionEntry, name: string) {
-    if (
-      window.confirm(
-        `Restore the original recorded results for ${name}? Your correction will be removed.`,
-      ) &&
-      sync.put(null, correction.id, correction.revision)
-    )
+  function restore(
+    correction: CorrectionEntry,
+    name: string,
+    source: string | undefined,
+  ) {
+    if (removeSeen(sync, correction))
       setNotice(`Restored the original results for ${name}.`);
+    else failed(source);
   }
   return (
     <section data-feedback-private data-feedback-redact>
@@ -141,8 +195,9 @@ export function History() {
           Your completed workouts and runs will appear here.
         </p>
       )}
-      {sessions.map((record) => {
-        const label = `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`;
+      {sessions.map((record, index) => {
+        const label = sessionLabels[index] ?? "";
+        const approval = sessionApprovals[index] ?? label;
         if (record.data.kind === "run")
           return (
             <article className="card history-entry" key={record.id}>
@@ -164,19 +219,25 @@ export function History() {
                 >
                   Edit run
                 </Button>
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
-                  onClick={() => {
-                    if (
-                      window.confirm(`Remove the ${label}?`) &&
-                      sync.put(null, record.id, record.revision)
-                    )
+                  question={{
+                    title: "Remove run?",
+                    description: `Remove the ${label}?`,
+                    confirm: "Remove",
+                  }}
+                  // Its time and distance tell runs on the same day apart.
+                  agentConfirm={`Removes the ${runWords(sessions, index)}`}
+                  target={seenTarget(record)}
+                  onConfirm={(source) => {
+                    if (removeSeen(sync, record))
                       setNotice(`Removed the ${label}.`);
+                    else failed(source);
                   }}
                 >
                   Remove run
-                </Button>
+                </ConfirmButton>
               </div>
             </article>
           );
@@ -184,15 +245,19 @@ export function History() {
         const correction = corrections.get(record.id);
         const originalEntry = originals.get(record.id);
         return (
-          <details
+          <Disclosure
             className="card history-entry"
-            key={record.id}
-            open={workout.date === date}
+            // The day the page shows opens, as it does when the date changes.
+            key={`${record.id}:${workout.date === date}`}
+            defaultOpen={workout.date === date}
+            summary={
+              <>
+                {formatDate(workout.date)} · {workout.name}
+                {label.match(/ \(\d+ of \d+\)$/)?.[0]}
+                {correction && <span className="tag">Corrected</span>}
+              </>
+            }
           >
-            <summary>
-              {formatDate(workout.date)} · {workout.name}
-              {correction && <span className="tag">Corrected</span>}
-            </summary>
             {workout.exercises.map((exercise, i) => (
               <div className="history-exercise" key={i}>
                 <strong>{exercise.prescription.name}</strong>
@@ -222,24 +287,30 @@ export function History() {
                   Correct results
                 </Button>
                 {correction && (
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={`Restore original results for ${label}`}
-                    onClick={() => restore(correction, label)}
+                    question={restoreQuestion(label)}
+                    agentConfirm={`Restores the original results for ${approval} and removes your correction`}
+                    target={seenTarget(correction)}
+                    onConfirm={(source) => restore(correction, label, source)}
                   >
                     Restore original
-                  </Button>
+                  </ConfirmButton>
                 )}
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
-                  onClick={() => remove(originalEntry)}
+                  question={removeQuestion(label)}
+                  agentConfirm={`Removes ${approval} from History and weight suggestions`}
+                  target={`${originalEntry.id}:${correction ? seenTarget(correction) : ""}`}
+                  onConfirm={(source) => remove(originalEntry, source)}
                 >
                   Remove workout
-                </Button>
+                </ConfirmButton>
               </div>
             )}
-          </details>
+          </Disclosure>
         );
       })}
       {removed.length > 0 && (
@@ -249,18 +320,22 @@ export function History() {
             These workouts are hidden from History, your schedule and weight
             suggestions. Your account export keeps the original results.
           </p>
-          {removed.map(({ correction, original: entry }) => {
-            const label = `${entry.data.name} on ${formatDate(entry.data.date)}`;
+          {removed.map(({ correction }, index) => {
+            const label = removedLabels[index] ?? "";
+            const approval = removedApprovals[index] ?? label;
             return (
               <div className="list-row" key={correction.id}>
                 <span>{label}</span>
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Restore ${label}`}
-                  onClick={() => restore(correction, label)}
+                  question={restoreQuestion(label)}
+                  agentConfirm={`Restores the original results for ${approval}`}
+                  target={seenTarget(correction)}
+                  onConfirm={(source) => restore(correction, label, source)}
                 >
                   Restore
-                </Button>
+                </ConfirmButton>
               </div>
             );
           })}
@@ -352,8 +427,8 @@ function CorrectionEditor({
       date !== opened.workout.date ||
       JSON.stringify(draft) !== JSON.stringify(opened.workout));
   useBlocker({
-    shouldBlockFn: () =>
-      dirty && !window.confirm("Leave without saving this correction?"),
+    shouldBlockFn: ({ action }) =>
+      dirty && !confirmLeave("Leave without saving this correction?", action),
     enableBeforeUnload: dirty,
   });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -509,22 +584,74 @@ function CorrectionEditor({
         >
           Save correction
         </Button>
-        <Button
+        <ConfirmButton
           appearance="ghost"
-          onClick={() => {
-            if (
-              !dirty ||
-              window.confirm("Discard the changes to this correction?")
-            ) {
-              setClosing(true);
-              inputs.clear();
-              onClose("");
-            }
+          when={dirty}
+          question={{
+            title: "Discard the changes to this correction?",
+            confirm: "Discard",
+            cancel: "Keep editing",
+          }}
+          agentConfirm="Discards the changes to this correction"
+          onConfirm={() => {
+            setClosing(true);
+            inputs.clear();
+            onClose("");
           }}
         >
           Cancel
-        </Button>
+        </ConfirmButton>
       </div>
     </section>
   );
+}
+
+/**
+ * How an approval names a run: its date, time and distance, and its place
+ * among the runs that read the same, so the person can tell which one the
+ * assistant means.
+ */
+function runWords(records: RecordEntry[], index: number) {
+  const words = ({ data }: RecordEntry) =>
+    data.kind === "run"
+      ? `easy run on ${formatDate(data.date)}, ${data.minutes} min, ${data.distanceKm} km`
+      : "";
+  const own = records[index];
+  if (!own) return "run";
+  const same = records.filter((record) => words(record) === words(own));
+  return same.length > 1
+    ? `${words(own)} (${same.indexOf(own) + 1} of ${same.length} that read the same)`
+    : words(own);
+}
+
+/** Adds " (N of M)" to labels that more than one item shares, in order. */
+export function withPlaces(labels: string[]) {
+  return labels.map((label, index) => {
+    const same = labels.flatMap((other, at) => (other === label ? [at] : []));
+    return same.length > 1
+      ? `${label} (${same.indexOf(index) + 1} of ${same.length})`
+      : label;
+  });
+}
+
+/**
+ * How approvals name sessions, within the 200 characters UI SDK shows: the
+ * date and, for sessions that read the same, their place come first, then
+ * the name, shortened, so a long name can't hide which session it is.
+ */
+export function approvalNames(sessions: { date: string; name: string }[]) {
+  // Sessions are told apart by the words the person reads.
+  const shown = sessions.map(({ date, name }) => ({
+    day: formatDate(date),
+    short: name.length > 60 ? `${name.slice(0, 59)}…` : name,
+  }));
+  const keys = shown.map(({ day, short }) => `${day}:${short}`);
+  return shown.map(({ day, short }, index) => {
+    const same = keys.flatMap((key, at) => (key === keys[index] ? [at] : []));
+    const place =
+      same.length > 1
+        ? `, session ${same.indexOf(index) + 1} of ${same.length}`
+        : "";
+    return `${day}${place}: ${short}`;
+  });
 }

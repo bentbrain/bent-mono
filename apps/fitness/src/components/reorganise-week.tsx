@@ -22,6 +22,14 @@ import {
 import type { WeekSlot } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
+import { ConfirmButton } from "./confirm";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from "@ui-sdk/react/dialog";
+import { editStatus, seenTarget } from "./record-edit";
 
 /** The plan and week the sheet opened with. A save always targets this week. */
 type Origin = { settings: Settings; revision: number; days: string[] };
@@ -38,7 +46,8 @@ const rowDay = (day: string) =>
  */
 export function ReorganiseWeek({ monday }: { monday: string }) {
   const { sync, settings, today } = useAccount();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [order, setOrder] = useState<string[]>([]);
   const [picked, setPicked] = useState<string>();
@@ -48,22 +57,33 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const days = weekDays(monday);
+  const settingsRevision =
+    sync.records.find((record) => record.id === settingsId)?.revision ?? 0;
+  // The plan the person sees, which a reset must still match.
+  const seenPlan = {
+    id: settingsId,
+    revision: settingsRevision,
+    data: settings,
+  };
+  const weekRange = `${formatShortDate(days[0] ?? monday)} – ${formatShortDate(days[6] ?? monday)}`;
   const movable = movableDays(days, today, sync.records);
-  useEffect(() => {
-    const element = dialog.current;
-    return () => element?.close();
-  }, []);
   // A different week, from browser history or a link, closes the sheet
   // and its unsaved arrangement.
   useEffect(() => {
-    dialog.current?.close();
+    setOpen(false);
+    setOrigin(null);
   }, [monday]);
+  function close() {
+    setOpen(false);
+    setOrigin(null);
+  }
   const preview = origin
     ? reorderPreview(origin.settings, origin.days, order)
     : "";
   return (
     <div className="reorganise-week">
       <Button
+        ref={opener}
         className="text-link"
         disabled={!canReorganise(settings, movable)}
         onClick={() => {
@@ -79,142 +99,155 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
           setDragActive(false);
           setAnnouncement("");
           setError("");
-          dialog.current?.showModal();
+          setOpen(true);
         }}
       >
         Reorganise week
       </Button>
-      <Button
+      <ConfirmButton
         className="text-link"
         disabled={!canResetWeek(settings, days)}
-        onClick={() => {
+        question={{
+          title: "Reset this week?",
+          description:
+            "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
+          confirm: "Reset week",
+        }}
+        // Names the week, so an approval for one week can't reset another,
+        // and binds the answer to the plan the person saw.
+        agentConfirm={`Resets ${weekRange} to the repeating schedule`}
+        target={`${monday}:${seenTarget(seenPlan)}`}
+        onConfirm={(source) => {
           if (
-            !window.confirm(
-              "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
-            )
-          )
-            return;
-          const latest = sync.latest(settingsId);
-          if (latest.data?.kind !== "settings") return;
-          if (
-            sync.put(resetWeek(latest.data, days), settingsId, latest.revision)
+            editStatus(seenPlan, sync.latest(settingsId)) === "current" &&
+            sync.put(resetWeek(settings, days), settingsId, settingsRevision)
           )
             setNotice(
               "Week reset. Check the saving status above for cloud confirmation.",
             );
+          else if (source === "agent")
+            throw new Error(
+              "The week wasn't reset. The save status at the top of the page shows why.",
+            );
         }}
       >
         Reset week to repeating plan
-      </Button>
+      </ConfirmButton>
       <p role="status">{notice}</p>
-      <dialog
-        ref={dialog}
-        className="sheet"
-        aria-labelledby="reorganise-title"
-        onCancel={(event) => {
+      <Dialog
+        open={open}
+        // A press outside keeps the arrangement; Close and Escape end it.
+        closeOnOutsidePress={false}
+        onOpenChange={(next, details) => {
           // Escape first puts a selected session back and keeps the draft.
-          if (!picked) return;
-          event.preventDefault();
-          setPicked(undefined);
-          setAnnouncement("Move cancelled.");
+          if (!next && picked && details.reason === "escape-key") {
+            details.cancel();
+            setPicked(undefined);
+            setAnnouncement("Move cancelled.");
+            return;
+          }
+          if (next) setOpen(true);
+          else close();
         }}
-        onClose={() => setOrigin(null)}
       >
-        <div className="sheet-body">
-          <div className="sheet-head">
-            <h2 id="reorganise-title">Reorganise week</h2>
-            <Button
-              className="icon-button"
-              aria-label="Close reorganisation"
-              onClick={() => dialog.current?.close()}
+        <DialogBackdrop className="sheet-backdrop" />
+        <DialogContent
+          className="sheet"
+          // The sheet renders outside the screen, so it carries its own privacy marks.
+          data-feedback-private
+          data-feedback-redact
+          finalFocus={() => opener.current}
+        >
+          <div className="sheet-body">
+            <div className="sheet-head">
+              <DialogTitle>Reorganise week</DialogTitle>
+              <Button
+                className="icon-button"
+                aria-label="Close reorganisation"
+                onClick={close}
+              >
+                <Icon name="close" />
+              </Button>
+            </div>
+            {origin && (
+              <WeekOrder
+                slots={weekSlots(
+                  origin.settings,
+                  origin.days,
+                  order,
+                  today,
+                  sync.records,
+                )}
+                title={`${formatShortDate(origin.days[0] ?? monday)} – ${formatShortDate(origin.days[6] ?? monday)}`}
+                picked={picked}
+                onPick={setPicked}
+                onAnnounce={setAnnouncement}
+                onRestore={setOrder}
+                onDragChange={setDragActive}
+                onMove={(slots, source, destination) => {
+                  setOrder(
+                    reorderWeek(
+                      slots.map((slot) => slot.source),
+                      slots.map((slot) => slot.locked),
+                      [source],
+                      destination,
+                    ),
+                  );
+                  setError("");
+                }}
+              />
+            )}
+            <p className="visually-hidden" aria-live="polite">
+              {announcement}
+            </p>
+            <form
+              className="reorganise-actions"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!origin || dragActive) return;
+                const result = planWeek(
+                  origin,
+                  sync.latest(settingsId),
+                  origin.days,
+                  order,
+                  today,
+                  sync.records,
+                );
+                if ("error" in result) {
+                  setError(result.error);
+                  return;
+                }
+                if (sync.put(result.settings, settingsId, origin.revision)) {
+                  setNotice(
+                    "Week updated. Check the saving status above for cloud confirmation.",
+                  );
+                  close();
+                } else
+                  setError(
+                    "The change could not be queued. Resolve the saving message above and try again.",
+                  );
+              }}
             >
-              <Icon name="close" />
+              {error && <p role="alert">{error}</p>}
+              <p className="move-preview" aria-live="polite">
+                {preview || "No changes yet."}
+              </p>
+              <Button
+                type="submit"
+                appearance="primary"
+                disabled={!preview || dragActive}
+              >
+                Save week
+              </Button>
+            </form>
+            <Button
+              render={<Link to="/schedule" search={{}} onClick={close} />}
+            >
+              Edit the repeating schedule →
             </Button>
           </div>
-          {origin && (
-            <WeekOrder
-              slots={weekSlots(
-                origin.settings,
-                origin.days,
-                order,
-                today,
-                sync.records,
-              )}
-              title={`${formatShortDate(origin.days[0] ?? monday)} – ${formatShortDate(origin.days[6] ?? monday)}`}
-              picked={picked}
-              onPick={setPicked}
-              onAnnounce={setAnnouncement}
-              onRestore={setOrder}
-              onDragChange={setDragActive}
-              onMove={(slots, source, destination) => {
-                setOrder(
-                  reorderWeek(
-                    slots.map((slot) => slot.source),
-                    slots.map((slot) => slot.locked),
-                    [source],
-                    destination,
-                  ),
-                );
-                setError("");
-              }}
-            />
-          )}
-          <p className="visually-hidden" aria-live="polite">
-            {announcement}
-          </p>
-          <form
-            className="reorganise-actions"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!origin || dragActive) return;
-              const result = planWeek(
-                origin,
-                sync.latest(settingsId),
-                origin.days,
-                order,
-                today,
-                sync.records,
-              );
-              if ("error" in result) {
-                setError(result.error);
-                return;
-              }
-              if (sync.put(result.settings, settingsId, origin.revision)) {
-                setNotice(
-                  "Week updated. Check the saving status above for cloud confirmation.",
-                );
-                dialog.current?.close();
-              } else
-                setError(
-                  "The change could not be queued. Resolve the saving message above and try again.",
-                );
-            }}
-          >
-            {error && <p role="alert">{error}</p>}
-            <p className="move-preview" aria-live="polite">
-              {preview || "No changes yet."}
-            </p>
-            <Button
-              type="submit"
-              appearance="primary"
-              disabled={!preview || dragActive}
-            >
-              Save week
-            </Button>
-          </form>
-          <Button
-            render={
-              <Link
-                to="/schedule"
-                search={{}}
-                onClick={() => dialog.current?.close()}
-              />
-            }
-          >
-            Edit the repeating schedule →
-          </Button>
-        </div>
-      </dialog>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -426,12 +459,12 @@ function WeekOrder({
     const active = drag.current;
     if (active?.pointer !== event.pointerId) return;
     drag.current = undefined;
-    const sheet = list.current?.closest("dialog");
+    const sheet = list.current?.closest(".sheet");
     const under = document.elementFromPoint(event.clientX, event.clientY);
-    // The backdrop belongs to the dialog element itself.
+    // The backdrop is outside the sheet.
     const dropped =
       event.type === "pointerup" &&
-      Boolean(sheet && under && under !== sheet && sheet.contains(under));
+      Boolean(sheet && under && sheet.contains(under));
     if (!dropped) {
       onRestore(active.before);
       onAnnounce("Move cancelled.");

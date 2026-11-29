@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
@@ -30,6 +30,12 @@ import {
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from "@ui-sdk/react/dialog";
 import { IllustrationReport } from "./illustration-report";
 
 const guideFor = (id: string) => guides.find((guide) => guide.id === id);
@@ -400,73 +406,69 @@ export function ExerciseHelp({
   const { settings } = useAccount();
   // A custom exercise switched to the catalogue opens the catalogue guide.
   const id = guideExerciseId(settings, requested);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const listed = Boolean(guideFor(id) ?? customExerciseFor(settings, id));
   const name = listed
     ? nameFor(settings, id)
     : (prescription?.name ?? nameFor(settings, id));
-  useEffect(() => {
-    const element = dialog.current;
-    return () => element?.close();
-  }, []);
   return (
     <>
       <Button
+        ref={opener}
         className="help-button"
         aria-label={`How to do ${name}`}
         aria-haspopup="dialog"
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => setOpen(true)}
       >
         <Icon name="info" size={16} />
         How to
       </Button>
-      <dialog
-        ref={dialog}
-        className="sheet"
-        aria-labelledby={title}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}
-      >
-        <div
-          className="sheet-body"
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogBackdrop className="sheet-backdrop" />
+        <DialogContent
+          className="sheet"
+          // The sheet renders outside the screen, so a guide to your own
+          // exercise carries its own privacy marks.
           {...(guideFor(id)
             ? {}
             : { "data-feedback-private": true, "data-feedback-redact": true })}
+          finalFocus={() => opener.current}
         >
-          <div className="sheet-head">
-            <h2 id={title}>{name}</h2>
-            <Button
-              className="icon-button"
-              aria-label="Close guide"
-              onClick={() => dialog.current?.close()}
-            >
-              <Icon name="close" />
-            </Button>
+          <div className="sheet-body">
+            <div className="sheet-head">
+              <DialogTitle>{name}</DialogTitle>
+              <Button
+                className="icon-button"
+                aria-label="Close guide"
+                onClick={() => setOpen(false)}
+              >
+                <Icon name="close" />
+              </Button>
+            </div>
+            <ExerciseDetail
+              id={id}
+              prescription={prescription}
+              headingLevel={3}
+            />
+            {/* Catalogue and written exercises have a page in Exercises. */}
+            {listed && (
+              <Button
+                className="text-link"
+                render={
+                  <Link
+                    to="/guides"
+                    search={{ exercise: id }}
+                    onClick={() => setOpen(false)}
+                  />
+                }
+              >
+                Open in Exercises
+              </Button>
+            )}
           </div>
-          <ExerciseDetail
-            id={id}
-            prescription={prescription}
-            headingLevel={3}
-          />
-          {/* Catalogue and written exercises have a page in Exercises. */}
-          {listed && (
-            <Button
-              className="text-link"
-              render={
-                <Link
-                  to="/guides"
-                  search={{ exercise: id }}
-                  onClick={() => dialog.current?.close()}
-                />
-              }
-            >
-              Open in Exercises
-            </Button>
-          )}
-        </div>
-      </dialog>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

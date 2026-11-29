@@ -24,6 +24,83 @@ export function startAgentCall() {
   };
 }
 
+let asking = 0;
+const closers = new Set<() => void>();
+
+/**
+ * Runs `close` whenever the app asks the person something itself, so a
+ * question the assistant is waiting on doesn't sit under it. Returns a
+ * function that stops it.
+ */
+export function onPersonAsked(close: () => void) {
+  closers.add(close);
+  return () => {
+    closers.delete(close);
+  };
+}
+
+/**
+ * Marks a question to the person as open until the returned function runs,
+ * and closes any question the assistant is waiting on.
+ */
+export function startPersonQuestion() {
+  for (const close of closers) close();
+  asking++;
+  let ended = false;
+  return () => {
+    if (!ended) asking--;
+    ended = true;
+  };
+}
+
+/** Whether the app is asking the person something. */
+export function personAsked() {
+  return asking > 0;
+}
+
+let stayed = false;
+
+let agentClick = false;
+
+/**
+ * Watches the page's clicks until the returned function runs. An agent's
+ * press clicks from script, which the browser marks untrusted; a person's
+ * click is trusted. The mark lasts until the click's work has run.
+ */
+export function watchAgentClicks() {
+  const watch = (event: MouseEvent) => {
+    // A person's click is theirs, even while an agent's mark is still set.
+    if (event.isTrusted || calls === 0) {
+      agentClick = false;
+      return;
+    }
+    agentClick = true;
+    setTimeout(() => {
+      agentClick = false;
+    });
+  };
+  document.addEventListener("click", watch, true);
+  return () => document.removeEventListener("click", watch, true);
+}
+
+/**
+ * Notes that the person kept unsaved changes when an agent's press would
+ * have left them. The person's own clicks don't count against the agent.
+ */
+export function noteStayed() {
+  if (calls > 0 && agentClick) stayed = true;
+}
+
+/** Whether the person kept unsaved changes during this agent call. */
+export function agentStayed() {
+  return stayed;
+}
+
+/** Starts a new agent call's record of whether the person kept unsaved changes. */
+export function forgetStayed() {
+  stayed = false;
+}
+
 /**
  * Whether focus moving to `next` is an agent's doing: UI SDK opens a popup,
  * like a select's list or a question to the person, while an agent's call

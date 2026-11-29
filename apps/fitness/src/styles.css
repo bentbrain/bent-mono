@@ -67,12 +67,10 @@ textarea {
 button,
 a,
 input,
-select,
-summary {
+select {
   touch-action: manipulation;
 }
-button,
-summary {
+button {
   cursor: pointer;
 }
 button:disabled,
@@ -1393,10 +1391,15 @@ small,
   text-wrap: balance;
 }
 .sheet {
+  position: fixed;
+  inset: auto 0 0;
   width: min(680px, 100%);
   max-width: 100%;
+  height: fit-content;
   max-height: 92dvh;
-  margin: auto auto 0;
+  margin: 0 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0;
   border: 0;
   border-radius: 20px 20px 0 0;
@@ -1406,7 +1409,9 @@ small,
   /* Controls scrolled into view, such as by Tab, stay clear of the sticky header. */
   scroll-padding-top: 64px;
 }
-.sheet::backdrop {
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
   background: rgb(20 23 31 / 0.45);
   backdrop-filter: blur(2px);
 }
@@ -1641,9 +1646,8 @@ small,
 .proposal-written > .subtitle {
   font-size: 0.875rem;
 }
-.proposal-guide summary {
+.proposal-guide .bent-disclosure-trigger {
   font-weight: 650;
-  cursor: pointer;
 }
 .proposal-guide h3 {
   margin: 14px 0 6px;
@@ -1813,7 +1817,7 @@ small,
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.rest-controls summary {
+.rest-controls .bent-disclosure-trigger {
   padding: 10px 14px;
   min-height: 44px;
   font-weight: 650;
@@ -2757,14 +2761,14 @@ small,
   padding: 0;
   margin-bottom: 8px;
 }
-.history-entry > summary {
+.history-entry > .bent-disclosure-trigger {
   border-radius: var(--radius);
 }
-.history-entry > summary:focus-visible,
+.history-entry > .bent-disclosure-trigger:focus-visible,
 .settings-links a:focus-visible {
   outline-offset: -3px;
 }
-.history-entry > summary,
+.history-entry > .bent-disclosure-trigger,
 .history-entry > h2 {
   display: flex;
   align-items: center;
@@ -2776,13 +2780,10 @@ small,
   font-size: 0.9375rem;
   font-weight: 650;
 }
-.history-entry > summary {
-  list-style: none;
-}
-.history-entry > summary::-webkit-details-marker {
+.history-entry > .bent-disclosure-trigger::before {
   display: none;
 }
-.history-entry > summary::after {
+.history-entry > .bent-disclosure-trigger::after {
   content: "";
   width: 8px;
   height: 8px;
@@ -2792,14 +2793,16 @@ small,
   transform: rotate(45deg) translate(-2px, -2px);
   transition: transform 0.15s;
 }
-.history-entry[open] > summary::after {
+.history-entry > .bent-disclosure-trigger[data-open]::after {
   transform: rotate(225deg) translate(-2px, -2px);
 }
-.history-entry[open] > summary {
+.history-entry > .bent-disclosure-trigger[data-open] {
   border-bottom: 1px solid var(--line);
   border-radius: var(--radius) var(--radius) 0 0;
 }
-.history-entry > :not(summary):not(h2) {
+.history-entry > .bent-disclosure-panel > *,
+.history-entry
+  > :not(.bent-disclosure-trigger):not(.bent-disclosure-panel):not(h2) {
   margin-left: 16px;
   margin-right: 16px;
 }
@@ -2809,7 +2812,8 @@ small,
   font-size: 0.875rem;
 }
 .history-entry > p:last-child,
-.history-entry > div:last-child {
+.history-entry > div:last-child:not(.bent-disclosure-panel),
+.history-entry > .bent-disclosure-panel > :last-child {
   margin-bottom: 14px;
 }
 .history-exercise {
@@ -2916,13 +2920,9 @@ input[type="file"] {
   display: grid;
   gap: 8px;
 }
-details {
+/* As low in priority as the details rule it replaces, so a card's own margin wins. */
+:where(.bent-disclosure) {
   margin-bottom: 12px;
-}
-summary {
-  min-height: 44px;
-  padding: 10px 0;
-  font-weight: 650;
 }
 fieldset {
   border: 1px solid var(--line);
@@ -3025,11 +3025,11 @@ legend {
 .routine-editor {
   padding: 0 16px;
 }
-.routine-editor > summary {
+.routine-editor > .bent-disclosure-trigger {
   padding: 14px 0;
   overflow-wrap: anywhere;
 }
-.routine-editor[open] > summary {
+.routine-editor > .bent-disclosure-trigger[data-open] {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--line);
 }
@@ -3491,6 +3491,7 @@ legend {
     align-items: start;
   }
   .sheet {
+    inset: 0;
     margin: auto;
     border-radius: 20px;
     box-shadow: 0 16px 48px rgb(20 23 31 / 0.22);

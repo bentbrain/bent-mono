@@ -9,7 +9,8 @@
     "./field": "./src/field.tsx",
     "./controls.css": "./src/controls.css",
     "./sdk/button": "./src/sdk/button.tsx",
-    "./sdk/field": "./src/sdk/field.tsx"
+    "./sdk/field": "./src/sdk/field.tsx",
+    "./sdk/disclosure": "./src/sdk/disclosure.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
