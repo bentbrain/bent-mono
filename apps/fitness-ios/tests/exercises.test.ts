@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { defaultSettings, exercises } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry, Routine, Workout } from "@bent/fitness-contracts/domain";
 import { customPrescription } from "@bent/fitness-contracts/custom";
+import { routineAddition } from "@bent/fitness-contracts";
 import {
   demonstrationUrl,
   exerciseTags,
@@ -124,6 +125,21 @@ describe("library order", () => {
 });
 
 describe("routines", () => {
+  test("a guide points to Repeating week only for an exercise routines can hold", async () => {
+    const legPress = routineAddition("leg-press", 4);
+    expect(legPress).toEqual({ addable: false, text: "It can be added to a routine soon." });
+    expect(routineAddition("leg-press", 5)).toEqual({
+      addable: true,
+      text: "Add it to a routine from Repeating week.",
+    });
+    expect(routineAddition("squat", 4).addable).toBe(true);
+    // The guide's row shows that text and opens Repeating week only when it can.
+    const guide = await Bun.file(new URL("../src/screens/exercises/GuideContent.tsx", import.meta.url)).text();
+    expect(guide).toContain("const addition = routineAddition(measured.id, sync.storedContract);");
+    expect(guide).toContain("description={addition.text}");
+    expect(guide).toContain("...(addition.addable");
+  });
+
   test("names the routines that include an exercise", () => {
     expect(routinesWith(routines, "row")).toEqual(["Strength A", "Strength B"]);
     expect(routinesWith(routines, "squat")).toEqual(["Strength A"]);

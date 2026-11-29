@@ -29,7 +29,7 @@ import {
   guideThumbPath,
 } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
-import { storedExercises } from "@bent/fitness-contracts";
+import { routineAddition, storedExercises } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
@@ -137,7 +137,8 @@ function RecordingFacts({
         </ul>
       ) : (
         <p className="muted">
-          Not in your routines. Add it to a routine from Repeating week.
+          Not in your routines.{" "}
+          {routineAddition(measured.id, sync.storedContract).text}
         </p>
       )}
       <p className="previous">

@@ -84,6 +84,18 @@ export function exerciseContract(id: string) {
   return exerciseContracts.get(id) ?? 1;
 }
 /**
+ * What an exercise guide says about adding exercise `id` to a routine
+ * while Fitness stores records up to `contract`. An exercise a newer
+ * contract added can't go in a routine until Fitness stores that
+ * contract, so its guide says it can be added soon instead of pointing to
+ * Repeating week.
+ */
+export function routineAddition(id: string, contract: number) {
+  return exerciseContract(id) <= contract
+    ? { addable: true, text: "Add it to a routine from Repeating week." }
+    : { addable: false, text: "It can be added to a routine soon." };
+}
+/**
  * The exercises a build can save while Fitness stores records up to
  * `contract` (`AppRecords.contract`). Saves of the others would be refused
  * until Fitness serves the contract that added them.

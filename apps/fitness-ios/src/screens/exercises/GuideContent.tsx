@@ -4,7 +4,7 @@ import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useCSSVariable } from "uniwind";
-import { storedExercises } from "@bent/fitness-contracts";
+import { routineAddition, storedExercises } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { catalogueLinkFor, customExerciseFor, linkToCatalogue } from "@bent/fitness-contracts/custom";
 import { settingsId } from "@bent/fitness-contracts/domain";
@@ -353,6 +353,7 @@ function Recording({ id, prescription }: { id: string; prescription?: Exercise }
   const measured = prescription ?? measuredExercise(settings, id);
   if (!measured) return null;
   const plan = planEntries(routines, id);
+  const addition = routineAddition(measured.id, sync.storedContract);
   const previous = lastResult(
     sync.records,
     prescription?.id ?? id,
@@ -376,11 +377,16 @@ function Recording({ id, prescription }: { id: string; prescription?: Exercise }
         <ListRow
           icon="calendar.badge.plus"
           label="Not in your routines"
-          description="Add it to a routine from Repeating week."
-          navigates
+          description={addition.text}
           testID="exercise-open-plan"
-          accessibilityHint="Opens Repeating week"
-          onPress={() => navigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "PlanSettings" } })}
+          {...(addition.addable
+            ? {
+                navigates: true,
+                accessibilityHint: "Opens Repeating week",
+                onPress: () =>
+                  navigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "PlanSettings" } }),
+              }
+            : {})}
         />
       )}
       <ListRow

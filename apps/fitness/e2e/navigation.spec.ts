@@ -3690,6 +3690,68 @@ test("a page back online before its first load fails loads again by itself when 
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
 
+/** `text`, a server function reply, with its records contract set to `contract`. */
+function withContract(text: string, contract: number) {
+  let changed = 0;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values)) {
+      const at = keys.indexOf("contract");
+      const value: unknown = values[at];
+      if (at !== -1 && value && typeof value === "object") {
+        if (typeof Reflect.get(value, "s") === "number") {
+          Reflect.set(value, "s", contract);
+          changed += 1;
+        }
+      } else if (at !== -1 && typeof value === "number") {
+        values[at] = contract;
+        changed += 1;
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { text, changed };
+  }
+  visit(parsed);
+  return { text: JSON.stringify(parsed), changed };
+}
+
+test("while Fitness stores contract 4, a guide says an exercise contract 5 added can be added to a routine soon", async ({
+  page,
+}) => {
+  let changed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withContract(await response.text(), 4);
+    changed += reply.changed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.goto("/guides?exercise=leg-press");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.getByRole("heading", { name: "Seated leg press", level: 1 }),
+  ).toBeVisible();
+  expect(changed).toBeGreaterThan(0);
+  await expect(
+    page.getByText("Not in your routines. It can be added to a routine soon."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Add it to a routine from Repeating week."),
+  ).toHaveCount(0);
+  await page.goto("/guides?exercise=face-pull");
+  await expect(
+    page.getByText("Not in your routines. It can be added to a routine soon."),
+  ).toBeVisible();
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {
@@ -3728,6 +3790,11 @@ test("catalogue exercises without an illustration show their written guide and v
   );
   await expect(page.getByText(legPress.setup)).toBeVisible();
   await expect(page.getByText("Written by your assistant")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Not in your routines. Add it to a routine from Repeating week.",
+    ),
+  ).toBeVisible();
 
   // A written face pull switches to the catalogue's face pull, which has
   // no illustration yet.
