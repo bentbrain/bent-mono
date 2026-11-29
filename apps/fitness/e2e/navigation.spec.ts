@@ -3540,6 +3540,58 @@ test("a page whose first load failed loads again by itself once back online, and
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
 
+const outdated =
+  "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
+
+test("a page answered by a deployment from before records contract 5 asks to be reloaded", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // That deployment's load leaves out the records contract.
+  let stripped = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withoutFields(await response.text(), ["contract"]);
+    stripped += reply.removed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(outdated);
+  expect(stripped).toBeGreaterThan(0);
+});
+
+test("a save answered by a deployment from before records contract 5 asks to reload and keeps the change", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // That deployment reads a save as the change alone, so it refuses this
+  // page's, and its load leaves out the records contract.
+  const counts = { saves: 0, loads: 0 };
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const body = withoutFields(request.postData() ?? "", ["request"]);
+      counts.saves += body.removed;
+      return route.continue({ postData: body.text });
+    }
+    if (!isLoad(request.url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withoutFields(await response.text(), ["contract"]);
+    counts.loads += reply.removed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toContainText(outdated);
+  expect(counts.saves).toBeGreaterThan(0);
+  expect(counts.loads).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+});
+
 /** Whether `url` calls the server function that loads an account's records. */
 function isLoad(url: string) {
   const id = new URL(url).pathname.split("/_serverFn/")[1] ?? "";

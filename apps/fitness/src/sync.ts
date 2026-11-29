@@ -12,6 +12,7 @@ import type {
   RecordEntry,
   SaveResult,
 } from "@bent/fitness-contracts/domain";
+import { pageOutdatedMessage } from "./page-outdated";
 /**
  * A queued change and when it was queued. `acknowledgedAt` is when Fitness
  * answered it without saying whether the reply was a first save or a
@@ -25,11 +26,14 @@ const pendingSchema = z.object({
 });
 type Pending = z.infer<typeof pendingSchema>;
 export type Transport = {
-  /** The owner's records and the records contract Fitness stores. */
+  /**
+   * The owner's records and the records contract Fitness stores, which
+   * deployments from before records contract 5 leave out.
+   */
   load: () => Promise<{
     owner: string;
     records: RecordEntry[];
-    contract: number;
+    contract?: number;
   }>;
   save: (request: Mutation) => Promise<SaveResult>;
 };
@@ -109,6 +113,10 @@ export function useSync(owner: string, transport: Transport) {
     const result = await transport.load();
     if (result.owner !== owner)
       throw new Error("Your account changed. Reload to continue.");
+    // A deployment from before records contract 5 can't save the records
+    // this page reads.
+    if (typeof result.contract !== "number")
+      throw new Error(pageOutdatedMessage);
     cloud.current = z.array(recordSchema).parse(result.records);
     setRecords(cloud.current);
     setStoredContract(result.contract);
@@ -122,6 +130,29 @@ export function useSync(owner: string, transport: Transport) {
       setPending(queue.current);
     }
   }, [forget, owner, readPending, transport]);
+  /**
+   * The message for a save Fitness refused with an error. A deployment from
+   * before records contract 5 refuses this page's saves, so one load checks
+   * which deployment answered.
+   */
+  const saveFailure = useCallback(
+    async (error: unknown) => {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Save failed. Your pending changes remain on this device.";
+      if (message === pageOutdatedMessage) return message;
+      try {
+        const answer = await transport.load();
+        return typeof answer.contract === "number"
+          ? message
+          : pageOutdatedMessage;
+      } catch {
+        return message;
+      }
+    },
+    [transport],
+  );
   useEffect(() => {
     let active = true;
     function restore() {
@@ -277,9 +308,11 @@ export function useSync(owner: string, transport: Transport) {
       // A request that couldn't reach Fitness fails with a TypeError.
       connectionError.current = e instanceof TypeError || !navigator.onLine;
       setError(
-        e instanceof Error
-          ? e.message
-          : "Save failed. Your pending changes remain on this device.",
+        connectionError.current
+          ? e instanceof Error
+            ? e.message
+            : "Save failed. Your pending changes remain on this device."
+          : await saveFailure(e),
       );
     } finally {
       busy.current = false;
@@ -293,6 +326,7 @@ export function useSync(owner: string, transport: Transport) {
     readPending,
     ready,
     reload,
+    saveFailure,
     transport,
   ]);
   useEffect(() => {

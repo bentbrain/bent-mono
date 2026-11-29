@@ -4,6 +4,7 @@ import { appContract } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { database } from "./db";
 import { fencedName } from "./fence";
+import { pageOutdatedMessage } from "../page-outdated";
 /**
  * The oldest records contract (`X-Fitness-Contract`) Fitness serves. It is
  * held in the database (`fitness_records_contract`), so every deployment
@@ -174,9 +175,7 @@ export function pageContract(contract: number | undefined) {
 /** Thrown for a page older than the minimum contract. */
 export class PageOutdated extends Error {
   constructor() {
-    super(
-      "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.",
-    );
+    super(pageOutdatedMessage);
   }
 }
 /** Runs `work`, replacing `ReaderOutdated` with `PageOutdated`. */
