@@ -1,4 +1,3 @@
-import { Pebble } from "../../ui/Pebble";
 import { useLayoutEffect, useState } from "react";
 import { View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -38,15 +37,12 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <View className="flex-row items-center gap-2">
-          <Pebble size={24} />
-          <HeaderIconButton
-            icon="xmark"
-            label="Close report"
-            onPress={() => navigation.goBack()}
-            testID="illustration-report-close"
-          />
-        </View>
+        <HeaderIconButton
+          icon="xmark"
+          label="Close report"
+          onPress={() => navigation.goBack()}
+          testID="illustration-report-close"
+        />
       ),
     });
   }, [navigation]);

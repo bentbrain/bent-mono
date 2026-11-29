@@ -1,7 +1,6 @@
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { createElement } from "react";
 import { liquidGlass } from "../ui/glass";
-import { Pebble } from "../ui/Pebble";
 import { SyncStatusButton } from "./SyncStatusButton";
 
 /**
@@ -22,7 +21,6 @@ const headerBackground: NativeStackNavigationOptions = liquidGlass ? {} : { head
 export function rootRoute(title: string): NativeStackNavigationOptions {
   return {
     title,
-    headerRight: () => createElement(Pebble, { size: 24 }),
     headerLeft: () => createElement(SyncStatusButton),
     headerLargeTitle: true,
     headerLargeTitleShadowVisible: false,
@@ -37,7 +35,6 @@ export function rootRoute(title: string): NativeStackNavigationOptions {
 export function pageRoute(title: string): NativeStackNavigationOptions {
   return {
     title,
-    headerRight: () => createElement(Pebble, { size: 24 }),
     headerLargeTitle: false,
     headerShadowVisible: false,
     headerTransparent: true,
@@ -50,7 +47,6 @@ export function pageRoute(title: string): NativeStackNavigationOptions {
 export function sheetRoute(title: string, detents: number[] = [0.6, 1]): NativeStackNavigationOptions {
   return {
     title,
-    headerRight: () => createElement(Pebble, { size: 24 }),
     presentation: "formSheet",
     sheetGrabberVisible: true,
     sheetAllowedDetents: detents,
