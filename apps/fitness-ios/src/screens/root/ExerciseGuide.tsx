@@ -1,3 +1,5 @@
+import { Pebble } from "../../ui/Pebble";
+import { View } from "react-native";
 import { useLayoutEffect } from "react";
 import { useNavigation } from "@react-navigation/native";
 import type { StaticScreenProps } from "@react-navigation/native";
@@ -24,12 +26,15 @@ export function ExerciseGuide({ route }: StaticScreenProps<{ id: string; prescri
     navigation.setOptions({
       title,
       headerRight: () => (
-        <HeaderIconButton
-          icon="xmark"
-          label="Close guide"
-          onPress={() => navigation.goBack()}
-          testID="exercise-guide-close"
-        />
+        <View className="flex-row items-center gap-2">
+          <Pebble expression="focus" size={24} />
+          <HeaderIconButton
+            icon="xmark"
+            label="Close guide"
+            onPress={() => navigation.goBack()}
+            testID="exercise-guide-close"
+          />
+        </View>
       ),
     });
   }, [navigation, title]);

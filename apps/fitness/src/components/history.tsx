@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useBlocker } from "@tanstack/react-router";
+import { Link, useBlocker, useLocation } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import { TextField } from "./fields";
 import {
@@ -16,6 +16,15 @@ import { ProgressTabs } from "./progress-screen";
 import { correctionStatus, EditConflict } from "./record-edit";
 import type { OpenedCorrection } from "./record-edit";
 
+import { workoutCompletedTitle } from "@bent/fitness-contracts/pebble";
+import { Pebble } from "./pebble";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    fitnessCompletedWorkout?: string;
+  }
+}
+
 type WorkoutEntry = RecordEntry & { data: Workout };
 type CorrectionEntry = RecordEntry & {
   data: Extract<RecordEntry["data"], { kind: "workoutCorrection" }>;
@@ -31,6 +40,9 @@ function correctionsByWorkout(records: RecordEntry[]) {
 
 export function History() {
   const { sync, settings, date } = useAccount();
+  const completedWorkout = useLocation({
+    select: (location) => location.state.fitnessCompletedWorkout,
+  });
   const [correcting, setCorrecting] = useState<string>();
   const [notice, setNotice] = useState("");
   const corrections = correctionsByWorkout(sync.records);
@@ -108,6 +120,21 @@ export function History() {
         <h1>History</h1>
       </header>
       <ProgressTabs />
+      {!notice &&
+        completedWorkout !== undefined &&
+        sessions.some(
+          (session) =>
+            session.data.kind === "workout" && session.id === completedWorkout,
+        ) && (
+          <p
+            key={completedWorkout}
+            className="pebble-completion pebble-row"
+            role="status"
+          >
+            <Pebble expression="celebrate" motion size={68} />
+            {workoutCompletedTitle}
+          </p>
+        )}
       <p role="status">{notice}</p>
       {!sessions.length && (
         <p className="empty">

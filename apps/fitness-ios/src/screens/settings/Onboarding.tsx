@@ -1,3 +1,4 @@
+import { Pebble } from "../../ui/Pebble";
 import { useState } from "react";
 import { View } from "react-native";
 import { defaultSettings, localDate, settingsId } from "@bent/fitness-contracts/domain";
@@ -31,9 +32,12 @@ export function Onboarding() {
         <AppText textRole="footnote" weight="semibold" tone="primary" className="uppercase">
           Your first week
         </AppText>
-        <AppText textRole="display" weight="bold" accessibilityRole="header">
-          Set up your training week
-        </AppText>
+        <View className="flex-row items-center gap-2.5">
+          <Pebble expression="nudge" motion size={112} />
+          <AppText textRole="display" weight="bold" accessibilityRole="header" className="flex-1">
+            Set up your training week
+          </AppText>
+        </View>
         <AppText tone="secondary">
           Start with a beginner dumbbell plan. You can change the days, routines and food targets at any time.
         </AppText>

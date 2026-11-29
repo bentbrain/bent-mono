@@ -1,3 +1,4 @@
+import { Pebble } from "./pebble";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -1006,7 +1007,10 @@ export function Onboarding({ sync }: { sync: Sync }) {
   return (
     <section className="welcome card">
       <p className="eyebrow">Your first week</p>
-      <h1>Set up your training week</h1>
+      <div className="pebble-row">
+        <Pebble expression="nudge" motion size={112} />
+        <h1>Set up your training week</h1>
+      </div>
       <p>
         Start with a beginner dumbbell plan. You can change the days, routines
         and food targets at any time.

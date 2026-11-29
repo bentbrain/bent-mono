@@ -3573,3 +3573,46 @@ legend {
     transition: none !important;
   }
 }
+
+/* The transparent artwork sits alongside its text label. */
+.pebble {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+.pebble-brand,
+.pebble-row {
+  display: inline-flex;
+  align-items: center;
+}
+.pebble-brand > .pebble {
+  margin-inline-end: 7px;
+}
+.pebble-row {
+  gap: 10px;
+}
+.pebble-row > :is(h1, h2) {
+  margin: 0;
+}
+.pebble-completion {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--done-soft);
+  color: var(--done-ink);
+  font-weight: 650;
+}
+
+.pebble-picture {
+  display: inline-flex;
+  width: fit-content;
+  flex: none;
+}
+.pebble-day-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pebble-day-heading > h2 {
+  margin: 0;
+}

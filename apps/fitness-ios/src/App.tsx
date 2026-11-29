@@ -13,6 +13,7 @@ import { HealthOutsideAccount } from "./screens/health/HealthOutsideAccount";
 import { Button } from "./ui/Button";
 import { KeyboardDoneBar } from "./ui/KeyboardDoneBar";
 import { Notice } from "./ui/Layout";
+import { Pebble } from "./ui/Pebble";
 import { AppText } from "./ui/Text";
 import { endAllWorkoutActivities } from "./screens/week/workout/useWorkoutActivity";
 import { reminders } from "./data/reminders";
@@ -35,6 +36,7 @@ function Loading({ label }: { label: string }) {
       accessibilityLabel={label}
       testID="screen-loading"
     >
+      <Pebble size={44} />
       <ActivityIndicator />
     </View>
   );
@@ -109,6 +111,7 @@ function FindAccount() {
   if (!error) return <Loading label="Opening your account" />;
   return (
     <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-error">
+      <Pebble size={40} />
       <AppText textRole="title" weight="bold">
         Your account didn't open
       </AppText>
@@ -126,6 +129,7 @@ function SignedIn() {
     if (sync.error || !sync.online)
       return (
         <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-sync-error">
+          <Pebble size={40} />
           <AppText textRole="title" weight="bold">
             Opening your plan
           </AppText>

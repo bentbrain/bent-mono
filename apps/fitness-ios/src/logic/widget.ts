@@ -1,3 +1,5 @@
+import { dayPebble } from "@bent/fitness-contracts/pebble";
+import type { PebbleExpression } from "@bent/fitness-contracts/pebble";
 import { addDays, completedActivity, localDate } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { daySummary } from "../screens/food/meals";
@@ -35,6 +37,7 @@ export type WidgetDay = {
     detail: string | null;
     state: "planned" | "done" | "inProgress" | "rest" | "missed";
     status: string;
+    pebble: PebbleExpression;
   };
   food: { calories: WidgetAmount; protein: WidgetAmount; nutrients: WidgetAmount[] };
   /** The app links that open the day in the Week and Food tabs. */
@@ -81,6 +84,7 @@ function dayPlan(settings: Settings, records: RecordEntry[], day: string, today:
       detail: `${handled}/${total} sets handled`,
       state: "inProgress",
       status: "In progress",
+      pebble: dayPebble("inProgress"),
     };
   }
   const { title, detail } = sessionText(info);
@@ -90,6 +94,7 @@ function dayPlan(settings: Settings, records: RecordEntry[], day: string, today:
     detail: info.plan.type === "rest" && info.state !== "done" ? nextSessionText(settings, records, day) : detail,
     state: info.state,
     status: info.status,
+    pebble: dayPebble(info.state),
   };
 }
 

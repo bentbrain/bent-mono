@@ -4,6 +4,7 @@ test("fails closed without provider configuration and serves installation assets
   page,
   request,
 }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "Account services need setup." }),
@@ -20,7 +21,54 @@ test("fails closed without provider configuration and serves installation assets
   expect(healthImport.headers()["cache-control"]).toContain("no-store");
   const manifest = await request.get("/manifest.webmanifest");
   expect(manifest.ok()).toBe(true);
-  expect((await manifest.json()).display).toBe("standalone");
+  expect(await manifest.json()).toMatchObject({
+    display: "standalone",
+    icons: expect.arrayContaining([
+      expect.objectContaining({ src: "/icon-192.png", sizes: "192x192" }),
+      expect.objectContaining({ src: "/icon-512.png", sizes: "512x512" }),
+    ]),
+  });
+  const mascot = page.locator("[data-pebble=default]");
+  await expect(mascot).toBeVisible();
+  await expect
+    .poll(() =>
+      mascot.evaluate(
+        (image) => image instanceof HTMLImageElement && image.naturalWidth,
+      ),
+    )
+    .toBe(128);
+  const cornerAlpha = await mascot.evaluate((image) => {
+    if (!(image instanceof HTMLImageElement)) return null;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return null;
+    context.drawImage(image, 0, 0);
+    return context.getImageData(0, 0, 1, 1).data[3];
+  });
+  expect(cornerAlpha).toBe(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect
+    .poll(() =>
+      mascot.evaluate(
+        (image) => image instanceof HTMLImageElement && image.naturalWidth,
+      ),
+    )
+    .toBe(256);
+  await expect
+    .poll(() =>
+      mascot.evaluate(
+        (image) => image instanceof HTMLImageElement && image.currentSrc,
+      ),
+    )
+    .toMatch(/\.webp$/);
+  for (const src of [
+    "/apple-touch-icon.png",
+    "/icon-192.png",
+    "/icon-512.png",
+  ]) {
+    const response = await request.get(src);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["content-type"]).toContain("image/png");
+  }
 });
 
 test("serves the privacy policy without provider configuration", async ({
