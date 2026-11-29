@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
 import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
 import { customExerciseFor, exerciseNameFor, guideExerciseId } from "@bent/fitness-contracts/custom";
-import { guides } from "@bent/fitness-contracts/guides";
+import { guideImagePath, guides, guideThumbPath } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Symbol } from "../../ui/Symbol";
 import { cn } from "../../ui/typography";
@@ -29,9 +29,9 @@ export const helpTitle = (
 ) => titleFor(guideExerciseId(settings, id), settings, prescription);
 
 /** The full illustration for a guide, served by Fitness and cached on the iPhone. */
-export const guideImage = (id: string) => `${origin}/exercise-guides/${id}.png`;
+export const guideImage = (id: string) => `${origin}${guideImagePath(id)}`;
 /** The middle frames of the illustration, as a small picture. */
-export const guideThumb = (id: string) => `${origin}/exercise-guides/thumbs/${id}.jpg`;
+export const guideThumb = (id: string) => `${origin}${guideThumbPath(id)}`;
 
 /** "3 × 8–12 reps each side · 2:00 rest" */
 export function prescriptionText(exercise: Exercise) {

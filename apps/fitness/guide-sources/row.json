@@ -47,11 +47,13 @@
   },
   "checksums": {
     "guide": "933955627a43672d0b2b3d344f2addf75b9179282405edbd078b980265907af5",
-    "illustration": "369d5f62d94e2b69550c756f7aae300ec040caeae69016aa935571d7046e96ac"
+    "source": "49be8e3cd0aaaf31afea76056a81dd7e9f23ffc1cce1f863662011acedb6e61d",
+    "illustration": "369d5f62d94e2b69550c756f7aae300ec040caeae69016aa935571d7046e96ac",
+    "thumbnail": "54212fd7c86c7aae964aaeda3f178828767a54f7b5495c4b0290cf15146df06c"
   },
   "review": {
     "reviewer": "gpt-6.2-sol",
-    "rounds": 8,
+    "rounds": 7,
     "result": "passed",
     "reviewed": "2026-11-29",
     "approved": "2026-11-29"

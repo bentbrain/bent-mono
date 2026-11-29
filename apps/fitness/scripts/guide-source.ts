@@ -1,59 +1,85 @@
 /**
  * Exercise guide sources: the video each guide follows, the variation that
- * video demonstrates, and checksums of the reviewed guide text and
- * illustration. `bun scripts/guides.ts` builds sheets from these records,
- * and `tests/guide-sources.test.ts` fails when a guide, its video or its
- * illustration changes without a new reviewed source.
+ * video demonstrates, and checksums of the reviewed guide text, source,
+ * illustration and thumbnail. `bun scripts/guides.ts` builds sheets from
+ * these records, and `tests/guide-sources.test.ts` fails when any of them
+ * changes without a new reviewed source.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import type { Guide } from "@bent/fitness-contracts/guides";
 
-export type GuideSource = {
-  id: string;
-  video: {
-    id: string;
-    title: string;
-    channel: string;
-    /** Seconds into the video where the clearest demonstration reps run. */
-    demo: [start: number, end: number];
-  };
-  /** The exact variation the video demonstrates. Guide text and sheet follow it. */
-  variation: {
-    title: string;
-    summary: string;
-    equipment: string;
-    position: string;
-    grip: string;
-    range: string;
-    views: [string, string];
-    viewDetails: [string, string];
-    phases: [Phase, Phase, Phase];
-    footer: string[];
-    /** Body parts and equipment that stay still, for sheets drawn frame by frame. */
-    fixed?: string;
-  };
-  /** Where row 2 starts on the sheet, for the thumbnail; 590 when unset. */
-  thumbTop?: number;
-  /** Row 2's height when it isn't 412; the thumbnail is padded to size. */
-  thumbHeight?: number;
-  checksums: { guide: string; illustration: string };
-  review: {
-    reviewer: string;
-    rounds: number;
-    /**
-     * `passed` when the reviewer passed the sheet, `accepted` when the owner
-     * approved the closest round after the review limit.
-     */
-    result: "passed" | "accepted";
-    /** The date of the last review. */
-    reviewed: string;
-    /** The date the owner approved the sheet. */
-    approved: string;
-  };
-};
-type Phase = { label: string; pose: string };
+/** Exercise ids, batch names and other path parts: lowercase words joined by hyphens. */
+export const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const text = z.string().min(1).max(2000);
+const phase = z.object({ label: text, pose: text }).strict();
+const sha = z.string().regex(/^([0-9a-f]{64})?$/);
+
+const guideSource = z
+  .object({
+    id: z.string().regex(slug),
+    video: z
+      .object({
+        id: z.string().regex(/^[\w-]{11}$/),
+        title: text,
+        channel: text,
+        /** Seconds into the video where the clearest demonstration reps run. */
+        demo: z.tuple([z.number().nonnegative(), z.number().positive()]),
+      })
+      .strict(),
+    /** The exact variation the video demonstrates. Guide text and sheet follow it. */
+    variation: z
+      .object({
+        title: text,
+        summary: text,
+        equipment: text,
+        position: text,
+        grip: text,
+        range: text,
+        views: z.tuple([text, text]),
+        viewDetails: z.tuple([text, text]),
+        phases: z.tuple([phase, phase, phase]),
+        footer: z.array(text).min(1).max(4),
+        /** Body parts and equipment that stay still, for sheets drawn frame by frame. */
+        fixed: text.optional(),
+      })
+      .strict(),
+    /** Where row 2 starts on the sheet, for the thumbnail; 590 when unset. */
+    thumbTop: z.number().int().min(0).max(1124).optional(),
+    /** Row 2's height when it isn't 412; the thumbnail is padded to size. */
+    thumbHeight: z.number().int().min(100).max(412).optional(),
+    checksums: z
+      .object({
+        guide: sha,
+        source: sha,
+        illustration: sha,
+        thumbnail: sha,
+      })
+      .strict(),
+    review: z
+      .object({
+        reviewer: z.string(),
+        rounds: z.number().int().min(0),
+        /**
+         * `passed` when the reviewer passed the sheet, `accepted` when the
+         * owner approved the closest round after the review limit.
+         */
+        result: z.enum(["passed", "accepted"]),
+        /** The date of the review of the installed round. */
+        reviewed: z.string(),
+        /** The date the owner approved the sheet. */
+        approved: z.string(),
+      })
+      .strict(),
+  })
+  .strict();
+export type GuideSource = z.infer<typeof guideSource>;
+/** Drafts are checked for everything except their install record. */
+const draftSource = guideSource
+  .omit({ checksums: true, review: true })
+  .extend({ checksums: z.unknown(), review: z.unknown() });
 
 export const sourcesDirectory = new URL("../guide-sources/", import.meta.url);
 export const guidesDirectory = new URL(
@@ -61,21 +87,36 @@ export const guidesDirectory = new URL(
   import.meta.url,
 );
 
-/**
- * A guide's source record. FITNESS_GUIDE_SOURCES names a folder of draft
- * records for exercises not yet in the catalogue; those are read first.
- */
-export function readSource(id: string): GuideSource {
-  const drafts = process.env.FITNESS_GUIDE_SOURCES;
-  const draft = drafts ? join(drafts, `${id}.json`) : undefined;
-  const path =
-    draft && existsSync(draft)
-      ? draft
-      : new URL(`${id}.json`, sourcesDirectory);
-  return JSON.parse(readFileSync(path, "utf8")) as GuideSource;
+function parse(path: string | URL, id: string, draft = false) {
+  const json: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const source = draft
+    ? (draftSource.parse(json) as GuideSource)
+    : guideSource.parse(json);
+  if (source.id !== id) throw new Error(`${path} describes ${source.id}.`);
+  return source;
 }
 
-const sha256 = (value: string | Buffer) =>
+/** The committed source record for `id`. Tests read only these. */
+export function readCommittedSource(id: string): GuideSource {
+  if (!slug.test(id)) throw new Error(`${id} is not a valid exercise id.`);
+  return parse(new URL(`${id}.json`, sourcesDirectory), id);
+}
+
+/**
+ * A guide's source record for the pipeline. FITNESS_GUIDE_SOURCES names a
+ * folder of draft records for exercises not yet in the catalogue; those are
+ * read first.
+ */
+export function readSource(id: string): GuideSource {
+  if (!slug.test(id)) throw new Error(`${id} is not a valid exercise id.`);
+  const drafts = process.env.FITNESS_GUIDE_SOURCES;
+  const draft = drafts ? join(drafts, `${id}.json`) : undefined;
+  return draft && existsSync(draft)
+    ? parse(draft, id, true)
+    : readCommittedSource(id);
+}
+
+export const sha256 = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
 
 /** A checksum of everything a guide tells the reader. */
@@ -93,33 +134,29 @@ export function guideChecksum(guide: Guide) {
   );
 }
 
+/** A checksum of the reviewed inputs: the video, its demonstration and the variation. */
+export function sourceChecksum(source: GuideSource) {
+  return sha256(
+    JSON.stringify([
+      source.video,
+      source.variation,
+      source.thumbTop ?? null,
+      source.thumbHeight ?? null,
+    ]),
+  );
+}
+
 export function illustrationChecksum(id: string) {
   return sha256(readFileSync(new URL(`${id}.png`, guidesDirectory)));
 }
 
-/** The image prompt for a sheet in the house style. */
-export function sheetPrompt(source: GuideSource) {
-  const { variation } = source;
-  const [first, second] = variation.views;
-  return [
-    `Create an anatomically accurate exercise instruction plate for ${variation.title.toUpperCase()}. Prioritize believable human anatomy and correct technique over stylization.`,
-    "Style: portrait 1024x1536, white background, fine black outlines with soft gray shading, clean technical illustration, no photorealism. One same proportionate athletic adult in all SIX frames: cobalt blue fitted t-shirt, dark charcoal shorts, gray athletic shoes, short dark hair. Simple gray and black equipment.",
-    `Layout: two columns x three rows of separate frames with generous gutters and thin light-gray dividers. Header in large bold black sans-serif: "${variation.title}". Column labels in light-gray rounded pills above each column: "${first}" and "${second}". Row labels in light-gray rounded pills at the top left of each row: "${variation.phases.map((phase) => phase.label).join('", "')}".`,
-    `The exercise, matching exactly the variation in the reference video: ${variation.summary}`,
-    `Equipment: ${variation.equipment}`,
-    `Body position and support: ${variation.position}`,
-    `Grip: ${variation.grip}`,
-    `Range of motion: ${variation.range}`,
-    `Left column (${first}): ${variation.viewDetails[0]}`,
-    `Right column (${second}): ${variation.viewDetails[1]}`,
-    ...variation.phases.map(
-      (phase, index) => `Row ${index + 1} (${phase.label}): ${phase.pose}`,
-    ),
-    "Both columns show the SAME pose in each row from their two cameras. Limb lengths stay constant across frames, joints are realistic, and there are no extra or missing limbs, hands or feet. Equipment keeps its size and position within each column, and feet stay where they are unless the exercise moves them. Row 3 is a clearly different, in-between position: about halfway between rows 1 and 2, never a copy of row 1.",
-    "Machines and cables behave like real ones: levers are rigid, pivot on fixed points and keep the same shape in every frame; frames and seats never move; cables run straight and taut from their pulleys to the handles; when a handle moves away from its rest position, the selected weight plates lift off the stack.",
-    "Small cobalt-blue arrows in rows 2 and 3 only, beside the moving part and pointing along its real path in that camera view (toward or away from the camera is shown with perspective).",
-    `Footer in a light-gray rounded bar with exactly this text: "${variation.footer.join(" · ")}". No other text, numbers, logos or watermarks.`,
-  ].join("\n\n");
+export function thumbnailChecksum(id: string) {
+  return sha256(readFileSync(new URL(`thumbs/${id}.jpg`, guidesDirectory)));
+}
+
+/** The revision image URLs carry: it changes whenever the sheet or thumbnail does. */
+export function illustrationRevision(illustration: string, thumbnail: string) {
+  return sha256(illustration + thumbnail).slice(0, 10);
 }
 
 /** The image prompt for one frame of a sheet drawn frame by frame. */

@@ -13,6 +13,5 @@
     "e2e/**/*.ts",
     "scripts/*.ts"
   ],
-  "ignoreDependencies": ["@bent/design-tokens"],
-  "ignoreBinaries": ["sips"]
+  "ignoreDependencies": ["@bent/design-tokens"]
 }

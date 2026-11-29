@@ -1,5 +1,10 @@
 export type Guide = {
   id: string;
+  /**
+   * The illustration's revision. Image URLs carry it, so a changed sheet or
+   * thumbnail gets a new URL and no app shows a cached older picture.
+   */
+  revision: string;
   setup: string;
   illustrationAlt: string;
   steps: string[];
@@ -10,6 +15,7 @@ export type Guide = {
 export const guides: Guide[] = [
   {
     id: "squat",
+    revision: "29e7c9a82d",
     illustrationAlt:
       "Goblet squat from the front and side, showing standing with the dumbbell cupped at the chest, squatting below parallel and standing again.",
     setup:
@@ -26,13 +32,14 @@ export const guides: Guide[] = [
   },
   {
     id: "bench",
+    revision: "ea0b563645",
     illustrationAlt:
       "Flat dumbbell bench press from the side and head end, showing the dumbbells close together above the chest, lowering with the upper arms about 45 degrees from the body and pressing back up.",
     setup:
       "Sit on a flat bench with the dumbbells on your thighs, then lie back and bring them over your chest. Plant your feet wide and pull your shoulder blades back and down.",
     steps: [
       "Hold the dumbbells above your chest with your wrists over your elbows.",
-      "Lower them beside your lower chest, upper arms about 45 degrees from your body, until your elbows are just below the bench.",
+      "Lower them beside your lower chest, upper arms about 45 degrees from your body, until your elbows are just below your torso.",
       "Press up and slightly in so the dumbbells finish close together above your chest.",
     ],
     avoid:
@@ -42,6 +49,7 @@ export const guides: Guide[] = [
   },
   {
     id: "row",
+    revision: "fb262b6c7f",
     illustrationAlt:
       "Bench-supported one-arm row from the side and front, with one knee and the same-side hand on the bench and the other foot on the floor, showing the hang, the pull toward the hip and the lowering.",
     setup:
@@ -58,6 +66,7 @@ export const guides: Guide[] = [
   },
   {
     id: "rdl",
+    revision: "b064cb2e29",
     illustrationAlt:
       "Dumbbell Romanian deadlift from the side and front three-quarter angle, showing standing with the dumbbells in front of the thighs, hinging to mid shin and standing again.",
     setup:
@@ -74,6 +83,7 @@ export const guides: Guide[] = [
   },
   {
     id: "raise",
+    revision: "6bef74adec",
     illustrationAlt:
       "Dumbbell lateral raise from the front and rear, showing the dumbbells at the sides, raising the arms out to about chin height and lowering.",
     setup:
@@ -90,6 +100,7 @@ export const guides: Guide[] = [
   },
   {
     id: "plank",
+    revision: "17aa5ff4f4",
     illustrationAlt:
       "Forearm plank from the side and front three-quarter angle, showing the start on hands and knees, a straight-body hold on the forearms and toes and lowering the knees to finish.",
     setup:
@@ -106,6 +117,7 @@ export const guides: Guide[] = [
   },
   {
     id: "split",
+    revision: "a40b90dbf7",
     illustrationAlt:
       "Stationary split squat with dumbbells from the side and front three-quarter angle, showing the split stance, lowering until the back knee nearly touches the floor and rising with the feet in place.",
     setup:
@@ -122,6 +134,7 @@ export const guides: Guide[] = [
   },
   {
     id: "incline",
+    revision: "ba7ee24c9b",
     illustrationAlt:
       "Low-incline dumbbell press from the side and head end, showing the dumbbells above the chest, lowering to the middle of the chest and pressing back up.",
     setup:
@@ -138,6 +151,7 @@ export const guides: Guide[] = [
   },
   {
     id: "press",
+    revision: "6c5b3888ba",
     illustrationAlt:
       "Seated dumbbell shoulder press from the front and side, showing elbows at about 90 degrees with the dumbbells at ear height, pressing overhead and lowering against a tall backrest.",
     setup:
@@ -154,6 +168,7 @@ export const guides: Guide[] = [
   },
   {
     id: "curl",
+    revision: "98c4b0724d",
     illustrationAlt:
       "Dumbbell hammer curl from the front and side, showing palms facing in, curling with the elbows just in front of the hips and lowering.",
     setup:
@@ -169,3 +184,13 @@ export const guides: Guide[] = [
     credit: "Scott Herman · Hammer curl",
   },
 ];
+
+const revisions = new Map(guides.map((guide) => [guide.id, guide.revision]));
+/** The path of an exercise's illustration sheet, versioned by its revision. */
+export function guideImagePath(id: string) {
+  return `/exercise-guides/${id}.png?v=${revisions.get(id) ?? "0"}`;
+}
+/** The path of an exercise's thumbnail, versioned by its revision. */
+export function guideThumbPath(id: string) {
+  return `/exercise-guides/thumbs/${id}.jpg?v=${revisions.get(id) ?? "0"}`;
+}

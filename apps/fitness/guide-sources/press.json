@@ -47,7 +47,9 @@
   "thumbTop": 570,
   "checksums": {
     "guide": "17439f03b6280e85821a3ca5582944df56f03a63d0840ab9b06e674216c1b9f7",
-    "illustration": "4c9340e6981d45d5b468be5c22d46f7d8adf0b44c2a77376e0d84a84b233dd15"
+    "source": "2841c9b30e0fee99928beab54c082f96ba1fbd3395365caed94b8970f7f9dfeb",
+    "illustration": "4c9340e6981d45d5b468be5c22d46f7d8adf0b44c2a77376e0d84a84b233dd15",
+    "thumbnail": "a73fa7de509f408ff122eab5203ca65bcaabe3b2d6004ca792975e2214f9bf6d"
   },
   "review": {
     "reviewer": "gpt-6.2-sol",

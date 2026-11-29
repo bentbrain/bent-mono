@@ -47,7 +47,9 @@
   },
   "checksums": {
     "guide": "0501c6ed76f84a9df5f624b2bfc6d2e65af5a306784b5d638a3856403449e88e",
-    "illustration": "9082c70f9ddc942201184b92153be214c59b904f93980fad20d3596e81539e22"
+    "source": "73c3abb22bd3384e26990f3177418e6fdc1d444cad022cb8c60fe6743411612a",
+    "illustration": "9082c70f9ddc942201184b92153be214c59b904f93980fad20d3596e81539e22",
+    "thumbnail": "3c32bd1ae11fa7e4df5537e01e8e1a24878a4c2b7969abfd11df26f3f71adccb"
   },
   "review": {
     "reviewer": "gpt-6.2-sol",
