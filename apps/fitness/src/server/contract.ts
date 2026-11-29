@@ -44,16 +44,19 @@ import { pageOutdatedMessage } from "../page-outdated";
  * src/server/fence.ts describes, and leaves tombstones under the earlier
  * names. Deployments from before it then fail every load and save with
  * "Fitness has been updated…", so release forward rather than rolling
- * back to one. A promotion or rollback during the raise is not allowed.
- * The raise samples production's `/api/contract` before it locks, after
- * the TestFlight check and as the last step before it commits, and rolls
- * back when a sample fails, which catches most of them. A rollback just
- * before the commit, or a rollback and restoration between samples, goes
- * unseen: production then fails loads and saves on the tombstones, with
- * nothing lost, until a deployment built from current main is promoted.
- * Every run ends by checking production against the stored contract, and
- * says the freeze can end only when production serves it. Each
- * transaction here names the tables for the contract it reads.
+ * back to one. A promotion or rollback during the raise is not allowed:
+ * a deployment whose code doesn't support the stored contract fails on
+ * the tombstones, with nothing lost, while deployments that support it,
+ * including step 1's, keep serving. The raise samples production's
+ * `/api/contract` before it locks, after the TestFlight check and as the
+ * last step before it commits, and rolls back when a sample shows a
+ * deployment that doesn't support the target. A switch between
+ * deployments that support it passes those samples harmlessly; a switch
+ * just before the commit, or a switch and its reversal between samples,
+ * goes unseen. Every run ends with one sample of production, which says
+ * whether the freeze can end, production needs a release forward, or what
+ * it serves is unknown. Each transaction here names the tables for the
+ * contract it reads.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;

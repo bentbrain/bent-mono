@@ -3,8 +3,10 @@ import {
   RaiseRefused,
   checkProduction,
   checkTestFlight,
+  freezeAdvice,
   loggedBuild,
   raiseArguments,
+  readProduction,
 } from "../scripts/contract-raise";
 import { github, releaseLog, run, sha } from "./raise-fakes";
 
@@ -169,4 +171,67 @@ test("TestFlight needs the build a successful iOS release of a main commit that 
       )
     ).sha,
   ).toBe(sha("e"));
+});
+
+test("the freeze ends only when production serves the stored contract, and is released forward only when production's code doesn't", async () => {
+  const sample = (status: number, body: unknown = {}) =>
+    readProduction(() => Promise.resolve(Response.json(body, { status })));
+  const advice = async (
+    stored: number | undefined,
+    reading: ReturnType<typeof sample>,
+  ) => freezeAdvice(stored, await reading);
+  // Served: the freeze can end.
+  expect(
+    await advice(5, sample(200, { highest: 5, minimum: 5, deployment })),
+  ).toEqual({
+    ends: true,
+    text: "https://fitness.bent.build serves records contract 5, the one Fitness stores, so the production freeze can end now.",
+  });
+  // Production answers with code that doesn't serve it: release forward.
+  for (const body of [
+    { highest: 4, minimum: 4 },
+    { highest: 5, minimum: 4 },
+  ]) {
+    const result = await advice(5, sample(200, body));
+    expect(result.ends).toBe(false);
+    expect(result.text).toContain(
+      `runs code that doesn't serve it: it reports minimum ${body.minimum} and highest ${body.highest}. Keep the production freeze. Promote a deployment built from current main through the guarded release route`,
+    );
+  }
+  // Anything else leaves the contract unknown: check, don't promote.
+  const silent = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) =>
+      init.signal?.addEventListener("abort", () =>
+        reject(new Error("timed out")),
+      ),
+    );
+  for (const [reading, problem] of [
+    [sample(404), "answered 404."],
+    [sample(503, { error: "unavailable" }), "answered 503."],
+    [sample(307), "redirected."],
+    [sample(200, { highest: "5" }), "didn't report its records contract."],
+    [readProduction(silent, 20), "Couldn't reach"],
+    [
+      readProduction(() => Promise.reject(new TypeError("offline"))),
+      "Couldn't reach",
+    ],
+  ] as const) {
+    const result = await advice(5, reading);
+    expect(result.ends).toBe(false);
+    expect(result.text).toContain(problem);
+    expect(result.text).toContain(
+      "Keep the production freeze, and check fitness_records_contract in the production database, https://fitness.bent.build/api/contract and production's database access before promoting anything.",
+    );
+    expect(result.text).not.toContain("Promote a deployment");
+  }
+  // A minimum above the stored contract, or an unreadable stored contract,
+  // is unknown too.
+  for (const result of [
+    await advice(5, sample(200, { highest: 6, minimum: 6 })),
+    await advice(undefined, sample(200, { highest: 5, minimum: 5 })),
+  ]) {
+    expect(result.ends).toBe(false);
+    expect(result.text).toContain("before promoting anything.");
+    expect(result.text).not.toContain("Promote a deployment");
+  }
 });

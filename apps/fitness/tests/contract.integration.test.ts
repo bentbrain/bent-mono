@@ -787,22 +787,24 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "every raise run ends the production freeze only once production serves the stored contract",
+  "every raise run takes one production result for its exit code and freeze advice",
   async () => {
     const lines: string[] = [];
     const gh = github([run(sha("a"), 1)], {
       [sha("a")]: { contract: 5, build: "15", compare: "identical" },
     }).gh;
+    let calls = 0;
     const run_ = (
       args: string[],
-      get: (url: string, init: RequestInit) => Promise<Response>,
+      answer: (call: number) => Promise<Response>,
       sql = database(),
     ) => {
       lines.length = 0;
+      calls = 0;
       return runRaise(
         sql,
         args,
-        { get, gh },
+        { get: () => answer(++calls), gh },
         (line) => void lines.push(line),
         (line) => void lines.push(line),
       );
@@ -813,54 +815,61 @@ test.skipIf(!configured)(
       "15",
       "--production-frozen",
     ];
-    const notFound = () =>
-      Promise.resolve(new Response("Not found", { status: 404 }));
+    const status = (code: number) => () =>
+      Promise.resolve(Response.json({ error: "x" }, { status: code }));
+    const body = (highest: number, minimum: number) => () =>
+      Promise.resolve(Response.json({ highest, minimum, deployment: null }));
     const real = () => handleContractStatus();
-    const keep =
-      /^Fitness stores records contract 5, and https:\/\/fitness\.bent\.build doesn't serve it\. Keep the production freeze\. Promote a deployment built from current main through the guarded release route, which the freeze allows, then run bun run contract:raise 5 --testflight-build <number> --production-frozen to confirm\./;
-    const ends =
-      "https://fitness.bent.build serves records contract 5, the one Fitness stores, so the production freeze can end now.";
+    const promote = "Promote a deployment built from current main";
+    const check =
+      "Keep the production freeze, and check fitness_records_contract in the production database, https://fitness.bent.build/api/contract and production's database access before promoting anything.";
 
-    // Without the freeze nothing changes, and production serving the
-    // stored contract 4 lets it end.
+    // Without the freeze nothing changes; production serving the stored
+    // contract 4 lets it end, from one request.
     expect(await run_(["5", "--testflight-build", "15"], real)).toBe(1);
-    expect(lines[0]).toStartWith(
-      "Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.",
-    );
     expect(lines.at(-1)).toBe(
       "https://fitness.bent.build serves records contract 4, the one Fitness stores, so the production freeze can end now.",
     );
-    expect(await minimumAppContract()).toBe(4);
+    expect(calls).toBe(1);
 
-    // Production is rolled back just before the commit: the raise commits
-    // and production answers 404.
-    let call = 0;
+    // Production is rolled back just before the commit: the raise commits,
+    // the confirmation gets 404, and a later 200 can't change the advice,
+    // because the run reuses that one result.
     expect(
-      await run_(frozen(), () => (++call <= 3 ? real() : notFound())),
+      await run_(frozen(), (call) =>
+        call <= 3 ? real() : call === 4 ? status(404)() : real(),
+      ),
     ).toBe(1);
+    expect(calls).toBe(4);
     expect(await minimumAppContract()).toBe(5);
-    expect(lines.join("\n")).toContain(
-      "https://fitness.bent.build doesn't serve records contract 5.",
-    );
-    expect(lines.at(-1)).toMatch(keep);
-    // A mistyped target, an argument refusal and a preflight refusal
-    // afterwards change nothing and keep the freeze.
-    for (const args of [
-      frozen("6"),
-      ["5", "--production-frozen"],
-      ["5", "--testflight-build", "15"],
-    ]) {
-      expect(await run_(args, notFound)).toBe(1);
-      expect(lines.join("\n")).not.toContain("can end");
-      expect(lines.at(-1)).toMatch(keep);
+    expect(lines.at(-1)).toContain("answered 404.");
+    expect(lines.at(-1)).toContain(check);
+    expect(lines.join("\n")).not.toContain(promote);
+
+    // Production answers with code that doesn't serve contract 5.
+    for (const answer of [body(4, 4), body(5, 4)]) {
+      expect(await run_(frozen(), answer)).toBe(1);
+      expect(calls).toBe(1);
+      expect(lines.at(-1)).toContain("runs code that doesn't serve it");
+      expect(lines.at(-1)).toContain(
+        `${promote} through the guarded release route, which the freeze allows, then run bun run contract:raise 5 --testflight-build <number> --production-frozen to confirm.`,
+      );
     }
-    // Neither can be checked: keep the freeze and check both.
-    expect(
-      await run_(frozen(), () => Promise.reject(new TypeError("offline"))),
-    ).toBe(1);
-    expect(lines.at(-1)).toBe(
-      "Fitness stores records contract 5, and https://fitness.bent.build/api/contract couldn't be reached. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.",
-    );
+    // 503 from production on current main, and a mistyped target, an
+    // argument refusal and a preflight refusal while production answers
+    // 404, leave the contract unknown.
+    for (const [args, answer] of [
+      [frozen(), status(503)],
+      [frozen("6"), status(404)],
+      [["5", "--production-frozen"], status(404)],
+      [["5", "--testflight-build", "15"], status(404)],
+    ] as const) {
+      expect(await run_([...args], answer)).toBe(1);
+      expect(lines.at(-1)).toContain(check);
+      expect(lines.join("\n")).not.toContain("can end");
+      expect(lines.join("\n")).not.toContain(promote);
+    }
+    // Without the database, production isn't asked.
     const unreachable = postgres("postgres://test@127.0.0.1:1/nowhere", {
       max: 1,
       connect_timeout: 1,
@@ -868,16 +877,18 @@ test.skipIf(!configured)(
     });
     await expect(run_(frozen(), real, unreachable)).rejects.toThrow();
     expect(lines.at(-1)).toBe(
-      "Couldn't read the stored records contract. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.",
+      `Couldn't read the stored records contract. ${check}`,
     );
+    expect(calls).toBe(0);
     await unreachable.end();
     // Once a deployment from current main is promoted, running it again
     // with the stored contract confirms it, changes nothing and ends the
     // freeze.
     expect(await run_(frozen(), real)).toBe(0);
+    expect(calls).toBe(1);
     expect(lines).toEqual([
       "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
-      ends,
+      "https://fitness.bent.build serves records contract 5, the one Fitness stores, so the production freeze can end now.",
     ]);
     expect(await minimumAppContract()).toBe(5);
   },
