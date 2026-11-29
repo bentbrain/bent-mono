@@ -3582,6 +3582,50 @@ test("a save that fails after the page came back online is sent again by itself"
     .toContain('"date":"2026-01-05","kg":70');
 });
 
+test("the load after a save, when it fails for want of a connection, runs once the page is back online", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // The save goes through; the load after it hangs, then fails.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let saved = false;
+  let held = 0;
+  let loadsAfter = 0;
+  let failing = true;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      saved = true;
+      return route.continue();
+    }
+    if (!saved || !isLoad(request.url())) return route.continue();
+    if (!failing) {
+      loadsAfter += 1;
+      return route.continue();
+    }
+    held += 1;
+    await released;
+    await route.abort();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect.poll(() => held).toBe(1);
+  release();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  // Back online, the load runs again by itself.
+  failing = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => loadsAfter).toBeGreaterThan(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.unroute("**/_serverFn/**");
+});
+
 const outdated =
   "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
 

@@ -251,6 +251,17 @@ export function useSync(owner: string, transport: Transport) {
   );
   const flush = useCallback(async () => {
     if (busy.current || !ready || !online || conflict) return;
+    // A refresh asked for during this load asks again; a load that fails
+    // stays due, so the next pass, such as one back online, runs it.
+    const refresh = async () => {
+      needsRefresh.current = false;
+      try {
+        await reload();
+      } catch (error) {
+        needsRefresh.current = true;
+        throw error;
+      }
+    };
     busy.current = true;
     sendingCameOnline.current = false;
     setSaving(true);
@@ -303,14 +314,10 @@ export function useSync(owner: string, transport: Transport) {
           setPending(queue.current);
         }
         if (conflicted || !needsRefresh.current) {
-          if (needsRefresh.current) {
-            needsRefresh.current = false;
-            await reload();
-          }
+          if (needsRefresh.current) await refresh();
           break;
         }
-        needsRefresh.current = false;
-        await reload();
+        await refresh();
       }
     } catch (e) {
       // A request that couldn't reach Fitness fails with a TypeError.
