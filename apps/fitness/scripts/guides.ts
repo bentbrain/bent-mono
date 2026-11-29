@@ -97,19 +97,33 @@ const escape = (value: string) =>
  * arrays of plain values on one line when they fit in 80 columns.
  */
 function json(value: unknown) {
-  return (
-    JSON.stringify(value, null, 2).replace(
-      /^( *)("[^"\n]*": )?\[\n((?: *[^\n[\]{}]+,?\n)+?) *\](,?)$/gm,
-      (whole, indent: string, key = "", body: string, comma: string) => {
-        const items = body
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => line.trim().replace(/,$/, ""));
-        const line = `${indent}${key}[${items.join(", ")}]${comma}`;
-        return line.length <= 80 ? line : whole;
-      },
-    ) + "\n"
-  );
+  const format = (item: unknown, indent: string, lead: number): string => {
+    const inner = `${indent}  `;
+    if (Array.isArray(item)) {
+      if (item.length === 0) return "[]";
+      if (item.every((part) => part === null || typeof part !== "object")) {
+        const line = `[${item.map((part) => JSON.stringify(part)).join(", ")}]`;
+        if (lead + line.length + 1 <= 80) return line;
+      }
+      const parts = item.map(
+        (part) => inner + format(part, inner, inner.length),
+      );
+      return `[\n${parts.join(",\n")}\n${indent}]`;
+    }
+    if (item !== null && typeof item === "object") {
+      const entries = Object.entries(item).filter(
+        ([, part]) => part !== undefined,
+      );
+      if (entries.length === 0) return "{}";
+      const parts = entries.map(([key, part]) => {
+        const label = `${inner}${JSON.stringify(key)}: `;
+        return label + format(part, inner, label.length);
+      });
+      return `{\n${parts.join(",\n")}\n${indent}}`;
+    }
+    return JSON.stringify(item);
+  };
+  return `${format(value, "", 0)}\n`;
 }
 
 /** The downloaded video and key-frame grid for a source's exact video and window. */
@@ -244,10 +258,10 @@ function panels(id: string, round: string) {
       .split("\n")
       .filter((line) => line.trim())
       .flatMap((line) => {
-        const scoped = /^\s*\[([\w\s,-]+)\]\s*(.*)$/.exec(line);
+        const scoped = /^\[([^\]]*)\](.*)$/.exec(line.trim());
         if (!scoped) return [line];
         const frames = scoped[1]!.split(",").map((frame) => frame.trim());
-        return frames.includes(name) ? [scoped[2]!] : [];
+        return frames.includes(name) ? [scoped[2]!.trim()] : [];
       });
     return lines.length
       ? `\n\nCorrect these problems from the previous attempt:\n${lines.join("\n")}`
@@ -371,7 +385,7 @@ function thumbnail(sheet: string, thumb: string, top = 590, height = 412) {
 function verdictFor(id: string, round: number | string) {
   const path = join(work, id, `verdict-${round}.md`);
   const text = existsSync(path) ? readFileSync(path, "utf8").trim() : "";
-  return { text, passed: /VERDICT:\s*\**\s*PASS/.test(text) };
+  return { text, passed: /VERDICT:[\s*]*PASS/.test(text) };
 }
 
 /**
