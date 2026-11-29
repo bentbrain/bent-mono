@@ -2977,12 +2977,15 @@ test("an illustration takes one problem report per sheet, from its page or a gui
       })),
     ).toEqual([{ reason: "labels", note: "" }]);
 
-    // A reply to a report sent before the sheet closed doesn't replace a
-    // report started after it opened again.
+    // A report sent after the sheet closed and opened again waits for the
+    // earlier one, so Fitness saves the later reason last, and the earlier
+    // reply doesn't change the reopened sheet.
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
+    let sends = 0;
     await page.route("**/_serverFn/**", async (route) => {
-      await held;
+      if (route.request().method() === "POST") sends += 1;
+      if (sends === 1) await held;
       await route.continue();
     });
     await guide
@@ -2990,6 +2993,7 @@ test("an illustration takes one problem report per sheet, from its page or a gui
       .click();
     await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
     await form.getByRole("button", { name: "Send report" }).click();
+    await expect.poll(() => sends).toBe(1);
     await form.getByRole("button", { name: "Close report" }).click();
     await guide
       .getByRole("button", { name: "Report a problem with this illustration" })
@@ -2997,18 +3001,19 @@ test("an illustration takes one problem report per sheet, from its page or a gui
     await form
       .getByRole("radio", { name: "Body position looks wrong" })
       .click();
-    const reply = page.waitForResponse("**/_serverFn/**");
-    release();
-    await reply;
-    await expect(form.getByRole("status")).toHaveCount(0);
+    await form.getByRole("button", { name: "Send report" }).click();
     await expect(
-      form.getByRole("radio", { name: "Body position looks wrong" }),
-    ).toBeChecked();
+      form.getByRole("button", { name: "Send report" }),
+    ).toBeDisabled();
+    expect(sends).toBe(1);
+    release();
+    await expect(form.getByRole("status")).toContainText("Report updated");
+    expect(sends).toBe(2);
     await page.unroute("**/_serverFn/**");
-    await form.getByRole("button", { name: "Cancel" }).click();
+    await form.getByRole("button", { name: "Done" }).click();
     expect(
       (await illustrationReports(page)).map(({ reason }) => reason),
-    ).toEqual(["equipment"]);
+    ).toEqual(["body"]);
 
     // Cancel leaves the report as it was.
     await guide

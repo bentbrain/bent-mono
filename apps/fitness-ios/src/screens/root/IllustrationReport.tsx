@@ -18,7 +18,7 @@ import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
 import { nameFor } from "../shared/exercise";
-import { reportFailure } from "./report";
+import { reportFailure, sendReport } from "./report";
 
 /**
  * Reports that an exercise illustration looks wrong: a reason, an optional
@@ -58,7 +58,9 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
     setError(null);
     setSending(true);
     try {
-      const reply = await api.reportIllustration({ exercise: id, revision, reason, note: note.trim() });
+      const reply = await sendReport({ exercise: id, revision }, () =>
+        api.reportIllustration({ exercise: id, revision, reason, note: note.trim() }),
+      );
       haptic("success");
       setSent(reply.status);
     } catch (e) {

@@ -13,6 +13,7 @@ import {
   reportConfirmation,
   reportCopy,
   reportProblem,
+  reportQueue,
 } from "@bent/fitness-contracts/reports";
 import type {
   IllustrationReportReason,
@@ -25,6 +26,8 @@ const reasons = illustrationReportReasons.map(({ value, label }) => ({
   value,
   label,
 }));
+/** Reports of one sheet go one at a time, so the latest is saved last. */
+const queued = reportQueue();
 const isReason = (value: string): value is IllustrationReportReason =>
   reasons.some((reason) => reason.value === value);
 
@@ -87,9 +90,11 @@ export function IllustrationReport({
     const sheet = opened.current;
     const current = () => sheet === opened.current;
     try {
-      const result = await reportIllustration({
-        data: { exercise, revision, reason, note: note.trim() },
-      });
+      const result = await queued({ exercise, revision }, () =>
+        reportIllustration({
+          data: { exercise, revision, reason, note: note.trim() },
+        }),
+      );
       if (!current()) return;
       if (result.status) setSent(result.status);
       else setError(result.error);

@@ -109,3 +109,29 @@ export const IllustrationReportReply = z.object({
   status: z.enum(["sent", "updated"]),
 });
 export type IllustrationReportReply = z.infer<typeof IllustrationReportReply>;
+
+/**
+ * Sends reports of the same sheet one at a time, in the order they were
+ * sent. A report sent after the sheet closed and opened again waits for the
+ * earlier one to finish, so Fitness saves the later reason and note last.
+ * Each app keeps one queue for as long as it runs.
+ */
+export function reportQueue() {
+  const pending = new Map<string, Promise<unknown>>();
+  return function send<T>(
+    report: Pick<IllustrationReport, "exercise" | "revision">,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const key = `${report.exercise}-${report.revision}`;
+    const run = (pending.get(key) ?? Promise.resolve()).then(work);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    pending.set(key, settled);
+    void settled.then(() => {
+      if (pending.get(key) === settled) pending.delete(key);
+    });
+    return run;
+  };
+}

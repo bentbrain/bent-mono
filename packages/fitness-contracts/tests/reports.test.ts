@@ -6,6 +6,7 @@ import {
   illustrationReportReasons,
   reportCopy,
   reportProblem,
+  reportQueue,
 } from "../src/reports";
 
 const report = {
@@ -86,5 +87,36 @@ describe("illustration reports", () => {
     expect(IllustrationReportReply.safeParse({ status: "saved" }).success).toBe(
       false,
     );
+  });
+
+  test("send reports of one sheet in order, and other sheets alongside", async () => {
+    const send = reportQueue();
+    const order: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const squat = { exercise: "squat", revision: "29e7c9a82d" };
+    const first = send(squat, async () => {
+      await held;
+      order.push("first");
+      throw new Error("offline");
+    });
+    const second = send(squat, async () => {
+      order.push("second");
+      return "updated";
+    });
+    const bench = send(
+      { exercise: "bench", revision: "ea0b563645" },
+      async () => {
+        order.push("bench");
+        return "sent";
+      },
+    );
+    expect(await bench).toBe("sent");
+    expect(order).toEqual(["bench"]);
+    release();
+    await expect(first).rejects.toThrow("offline");
+    // A failed earlier report doesn't stop the later one.
+    expect(await second).toBe("updated");
+    expect(order).toEqual(["bench", "first", "second"]);
   });
 });
