@@ -1,8 +1,7 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { z } from "zod";
 import { FitnessHealth } from "../../modules/fitness-health";
-import { forgetAccountIn, openTables, tableStorage } from "./tables";
+import { forgetAccountIn, openTables, tableDrafts, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
@@ -27,40 +26,10 @@ function database() {
   return db;
 }
 
-const draftRow = z.object({ key: z.string(), value: z.string() });
-
 export const sqliteStorage: SyncStorage = tableStorage(database);
 
 /** Small values kept on this iPhone for one account, such as typed workout fields. */
-export const drafts = {
-  get(owner: string, key: string): string | null {
-    return (
-      database().getFirstSync<{ value: string }>("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, key)
-        ?.value ?? null
-    );
-  },
-  set(owner: string, key: string, value: string) {
-    database().runSync(
-      "INSERT INTO drafts (owner, key, value) VALUES (?, ?, ?) ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value",
-      owner,
-      key,
-      value,
-    );
-  },
-  remove(owner: string, key: string) {
-    database().runSync("DELETE FROM drafts WHERE owner = ? AND key = ?", owner, key);
-  },
-  /** Every draft the account keeps on this iPhone, by key. */
-  all(owner: string): Record<string, string> {
-    const rows = database().getAllSync("SELECT key, value FROM drafts WHERE owner = ? ORDER BY key", owner);
-    return Object.fromEntries(
-      rows.map((row) => {
-        const parsed = draftRow.parse(row);
-        return [parsed.key, parsed.value];
-      }),
-    );
-  },
-};
+export const drafts = tableDrafts(database);
 
 /** Settings for this iPhone, whichever account is signed in. */
 export const deviceValues = {

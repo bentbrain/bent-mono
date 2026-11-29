@@ -2,7 +2,7 @@ import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { RecordEntry } from "@bent/fitness-contracts/domain";
-import { forgetAccountIn, openTables, tableStorage } from "../src/data/tables";
+import { forgetAccountIn, openTables, recordsMarker, tableDrafts, tableStorage } from "../src/data/tables";
 import type { Database } from "../src/data/tables";
 import type { Pending } from "../src/data/sync-engine";
 
@@ -96,8 +96,10 @@ describe("device storage", () => {
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
     expect(rows("snapshots")).toEqual([]);
     expect(rows("pending")).toEqual([]);
-    // Drafts and this iPhone's settings stay where every build reads them.
-    expect(rows("drafts")).toEqual([{ owner, key: "typed", value: "12" }]);
+    // Drafts and this iPhone's settings stay where every build reads them,
+    // with the marker that this build keeps the account's records.
+    expect(rows("drafts").map((row) => (row as { key: string }).key)).toEqual([recordsMarker, "typed"]);
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
     expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
   });
 
@@ -117,8 +119,8 @@ describe("device storage", () => {
     olderBuild(sqlite, [change(operation(3), 3)]);
     openTables(db);
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(3)]);
-    // This build's snapshot stays; the next load replaces it.
-    expect(storage.readSnapshot(owner)).toEqual([]);
+    // The older build's snapshot is the newer one, so it replaces this build's.
+    expect(storage.readSnapshot(owner)).toEqual(records);
     expect(rows("snapshots")).toEqual([]);
     expect(rows("pending")).toEqual([]);
   });
@@ -135,11 +137,71 @@ describe("device storage", () => {
     expect(storage.readSnapshot(owner)).toBeNull();
     expect(storage.readPending(owner)).toEqual([]);
     expect(storage.readContract(owner)).toBeNull();
-    expect(rows("drafts")).toEqual([]);
+    expect(rows("drafts").map((row) => (row as { owner: string }).owner)).toEqual([other]);
     // Other accounts and this iPhone's settings stay.
     expect(storage.readSnapshot(other)).toEqual(records);
     expect(storage.readPending(other)).toHaveLength(1);
     expect(storage.readContract(other)).toBe(4);
     expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
+  });
+
+  test("an older build signing out deletes this build's records for the account", () => {
+    const { sqlite, db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(1), 1));
+    storage.writeSnapshot(other, records, 4);
+    tableDrafts(() => db).set(owner, "typed", "12");
+    // An older build's sign-out, as builds before records contract 5 run it.
+    olderBuild(sqlite, []);
+    sqlite.transaction(() => {
+      for (const table of ["snapshots", "pending", "drafts"])
+        sqlite.query(`DELETE FROM ${table} WHERE owner = ?`).run(owner);
+    })();
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    // Other accounts keep theirs.
+    expect(storage.readSnapshot(other)).toEqual(records);
+    expect(storage.readContract(other)).toBe(4);
+    expect(rows("drafts")).toEqual([{ owner: other, key: recordsMarker, value: expect.any(String) }]);
+  });
+
+  test("opening deletes records kept for an account whose marker is gone, and keeps newer drafts", () => {
+    const { sqlite, db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(1), 1));
+    // The marker went without its trigger, as in a database copied without it.
+    sqlite.exec("DROP TRIGGER forget_records_v2");
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    tableDrafts(() => db).set(owner, "typed", "12");
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
+    // The trigger is back for the next sign-out.
+    storage.writeSnapshot(owner, records, 5);
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    expect(storage.readSnapshot(owner)).toBeNull();
+  });
+
+  test("this build's drafts leave out the marker and can't remove it", () => {
+    const { db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    const drafts = tableDrafts(() => db);
+    storage.addPending(owner, change(operation(1), 1));
+    drafts.set(owner, "typed", "12");
+    expect(drafts.get(owner, "typed")).toBe("12");
+    expect(drafts.all(owner)).toEqual({ typed: "12" });
+    drafts.remove(owner, "typed");
+    drafts.remove(owner, recordsMarker);
+    expect(drafts.all(owner)).toEqual({});
+    expect(rows("drafts").map((row) => (row as { key: string }).key)).toEqual([recordsMarker]);
+    expect(storage.readPending(owner)).toHaveLength(1);
   });
 });

@@ -22,14 +22,25 @@ export type Database = {
  * shared.
  */
 const legacyTables = ["snapshots", "pending"] as const;
+/**
+ * Every build deletes an account's drafts when it signs out, so while this
+ * build keeps an account's records it keeps this draft too. When an older
+ * build signs out, deleting the draft deletes this build's records,
+ * queue and stored contract for the account in the same statement.
+ * Older builds count it among the typed values waiting on this iPhone.
+ */
+export const recordsMarker = "fitness:records:v2";
+const markerValue = "This iPhone keeps this account's records for bent Fitness.";
 
 /**
  * Creates the tables, then moves any snapshots and queued changes an older
  * build left into this build's tables, in one transaction. Moving, not
  * copying, means an older build never sends a change this build sent. A
- * queued change keeps its place; a snapshot this build already has for the
- * account stays, since the next load replaces it. Running it again moves
- * only what an older build added since.
+ * queued change keeps its place. A snapshot an older build left is newer
+ * than this build's, since each move empties the older build's table, so
+ * it replaces this build's. Running it again moves only what an older
+ * build added since. Records kept for an account whose marker is gone,
+ * because an older build signed it out, are deleted.
  */
 export function openTables(db: Database) {
   db.execSync(`
@@ -45,6 +56,12 @@ export function openTables(db: Database) {
     CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
     CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS contracts (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS forget_records_v2 AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'
+    BEGIN
+      DELETE FROM snapshots_v2 WHERE owner = OLD.owner;
+      DELETE FROM pending_v2 WHERE owner = OLD.owner;
+      DELETE FROM contracts WHERE owner = OLD.owner;
+    END;
   `);
   const present = new Set(
     db
@@ -54,19 +71,40 @@ export function openTables(db: Database) {
       )
       .map((row) => z.object({ name: z.string() }).parse(row).name),
   );
-  if (!present.size) return;
   db.withTransactionSync(() => {
     if (present.has("pending")) {
+      markMoved(db, "pending");
       db.runSync(
         "INSERT OR IGNORE INTO pending_v2 (operation_id, owner, at, item) SELECT operation_id, owner, at, item FROM pending",
       );
       db.runSync("DELETE FROM pending");
     }
     if (present.has("snapshots")) {
-      db.runSync("INSERT OR IGNORE INTO snapshots_v2 (owner, records) SELECT owner, records FROM snapshots");
+      markMoved(db, "snapshots");
+      db.runSync(
+        "INSERT INTO snapshots_v2 (owner, records) SELECT owner, records FROM snapshots WHERE true ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
+      );
       db.runSync("DELETE FROM snapshots");
     }
+    // An account whose marker is gone was signed out by an older build.
+    // Drafts left for it now were typed since, so they stay.
+    for (const table of ["snapshots_v2", "pending_v2", "contracts"])
+      db.runSync(`DELETE FROM ${table} WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)`, recordsMarker);
   });
+}
+
+/** Marks the accounts whose rows an older build left in `table`. */
+function markMoved(db: Database, table: (typeof legacyTables)[number]) {
+  db.runSync(
+    `INSERT OR IGNORE INTO drafts (owner, key, value) SELECT DISTINCT owner, ?, ? FROM ${table}`,
+    recordsMarker,
+    markerValue,
+  );
+}
+
+/** Marks that this build keeps records for `owner`. */
+function mark(db: Database, owner: string) {
+  db.runSync("INSERT OR IGNORE INTO drafts (owner, key, value) VALUES (?, ?, ?)", owner, recordsMarker, markerValue);
 }
 
 const rowSchema = z.object({ item: z.string() });
@@ -75,12 +113,14 @@ const contractRow = z.object({ contract: z.number().int().positive() });
 
 /** Each account's snapshot, queue and stored contract in `db`. */
 export function tableStorage(db: () => Database): SyncStorage {
-  const writeRecords = (owner: string, records: unknown) =>
+  const writeRecords = (owner: string, records: unknown) => {
+    mark(db(), owner);
     db().runSync(
       "INSERT INTO snapshots_v2 (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
       owner,
       JSON.stringify(records),
     );
+  };
   return {
     readSnapshot(owner) {
       const row = db().getFirstSync("SELECT records FROM snapshots_v2 WHERE owner = ?", owner);
@@ -102,13 +142,16 @@ export function tableStorage(db: () => Database): SyncStorage {
         .map((row): Pending => pendingSchema.parse(JSON.parse(rowSchema.parse(row).item)));
     },
     addPending(owner, item) {
-      db().runSync(
-        "INSERT INTO pending_v2 (operation_id, owner, at, item) VALUES (?, ?, ?, ?)",
-        item.request.operationId,
-        owner,
-        item.at,
-        JSON.stringify(item),
-      );
+      db().withTransactionSync(() => {
+        mark(db(), owner);
+        db().runSync(
+          "INSERT INTO pending_v2 (operation_id, owner, at, item) VALUES (?, ?, ?, ?)",
+          item.request.operationId,
+          owner,
+          item.at,
+          JSON.stringify(item),
+        );
+      });
     },
     readContract(owner) {
       const row = db().getFirstSync("SELECT contract FROM contracts WHERE owner = ?", owner);
@@ -122,6 +165,44 @@ export function tableStorage(db: () => Database): SyncStorage {
         db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);
         writeRecords(owner, records);
       });
+    },
+  };
+}
+
+const draftRow = z.object({ key: z.string(), value: z.string() });
+const valueRow = z.object({ value: z.string() });
+
+/** Small values kept on this iPhone for one account, such as typed workout fields. */
+export function tableDrafts(db: () => Database) {
+  return {
+    get(owner: string, key: string): string | null {
+      const row = db().getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, key);
+      return row ? valueRow.parse(row).value : null;
+    },
+    set(owner: string, key: string, value: string) {
+      db().runSync(
+        "INSERT INTO drafts (owner, key, value) VALUES (?, ?, ?) ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value",
+        owner,
+        key,
+        value,
+      );
+    },
+    remove(owner: string, key: string) {
+      db().runSync("DELETE FROM drafts WHERE owner = ? AND key = ? AND key <> ?", owner, key, recordsMarker);
+    },
+    /** Every draft the account keeps on this iPhone, by key, without the records marker. */
+    all(owner: string): Record<string, string> {
+      const rows = db().getAllSync(
+        "SELECT key, value FROM drafts WHERE owner = ? AND key <> ? ORDER BY key",
+        owner,
+        recordsMarker,
+      );
+      return Object.fromEntries(
+        rows.map((row) => {
+          const parsed = draftRow.parse(row);
+          return [parsed.key, parsed.value];
+        }),
+      );
     },
   };
 }
