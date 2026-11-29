@@ -352,13 +352,8 @@ function CorrectionEditor({
       date !== opened.workout.date ||
       JSON.stringify(draft) !== JSON.stringify(opened.workout));
   useBlocker({
-    shouldBlockFn: async () =>
-      dirty &&
-      !(await confirmLeave({
-        title: "Leave without saving this correction?",
-        confirm: "Leave",
-        cancel: "Keep editing",
-      })),
+    shouldBlockFn: ({ action }) =>
+      dirty && !confirmLeave("Leave without saving this correction?", action),
     enableBeforeUnload: dirty,
   });
   const heading = useRef<HTMLHeadingElement>(null);

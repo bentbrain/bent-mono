@@ -167,14 +167,9 @@ export function SettingsEditor({
     JSON.stringify(draft) !== JSON.stringify(savedDraft) ||
     dumbbellText !== formatDumbbells(savedDraft.dumbbellsKg, savedDraft.units);
   useBlocker({
-    shouldBlockFn: async () =>
+    shouldBlockFn: ({ action }) =>
       dirty &&
-      !(await confirmLeave({
-        title: "Discard unsaved changes?",
-        description: "Leave Settings and discard your unsaved changes?",
-        confirm: "Discard",
-        cancel: "Keep editing",
-      })),
+      !confirmLeave("Leave Settings and discard your unsaved changes?", action),
     enableBeforeUnload: dirty,
   });
   function showError(message: string, field?: string) {

@@ -457,7 +457,8 @@ export function Nutrition({
                       description: "Food you already logged stays on its day.",
                       confirm: "Remove",
                     }}
-                    agentConfirm={`Removes the saved meal ${r.data.name}`}
+                    // The control's own words, which tell same-name meals apart.
+                    agentConfirm={`Removes the ${(labels.get(r.id)?.remove ?? `Remove saved meal ${r.data.name}`).replace(/^Remove /, "")}`}
                     onConfirm={(source) => {
                       if (
                         !sync.put(null, r.id, r.revision) &&

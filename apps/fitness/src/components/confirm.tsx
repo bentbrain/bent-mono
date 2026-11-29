@@ -9,7 +9,9 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@bent/ui/sdk/button";
 import type { ComponentProps } from "react";
-import { noteLeave, startPersonQuestion } from "./agent-hooks";
+import { noteStayed, startPersonQuestion } from "./agent-hooks";
+import { useEffect } from "react";
+import { useRouterState } from "@tanstack/react-router";
 
 /** A question for the person, worded as the iPhone app asks it. */
 export type Question = {
@@ -23,23 +25,43 @@ export type Question = {
 
 const ask = createConfirm<Question>();
 
+const waiting = new Set<() => void>();
+
 async function askPerson(question: Question) {
   const end = startPersonQuestion();
+  let refuse = (): void => undefined;
   try {
-    return await ask(question);
+    // Closing the dialog doesn't answer it, so a dismissal answers no itself.
+    return await new Promise<boolean>((resolve) => {
+      refuse = () => resolve(false);
+      waiting.add(refuse);
+      ask(question).then(resolve, refuse);
+    });
   } finally {
+    waiting.delete(refuse);
     end();
   }
 }
 
+/** Answers no to the person's open question and closes it. */
+function dismissPerson() {
+  for (const refuse of waiting) refuse();
+  ask.controller.close();
+}
+
+/** Navigation a press starts, rather than Back or Forward. */
+const leaving = ["PUSH", "REPLACE"];
+
 /**
- * Asks before leaving unsaved changes. When a browser agent's step led here,
- * its call waits for the answer and fails if the person stays.
+ * Asks before leaving unsaved changes, with the browser's own prompt, which
+ * holds the page until the person answers. When a press during a browser
+ * agent's call would have left, and the person stays, that call fails with
+ * the reason. Going back or forward is the person's own doing.
  */
-export function confirmLeave(question: Question) {
-  const answer = askPerson(question);
-  noteLeave(answer);
-  return answer;
+export function confirmLeave(message: string, action: string | undefined) {
+  const leave = window.confirm(message);
+  if (!leave && action && leaving.includes(action)) noteStayed();
+  return leave;
 }
 
 /**
@@ -80,6 +102,9 @@ export function ConfirmButton({
  * marked controls are approved in the assistant's own question.
  */
 export function ConfirmDialog() {
+  const href = useRouterState({ select: (state) => state.location.href });
+  // A question about the page before isn't about this one.
+  useEffect(() => dismissPerson(), [href]);
   return (
     <AlertDialog controller={ask.controller}>
       <AlertDialogBackdrop className="agent-confirm-backdrop" />

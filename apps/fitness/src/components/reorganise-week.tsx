@@ -56,6 +56,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const days = weekDays(monday);
+  const weekRange = `${formatShortDate(days[0] ?? monday)} – ${formatShortDate(days[6] ?? monday)}`;
   const movable = movableDays(days, today, sync.records);
   // A different week, from browser history or a link, closes the sheet
   // and its unsaved arrangement.
@@ -99,12 +100,11 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         disabled={!canResetWeek(settings, days)}
         question={{
           title: "Reset this week?",
-          description:
-            "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
+          description: `Reset ${weekRange} to the repeating schedule? Recorded workouts and runs will stay unchanged.`,
           confirm: "Reset week",
         }}
         // Names the week, so an approval for one week can't reset another.
-        agentConfirm={`Resets ${formatShortDate(days[0] ?? monday)} – ${formatShortDate(days[6] ?? monday)} to the repeating schedule`}
+        agentConfirm={`Resets ${weekRange} to the repeating schedule`}
         onConfirm={(source) => {
           const latest = sync.latest(settingsId);
           if (

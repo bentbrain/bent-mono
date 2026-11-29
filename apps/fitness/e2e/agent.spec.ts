@@ -222,7 +222,7 @@ test("an agent's remove asks the person once, and their own question stays hidde
   ]);
   expect(toggled.ok, toggled.error?.message).toBe(true);
   const marked = (await snapshot(page)).find((entry) => entry.label === label);
-  expect(marked?.confirm).toBe("Removes the saved meal Oats");
+  expect(marked?.confirm).toBe("Removes the saved meal 1: Oats");
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -264,63 +264,44 @@ test("an agent leaving unsaved settings waits for the person's answer", async ({
   await page.goto("/settings");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await page.getByLabel("Goal").fill("Synthetic changed goal");
-  const question = page.getByRole("alertdialog", {
-    name: "Discard unsaved changes?",
-  });
-  const stayed = act(page, [{ ref: "Food", action: "press" }]);
-  await question.getByRole("button", { name: "Keep editing" }).click();
-  const kept = await stayed;
+  // The browser's own prompt holds the page until the person answers.
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  const kept = await act(page, [
+    { ref: "Food", action: "press" },
+    { ref: "Goal", action: "setValue", args: ["Not set"] },
+  ]);
   expect(kept.ok).toBe(false);
   expect(kept.error?.message).toContain("keep their unsaved changes");
+  // The step after the press didn't run on the wrong page.
+  expect(kept.error?.step).toBe(1);
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByLabel("Goal")).toHaveValue("Synthetic changed goal");
-  const left = act(page, [{ ref: "Food", action: "press" }]);
-  await question.getByRole("button", { name: "Discard" }).click();
-  const discarded = await left;
+  page.once("dialog", (dialog) => void dialog.accept());
+  const discarded = await act(page, [{ ref: "Food", action: "press" }]);
   expect(discarded.ok, discarded.error?.message).toBe(true);
   await expect(page).toHaveURL(/\/food$/);
 });
-test("the person's own question replaces the assistant's", async ({ page }) => {
-  // In-app links, so Back stays in the app and asks there.
-  await page
-    .getByRole("link", { name: "Settings", exact: true })
-    .first()
-    .click();
-  await page
-    .getByRole("link", { name: /^Repeating week and routines/ })
-    .click();
-  await expect(page).toHaveURL(/\/schedule$/);
-  await page.getByLabel("Plan start date").fill("2026-01-12");
-  await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
-    .first()
-    .click();
-  const remove = (await snapshot(page)).find((entry) =>
-    (entry.label ?? "").startsWith("Remove routine"),
-  );
-  const ask = page.getByRole("alertdialog", {
-    name: "Allow your assistant to do this?",
-  });
-  const waiting = act(page, [{ ref: remove?.ref ?? "", action: "press" }]);
-  await expect(ask).toBeVisible();
-  // Back asks about the unsaved changes, and the assistant's step ends.
-  await page.goBack();
-  const question = page.getByRole("alertdialog", {
-    name: "Discard unsaved changes?",
-  });
+test("the person's own question ends when the page changes", async ({
+  page,
+}) => {
+  // In-app links, so Back and Forward stay in the app.
+  await page.getByRole("link", { name: "Food", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/food$/);
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const remove = page.getByRole("button", { name: "Remove Oats", exact: true });
+  await remove.click();
+  const question = page.getByRole("alertdialog", { name: "Remove Oats?" });
   await expect(question).toBeVisible();
-  await expect(ask).toBeHidden();
-  expect((await waiting).ok).toBe(false);
-  await expect(page.getByRole("alertdialog")).toHaveCount(1);
-  // While the person answers, the assistant can't ask.
-  const blocked = await act(page, [
-    { ref: remove?.ref ?? "", action: "press" },
-  ]);
-  expect(blocked.error?.message).toMatch(
-    /answering a question|behind what is open/,
-  );
-  await question.getByRole("button", { name: "Keep editing" }).click();
-  await expect(page).toHaveURL(/\/schedule$/);
+  await page.evaluate(() => history.back());
+  await expect(question).toBeHidden();
+  await page.evaluate(() => history.forward());
+  await expect(page).toHaveURL(/\/food$/);
+  await expect(remove).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 test("an agent's export waits for the person to allow it", async ({ page }) => {
   await page.goto("/settings");

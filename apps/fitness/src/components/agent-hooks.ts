@@ -26,7 +26,6 @@ export function startAgentCall() {
 
 let asking = 0;
 const closers = new Set<() => void>();
-const leaves = new Set<(answer: Promise<boolean>) => void>();
 
 /**
  * Runs `close` whenever the app asks the person something itself, so a
@@ -59,24 +58,21 @@ export function personAsked() {
   return asking > 0;
 }
 
-/** Tells the calls watching that the person was asked about leaving unsaved changes. */
-export function noteLeave(answer: Promise<boolean>) {
-  for (const watch of leaves) watch(answer);
+let stayed = false;
+
+/** Notes that the person kept unsaved changes when a press during an agent's call would have left them. */
+export function noteStayed() {
+  if (calls > 0) stayed = true;
 }
 
-/** Collects the questions about leaving unsaved changes asked until `stop` runs. */
-export function watchLeaves() {
-  const asked: Promise<boolean>[] = [];
-  const watch = (answer: Promise<boolean>) => {
-    asked.push(answer);
-  };
-  leaves.add(watch);
-  return {
-    asked,
-    stop: () => {
-      leaves.delete(watch);
-    },
-  };
+/** Whether the person kept unsaved changes during this agent call. */
+export function agentStayed() {
+  return stayed;
+}
+
+/** Starts a new agent call's record of whether the person kept unsaved changes. */
+export function forgetStayed() {
+  stayed = false;
 }
 
 /**

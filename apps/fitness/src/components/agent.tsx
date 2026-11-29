@@ -6,7 +6,8 @@ import {
   onPersonAsked,
   personAsked,
   startAgentCall,
-  watchLeaves,
+  agentStayed,
+  forgetStayed,
 } from "./agent-hooks";
 import {
   AlertDialog,
@@ -48,6 +49,8 @@ declare global {
   }
 }
 
+const stayedMessage =
+  "The person chose to keep their unsaved changes, so the page didn't change.";
 const closed =
   "This Fitness account is no longer open. Ask the person to open it again.";
 const actInput = z.strictObject({
@@ -141,6 +144,8 @@ function createBridge(): Bridge {
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
+      // The steps after a press the person stopped don't run on the wrong page.
+      if (agentStayed()) throw new Error(stayedMessage);
       const reason =
         step.label === undefined
           ? undefined
@@ -204,27 +209,21 @@ function createBridge(): Bridge {
           lifetime.signal,
         );
         const end = startAgentCall();
-        const leaving = watchLeaves();
+        forgetStayed();
         try {
           const result = await agent.act(request.data, { signal });
-          leaving.stop();
-          // A call whose steps went through and left unsaved changes waits for
-          // the person's answer. A call that failed already reports why.
-          if (result.ok)
-            for (const answer of leaving.asked)
-              if (!(await answer) && live())
-                return {
-                  ...result,
-                  ok: false,
-                  error: {
-                    step: Math.max(0, result.steps.length - 1),
-                    message:
-                      "The person chose to keep their unsaved changes, so the page didn't change.",
-                  },
-                };
+          // The press that would have left was the call's last step.
+          if (agentStayed() && result.ok && live())
+            return {
+              ...result,
+              ok: false,
+              error: {
+                step: Math.max(0, result.steps.length - 1),
+                message: stayedMessage,
+              },
+            };
           return live() ? result : refused();
         } finally {
-          leaving.stop();
           end();
           release();
         }

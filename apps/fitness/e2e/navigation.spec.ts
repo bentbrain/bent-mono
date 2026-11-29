@@ -885,8 +885,8 @@ test("history corrects, removes and restores workouts without changing the origi
     .getByLabel("Reason for correction")
     .fill("Entered the wrong weight");
   // Leaving with unsaved correction changes asks first.
+  page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("link", { name: "Week", exact: true }).click();
-  await answer(page, "Keep editing");
   await expect(page).toHaveURL(/\/history/);
   await page.getByRole("button", { name: "Save correction" }).click();
   await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -988,8 +988,8 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await expect(page.getByLabel(/Dumbbell sizes/)).toBeFocused();
   await page.getByLabel(/Dumbbell sizes/).fill("5, 7.5");
   // Unsaved changes ask before leaving.
+  page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("link", { name: "Food", exact: true }).click();
-  await answer(page, "Keep editing");
   await expect(page).toHaveURL(/\/settings/);
   await expect(page.getByLabel(/Dumbbell sizes/)).toHaveValue("5, 7.5");
   await save.click();
@@ -1019,8 +1019,8 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await expect(routine.locator("legend").first()).toHaveText(
     "1. Flat dumbbell bench press",
   );
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("link", { name: "Food", exact: true }).click();
-  await answer(page, "Discard");
   await expect(page).toHaveURL(/\/food/);
   // A failed export does not save a partial file.
   await page.getByRole("link", { name: "Settings", exact: true }).click();
