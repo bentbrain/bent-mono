@@ -589,22 +589,30 @@ export const afterFailurePhases = new Set([
  * The build phase a failed local build stopped in, such as INSTALL_PODS. The
  * plugin starts each line with its phase in brackets, and a phase that fails
  * reports its error under its own name, as `Error: <message>` or, for an
- * unknown error, an empty message before the stack. The builder stops at the
+ * unknown error, an empty message with the error's stack on the next line. A
+ * blank line a tool prints, such as Fastlane during an export, has no stack
+ * after it and reports nothing. The builder stops at the
  * phase that fails, so that is the last phase named before the cleanup
  * phases, when it reported an error. Otherwise a cleanup phase that reported
  * one failed; without any report, it is the last phase before cleanup. Only a
  * name in capitals counts, so nothing else from the output can reach the log.
  */
 export function failedBuildPhase(text) {
+  const lines = String(text)
+    .split("\n")
+    .map((line) => line.replace(ansi, "").replace(/\r$/, ""));
+  const phaseLine = (line) => /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line ?? "");
+  // The stack the plugin prints right after an unknown error's empty message.
+  const stackStart = (line) => line !== undefined && !phaseLine(line) && /^([A-Za-z]*Error\b|\s+at )/.test(line);
   let main = null;
   let mainReported = false;
   let cleanupError = null;
   let any = null;
-  for (const line of String(text).split("\n")) {
-    const match = /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line.replace(ansi, "").replace(/\r$/, ""));
+  for (const [index, line] of lines.entries()) {
+    const match = phaseLine(line);
     if (!match) continue;
     const [, phase, message] = match;
-    const reportsError = message.trim() === "" || message.startsWith("Error: ");
+    const reportsError = message.startsWith("Error: ") || (message.trim() === "" && stackStart(lines[index + 1]));
     any = phase;
     if (afterFailurePhases.has(phase)) {
       if (reportsError) cleanupError = phase;

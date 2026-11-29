@@ -251,6 +251,24 @@ describe("committed release settings", () => {
         ),
       ),
     ).toBe("INSTALL_PODS");
+    // A blank line Fastlane prints during a successful export is no error report.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[RUN_FASTLANE] ** EXPORT SUCCEEDED **",
+          "[RUN_FASTLANE] ",
+          "[RUN_FASTLANE] Successfully exported and signed the ipa file",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("CLEAN_UP_CREDENTIALS");
+    expect(failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "[RUN_FASTLANE] done", ...cleanup))).toBe(
+      "RUN_FASTLANE",
+    );
+    expect(failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "    at Object.<anonymous> (fastlane.js:1:1)"))).toBe(
+      "RUN_FASTLANE",
+    );
     // Without a report, the last phase before cleanup.
     expect(failedBuildPhase(lines(...start, ...cleanup))).toBe("INSTALL_PODS");
     expect(failedBuildPhase(lines("[CLEAN_UP_CREDENTIALS] Removing keychain"))).toBe("CLEAN_UP_CREDENTIALS");
