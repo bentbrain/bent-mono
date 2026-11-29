@@ -2,24 +2,77 @@ CREATE TABLE IF NOT EXISTS fitness_accounts (
   owner_id text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS fitness_records (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-  id uuid NOT NULL,
-  revision integer NOT NULL CHECK (revision > 0),
-  data jsonb,
-  deleted boolean NOT NULL DEFAULT false,
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (owner_id,id),
-  CHECK ((deleted AND data IS NULL) OR (NOT deleted AND data IS NOT NULL))
+-- The records contract (X-Fitness-Contract) Fitness stores records up to,
+-- which is also the oldest contract it serves. It has one row. Each
+-- deployment reads it in the same transaction as each load and save, and
+-- refuses records while it is newer than the deployment understands. Only
+-- scripts/contract-raise.ts changes it, and only upward. testflight_build
+-- is the number of the TestFlight build that declares it.
+CREATE TABLE IF NOT EXISTS fitness_records_contract (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  contract integer NOT NULL CHECK (contract > 0),
+  testflight_build integer CHECK (testflight_build > 0),
+  raised_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS fitness_operations (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-  id uuid NOT NULL,
-  fingerprint text NOT NULL,
-  result jsonb NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (owner_id,id)
-);
+INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;
+-- Records, the save receipts that hold copies of them, and plan proposals,
+-- which name exercises, are named for the stored records contract: their
+-- own names up to contract 4, then <name>_c<contract>, as
+-- src/server/fence.ts describes. A raise renames them and leaves a
+-- tombstone view under each earlier name, whose reads and writes fail with
+-- "Fitness has been updated…", so code written for an earlier contract
+-- can't read or save them. This block creates them under the names for the
+-- stored contract and never touches a tombstone.
+--
+-- fitness_records holds each synced record. fitness_operations holds each
+-- save's result by its operation ID, so repeating a save returns it.
+-- fitness_plan_proposals holds training plans assistants propose for the
+-- owner to accept in the app. status is pending until the owner accepts or
+-- dismisses it, or a newer proposal replaces it; an account has at most
+-- one pending proposal. plan holds the proposal as storedPlanSchema in
+-- @bent/fitness-contracts/proposal describes it.
+DO $fenced$
+DECLARE
+  stored integer := (SELECT contract FROM fitness_records_contract WHERE singleton);
+  suffix text := CASE WHEN stored >= 5 THEN '_c' || stored ELSE '' END;
+  records text := 'fitness_records' || suffix;
+  operations text := 'fitness_operations' || suffix;
+  proposals text := 'fitness_plan_proposals' || suffix;
+BEGIN
+  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
+    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+    id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision > 0),
+    data jsonb,
+    deleted boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner_id,id),
+    CHECK ((deleted AND data IS NULL) OR (NOT deleted AND data IS NOT NULL))
+  )$sql$, records);
+  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
+    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+    id uuid NOT NULL,
+    fingerprint text NOT NULL,
+    result jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner_id,id)
+  )$sql$, operations);
+  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON %I(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight'$sql$, records);
+  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON %I(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL$sql$, records);
+  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON %I(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection'$sql$, records);
+  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
+    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+    id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
+    plan jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    decided_at timestamptz,
+    PRIMARY KEY (owner_id,id),
+    CHECK ((status = 'pending') = (decided_at IS NULL))
+  )$sql$, proposals);
+  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON %I(owner_id) WHERE status = 'pending'$sql$, proposals);
+END
+$fenced$;
 CREATE TABLE IF NOT EXISTS fitness_photos (
   owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
   id uuid NOT NULL,
@@ -44,9 +97,6 @@ CREATE TABLE IF NOT EXISTS fitness_health_samples (
   PRIMARY KEY (owner_id,sample)
 );
 CREATE INDEX IF NOT EXISTS fitness_health_sample_record ON fitness_health_samples(owner_id, record_id);
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON fitness_records(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight';
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON fitness_records(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON fitness_records(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection';
 -- Each enrollment attempt for an iPhone sync device, keyed by the ID Clerk
 -- verified for its one-time OAuth token and by the SHA-256 digest of the
 -- token, so a token issues at most one device key. The attempt ID is also a claim on the key it creates. key_state is
@@ -134,22 +184,6 @@ CREATE TABLE IF NOT EXISTS fitness_device_sequences (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id, installation_id)
 );
--- Training plans assistants propose for the owner to accept in the app.
--- status is pending until the owner accepts or dismisses it, or a newer
--- proposal replaces it; an account has at most one pending proposal. plan
--- holds the proposal as storedPlanSchema in @bent/fitness-contracts/proposal
--- describes it.
-CREATE TABLE IF NOT EXISTS fitness_plan_proposals (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-  id uuid NOT NULL,
-  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
-  plan jsonb NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  decided_at timestamptz,
-  PRIMARY KEY (owner_id,id),
-  CHECK ((status = 'pending') = (decided_at IS NULL))
-);
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON fitness_plan_proposals(owner_id) WHERE status = 'pending';
 -- How often accepted plans add each kind of custom exercise, so the exercise
 -- catalogue can grow toward what people train. A row holds the exercise's
 -- normalised name, its equipment as sorted comma-separated types, its load
@@ -188,17 +222,3 @@ CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
--- The records contract (X-Fitness-Contract) Fitness stores records up to,
--- which is also the oldest contract it serves. It has one row. Each
--- deployment serves this value, kept within the range its code handles, and
--- reads it in the same transaction as each load and save. Only
--- scripts/contract-raise.ts changes it, and only upward, once production
--- serves a deployment that understands the new contract and a TestFlight
--- build that declares it installs. testflight_build is that build's number.
-CREATE TABLE IF NOT EXISTS fitness_records_contract (
-  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  contract integer NOT NULL CHECK (contract > 0),
-  testflight_build integer CHECK (testflight_build > 0),
-  raised_at timestamptz NOT NULL DEFAULT now()
-);
-INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;

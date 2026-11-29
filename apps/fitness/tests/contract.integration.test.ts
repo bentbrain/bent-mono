@@ -22,7 +22,17 @@ const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { forgetContractForTests, storeContractForTests } =
   await import("./stored-contract");
-const { github, run, sha, vercelProject } = await import("./raise-fakes");
+const { github, run, sha } = await import("./raise-fakes");
+// Fitness from before records contract 5, as main had it: its own store,
+// database pool and schema.
+const earlier = await import("./fixtures/contract-4/store");
+const earlierDatabase = await import("./fixtures/contract-4/db");
+const earlierSchema = new URL(
+  "./fixtures/contract-4/schema.sql",
+  import.meta.url,
+);
+const currentSchema = new URL("../schema.sql", import.meta.url);
+const fenced = /Fitness has been updated to records contract 5/;
 
 const owner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
@@ -30,17 +40,19 @@ const timezone = "Australia/Brisbane";
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  earlierDatabase.setDatabaseForTests(isolated.pool());
+  await database().unsafe(await Bun.file(currentSchema).text());
 });
 afterAll(async () => {
-  if (configured) await isolated.drop();
+  if (!configured) return;
+  earlierDatabase.resetDatabaseForTests();
+  await isolated.drop();
 });
 beforeEach(async () => {
   if (!configured) return;
   await storeContractForTests(4);
   const sql = database();
+  await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
 });
@@ -178,7 +190,7 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "a raise waits for loads and saves that read the contract before it",
+  "a raise waits for loads that read the contract before it, and loads during it read the new names",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
     let release = () => {};
@@ -199,136 +211,232 @@ test.skipIf(!configured)(
     expect(await load).toBe(4);
     expect(await raise).toEqual({ before: 4, after: 5 });
 
-    // A save that starts during a raise waits for it, then sees the raise.
+    // Earlier code mid-query holds the records table, so the raise waits
+    // after locking the contract. A load that starts meanwhile waits for
+    // the raise, then reads the records under their new name.
     await storeContractForTests(4);
-    let commit = () => {};
-    const committing = new Promise<void>((resolve) => (commit = resolve));
-    let locked = () => {};
-    const locking = new Promise<void>((resolve) => (locked = resolve));
-    const raising = database().begin(async (sql) => {
-      await sql`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
-      locked();
-      await committing;
-      await sql`UPDATE fitness_records_contract SET contract=5 WHERE singleton`;
+    let finish = () => {};
+    const finishing = new Promise<void>((resolve) => (finish = resolve));
+    let reading2 = () => {};
+    const inside = new Promise<void>((resolve) => (reading2 = resolve));
+    const older = database().begin(async (sql) => {
+      await sql`SELECT 1 FROM fitness_records LIMIT 1`;
+      reading2();
+      await finishing;
     });
-    await locking;
-    const save = saveRecord(owner, change(1), 5);
-    expect(await settled(save)).toBe(false);
-    commit();
-    await raising;
-    expect((await save).status).toBe("saved");
+    await inside;
+    const raising = raiseStored(database(), 5, 15);
+    expect(await settled(raising)).toBe(false);
+    const during = loadServed(owner, 5);
+    expect(await settled(during)).toBe(false);
+    finish();
+    await older;
+    expect(await raising).toEqual({ before: 4, after: 5 });
+    const served = await during;
+    expect(served.contract).toBe(5);
+    expect(served.records.map((r) => r.id)).toEqual([settingsId]);
   },
 );
 
 test.skipIf(!configured)(
-  "the raise command never lowers the contract and checks production, TestFlight and Vercel first",
+  "after a raise, earlier code can't read or write records, receipts or proposals",
+  async () => {
+    // Earlier code saved and loaded normally before the raise.
+    const saved = await earlier.saveRecord(owner, {
+      ...change(0, defaultSettings("2026-11-01", timezone)),
+    });
+    expect(saved.status).toBe("saved");
+    expect((await earlier.loadRecords(owner)).map((r) => r.id)).toEqual([
+      settingsId,
+    ]);
+    await raiseStored(database(), 5, 15);
+
+    // Its loads, saves, assistant requests and proposal reads all fail.
+    await expect(earlier.loadRecords(owner)).rejects.toThrow(fenced);
+    await expect(
+      earlier.saveRecord(owner, {
+        operationId: crypto.randomUUID(),
+        id: crypto.randomUUID(),
+        revision: 0,
+        data: { kind: "weight", date: "2026-11-20", kg: 80 },
+      }),
+    ).rejects.toThrow(fenced);
+    await expect(
+      earlier.changeOnce(
+        owner,
+        { id: crypto.randomUUID(), fingerprint: "synthetic" },
+        async () => ({ saved: true }),
+      ),
+    ).rejects.toThrow(fenced);
+    await expect(earlier.pendingProposal(owner)).rejects.toThrow(fenced);
+
+    // Any query on the earlier names fails, whatever it does.
+    const sql = database();
+    for (const table of [
+      "fitness_records",
+      "fitness_operations",
+      "fitness_plan_proposals",
+    ]) {
+      await expect(sql`SELECT * FROM ${sql(table)}`).rejects.toThrow(fenced);
+      await expect(
+        sql`UPDATE ${sql(table)} SET owner_id=owner_id`,
+      ).rejects.toThrow(fenced);
+      await expect(sql`DELETE FROM ${sql(table)}`).rejects.toThrow(fenced);
+    }
+    await expect(
+      sql`INSERT INTO fitness_records(owner_id,id,revision,data) VALUES(${owner},${crypto.randomUUID()},1,${sql.json({ kind: "weight", date: "2026-11-21", kg: 80 })})`,
+    ).rejects.toThrow(fenced);
+    await expect(
+      sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result) VALUES(${owner},${crypto.randomUUID()},'x',${sql.json({})})`,
+    ).rejects.toThrow(fenced);
+    await expect(
+      sql`INSERT INTO fitness_plan_proposals(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json({})})`,
+    ).rejects.toThrow(fenced);
+
+    // This code reads and saves the same records under the new names.
+    const served = await loadServed(owner, 5);
+    expect(served.records.find((r) => r.id === settingsId)?.revision).toBe(1);
+    expect((await saveRecord(owner, change(1), 5)).status).toBe("saved");
+  },
+);
+
+test.skipIf(!configured)(
+  "keys, indexes and constraints keep working under the new names",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    await raiseStored(database(), 5, 15);
+    const weighIn = (id: string) => ({
+      operationId: crypto.randomUUID(),
+      id,
+      revision: 0,
+      data: { kind: "weight" as const, date: "2026-11-20", kg: 80 },
+    });
+    const first = crypto.randomUUID();
+    const request = weighIn(first);
+    expect((await saveRecord(owner, request, 5)).status).toBe("saved");
+    // One weigh-in a day, through the unique index the table took with it.
+    const sql = database();
+    await expect(
+      sql`INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES(${owner},${crypto.randomUUID()},1,${sql.json({ kind: "weight", date: "2026-11-20", kg: 81 })})`,
+    ).rejects.toThrow(/fitness_weight_date/);
+    // The primary key, the foreign key to the account and the checks too.
+    await expect(
+      sql`INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES(${owner},${first},1,${sql.json({ kind: "run", date: "2026-11-20" })})`,
+    ).rejects.toThrow(/duplicate key/);
+    await expect(
+      sql`INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('integration:nobody',${crypto.randomUUID()},1,${sql.json({ kind: "weight", date: "2026-11-22", kg: 80 })})`,
+    ).rejects.toThrow(/foreign key/);
+    await expect(
+      sql`INSERT INTO fitness_records_c5(owner_id,id,revision,data,deleted) VALUES(${owner},${crypto.randomUUID()},1,NULL,false)`,
+    ).rejects.toThrow(/check constraint/);
+    await expect(
+      sql`INSERT INTO fitness_plan_proposals_c5(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json({})}), (${owner},${crypto.randomUUID()},${sql.json({})})`,
+    ).rejects.toThrow(/fitness_plan_proposal_pending/);
+    // A repeated save replays its receipt from the renamed receipts.
+    const again = await saveRecord(owner, request, 5);
+    expect(again).toMatchObject({
+      status: "saved",
+      replayed: { current: { id: first, revision: 1 } },
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "schema.sql, the current one or main's, leaves the tombstones in place after a raise",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    await raiseStored(database(), 5, 15);
+    const sql = database();
+    // The current schema creates only the names for the stored contract.
+    await sql.begin(async (tx) => {
+      await tx.unsafe(await Bun.file(currentSchema).text());
+    });
+    await sql.begin(async (tx) => {
+      await tx.unsafe(await Bun.file(currentSchema).text());
+    });
+    // Main's schema can't create its indexes on a tombstone, so applying
+    // it, as its migrate script does in one transaction, changes nothing.
+    await expect(
+      sql.begin(async (tx) => {
+        await tx.unsafe(await Bun.file(earlierSchema).text());
+      }),
+    ).rejects.toThrow(/cannot create index on relation "fitness_records"/);
+    for (const table of [
+      "fitness_records",
+      "fitness_operations",
+      "fitness_plan_proposals",
+    ]) {
+      const [row] =
+        await sql`SELECT relkind FROM pg_class WHERE oid = to_regclass(${table})`;
+      expect(row?.relkind).toBe("v");
+      await expect(sql`SELECT * FROM ${sql(table)}`).rejects.toThrow(fenced);
+    }
+    await expect(earlier.loadRecords(owner)).rejects.toThrow(fenced);
+    expect((await loadServed(owner, 5)).records.map((r) => r.id)).toEqual([
+      settingsId,
+    ]);
+  },
+);
+
+test.skipIf(!configured)(
+  "the raise command never lowers the contract, checks production and TestFlight before locking, and reads production afterwards",
   async () => {
     const refuse = () => Promise.reject(new Error("Not checked"));
-    const args = (target: string, build = "15", ...more: string[]) => [
+    const args = (target: string, build = "15") => [
       target,
       "--testflight-build",
       build,
-      "--vercel-config",
-      "/private/release-config.json",
-      ...more,
     ];
+    // Production answers the minimum the database it uses stores.
     const production =
-      (highest: number, deployment = "dpl_production") =>
+      (highest: number, minimum = () => 4) =>
       () =>
-        Promise.resolve(Response.json({ highest, minimum: 4, deployment }));
-    const ready = () => ({
-      get: production(6),
+        Promise.resolve(
+          Response.json({ highest, minimum: minimum(), deployment: null }),
+        );
+    const ready = (minimum = () => 4) => ({
+      get: production(6, minimum),
       gh: github([run(sha("a"), 1)], {
         [sha("a")]: { contract: 6, build: "15", compare: "identical" },
       }).gh,
-      vercel: vercelProject().api,
-      readConfig: () =>
-        Promise.resolve({ teamId: "team_fixture", projectId: "prj_fixture" }),
-      log: () => undefined,
     });
-    const earlier = [{ uid: "dpl_earlier", created: 1000, state: "READY" }];
-    const refusals = [
-      // Production that doesn't understand the target.
-      { ...ready(), get: production(4), gh: refuse },
-      // Production answering from a deployment Vercel doesn't name.
-      { ...ready(), get: production(6, "dpl_earlier") },
-      // An earlier ready production deployment, without removal.
-      { ...ready(), vercel: vercelProject({ others: earlier }).api },
-      // The production DATABASE_URL also goes to previews.
-      {
+    // Production that doesn't understand the target.
+    await expect(
+      raiseContract(database(), args("5"), { ...ready(), get: production(4) }),
+    ).rejects.toThrow(RaiseRefused);
+    // No TestFlight release that declares it.
+    await expect(
+      raiseContract(database(), args("5"), {
         ...ready(),
-        vercel: vercelProject({
-          databaseTargets: [["production", "preview"]],
-        }).api,
-      },
-      // No TestFlight release that declares it.
-      { ...ready(), gh: github([], {}).gh },
-    ];
-    for (const checks of refusals) {
-      await expect(
-        raiseContract(database(), args("5"), checks),
-      ).rejects.toThrow(RaiseRefused);
-      expect(await minimumAppContract()).toBe(4);
-    }
+        gh: github([], {}).gh,
+      }),
+    ).rejects.toThrow("Release that build to TestFlight first.");
     // A build number that release didn't submit.
     await expect(
       raiseContract(database(), args("5", "14"), ready()),
     ).rejects.toThrow("TestFlight build 14 isn't one");
-    // Production changing while the stored contract is locked.
-    let answers = 0;
-    await expect(
-      raiseContract(database(), args("5"), {
-        ...ready(),
-        get: () => {
-          answers += 1;
-          return production(6, answers > 1 ? "dpl_newer" : "dpl_production")();
-        },
-      }),
-    ).rejects.toThrow("Production changed while the checks ran.");
     expect(await minimumAppContract()).toBe(4);
 
-    // With removal, the earlier deployment goes, then the raise writes
-    // while loads wait for it.
-    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
-    let load: Promise<unknown> | undefined;
-    let waiting: boolean | undefined;
-    const removing = vercelProject({
-      others: earlier,
-      onCall: async (path, method) => {
-        // After the deletion, the project is read once to check the
-        // removal, then again under the lock.
-        if (method !== "GET" || path !== "/v9/projects/prj_fixture") return;
-        const deleted = removing.calls.findIndex((call) =>
-          call.startsWith("DELETE"),
-        );
-        if (deleted === -1 || load) return;
-        const reads = removing.calls
-          .slice(deleted)
-          .filter((call) => call === "GET /v9/projects/prj_fixture").length;
-        if (reads < 2) return;
-        load = loadServed(owner, 5);
-        waiting = !(await settled(load));
-      },
-    });
-    const lines: string[] = [];
-    expect(
-      await raiseContract(
-        database(),
-        args("5", "15", "--remove-older-deployments"),
-        { ...ready(), vercel: removing.api, log: (line) => lines.push(line) },
-      ),
-    ).toStartWith("Raised the records contract from 4 to 5.");
-    expect(lines).toEqual([
-      "Deleting 1 earlier production deployments:",
-      "dpl_earlier (created 1970-01-01T00:00:01.000Z)",
-    ]);
-    expect(removing.calls).toContain("DELETE /v13/deployments/dpl_earlier");
-    expect(removing.calls).not.toContain(
-      "DELETE /v13/deployments/dpl_production",
+    // When production still reports the earlier minimum afterwards, the
+    // database raised may not be production's.
+    const unchanged = await raiseContract(database(), args("5"), ready());
+    expect(unchanged).toStartWith("Raised the records contract from 4 to 5.");
+    expect(unchanged).toContain(
+      "doesn't report records contract 5 yet (it reports 4). The database this command raised may not be production's",
     );
-    expect(waiting).toBe(true);
-    // The load that waited reads the raised contract.
-    expect(await load).toMatchObject({ contract: 5 });
+    // When it reports the new minimum, the raise says so.
+    await storeContractForTests(4);
+    let reads = 0;
+    const confirmed = await raiseContract(
+      database(),
+      args("5"),
+      ready(() => (++reads > 1 ? 5 : 4)),
+    );
+    expect(reads).toBe(2);
+    expect(confirmed).toContain(
+      "https://fitness.bent.build now serves records contract 5 and up.",
+    );
+    expect(confirmed).toContain("Release forward");
     const [row] =
       await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
     expect(row).toEqual({ contract: 5, testflight_build: 15 });
@@ -338,8 +446,6 @@ test.skipIf(!configured)(
         await raiseContract(database(), args(target, "9"), {
           get: refuse,
           gh: refuse,
-          vercel: refuse,
-          readConfig: refuse,
         }),
       ).toBe("Fitness already stores records contract 5. Nothing changed.");
     expect(await raiseStored(database(), 4, 9)).toEqual({

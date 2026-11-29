@@ -5,7 +5,7 @@ import {
   clerkSetup,
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
-import { testDatabase } from "./test-database";
+import { testDatabase, testTables } from "./test-database";
 import { z } from "zod";
 import { settleWrites, trackWrites } from "./quiescence";
 
@@ -108,16 +108,13 @@ test.beforeEach(async ({ page, context }) => {
     // Plan proposals and illustration reports reference the account.
     // Databases that haven't had those tables applied yet have none to
     // remove.
-    const [{ proposals, reports }] =
-      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
+    const t = await testTables(sql);
     for (const user of users) {
-      if (proposals)
-        await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
-      if (reports)
-        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
     }
   } finally {

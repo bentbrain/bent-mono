@@ -2,6 +2,7 @@ import { z } from "zod";
 import { recordSchema } from "@bent/fitness-contracts/domain";
 import { database } from "./db";
 import { proposalOf } from "./store";
+import { storedContractReadOnly } from "./contract";
 
 const reportRow = z.object({
   exercise: z.string(),
@@ -27,6 +28,7 @@ export function exportResponse(owner: string) {
         await database().begin(
           "isolation level repeatable read read only",
           async (sql) => {
+            const { tables } = await storedContractReadOnly(sql);
             controller.enqueue(
               encoder.encode(
                 '{"format":"bent-fitness-v1","exportedAt":' +
@@ -35,7 +37,7 @@ export function exportResponse(owner: string) {
               ),
             );
             let separator = "";
-            for await (const rows of sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at`.cursor(
+            for await (const rows of sql`SELECT id,revision,data,updated_at FROM ${sql(tables.records)} WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at`.cursor(
               25,
             )) {
               for (const row of rows) {
@@ -56,7 +58,7 @@ export function exportResponse(owner: string) {
             // synced records.
             controller.enqueue(encoder.encode('],"planProposals":['));
             separator = "";
-            for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM fitness_plan_proposals WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+            for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM ${sql(tables.proposals)} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
               25,
             )) {
               for (const row of rows) {

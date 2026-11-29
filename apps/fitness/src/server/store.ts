@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { requiredContract } from "@bent/fitness-contracts";
-import { minimumAppContract, requireReader } from "./contract";
+import { requireReader, storedContract } from "./contract";
 import { database } from "./db";
 import {
   mutationSchema,
@@ -41,17 +41,39 @@ function entry(row: unknown) {
   return recordSchema.parse({ ...r, updatedAt: r.updated_at.toISOString() });
 }
 /**
- * The account's records. Refuses while the database holds no records
- * contract, or a newer one than this deployment understands.
+ * The tables named for the records contract Fitness stores, as identifiers,
+ * read with a shared lock held until the transaction ends.
+ */
+async function tablesIn(sql: TransactionSql) {
+  const { tables } = await storedContract(sql);
+  return {
+    records: sql(tables.records),
+    operations: sql(tables.operations),
+    proposals: sql(tables.proposals),
+  };
+}
+/** Runs `work` in `sql`'s transaction, or in a transaction of its own. */
+function within<T>(
+  sql: TransactionSql | undefined,
+  work: (sql: TransactionSql) => Promise<T>,
+): Promise<T> {
+  return sql ? work(sql) : database().begin((tx) => work(tx));
+}
+/**
+ * The account's records, read with the stored records contract in one
+ * transaction. Refuses while the database holds no records contract, or a
+ * newer one than this deployment understands.
  */
 export async function loadRecords(
   owner: string,
-  sql: Sql | TransactionSql = database(),
+  sql?: TransactionSql,
 ): Promise<RecordEntry[]> {
-  await minimumAppContract(sql);
-  const rows =
-    await sql`SELECT id, revision, data, updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at DESC`;
-  return rows.map(entry);
+  return within(sql, async (tx) => {
+    const t = await tablesIn(tx);
+    const rows =
+      await tx`SELECT id, revision, data, updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at DESC`;
+    return rows.map(entry);
+  });
 }
 /**
  * The records and the minimum contract Fitness serves, read in one
@@ -60,7 +82,7 @@ export async function loadRecords(
  */
 export async function loadServed(owner: string, reader: number) {
   return database().begin(async (sql) => {
-    const contract = await minimumAppContract(sql);
+    const contract = (await storedContract(sql)).minimum;
     requireReader(reader, contract);
     return { records: await loadRecords(owner, sql), contract };
   });
@@ -123,14 +145,16 @@ const proposalColumns = (sql: Sql | TransactionSql) =>
 function planProposals(sql: TransactionSql, owner: string): PlanProposals {
   return {
     async get(id) {
+      const t = await tablesIn(sql);
       const [row] =
-        await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND id=${id}`;
+        await sql`SELECT ${proposalColumns(sql)} FROM ${t.proposals} WHERE owner_id=${owner} AND id=${id}`;
       return row ? proposalOf(row) : null;
     },
     async propose(plan) {
-      await sql`UPDATE fitness_plan_proposals SET status='replaced', decided_at=now() WHERE owner_id=${owner} AND status='pending'`;
+      const t = await tablesIn(sql);
+      await sql`UPDATE ${t.proposals} SET status='replaced', decided_at=now() WHERE owner_id=${owner} AND status='pending'`;
       const [row] =
-        await sql`INSERT INTO fitness_plan_proposals(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)}) RETURNING ${proposalColumns(sql)}`;
+        await sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)}) RETURNING ${proposalColumns(sql)}`;
       return proposalOf(row);
     },
   };
@@ -141,7 +165,7 @@ function planProposals(sql: TransactionSql, owner: string): PlanProposals {
  */
 export async function proposalServed(owner: string, reader: number) {
   return database().begin(async (sql) => {
-    requireReader(reader, await minimumAppContract(sql));
+    requireReader(reader, (await storedContract(sql)).minimum);
     const proposal = await pendingProposal(owner, sql);
     return {
       proposal,
@@ -150,25 +174,28 @@ export async function proposalServed(owner: string, reader: number) {
   });
 }
 /** The account's pending plan proposal, if any. */
-export async function pendingProposal(
-  owner: string,
-  sql: Sql | TransactionSql = database(),
-) {
-  const [row] =
-    await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND status='pending'`;
-  return row ? proposalOf(row) : null;
+export async function pendingProposal(owner: string, sql?: TransactionSql) {
+  return within(sql, async (tx) => {
+    const t = await tablesIn(tx);
+    const [row] =
+      await tx`SELECT ${proposalColumns(tx)} FROM ${t.proposals} WHERE owner_id=${owner} AND status='pending'`;
+    return row ? proposalOf(row) : null;
+  });
 }
 /** One of the account's plan proposals, by id. */
 export async function proposalById(owner: string, id: string) {
-  const sql = database();
-  const [row] =
-    await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND id=${id}`;
-  return row ? proposalOf(row) : null;
+  return within(undefined, async (tx) => {
+    const t = await tablesIn(tx);
+    const [row] =
+      await tx`SELECT ${proposalColumns(tx)} FROM ${t.proposals} WHERE owner_id=${owner} AND id=${id}`;
+    return row ? proposalOf(row) : null;
+  });
 }
 /** The account's workouts and corrections, including hidden ones. */
 async function workoutRecords(sql: TransactionSql, owner: string) {
+  const t = await tablesIn(sql);
   const rows =
-    await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('workout','workoutCorrection')`;
+    await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('workout','workoutCorrection')`;
   return rows.map(entry);
 }
 const decisionNames = {
@@ -193,7 +220,8 @@ export async function decideProposal(
 ): Promise<PlanProposalRecord> {
   return database().begin(async (sql) => {
     await lockAccount(sql, owner);
-    requireReader(reader, await minimumAppContract(sql));
+    requireReader(reader, (await storedContract(sql)).minimum);
+    const t = await tablesIn(sql);
     const proposal = await planProposals(sql, owner).get(id);
     if (!proposal)
       throw new StoreRuleError("This plan proposal is no longer available.");
@@ -204,7 +232,7 @@ export async function decideProposal(
       );
     if (decision.status === "accepted") {
       const [row] =
-        await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
+        await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
       const record = row ? entry(row) : null;
       if (record?.data.kind !== "settings")
         throw new StoreRuleError("Set up Fitness before accepting a plan.");
@@ -246,7 +274,7 @@ export async function decideProposal(
       );
     }
     const [row] =
-      await sql`UPDATE fitness_plan_proposals SET status=${decision.status}, decided_at=now() WHERE owner_id=${owner} AND id=${id} RETURNING ${proposalColumns(sql)}`;
+      await sql`UPDATE ${t.proposals} SET status=${decision.status}, decided_at=now() WHERE owner_id=${owner} AND id=${id} RETURNING ${proposalColumns(sql)}`;
     return proposalOf(row);
   });
 }
@@ -314,7 +342,7 @@ function accountChange(sql: TransactionSql, owner: string): AccountChange {
   return {
     proposals: planProposals(sql, owner),
     records: () => loadRecords(owner, sql),
-    contract: () => minimumAppContract(sql),
+    contract: async () => (await storedContract(sql)).minimum,
     async save(input) {
       const outcome = await saveWithin(sql, owner, mutationSchema.parse(input));
       if (outcome.status === "conflict")
@@ -418,8 +446,9 @@ export async function changeOnce(
 ): Promise<z.infer<typeof storedResult>> {
   return database().begin(async (sql) => {
     await lockAccount(sql, owner);
+    const t = await tablesIn(sql);
     const [previous] =
-      await sql`SELECT fingerprint, result FROM fitness_operations WHERE owner_id=${owner} AND id=${receipt.id}`;
+      await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
     if (previous) {
       if (previous.fingerprint !== receipt.fingerprint)
         throw new StoreRuleError(
@@ -430,21 +459,21 @@ export async function changeOnce(
     const result = storedResult.parse(
       JSON.parse(JSON.stringify(await work(accountChange(sql, owner)))),
     );
-    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)})`;
+    await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)})`;
     return result;
   });
 }
 const storedResult = z.record(z.string(), z.json());
 /** The account timezone, from its settings. */
-export async function accountTimezone(
-  sql: Sql | TransactionSql,
-  owner: string,
-) {
-  const [configuration] =
-    await sql`SELECT data FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
-  return configuration
-    ? settingsSchema.parse(configuration.data).timezone
-    : "UTC";
+export async function accountTimezone(owner: string, sql?: TransactionSql) {
+  return within(sql, async (tx) => {
+    const t = await tablesIn(tx);
+    const [configuration] =
+      await tx`SELECT data FROM ${t.records} WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
+    return configuration
+      ? settingsSchema.parse(configuration.data).timezone
+      : "UTC";
+  });
 }
 /**
  * COMMIT failed or its reply was lost, so the transaction may or may not
@@ -1062,13 +1091,14 @@ async function saveWithin(
   reader?: number,
 ): Promise<SaveResult> {
   // The shared lock holds the minimum until this transaction commits.
-  const minimum = await minimumAppContract(sql);
+  const { minimum } = await storedContract(sql);
   requireReader(reader, minimum);
+  const t = await tablesIn(sql);
   const fingerprint = createHash("sha256")
     .update(JSON.stringify(request))
     .digest("hex");
   const [receipt] =
-    await sql`SELECT fingerprint, result FROM fitness_operations WHERE owner_id=${owner} AND id=${request.operationId}`;
+    await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${request.operationId}`;
   if (receipt) {
     if (receipt.fingerprint !== fingerprint)
       throw new StoreRuleError(
@@ -1079,7 +1109,7 @@ async function saveWithin(
     // The record may have changed or gone since, so the reply says how
     // Fitness has it now.
     const [now] =
-      await sql`SELECT id,revision,data,updated_at,deleted FROM fitness_records WHERE owner_id=${owner} AND id=${request.id}`;
+      await sql`SELECT id,revision,data,updated_at,deleted FROM ${t.records} WHERE owner_id=${owner} AND id=${request.id}`;
     return {
       ...first,
       replayed: { current: now && !now.deleted ? entry(now) : null },
@@ -1090,18 +1120,18 @@ async function saveWithin(
       "This change uses fields the bent Fitness app can't read yet. Remove them and try again.",
     );
   const [row] =
-    await sql`SELECT id,revision,data,updated_at,deleted FROM fitness_records WHERE owner_id=${owner} AND id=${request.id}`;
+    await sql`SELECT id,revision,data,updated_at,deleted FROM ${t.records} WHERE owner_id=${owner} AND id=${request.id}`;
   const current = row && !row.deleted ? entry(row) : null;
   const revision = row ? z.number().int().parse(row.revision) : 0;
   if (revision !== request.revision) return { status: "conflict", current };
   if (request.data?.kind === "weight") {
     const [sameDay] =
-      await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='weight' AND data->>'date'=${request.data.date} AND id<>${request.id}`;
+      await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='weight' AND data->>'date'=${request.data.date} AND id<>${request.id}`;
     if (sameDay) return { status: "conflict", current: entry(sameDay) };
   }
   if (request.data?.kind === "workout" && !request.data.finishedAt) {
     const [active] =
-      await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL AND id<>${request.id}`;
+      await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL AND id<>${request.id}`;
     if (active) return { status: "conflict", current: entry(active) };
   }
   if (request.data?.kind === "settings" && request.id !== settingsId)
@@ -1123,7 +1153,7 @@ async function saveWithin(
         "A correction stays linked to its original workout.",
       );
     const [originalRow] =
-      await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND id=${correction.workoutId} AND deleted=false`;
+      await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND id=${correction.workoutId} AND deleted=false`;
     const target = originalRow ? entry(originalRow).data : null;
     if (target?.kind !== "workout" || !target.finishedAt)
       throw new StoreRuleError(
@@ -1135,7 +1165,7 @@ async function saveWithin(
       : null;
     if (problem) throw new StoreRuleError(problem);
     const [other] =
-      await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='workoutCorrection' AND data->>'workoutId'=${correction.workoutId} AND id<>${request.id}`;
+      await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='workoutCorrection' AND data->>'workoutId'=${correction.workoutId} AND id<>${request.id}`;
     if (other) return { status: "conflict", current: entry(other) };
   }
   // Completed activity cannot be dated after the owner's current day.
@@ -1153,7 +1183,7 @@ async function saveWithin(
       : null);
   if (activity && activity.date !== previousDate) {
     const [configuration] =
-      await sql`SELECT data FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
+      await sql`SELECT data FROM ${t.records} WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
     const timezone = configuration
       ? settingsSchema.parse(configuration.data).timezone
       : "UTC";
@@ -1165,11 +1195,11 @@ async function saveWithin(
   const nextRevision = revision + 1;
   const data = request.data;
   const [saved] =
-    await sql`INSERT INTO fitness_records(owner_id,id,revision,data,deleted) VALUES(${owner},${request.id},${nextRevision},${sql.json(data)},${data === null}) ON CONFLICT(owner_id,id) DO UPDATE SET revision=EXCLUDED.revision,data=EXCLUDED.data,deleted=EXCLUDED.deleted,updated_at=now() RETURNING id,revision,data,updated_at`;
+    await sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${request.id},${nextRevision},${sql.json(data)},${data === null}) ON CONFLICT(owner_id,id) DO UPDATE SET revision=EXCLUDED.revision,data=EXCLUDED.data,deleted=EXCLUDED.deleted,updated_at=now() RETURNING id,revision,data,updated_at`;
   const result: SaveResult = {
     status: "saved",
     record: data ? entry(saved) : null,
   };
-  await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result) VALUES(${owner},${request.operationId},${fingerprint},${sql.json(result)})`;
+  await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result) VALUES(${owner},${request.operationId},${fingerprint},${sql.json(result)})`;
   return result;
 }

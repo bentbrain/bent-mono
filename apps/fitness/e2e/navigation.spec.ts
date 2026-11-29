@@ -6,7 +6,8 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import { testDatabase, withTestDatabase } from "./test-database";
+import { testDatabase, testTables, withTestDatabase } from "./test-database";
+import { raiseStored } from "../scripts/contract-raise";
 import { z } from "zod";
 import { appContract } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
@@ -45,7 +46,9 @@ test.beforeAll(async () => {
       await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
     if (!ready)
       throw Error("Run bun run db:migrate on the test database first");
-    await sql`UPDATE fitness_records_contract SET contract=${appContract} WHERE singleton AND contract < ${appContract}`;
+    // A raise, as the raise command makes it: the tables move to their
+    // names for the new contract, under the lock.
+    await raiseStored(sql, appContract, null);
   });
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });
@@ -86,18 +89,13 @@ test.beforeEach(async ({ page, context }) => {
       .array(z.object({ id: z.string() }))
       .parse(await response.json());
     // Plan proposals and illustration reports reference the account.
-    // Databases that haven't had those tables applied yet have none to
-    // remove.
-    const [{ proposals, reports }] =
-      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
+    const t = await testTables(sql);
     for (const user of users) {
-      if (proposals)
-        await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
-      if (reports)
-        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
     }
   } finally {
@@ -1491,7 +1489,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
   ]);
   expect(saved[0]?.id).not.toBe(originalId);
   const [removed] = await withDatabase(
-    (sql) => sql`SELECT deleted FROM fitness_records WHERE id=${originalId}`,
+    (sql, t) => sql`SELECT deleted FROM ${t.records} WHERE id=${originalId}`,
   );
   expect(removed?.deleted).toBe(true);
   await other.close();
@@ -1524,8 +1522,8 @@ test("loading the cloud version after a conflict keeps an open food edit from ov
   await page.getByLabel("Meal or snack").fill("Offline lunch");
   // Another device saves the same entry first.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE id=${meal.id}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE id=${meal.id}`,
   );
   await page.context().setOffline(false);
   await expect(
@@ -1669,8 +1667,8 @@ test("correction saves explain unhandled sets and keep typed changes when the cl
   await weight(1).fill("4.5");
   // Another device saves the same correction first.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{reason}', '"Cloud reason"'), updated_at=now() WHERE id=${first.id}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{reason}', '"Cloud reason"'), updated_at=now() WHERE id=${first.id}`,
   );
   await page.context().setOffline(false);
   await expect(
@@ -1923,8 +1921,8 @@ test("two tabs on one workout keep each other's typed values through reloads", a
   await other.close();
   // Another device then saves set 1.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{exercises,0,sets,0,value}', '10'), updated_at=now() WHERE id=${workoutId}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{exercises,0,sets,0,value}', '10'), updated_at=now() WHERE id=${workoutId}`,
   );
   await page.reload();
   await expect(reps(page, 1)).toHaveValue("");
@@ -2173,8 +2171,8 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   for (const set of later.exercises[0]?.sets ?? []) set.loadKg = 2;
   const owner = await ownerId(page);
   await withDatabase(
-    (sql) =>
-      sql`INSERT INTO fitness_records(owner_id,id,revision,data,deleted) VALUES(${owner},${crypto.randomUUID()},1,${sql.json(later)},false)`,
+    (sql, t) =>
+      sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${crypto.randomUUID()},1,${sql.json(later)},false)`,
   );
   await page.reload();
   await expect(squat).toContainText("+2 kg since Mon 5 Jan");
@@ -2844,9 +2842,9 @@ const highRow: CustomExercise = {
 /** Stores `custom` in the synthetic account's settings and first routine. */
 async function writeCustomExercises(page: Page, custom: CustomExercise[]) {
   const owner = await ownerId(page);
-  await withDatabase(async (sql) => {
+  await withDatabase(async (sql, t) => {
     const [row] =
-      await sql`SELECT data FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId}`;
+      await sql`SELECT data FROM ${t.records} WHERE owner_id=${owner} AND id=${settingsId}`;
     const settings = settingsSchema.parse(row?.data);
     const [first, ...rest] = settings.routines;
     if (!first) throw Error("Missing routine");
@@ -2861,7 +2859,7 @@ async function writeCustomExercises(page: Page, custom: CustomExercise[]) {
         ...rest,
       ],
     });
-    await sql`UPDATE fitness_records SET data=${sql.json(next)}, revision=revision+1, updated_at=now() WHERE owner_id=${owner} AND id=${settingsId}`;
+    await sql`UPDATE ${t.records} SET data=${sql.json(next)}, revision=revision+1, updated_at=now() WHERE owner_id=${owner} AND id=${settingsId}`;
   });
 }
 
@@ -3491,8 +3489,8 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
     ],
   });
   await withDatabase(
-    (sql) =>
-      sql`INSERT INTO fitness_plan_proposals(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
+    (sql, t) =>
+      sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
   );
   await page.goto("/proposal");
   await expect(

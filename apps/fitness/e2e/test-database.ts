@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { fencedName } from "../src/server/fence";
 
 /**
  * The database comment that marks a database as one the provider checks
@@ -47,13 +48,32 @@ export async function testDatabase() {
   }
 }
 
-/** Runs `work` against the provider checks' database, then closes it. */
+/**
+ * The records, receipts and plan proposals tables, as identifiers, under
+ * their names for the records contract the database stores.
+ */
+export async function testTables(sql: postgres.Sql) {
+  const [row] =
+    await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
+  const stored = typeof row?.contract === "number" ? row.contract : 4;
+  return {
+    records: sql(fencedName("fitness_records", stored)),
+    operations: sql(fencedName("fitness_operations", stored)),
+    proposals: sql(fencedName("fitness_plan_proposals", stored)),
+  };
+}
+export type TestTables = Awaited<ReturnType<typeof testTables>>;
+
+/**
+ * Runs `work` against the provider checks' database, with its tables'
+ * names, then closes it.
+ */
 export async function withTestDatabase<T>(
-  work: (sql: postgres.Sql) => Promise<T>,
+  work: (sql: postgres.Sql, tables: TestTables) => Promise<T>,
 ): Promise<T> {
   const sql = await testDatabase();
   try {
-    return await work(sql);
+    return await work(sql, await testTables(sql));
   } finally {
     await sql.end();
   }
