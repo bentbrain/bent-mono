@@ -209,6 +209,17 @@ export function tableStorage(db: () => Database): SyncStorage {
         mark(db(), owner);
       });
     },
+    markSent(owner, item) {
+      db().withTransactionSync(() => {
+        db().runSync(
+          "UPDATE pending_v2 SET item = ? WHERE owner = ? AND operation_id = ?",
+          JSON.stringify(item),
+          owner,
+          item.request.operationId,
+        );
+        mark(db(), owner);
+      });
+    },
     acknowledge(owner, operationId, records) {
       db().withTransactionSync(() => {
         db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);

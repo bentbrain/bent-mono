@@ -12,7 +12,8 @@ import type { Entity, Mutation, RecordEntry, SaveResult, Settings } from "@bent/
  * The iPhone also keeps the last records it loaded, so the app opens with
  * them offline and edits wait in the queue until Fitness answers.
  */
-export const pendingSchema = z.object({ request: mutationSchema, at: z.number() });
+/** A queued change, when it was queued and, once sent, when it was first sent. */
+export const pendingSchema = z.object({ request: mutationSchema, at: z.number(), sentAt: z.number().optional() });
 export type Pending = z.infer<typeof pendingSchema>;
 
 export type Transport = {
@@ -29,6 +30,8 @@ export type SyncStorage = {
   readPending(owner: string): Pending[];
   addPending(owner: string, item: Pending): void;
   removePending(owner: string, operationId: string): void;
+  /** Stores when a queued change was first sent, in place of the queued item. */
+  markSent(owner: string, item: Pending): void;
   /** Removes a saved change from the queue and stores the records it produced, together. */
   acknowledge(owner: string, operationId: string, records: RecordEntry[]): void;
   /** The records contract Fitness last said it stores, or null before it has. */
@@ -82,6 +85,8 @@ export class SyncEngine {
   private readonly uuid: () => string;
   private cloud: RecordEntry[] = [];
   private queue: Pending[] = [];
+  /** When the last load that completed started. */
+  private loadStartedAt: number | undefined;
   private flushing: Promise<void> | null = null;
   /**
    * Loads and saves run one at a time, in the order requested. A load then
@@ -211,6 +216,7 @@ export class SyncEngine {
   /** Loads the account and keeps it as the cloud copy. */
   private reload() {
     return this.serial(async () => {
+      const started = this.now();
       const result = await this.transport.load();
       if (this.stopped) return;
       if (result.owner !== this.owner) throw new Error("Your account changed. Sign in again to continue.");
@@ -219,6 +225,7 @@ export class SyncEngine {
       // The records and contract change together, on the iPhone and here.
       this.storage.writeSnapshot(this.owner, records, contract);
       this.cloud = records;
+      this.loadStartedAt = started;
       this.base = { ...this.base, storedContract: contract };
     });
   }
@@ -266,8 +273,11 @@ export class SyncEngine {
     let saved = false;
     try {
       while (this.queue[0]) {
-        const item = this.queue[0];
-        const result = await this.serial(() => this.transport.save(item.request));
+        let item = this.queue[0];
+        const result = await this.serial(() => {
+          item = this.firstSend(item);
+          return this.transport.save(item.request);
+        });
         if (this.stopped) return;
         if (result.status === "conflict") {
           this.conflictId = item.request.id;
@@ -277,8 +287,12 @@ export class SyncEngine {
           });
           break;
         }
-        // A replayed reply holds the record as Fitness has it now.
-        const next = acknowledgedRecords(this.cloud, item.request, result);
+        // A replayed reply holds the record as Fitness has it now, and a
+        // load since the change was first sent already shows it.
+        const next = acknowledgedRecords(this.cloud, item.request, result, {
+          sentAt: item.sentAt,
+          loadStartedAt: this.loadStartedAt,
+        });
         this.storage.acknowledge(this.owner, item.request.operationId, next);
         this.cloud = next;
         this.readQueue();
@@ -304,6 +318,15 @@ export class SyncEngine {
           this.fail(error, "Could not load your account. Pull to retry when connected.");
       }
     }
+  }
+
+  /** The queued change with the time it was first sent, stored on this iPhone. */
+  private firstSend(item: Pending): Pending {
+    if (item.sentAt !== undefined) return item;
+    const sent = { ...item, sentAt: this.now() };
+    this.storage.markSent(this.owner, sent);
+    this.queue = this.queue.map((p) => (p.request.operationId === sent.request.operationId ? sent : p));
+    return sent;
   }
 
   /** The newest version of a record on this iPhone, queued changes included. */

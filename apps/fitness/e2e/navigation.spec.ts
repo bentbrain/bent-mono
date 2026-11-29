@@ -3252,6 +3252,165 @@ test("a replayed save of a weigh-in removed elsewhere stays removed when the nex
   expect(await saved()).toBe(false);
 });
 
+/**
+ * A serialized server function reply without the `replayed` field of any
+ * object in it, as releases before replayed replies send it.
+ */
+function withoutReplayed(text: string) {
+  let removed = 0;
+  const strip = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(strip);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values)) {
+      const at = keys.indexOf("replayed");
+      if (at !== -1) {
+        keys.splice(at, 1);
+        values.splice(at, 1);
+        if (typeof Reflect.get(node, "s") === "number")
+          Reflect.set(node, "s", keys.length);
+        removed += 1;
+      }
+    }
+    Object.values(node).forEach(strip);
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { text, removed };
+  }
+  strip(parsed);
+  return { text: JSON.stringify(parsed), removed };
+}
+
+test("a first reply repeated without replayed, as earlier releases send it, can't bring back a weigh-in removed elsewhere", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const id = crypto.randomUUID();
+  const change = (
+    revision: number,
+    kg: number | null,
+    at: number,
+  ): {
+    request: {
+      id: string;
+      revision: number;
+      operationId: string;
+      data: { kind: string; date: string; kg: number } | null;
+    };
+    at: number;
+    sentAt?: number;
+  } => ({
+    request: {
+      id,
+      revision,
+      operationId: crypto.randomUUID(),
+      data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
+    },
+    at,
+  });
+  const queue = (item: ReturnType<typeof change>) =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: prefix + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const saved = async () => (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  await openBodyweight(page);
+  const first = change(0, 81.5, Date.now());
+  await queue(first);
+  await page.reload();
+  await expect.poll(saved).toBe(true);
+  // Another device removes the weigh-in.
+  await queue(change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(saved).toBe(false);
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+
+  // The page sends the first change again, as when Fitness saved it but
+  // the reply was lost, then can't load the account afterwards.
+  let sent = false;
+  let refused = 0;
+  let stripped = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      sent = true;
+      const reply = withoutReplayed(await response.text());
+      if (reply.removed) stripped += 1;
+      return route.fulfill({ response, body: reply.text });
+    }
+    if (!sent) return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  // The page stored when it first sent the change, before the reply was lost.
+  await queue({ ...first, sentAt: Date.now() });
+  await page.reload();
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  expect(stripped).toBe(1);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await page.unroute("**/_serverFn/**");
+  expect(await saved()).toBe(false);
+});
+
+test("a page stores when it first sent a queued change, before the reply", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const key = `fitness:pending:v2:${owner}:${crypto.randomUUID()}`;
+  const item = {
+    request: {
+      id: crypto.randomUUID(),
+      revision: 0,
+      operationId: key.split(":").at(-1),
+      data: { kind: "weight", date: "2026-01-05", kg: 81.5 },
+    },
+    at: Date.now(),
+  };
+  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+    key,
+    value: JSON.stringify(item),
+  });
+  // The reply never arrives.
+  await page.route("**/_serverFn/**", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  const before = Date.now();
+  await page.reload();
+  const sentAt = () =>
+    page.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      const value: unknown = raw ? JSON.parse(raw) : null;
+      const at: unknown =
+        value && typeof value === "object"
+          ? Reflect.get(value, "sentAt")
+          : null;
+      return typeof at === "number" ? at : null;
+    }, key);
+  await expect.poll(sentAt).not.toBeNull();
+  expect(await sentAt()).toBeGreaterThanOrEqual(before);
+  await page.unroute("**/_serverFn/**");
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {

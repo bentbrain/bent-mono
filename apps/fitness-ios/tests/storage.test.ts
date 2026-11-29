@@ -229,6 +229,24 @@ describe("device storage", () => {
     expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
   });
 
+  test("a queued change keeps when it was first sent, in the queue and the marker", () => {
+    const { db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.addPending(owner, change(operation(1), 1));
+    const sent = { ...change(operation(1), 1), sentAt: 50 };
+    storage.markSent(owner, sent);
+    expect(storage.readPending(owner)).toEqual([sent]);
+    const marker = JSON.parse(
+      (
+        db.getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, recordsMarker) as {
+          value: string;
+        }
+      ).value,
+    ) as { pending: Pending[] };
+    expect(marker.pending).toEqual([sent]);
+  });
+
   test("this build's drafts leave out the marker and can't remove it", () => {
     const { db, rows } = device();
     openTables(db);

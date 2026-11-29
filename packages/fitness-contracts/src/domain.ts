@@ -454,22 +454,37 @@ export const resultSchema = z.discriminatedUnion("status", [
 ]);
 export type SaveResult = z.infer<typeof resultSchema>;
 /**
+ * When a client first sent a queued change, and when the last load it
+ * completed started, by the client's clock.
+ */
+export type Acknowledgement = { sentAt?: number; loadStartedAt?: number };
+/**
  * The records a client holds once Fitness saved `request`. A replayed reply
  * puts the record as Fitness has it now in place of the earlier one, or
- * leaves it out once it's removed. A reply without `replayed`, from a
- * release before it, never replaces a record the client holds at a newer
- * revision than the change produced.
+ * leaves it out once it's removed. A reply without `replayed` may come from
+ * a release that repeats the first reply without saying so. When a load
+ * that started after the change was first sent has completed, that load
+ * already shows the change, or what replaced it, so the client keeps what
+ * it holds and loads again. Otherwise the reply never replaces a record
+ * the client holds at a newer revision than the change produced.
  */
 export function acknowledgedRecords(
   records: readonly RecordEntry[],
   request: Mutation,
   result: SaveResult & { status: "saved" },
+  { sentAt, loadStartedAt }: Acknowledgement = {},
 ): RecordEntry[] {
   const others = records.filter((r) => r.id !== request.id);
   if (result.replayed)
     return result.replayed.current
       ? [...others, result.replayed.current]
       : others;
+  if (
+    sentAt !== undefined &&
+    loadStartedAt !== undefined &&
+    loadStartedAt > sentAt
+  )
+    return [...records];
   const held = records.find((r) => r.id === request.id);
   if (held && held.revision > request.revision + 1) return [...records];
   return result.record ? [...others, result.record] : others;

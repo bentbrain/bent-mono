@@ -12,7 +12,12 @@ import type {
   RecordEntry,
   SaveResult,
 } from "@bent/fitness-contracts/domain";
-const pendingSchema = z.object({ request: mutationSchema, at: z.number() });
+/** A queued change, when it was queued and, once sent, when it was first sent. */
+const pendingSchema = z.object({
+  request: mutationSchema,
+  at: z.number(),
+  sentAt: z.number().optional(),
+});
 type Pending = z.infer<typeof pendingSchema>;
 export type Transport = {
   /** The owner's records and the records contract Fitness stores. */
@@ -40,7 +45,9 @@ export function useSync(owner: string, transport: Transport) {
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
-    needsRefresh = useRef(false);
+    needsRefresh = useRef(false),
+    // When the last load that completed started.
+    loadStartedAt = useRef<number | undefined>(undefined);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -86,10 +93,12 @@ export function useSync(owner: string, transport: Transport) {
     }
   }, [readPending]);
   const reload = useCallback(async () => {
+    const started = Date.now();
     const result = await transport.load();
     if (result.owner !== owner)
       throw new Error("Your account changed. Reload to continue.");
     cloud.current = z.array(recordSchema).parse(result.records);
+    loadStartedAt.current = started;
     setRecords(cloud.current);
     setStoredContract(result.contract);
   }, [owner, transport]);
@@ -140,6 +149,30 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("beforeunload", unload);
     };
   }, [legacyPrefix, prefix, reload, restoreQueue]);
+  /**
+   * The queued change with the time it was first sent, stored under its
+   * key. If the browser can't store it, the time still applies to this page.
+   */
+  const firstSend = useCallback(
+    (item: Pending): Pending => {
+      if (item.sentAt !== undefined) return item;
+      const sent = { ...item, sentAt: Date.now() };
+      for (const key of [prefix, legacyPrefix].map(
+        (start) => start + item.request.operationId,
+      ))
+        try {
+          if (localStorage.getItem(key) !== null)
+            localStorage.setItem(key, JSON.stringify(sent));
+        } catch {
+          // Device storage is full or unavailable.
+        }
+      queue.current = queue.current.map((p) =>
+        p.request.operationId === sent.request.operationId ? sent : p,
+      );
+      return sent;
+    },
+    [legacyPrefix, prefix],
+  );
   const flush = useCallback(async () => {
     if (busy.current || !ready || !online || conflict) return;
     busy.current = true;
@@ -152,7 +185,7 @@ export function useSync(owner: string, transport: Transport) {
       // again, so changes other devices made while it was sending show.
       for (;;) {
         while (queue.current[0]) {
-          const item = queue.current[0];
+          const item = firstSend(queue.current[0]);
           const result = await transport.save(item.request);
           if (result.status === "conflict") {
             conflictId.current = item.request.id;
@@ -163,8 +196,17 @@ export function useSync(owner: string, transport: Transport) {
             conflicted = true;
             break;
           }
-          // A replayed reply holds the record as Fitness has it now.
-          const next = acknowledgedRecords(cloud.current, item.request, result);
+          // A replayed reply holds the record as Fitness has it now, and a
+          // load since the change was first sent already shows it.
+          const next = acknowledgedRecords(
+            cloud.current,
+            item.request,
+            result,
+            {
+              sentAt: item.sentAt,
+              loadStartedAt: loadStartedAt.current,
+            },
+          );
           cloud.current = next;
           setRecords(next);
           needsRefresh.current = true;
@@ -193,7 +235,16 @@ export function useSync(owner: string, transport: Transport) {
       busy.current = false;
       setSaving(false);
     }
-  }, [conflict, forget, online, readPending, ready, reload, transport]);
+  }, [
+    conflict,
+    firstSend,
+    forget,
+    online,
+    readPending,
+    ready,
+    reload,
+    transport,
+  ]);
   useEffect(() => {
     if (!error) void flush();
   }, [pending, flush, error]);

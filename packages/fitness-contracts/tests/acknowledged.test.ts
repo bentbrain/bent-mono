@@ -68,4 +68,40 @@ describe("acknowledged saves", () => {
       ),
     ).toEqual([other]);
   });
+
+  test("a reply without replayed to a change a later load already covered keeps what the load showed", () => {
+    // First sent at 100; a load that started at 150 shows it removed.
+    const reply = { status: "saved" as const, record: weighIn(1, 80) };
+    expect(
+      acknowledgedRecords([other], request, reply, {
+        sentAt: 100,
+        loadStartedAt: 150,
+      }),
+    ).toEqual([other]);
+    expect(
+      acknowledgedRecords([other, weighIn(2, 82)], request, reply, {
+        sentAt: 100,
+        loadStartedAt: 150,
+      }),
+    ).toEqual([other, weighIn(2, 82)]);
+    // A load from before the first send can't have seen it.
+    expect(
+      acknowledgedRecords([other], request, reply, {
+        sentAt: 100,
+        loadStartedAt: 90,
+      }),
+    ).toEqual([other, weighIn(1, 80)]);
+    expect(
+      acknowledgedRecords([other], request, reply, { sentAt: 100 }),
+    ).toEqual([other, weighIn(1, 80)]);
+    // A replayed reply says how Fitness has it now, whatever loaded since.
+    expect(
+      acknowledgedRecords(
+        [other],
+        request,
+        { ...reply, replayed: { current: weighIn(3, 83) } },
+        { sentAt: 100, loadStartedAt: 150 },
+      ),
+    ).toEqual([other, weighIn(3, 83)]);
+  });
 });

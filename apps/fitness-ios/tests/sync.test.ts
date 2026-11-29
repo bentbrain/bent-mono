@@ -26,6 +26,11 @@ function memoryStorage() {
         o,
         (pending.get(o) ?? []).filter((p) => p.request.operationId !== id),
       ),
+    markSent: (o, item) =>
+      void pending.set(
+        o,
+        (pending.get(o) ?? []).map((p) => (p.request.operationId === item.request.operationId ? item : p)),
+      ),
     acknowledge: (o, id, records) => {
       pending.set(
         o,
@@ -492,6 +497,80 @@ describe("sync engine", () => {
     await reopened.start();
     expect(reopened.getState().ready).toBe(true);
     expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+  });
+
+  test("a first reply repeated by an older Fitness can't bring back a record removed elsewhere", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await engine.start();
+    const id = "46464646-4646-4646-8646-464646464646";
+    // Fitness from before replayed replies repeats the first reply as it was.
+    const save = fitness.transport.save;
+    let lose = true;
+    const receipts = new Map<string, SaveResult>();
+    fitness.transport.save = async (request) => {
+      const stored = receipts.get(request.operationId);
+      if (stored) return stored;
+      const result = await save(request);
+      receipts.set(request.operationId, result);
+      if (lose) {
+        lose = false;
+        throw new OfflineError();
+      }
+      return result;
+    };
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(1);
+    // The iPhone keeps when it first sent the change.
+    expect(device.pending.get(owner)?.[0]?.sentAt).toBeGreaterThan(1000);
+    // Another device removes it. The iPhone loads, retries the save, and
+    // loses its connection before it loads again.
+    fitness.records.delete(id);
+    const load = fitness.transport.load;
+    let loads = 0;
+    fitness.transport.load = async () => {
+      if (++loads > 1) throw new OfflineError();
+      return load();
+    };
+    await engine.refresh();
+    expect(loads).toBe(2);
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+  });
+
+  test("a change's first reply still shows it without waiting for a load", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const engine = new SyncEngine({
+      owner,
+      transport: fitness.transport,
+      storage: device.storage,
+      now: () => ++clock,
+    });
+    await engine.start();
+    const id = "47474747-4747-4747-8747-474747474747";
+    // The load after the save fails, so only the save's reply shows it.
+    fitness.transport.load = async () => {
+      throw new OfflineError();
+    };
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
   });
 
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {
