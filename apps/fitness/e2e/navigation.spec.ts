@@ -397,18 +397,18 @@ test("finishing a workout opens history and browser Back keeps it completed", as
     .filter({ hasText: "Workout completed" });
   await expect(completion).toBeVisible();
   const label = "Strength A on Mon 5 Jan 2026";
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: `Remove ${label}`, exact: true })
     .click();
+  await answer(page, "Remove");
   await expect(
     page.getByRole("status").filter({ hasText: `Removed ${label}.` }),
   ).toBeVisible();
   await expect(completion).toHaveCount(0);
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: `Restore ${label}`, exact: true })
     .click();
+  await answer(page, "Restore");
   await expect(
     page
       .getByRole("status")
