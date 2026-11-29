@@ -36,9 +36,9 @@ import { checkPlan } from "../src/plan";
 import { reviewPlan, storePlan } from "../src/proposal";
 import type { PlanProposal } from "../src/proposal";
 
-const facePull: CustomExercise = {
-  id: "custom-cable-face-pull",
-  name: "Cable face pull",
+const highRow: CustomExercise = {
+  id: "custom-cable-high-row",
+  name: "Cable high row",
   equipment: ["cable-station"],
   load: "cable",
   pattern: "horizontal-pull",
@@ -58,7 +58,7 @@ const facePull: CustomExercise = {
   avoid: "Avoid leaning back or shrugging.",
 };
 
-function withCustom(custom: CustomExercise[] = [facePull]): Settings {
+function withCustom(custom: CustomExercise[] = [highRow]): Settings {
   const settings = defaultSettings("2026-11-02", "UTC");
   const routine = settings.routines[0];
   if (!routine) throw new Error("Expected a routine.");
@@ -89,24 +89,24 @@ describe("custom exercises", () => {
     expect(
       catalogue.filter((entry) => entry.id.startsWith(customExercisePrefix)),
     ).toEqual([]);
-    expect(customExerciseSchema.safeParse(facePull).success).toBe(true);
+    expect(customExerciseSchema.safeParse(highRow).success).toBe(true);
     for (const id of ["squat", "custom-", "custom-Face", "custom--pull"])
-      expect(customExerciseSchema.safeParse({ ...facePull, id }).success).toBe(
+      expect(customExerciseSchema.safeParse({ ...highRow, id }).success).toBe(
         false,
       );
   });
   test("need a written guide and an ordered range", () => {
     expect(
-      customExerciseSchema.safeParse({ ...facePull, steps: [] }).success,
+      customExerciseSchema.safeParse({ ...highRow, steps: [] }).success,
     ).toBe(false);
     expect(
-      customExerciseSchema.safeParse({ ...facePull, min: 16 }).success,
+      customExerciseSchema.safeParse({ ...highRow, min: 16 }).success,
     ).toBe(false);
     expect(
-      customExerciseSchema.safeParse({ ...facePull, max: 15.5 }).success,
+      customExerciseSchema.safeParse({ ...highRow, max: 15.5 }).success,
     ).toBe(false);
     expect(
-      customExerciseSchema.safeParse({ ...facePull, muscles: [] }).success,
+      customExerciseSchema.safeParse({ ...highRow, muscles: [] }).success,
     ).toBe(false);
   });
   test("settings keep each custom exercise once", () => {
@@ -114,7 +114,7 @@ describe("custom exercises", () => {
     expect(
       settingsSchema.safeParse({
         ...settings,
-        customExercises: [facePull, facePull],
+        customExercises: [highRow, highRow],
       }).success,
     ).toBe(false);
     expect(
@@ -136,8 +136,8 @@ describe("custom exercises", () => {
     );
     const custom = library.at(-1);
     expect(custom).toEqual({
-      id: facePull.id,
-      name: "Cable face pull",
+      id: highRow.id,
+      name: "Cable high row",
       sets: 3,
       min: 12,
       max: 15,
@@ -147,14 +147,14 @@ describe("custom exercises", () => {
       load: "cable",
     });
     expect(custom && loadTag(custom)).toBe("Stack weight");
-    expect(exerciseNameFor(settings, facePull.id)).toBe("Cable face pull");
+    expect(exerciseNameFor(settings, highRow.id)).toBe("Cable high row");
     expect(exerciseNameFor(settings, "squat")).toBe("Goblet squat");
-    expect(exerciseNameFor(undefined, facePull.id)).toBeUndefined();
+    expect(exerciseNameFor(undefined, highRow.id)).toBeUndefined();
     expect(libraryExercises(undefined)).toHaveLength(catalogue.length);
   });
   test("search YouTube for a demonstration", () => {
-    expect(demonstrationSearchUrl(" Cable face pull ")).toBe(
-      "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+    expect(demonstrationSearchUrl(" Cable high row ")).toBe(
+      "https://www.youtube.com/results?search_query=Cable%20high%20row%20exercise%20demonstration",
     );
   });
   test("pass the plan checks when routines record them their way", () => {
@@ -169,7 +169,7 @@ describe("custom exercises", () => {
         {
           ...routine,
           exercises: routine.exercises.map((e) =>
-            e.id === facePull.id ? { ...e, load: "machine" as const } : e,
+            e.id === highRow.id ? { ...e, load: "machine" as const } : e,
           ),
         },
       ],
@@ -178,17 +178,17 @@ describe("custom exercises", () => {
     expect(failed.ok).toBe(false);
     if (!failed.ok)
       expect(failed.errors.map((e) => e.message)).toEqual([
-        "Strength A: Cable face pull records cable load.",
+        "Strength A: Cable high row records cable load.",
       ]);
     const unknown = checkPlan({ ...settings, customExercises: undefined });
     expect(unknown.ok).toBe(false);
     if (!unknown.ok)
       expect(unknown.errors[0]?.message).toBe(
-        "Strength A: custom-cable-face-pull is not in the exercise catalogue or the custom exercises.",
+        "Strength A: custom-cable-high-row is not in the exercise catalogue or the custom exercises.",
       );
     const gym = checkPlan({ ...settings, availableEquipment: ["dumbbells"] });
     expect(gym.ok && gym.warnings.map((w) => w.message)).toContain(
-      "Strength A: Cable face pull needs cable station, which the equipment list does not include.",
+      "Strength A: Cable high row needs cable station, which the equipment list does not include.",
     );
   });
   test("start workouts with their load type", () => {
@@ -257,7 +257,7 @@ describe("catalogue links", () => {
     // A kettlebell goblet squat records a different load.
     expect(catalogueMatch({ ...goblet, load: "kettlebell" })).toBeUndefined();
     expect(catalogueMatch({ ...goblet, side: true })).toBeUndefined();
-    expect(catalogueMatch(facePull)).toBeUndefined();
+    expect(catalogueMatch(highRow)).toBeUndefined();
   });
   test("an entry that needs equipment the exercise doesn't use doesn't match", () => {
     // The seated press needs a bench; a press done standing doesn't.
@@ -279,11 +279,11 @@ describe("catalogue links", () => {
   });
   test("find entries added to the catalogue later", () => {
     const settings = withCustom();
-    expect(catalogueLinkFor(settings, facePull.id)).toBeUndefined();
+    expect(catalogueLinkFor(settings, highRow.id)).toBeUndefined();
     const later: CatalogueExercise = {
-      id: "face-pull",
-      name: "Rope face pull",
-      aliases: ["Cable face pull"],
+      id: "high-row",
+      name: "Rope high row",
+      aliases: ["Cable high row"],
       equipment: ["cable-station"],
       load: "cable",
       pattern: "horizontal-pull",
@@ -296,22 +296,22 @@ describe("catalogue links", () => {
       max: 15,
       rest: 75,
     };
-    const link = catalogueLinkFor(settings, facePull.id, [...catalogue, later]);
+    const link = catalogueLinkFor(settings, highRow.id, [...catalogue, later]);
     expect(link?.entry).toBe(later);
-    expect(link?.custom).toEqual(facePull);
+    expect(link?.custom).toEqual(highRow);
   });
   test("linking switches routines and dated plans and removes the custom exercise", () => {
     const pullApart: CustomExercise = {
-      ...facePull,
+      ...highRow,
       id: "custom-band-pull-apart",
       name: "Band pull-apart",
       load: "band",
       equipment: ["resistance-bands"],
     };
-    const settings = withCustom([facePull, pullApart]);
+    const settings = withCustom([highRow, pullApart]);
     const entry: CatalogueExercise = {
-      id: "face-pull",
-      name: "Rope face pull",
+      id: "high-row",
+      name: "Rope high row",
       equipment: ["cable-station"],
       load: "cable",
       pattern: "horizontal-pull",
@@ -324,15 +324,15 @@ describe("catalogue links", () => {
       max: 20,
       rest: 60,
     };
-    const linked = linkToCatalogue(settings, facePull.id, entry);
+    const linked = linkToCatalogue(settings, highRow.id, entry);
     expect(linked.customExercises).toEqual([pullApart]);
     const first = linked.routines[0]?.exercises.find(
-      (e) => e.id === "face-pull",
+      (e) => e.id === "high-row",
     );
     // The routine keeps its own prescription.
     expect(first).toEqual({
-      id: "face-pull",
-      name: "Rope face pull",
+      id: "high-row",
+      name: "Rope high row",
       mode: "reps",
       side: false,
       sets: 3,
@@ -342,15 +342,15 @@ describe("catalogue links", () => {
     });
     expect(
       linked.dayPlans?.["2026-11-03"]?.routine?.exercises.map((e) => e.id),
-    ).toEqual(["face-pull", "custom-band-pull-apart"]);
+    ).toEqual(["high-row", "custom-band-pull-apart"]);
     const all = linkToCatalogue(
-      linkToCatalogue(settings, facePull.id, entry),
+      linkToCatalogue(settings, highRow.id, entry),
       pullApart.id,
       { ...entry, id: "pull-apart", name: "Band pull-apart", load: "band" },
     );
     expect("customExercises" in all).toBe(false);
     expect(all.exerciseLinks).toEqual({
-      [facePull.id]: "face-pull",
+      [highRow.id]: "high-row",
       [pullApart.id]: "pull-apart",
     });
     // The links need contract 4.
@@ -358,7 +358,7 @@ describe("catalogue links", () => {
   });
   test("linking drops the custom exercise from a routine that already has the entry", () => {
     const squatLike: CustomExercise = {
-      ...facePull,
+      ...highRow,
       id: "custom-squat",
       name: "Squat",
       load: "dumbbell",
@@ -387,13 +387,13 @@ describe("proposals with custom exercises", () => {
   const proposal: PlanProposal = {
     summary: "Upper body with a cable station.",
     schedule: ["strength", "rest", "rest", "rest", "strength", "rest", "rest"],
-    customExercises: [facePull],
+    customExercises: [highRow],
     routines: [
       {
         name: "Upper",
         exercises: [
           { id: "bench", sets: 3, min: 8, max: 12 },
-          { id: facePull.id, sets: 3, min: 12, max: 15 },
+          { id: highRow.id, sets: 3, min: 12, max: 15 },
         ],
       },
     ],
@@ -402,9 +402,9 @@ describe("proposals with custom exercises", () => {
     const settings = defaultSettings("2026-11-02", "UTC");
     const check = reviewPlan(settings, storePlan(proposal, ids), today);
     if (!check.ok) throw new Error(JSON.stringify(check.errors));
-    expect(check.settings.customExercises).toEqual([facePull]);
+    expect(check.settings.customExercises).toEqual([highRow]);
     expect(check.settings.routines[0]?.exercises[1]).toEqual({
-      ...customPrescription(facePull),
+      ...customPrescription(highRow),
     });
     // A later plan without it keeps it in the account, so its id keeps
     // naming the same movement.
@@ -425,7 +425,7 @@ describe("proposals with custom exercises", () => {
       ),
       today,
     );
-    expect(unused.ok && unused.settings.customExercises).toEqual([facePull]);
+    expect(unused.ok && unused.settings.customExercises).toEqual([highRow]);
   });
   test("routines can use the account's custom exercises", () => {
     const settings = withCustom();
@@ -435,7 +435,7 @@ describe("proposals with custom exercises", () => {
       today,
     );
     if (!check.ok) throw new Error(JSON.stringify(check.errors));
-    expect(check.settings.customExercises).toEqual([facePull]);
+    expect(check.settings.customExercises).toEqual([highRow]);
   });
   test("a custom exercise the catalogue covers is an error", () => {
     const check = reviewPlan(
@@ -444,15 +444,15 @@ describe("proposals with custom exercises", () => {
         {
           ...proposal,
           customExercises: [
-            facePull,
+            highRow,
             {
-              ...facePull,
+              ...highRow,
               id: "custom-goblet-squat",
               name: "Goblet squats",
               load: "dumbbell",
               equipment: ["dumbbells"],
             },
-            facePull,
+            highRow,
           ],
         },
         ids,
@@ -464,7 +464,7 @@ describe("proposals with custom exercises", () => {
       expect(check.errors.map((e) => e.message)).toEqual([
         "Goblet squats isn't in any routine. Use it in a routine or leave it out.",
         "Goblet squats is in the exercise catalogue as squat. Use that id instead of writing it.",
-        "Cable face pull: give each custom exercise its own id.",
+        "Cable high row: give each custom exercise its own id.",
       ]);
   });
   test("an unknown custom id is an error", () => {
@@ -476,7 +476,7 @@ describe("proposals with custom exercises", () => {
     expect(check.ok).toBe(false);
     if (!check.ok)
       expect(check.errors[0]?.message).toBe(
-        "Upper: custom-cable-face-pull is not in the exercise catalogue or the custom exercises.",
+        "Upper: custom-cable-high-row is not in the exercise catalogue or the custom exercises.",
       );
   });
 });
@@ -499,7 +499,7 @@ describe("custom exercise ids", () => {
     const check = reviewPlan(
       withCustom(),
       storePlan(
-        reuse({ ...facePull, name: "Cable Face Pulls", avoid: "Go slowly." }),
+        reuse({ ...highRow, name: "Cable High Rows", avoid: "Go slowly." }),
         ids,
       ),
       today,
@@ -509,9 +509,9 @@ describe("custom exercise ids", () => {
   });
   test("a proposal can't reuse an id for another movement or way of recording", () => {
     for (const changed of [
-      { ...facePull, name: "Sled drag" },
-      { ...facePull, mode: "seconds" as const, min: 20, max: 30 },
-      { ...facePull, load: "band" as const },
+      { ...highRow, name: "Sled drag" },
+      { ...highRow, mode: "seconds" as const, min: 20, max: 30 },
+      { ...highRow, load: "band" as const },
     ]) {
       const check = reviewPlan(
         withCustom(),
@@ -521,7 +521,7 @@ describe("custom exercise ids", () => {
       expect(check.ok).toBe(false);
       if (!check.ok)
         expect(check.errors.map((e) => e.message)).toContain(
-          "custom-cable-face-pull is Cable face pull in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
+          "custom-cable-high-row is Cable high row in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
         );
     }
   });
@@ -538,10 +538,10 @@ describe("custom exercise ids", () => {
         data: workout,
       },
     ];
-    // A later plan dropped the face pull, so the account no longer has it.
+    // A later plan dropped the high row, so the account no longer has it.
     const without: Settings = { ...defaultSettings("2026-11-02", "UTC") };
     const pushdown = {
-      ...facePull,
+      ...highRow,
       name: "Cable triceps pushdown",
       muscles: ["triceps" as const],
     };
@@ -554,10 +554,10 @@ describe("custom exercise ids", () => {
     expect(check.ok).toBe(false);
     if (!check.ok)
       expect(check.errors[0]?.message).toBe(
-        "custom-cable-face-pull is Cable face pull in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
+        "custom-cable-high-row is Cable high row in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
       );
     expect(
-      reviewPlan(without, storePlan(reuse(facePull), ids), today, records).ok,
+      reviewPlan(without, storePlan(reuse(highRow), ids), today, records).ok,
     ).toBe(true);
     // A hidden workout still reserves its ids, since History can restore it.
     const hidden: RecordEntry[] = [
@@ -580,8 +580,8 @@ describe("custom exercise ids", () => {
   });
   test("a proposal can't reuse the id of an exercise switched to the catalogue", () => {
     const later: CatalogueExercise = {
-      id: "face-pull",
-      name: "Cable face pull",
+      id: "high-row",
+      name: "Cable high row",
       equipment: ["cable-station"],
       load: "cable",
       pattern: "horizontal-pull",
@@ -594,12 +594,12 @@ describe("custom exercise ids", () => {
       max: 15,
       rest: 75,
     };
-    const linked = linkToCatalogue(withCustom(), facePull.id, later);
-    const check = reviewPlan(linked, storePlan(reuse(facePull), ids), today);
+    const linked = linkToCatalogue(withCustom(), highRow.id, later);
+    const check = reviewPlan(linked, storePlan(reuse(highRow), ids), today);
     expect(check.ok).toBe(false);
     if (!check.ok)
       expect(check.errors[0]?.message).toBe(
-        "custom-cable-face-pull was switched to the catalogue's face-pull. Use face-pull, or give a new exercise its own id.",
+        "custom-cable-high-row was switched to the catalogue's high-row. Use high-row, or give a new exercise its own id.",
       );
   });
 });
@@ -607,7 +607,7 @@ describe("custom exercise ids", () => {
 describe("results after switching to the catalogue", () => {
   test("count toward the catalogue entry for last results, suggestions and progress", () => {
     const squatLike: CustomExercise = {
-      ...facePull,
+      ...highRow,
       id: "custom-dumbbell-squat",
       name: "Dumbbell squat",
       load: "dumbbell",
@@ -714,9 +714,9 @@ describe("guides after switching to the catalogue", () => {
   test("open the catalogue guide for the switched id", () => {
     const settings = withCustom();
     const entry: CatalogueExercise = {
-      id: "face-pull",
-      name: "Rope face pull",
-      aliases: ["Cable face pull"],
+      id: "high-row",
+      name: "Rope high row",
+      aliases: ["Cable high row"],
       equipment: ["cable-station"],
       load: "cable",
       pattern: "horizontal-pull",
@@ -729,25 +729,25 @@ describe("guides after switching to the catalogue", () => {
       max: 15,
       rest: 75,
     };
-    expect(guideExerciseId(settings, facePull.id)).toBe(facePull.id);
-    const linked = linkToCatalogue(settings, facePull.id, entry);
-    expect(guideExerciseId(linked, facePull.id)).toBe("face-pull");
+    expect(guideExerciseId(settings, highRow.id)).toBe(highRow.id);
+    const linked = linkToCatalogue(settings, highRow.id, entry);
+    expect(guideExerciseId(linked, highRow.id)).toBe("high-row");
     expect(guideExerciseId(linked, "squat")).toBe("squat");
   });
   test("stop offering a switch once the account holds the most links", () => {
     const settings = withCustom();
-    const entry = { ...catalogue[0], name: "Cable face pull", aliases: [] };
+    const entry = { ...catalogue[0], name: "Cable high row", aliases: [] };
     const later = [
       {
         ...entry,
-        id: "face-pull",
+        id: "high-row",
         load: "cable" as const,
         equipment: ["cable-station" as const],
         mode: "reps" as const,
         side: false,
       },
     ];
-    expect(catalogueLinkFor(settings, facePull.id, later)).toBeDefined();
+    expect(catalogueLinkFor(settings, highRow.id, later)).toBeDefined();
     const full = {
       ...settings,
       exerciseLinks: Object.fromEntries(
@@ -758,14 +758,14 @@ describe("guides after switching to the catalogue", () => {
       ),
     };
     expect(settingsSchema.safeParse(full).success).toBe(true);
-    expect(catalogueLinkFor(full, facePull.id, later)).toBeUndefined();
+    expect(catalogueLinkFor(full, highRow.id, later)).toBeUndefined();
   });
 });
 
 describe("custom exercise limits and progress", () => {
   test("a plan can't take an account past the most custom exercises", () => {
     const many = Array.from({ length: maximumCustomExercises }, (_, i) => ({
-      ...facePull,
+      ...highRow,
       id: `custom-move-${i}`,
       name: `Move ${i}`,
     }));
@@ -774,7 +774,7 @@ describe("custom exercise limits and progress", () => {
       customExercises: many,
       routines: withCustom().routines.map((r) => ({
         ...r,
-        exercises: r.exercises.filter((e) => e.id !== facePull.id),
+        exercises: r.exercises.filter((e) => e.id !== highRow.id),
       })),
       dayPlans: {},
     });
@@ -792,11 +792,11 @@ describe("custom exercise limits and progress", () => {
             "rest",
             "rest",
           ],
-          customExercises: [facePull],
+          customExercises: [highRow],
           routines: [
             {
               name: "Pull",
-              exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+              exercises: [{ id: highRow.id, sets: 3, min: 12, max: 15 }],
             },
           ],
         },
@@ -812,7 +812,7 @@ describe("custom exercise limits and progress", () => {
   });
   test("a workout with a custom exercise and the entry it switched to charts once", () => {
     const squatLike: CustomExercise = {
-      ...facePull,
+      ...highRow,
       id: "custom-dumbbell-squat",
       name: "Dumbbell squat",
       load: "dumbbell",
@@ -857,7 +857,7 @@ describe("custom exercise limits and progress", () => {
 
 describe("switching only where the recording matches", () => {
   const sideRaise: CustomExercise = {
-    ...facePull,
+    ...highRow,
     id: "custom-side-raise",
     name: "Side raise",
     equipment: ["dumbbells"],
