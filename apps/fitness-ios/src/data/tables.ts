@@ -338,16 +338,3 @@ export function forgetAccountIn(db: Database, owner: string) {
     for (const table of tables) db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
   });
 }
-
-/**
- * The changes and typed values waiting on this iPhone for `owner`, counted
- * as Settings counts them, and their export in the format Settings exports.
- */
-export function accountUnsavedIn(db: Database, owner: string) {
-  const pending = tableStorage(() => db).readPending(owner);
-  const typed = tableDrafts(() => db).all(owner);
-  return {
-    count: pending.length + Object.keys(typed).length,
-    export: () => JSON.stringify({ format: "fitness-pending-v1", pending, typed }, null, 2),
-  };
-}

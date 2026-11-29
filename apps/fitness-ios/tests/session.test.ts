@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RefreshRejected, Session, SessionExpired, accountFromIdToken } from "../src/account/session";
+import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
 import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
 
 function memorySecrets(initial: Record<string, string> = {}) {
@@ -347,46 +347,5 @@ describe("account session", () => {
       status: "signedOut",
       message: expect.stringContaining("could not be removed"),
     });
-  });
-
-  test("keeps the account Clerk names for a sign-in until it ends", async () => {
-    const values = new Map<string, string>();
-    const secrets: SecretStore = {
-      get: async (key) => values.get(key) ?? null,
-      set: async (key, value) => void values.set(key, value),
-      remove: async (key) => void values.delete(key),
-    };
-    const oauth: OAuthClient = {
-      authorize: async () => ({ accessToken: "a", refreshToken: "r", expiresAt: null, account: "user_b" }),
-      refresh: async () => ({ accessToken: "a2", refreshToken: "r2", expiresAt: null }),
-      revoke: async () => undefined,
-    };
-    const session = new Session(oauth, secrets, () => 1_000_000);
-    await session.restore();
-    expect(session.signedInAs()).toBeNull();
-    await session.signIn();
-    expect(session.signedInAs()).toBe("user_b");
-    // After a restart, before Fitness has named the account.
-    const restarted = new Session(oauth, secrets, () => 1_000_000);
-    await restarted.restore();
-    expect(restarted.signedInAs()).toBe("user_b");
-    // The account Fitness names wins.
-    await restarted.setOwner("user_b", restarted.generation());
-    expect(restarted.signedInAs()).toBe("user_b");
-    await restarted.signOut();
-    expect(restarted.signedInAs()).toBeNull();
-    expect(values.size).toBe(0);
-  });
-
-  test("reads the account from an ID token's subject", () => {
-    const token = (payload: object) =>
-      `header.${btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.signature`;
-    expect(accountFromIdToken(token({ sub: "user_3MiiRP6bFvN0OcUXQKbnb94V6DB" }))).toBe(
-      "user_3MiiRP6bFvN0OcUXQKbnb94V6DB",
-    );
-    expect(accountFromIdToken(token({ sub: "org_123" }))).toBeNull();
-    expect(accountFromIdToken(token({}))).toBeNull();
-    expect(accountFromIdToken("not-a-token")).toBeNull();
-    expect(accountFromIdToken(undefined)).toBeNull();
   });
 });

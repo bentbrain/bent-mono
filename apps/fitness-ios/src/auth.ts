@@ -13,7 +13,7 @@ import type { TokenResponse } from "expo-auth-session";
 import * as SecureStore from "expo-secure-store";
 import { z } from "zod";
 import { SignInCancelled } from "./logic/connect";
-import { RefreshRejected, accountFromIdToken } from "./account/session";
+import { RefreshRejected } from "./account/session";
 import type { OAuthClient, SecretStore, Tokens } from "./account/session";
 
 const oauthSchema = z.object({
@@ -40,7 +40,6 @@ function tokens(response: TokenResponse): Tokens {
     accessToken: response.accessToken,
     refreshToken: response.refreshToken ?? null,
     expiresAt: response.expiresIn ? (response.issuedAt + response.expiresIn) * 1000 : null,
-    account: accountFromIdToken(response.idToken),
   };
 }
 

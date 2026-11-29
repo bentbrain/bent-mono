@@ -1,43 +1,14 @@
 /**
  * The signed-in Fitness account on this iPhone.
  *
- * Signing in runs Clerk's OAuth sign-in once and keeps the refresh token,
- * with the account Clerk says it belongs to, in the Keychain on this iPhone
- * only, readable after the first unlock since
+ * Signing in runs Clerk's OAuth sign-in once and keeps the refresh token in
+ * the Keychain on this iPhone only, readable after the first unlock since
  * restart, as the Health device key is. Access tokens stay in memory and are refreshed shortly before they
  * expire. One refresh runs at a time; callers waiting for a token share it.
  * A refresh Clerk refuses ends the session. A refresh that cannot reach
  * Clerk keeps the session, so the app works offline with its saved data.
  */
-export type Tokens = {
-  accessToken: string;
-  refreshToken: string | null;
-  expiresAt: number | null;
-  /** The Clerk user the sign-in belongs to, from the ID token, when Clerk sent one. */
-  account?: string | null;
-};
-
-/**
- * The Clerk user an ID token names (`sub`), or null without a readable
- * one. The token comes straight from Clerk's token endpoint; the app uses
- * the user only to keep this iPhone's data for that account apart.
- */
-export function accountFromIdToken(idToken: string | undefined) {
-  const payload = idToken?.split(".")[1];
-  if (!payload) return null;
-  try {
-    const json = atob(
-      payload
-        .replace(/-/g, "+")
-        .replace(/_/g, "/")
-        .padEnd(Math.ceil(payload.length / 4) * 4, "="),
-    );
-    const sub: unknown = Reflect.get(JSON.parse(json) as object, "sub");
-    return typeof sub === "string" && /^user_[A-Za-z0-9]+$/.test(sub) ? sub : null;
-  } catch {
-    return null;
-  }
-}
+export type Tokens = { accessToken: string; refreshToken: string | null; expiresAt: number | null };
 
 export type OAuthClient = {
   authorize(): Promise<Tokens>;
@@ -67,12 +38,7 @@ export type AccountState =
   | { status: "signedOut"; message?: string }
   | { status: "signedIn"; owner: string | null };
 
-const keys = {
-  refresh: "fitness.account.refresh.v1",
-  owner: "fitness.account.owner.v1",
-  /** The Clerk user the sign-in belongs to, kept until Fitness names the account. */
-  signedInAs: "fitness.account.signed-in-as.v1",
-};
+const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
 
@@ -88,8 +54,6 @@ export class Session {
   private current = 0;
   /** Keychain writes and removals run one at a time, in the order requested. */
   private credentials: Promise<unknown> = Promise.resolve();
-  /** The Clerk user the current sign-in belongs to, when known. */
-  private claimed: string | null = null;
 
   constructor(
     private readonly oauth: OAuthClient,
@@ -124,16 +88,7 @@ export class Session {
   async restore() {
     const refresh = await this.secrets.get(keys.refresh).catch(() => null);
     const owner = await this.secrets.get(keys.owner).catch(() => null);
-    this.claimed = refresh ? await this.secrets.get(keys.signedInAs).catch(() => null) : null;
     this.set(refresh ? { status: "signedIn", owner } : { status: "signedOut" });
-  }
-
-  /**
-   * The Clerk user the current sign-in belongs to, from Clerk itself, even
-   * before Fitness has named the account; null when Clerk didn't say.
-   */
-  signedInAs() {
-    return this.state.status === "signedIn" ? (this.state.owner ?? this.claimed) : null;
   }
 
   /** Runs the sign-in and keeps its tokens. Throws when sign-in fails or is cancelled. */
@@ -150,14 +105,11 @@ export class Session {
       }
       await this.secrets.set(keys.refresh, refreshToken);
       await this.secrets.remove(keys.owner);
-      if (tokens.account) await this.secrets.set(keys.signedInAs, tokens.account);
-      else await this.secrets.remove(keys.signedInAs);
     });
     // A sign-out during the Keychain write closed this sign-in; its own
     // cleanup, queued after the write, removes the token again.
     if (generation !== this.current) throw new SessionExpired();
     this.access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
-    this.claimed = tokens.account ?? null;
     this.set({ status: "signedIn", owner: null });
   }
 
@@ -238,7 +190,6 @@ export class Session {
   /** Closes the session to new requests at once, before its credentials are removed. */
   private close(state: AccountState) {
     this.current++;
-    this.claimed = null;
     this.refreshing = null;
     this.access = null;
     this.set(state);
@@ -249,7 +200,6 @@ export class Session {
     await this.exclusive(async () => {
       await this.secrets.remove(keys.refresh).catch(() => undefined);
       await this.secrets.remove(keys.owner).catch(() => undefined);
-      await this.secrets.remove(keys.signedInAs).catch(() => undefined);
     });
   }
 
@@ -275,7 +225,6 @@ export class Session {
       const token = await this.secrets.get(keys.refresh).catch(() => null);
       await this.secrets.remove(keys.refresh).catch(() => undefined);
       await this.secrets.remove(keys.owner).catch(() => undefined);
-      await this.secrets.remove(keys.signedInAs).catch(() => undefined);
       return token;
     });
     let message: string | undefined;

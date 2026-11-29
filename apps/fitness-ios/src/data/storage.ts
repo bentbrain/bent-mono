@@ -1,15 +1,15 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { FitnessHealth } from "../../modules/fitness-health";
-import { accountUnsavedIn, forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
+import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
  * The app's SQLite database. It keeps each account's last loaded records,
  * its queued changes and small per-device drafts, such as typed workout
  * values, and this iPhone's own settings, such as workout reminders. Its
- * directory is excluded from iCloud and computer backups. Signing out
- * deletes the account's rows and keeps the iPhone's settings. `openTables`
+ * directory is excluded from iCloud and computer backups. Signing out from
+ * Settings deletes the account's rows and keeps the iPhone's settings. `openTables`
  * describes the tables.
  */
 const database = preparedDatabase(
@@ -48,9 +48,4 @@ export const deviceValues = {
 /** Deletes everything this iPhone keeps for the account. */
 export function forgetAccount(owner: string) {
   forgetAccountIn(database(), owner);
-}
-
-/** The changes and typed values waiting on this iPhone for `owner`. */
-export function unsavedFor(owner: string) {
-  return accountUnsavedIn(database(), owner);
 }

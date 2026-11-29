@@ -1,16 +1,11 @@
 import "../global.css";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, AppState, View } from "react-native";
+import { ActivityIndicator, AppState, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { ApiError } from "./data/api";
-import { deviceCleanup } from "./account/device-cleanup";
-import { signOutFromAccountError } from "./account/sign-out";
-import { unsavedFor } from "./data/storage";
-import { signOutMessage } from "./screens/settings/rules";
-import { shareJson } from "./screens/settings/share";
-import { haptic } from "./ui/haptics";
+import { accountErrorSignOutNote, signOutFromAccountError } from "./account/sign-out";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { Onboarding } from "./screens/settings/Onboarding";
@@ -114,27 +109,6 @@ function FindAccount() {
       active = false;
     };
   }, [attempt]);
-  // Signing out here affects only the account the sign-in belongs to.
-  function signOut() {
-    signOutFromAccountError({
-      session,
-      unsavedFor,
-      message: signOutMessage,
-      ask: (title, message, choices) => {
-        haptic("warning");
-        Alert.alert(
-          title,
-          message,
-          choices.map((choice) => ({ text: choice.label, style: choice.style, onPress: choice.run })),
-        );
-      },
-      share: (text) =>
-        void shareJson("fitness-pending.json", text, "Export pending changes").catch((e: unknown) =>
-          setError(e instanceof Error ? e.message : "Pending changes could not be exported. Try again."),
-        ),
-      cleanup: deviceCleanup(session),
-    });
-  }
   if (!error) return <Loading label="Opening your account" />;
   return (
     <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-error">
@@ -144,7 +118,10 @@ function FindAccount() {
       </AppText>
       <Notice tone="danger">{error}</Notice>
       <Button label="Try again" onPress={() => setAttempt((n) => n + 1)} />
-      <Button label="Sign out" tone="plain" onPress={signOut} />
+      <Button label="Sign out" tone="plain" onPress={() => void signOutFromAccountError(session)} />
+      <AppText textRole="footnote" tone="muted">
+        {accountErrorSignOutNote}
+      </AppText>
       <HealthOutsideAccount />
     </View>
   );
