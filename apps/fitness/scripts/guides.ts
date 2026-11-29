@@ -85,9 +85,14 @@ function folder(...parts: string[]) {
   mkdirSync(path, { recursive: true });
   return path;
 }
+/** A flag's value; a flag with no value after it is an error. */
 function option(name: string) {
   const index = rest.indexOf(name);
-  return index === -1 ? undefined : rest[index + 1];
+  if (index === -1) return undefined;
+  const value = rest[index + 1];
+  if (value === undefined || value.startsWith("--"))
+    throw new Error(`${name} needs a value.`);
+  return value;
 }
 function checked(value: string | undefined, pattern: RegExp, what: string) {
   if (value === undefined || !pattern.test(value))
@@ -301,6 +306,8 @@ function panels(id: string, round: string) {
   // --pose v1-2=<frame.png> attaches a video frame as a pose reference.
   const poses = new Map(
     rest.flatMap((value, index) => {
+      if (value === "--pose" && rest[index + 1] === undefined)
+        throw new Error("--pose needs a frame and a path.");
       if (rest[index - 1] !== "--pose") return [];
       const split = value.indexOf("=");
       const name = split === -1 ? value : value.slice(0, split);

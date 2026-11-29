@@ -7,7 +7,12 @@
  * baseline, so the release keeps every picture production serves:
  *
  *   node apps/fitness/scripts/check-guide-assets.ts <https origin>
- *     [--baseline https://fitness.bent.build] [--bypass-env <NAME>]
+ *     [--baseline https://fitness.bent.build --baseline-deployment <dpl_…>]
+ *     [--bypass-env <NAME>]
+ *
+ * With a baseline, it prints the `guideAssets` entry for the candidate's
+ * runtime receipt, naming the production deployment it was checked against;
+ * scripts/release-vercel.mjs promotes only over that deployment.
  *
  * `--bypass-env` names an environment variable holding a Vercel deployment
  * protection bypass token for a candidate that isn't public yet; the token
@@ -29,6 +34,15 @@ if (!origin || !https.test(origin))
 const baseline = option("--baseline");
 if (baseline !== undefined && !https.test(baseline))
   throw new Error("--baseline takes an HTTPS origin.");
+const baselineDeployment = option("--baseline-deployment");
+if (
+  (baseline === undefined) !== (baselineDeployment === undefined) ||
+  (baselineDeployment !== undefined &&
+    !/^dpl_[A-Za-z0-9]+$/.test(baselineDeployment))
+)
+  throw new Error(
+    "--baseline and --baseline-deployment go together; name production's deployment ID (dpl_…).",
+  );
 const headers = new Headers();
 const bypass = option("--bypass-env");
 if (bypass !== undefined) {
@@ -57,3 +71,7 @@ if (failures.length) {
 console.log(
   `${origin} serves all ${Object.keys(checkout).length} guide pictures${baseline ? `, including every one ${baseline} serves` : ""}.`,
 );
+if (baselineDeployment)
+  console.log(
+    `Runtime receipt checks: ${JSON.stringify({ guideAssets: { baselineDeploymentId: baselineDeployment } })}`,
+  );

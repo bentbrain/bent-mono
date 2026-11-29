@@ -838,7 +838,7 @@ test("release inputs reject symlinks and broadly readable files", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
-test("a Fitness promotion needs the guide picture check", () => {
+test("a Fitness promotion needs a guide picture check against the production it replaces", () => {
   const f = fixture();
   const fitness = { ...app, name: "fitness" };
   const inputs = {
@@ -846,6 +846,7 @@ test("a Fitness promotion needs the guide picture check", () => {
     deployment: f.state.deployment,
     sha,
     fingerprint: configurationHash(f.state.project, f.state.definitions),
+    production: "dpl_original",
   };
   const receipt = {
     ...f.receipt,
@@ -854,8 +855,18 @@ test("a Fitness promotion needs the guide picture check", () => {
   };
   assert.throws(
     () => validateRuntime(receipt, inputs),
-    /Application runtime checks have not passed/,
+    /Guide pictures haven't been checked/,
+  );
+  receipt.checks.guideAssets = { baselineDeploymentId: "dpl_earlier" };
+  assert.throws(
+    () => validateRuntime(receipt, inputs),
+    /Guide pictures haven't been checked/,
   );
   receipt.checks.guideAssets = true;
+  assert.throws(
+    () => validateRuntime(receipt, inputs),
+    /Guide pictures haven't been checked/,
+  );
+  receipt.checks.guideAssets = { baselineDeploymentId: "dpl_original" };
   validateRuntime(receipt, inputs);
 });
