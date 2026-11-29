@@ -22,6 +22,26 @@ export function editStatus(
     : "changed";
 }
 
+/** What a confirmation acts on: a record's id, revision and contents. */
+export function seenTarget(seen: Opened<Entity>) {
+  return `${seen.id}:${seen.revision}:${JSON.stringify(seen.data)}`;
+}
+
+/**
+ * Removes a record only if it still matches the version the person saw. A
+ * cloud version can share a pending edit's revision, so the contents count.
+ */
+export function removeSeen(
+  sync: {
+    latest: (id: string) => { revision: number; data: Entity | null };
+    put: (data: null, id: string, expectedRevision: number) => boolean;
+  },
+  seen: Opened<Entity>,
+) {
+  if (editStatus(seen, sync.latest(seen.id)) !== "current") return false;
+  return sync.put(null, seen.id, seen.revision);
+}
+
 /** A workout correction an editor opened. A new correction has no data. */
 export type OpenedCorrection = {
   id: string;

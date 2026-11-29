@@ -14,7 +14,13 @@ import { ConfirmButton, confirmLeave } from "./confirm";
 import { ExerciseList, InputNotices, NotesField } from "./workout";
 import { useWorkoutInputs } from "./workout-inputs";
 import { ProgressTabs } from "./progress-screen";
-import { correctionStatus, EditConflict } from "./record-edit";
+import {
+  correctionStatus,
+  EditConflict,
+  editStatus,
+  removeSeen,
+  seenTarget,
+} from "./record-edit";
 import type { OpenedCorrection } from "./record-edit";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 
@@ -89,6 +95,14 @@ export function History() {
   });
   function remove(workout: WorkoutEntry, source: string | undefined) {
     const correction = corrections.get(workout.id);
+    // The correction the person saw must still be the current one.
+    if (
+      correction &&
+      editStatus(correction, sync.latest(correction.id)) !== "current"
+    ) {
+      failed(source);
+      return;
+    }
     if (
       sync.put(
         {
@@ -111,7 +125,7 @@ export function History() {
     name: string,
     source: string | undefined,
   ) {
-    if (sync.put(null, correction.id, correction.revision))
+    if (removeSeen(sync, correction))
       setNotice(`Restored the original results for ${name}.`);
     else failed(source);
   }
@@ -161,9 +175,9 @@ export function History() {
                   }}
                   // Its time and distance tell runs on the same day apart.
                   agentConfirm={`Removes the ${runWords(sessions, index)}`}
-                  target={`${record.id}:${record.revision}`}
+                  target={seenTarget(record)}
                   onConfirm={(source) => {
-                    if (sync.put(null, record.id, record.revision))
+                    if (removeSeen(sync, record))
                       setNotice(`Removed the ${label}.`);
                     else failed(source);
                   }}
@@ -223,7 +237,7 @@ export function History() {
                     aria-label={`Restore original results for ${label}`}
                     question={restoreQuestion(label)}
                     agentConfirm={`Restores the original results for ${label} and removes your correction`}
-                    target={`${correction.id}:${correction.revision}`}
+                    target={seenTarget(correction)}
                     onConfirm={(source) => restore(correction, label, source)}
                   >
                     Restore original
@@ -234,7 +248,7 @@ export function History() {
                   aria-label={`Remove ${label}`}
                   question={removeQuestion(originalEntry)}
                   agentConfirm={`Removes ${label} from History and weight suggestions`}
-                  target={`${originalEntry.id}:${correction?.id ?? ""}:${correction?.revision ?? 0}`}
+                  target={`${originalEntry.id}:${correction ? seenTarget(correction) : ""}`}
                   onConfirm={(source) => remove(originalEntry, source)}
                 >
                   Remove workout
@@ -261,7 +275,7 @@ export function History() {
                   aria-label={`Restore ${label}`}
                   question={restoreQuestion(label)}
                   agentConfirm={`Restores the original results for ${label}`}
-                  target={`${correction.id}:${correction.revision}`}
+                  target={seenTarget(correction)}
                   onConfirm={(source) => restore(correction, label, source)}
                 >
                   Restore

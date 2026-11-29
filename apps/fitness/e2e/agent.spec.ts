@@ -253,7 +253,7 @@ test("an assistant's question ends when the page changes", async ({ page }) => {
     name: "Allow your assistant to do this?",
   });
   const waiting = act(page, [{ ref: "Remove Oats", action: "press" }]);
-  await expect(ask).toContainText("Removes Oats, 350 kcal, 12g protein from");
+  await expect(ask).toContainText("Removes 350 kcal, 12g protein: Oats from");
   // An approval for one day can't remove from another.
   await page.evaluate(() => history.back());
   await expect(ask).toBeHidden();
@@ -1052,14 +1052,14 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await other.goto("/food");
   await expect(other.locator(".sync-state")).toHaveText("Saved");
   const meal = act(page, [{ ref: "Remove Oats", action: "press" }]);
-  await expect(ask).toContainText("Removes Oats, 350 kcal, 12g protein");
+  await expect(ask).toContainText("Removes 350 kcal, 12g protein: Oats");
   await other.getByRole("button", { name: "Edit Oats", exact: true }).click();
   await other.getByLabel("Protein · g", { exact: true }).fill("14");
   await other.getByRole("button", { name: "Save food changes" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
   await expect(page.locator(".entries")).toContainText("14g protein");
   await ask.getByRole("button", { name: "Allow" }).click();
-  await expect(ask).toContainText("Removes Oats, 350 kcal, 14g protein");
+  await expect(ask).toContainText("Removes 350 kcal, 14g protein: Oats");
   await ask.getByRole("button", { name: "Not now" }).click();
   expect((await meal).ok).toBe(false);
   // The page stays inert until the question has closed.

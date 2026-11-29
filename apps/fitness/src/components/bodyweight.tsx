@@ -16,6 +16,7 @@ import { TextField } from "./fields";
 import { ProgressTabs } from "./progress-screen";
 import { ConfirmButton } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { removeSeen, seenTarget } from "./record-edit";
 export function Bodyweight({
   sync,
   date,
@@ -29,7 +30,7 @@ export function Bodyweight({
   const weights = sync.records
     .flatMap((r) =>
       r.data.kind === "weight"
-        ? [{ ...r.data, id: r.id, revision: r.revision }]
+        ? [{ ...r.data, id: r.id, revision: r.revision, record: r }]
         : [],
     )
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -228,9 +229,9 @@ export function Bodyweight({
               }}
               agentConfirm={`Removes the weigh-in for ${formatDate(w.date)}`}
               // Acts on the weigh-in the person saw, not a newer one.
-              target={`${w.id}:${w.revision}`}
+              target={seenTarget(w.record)}
               onConfirm={(source) => {
-                if (!sync.put(null, w.id, w.revision) && source === "agent")
+                if (!removeSeen(sync, w.record) && source === "agent")
                   throw new Error(
                     "The weigh-in wasn't removed. The save status at the top of the page shows why.",
                   );

@@ -31,7 +31,12 @@ import { Checkbox } from "@bent/ui/sdk/field";
 import { TextField } from "./fields";
 import { Icon } from "./icons";
 import { savedMealLabels } from "./meal-names";
-import { EditConflict, editStatus } from "./record-edit";
+import {
+  EditConflict,
+  editStatus,
+  removeSeen,
+  seenTarget,
+} from "./record-edit";
 import type { Opened } from "./record-edit";
 import { ConfirmButton } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
@@ -402,12 +407,9 @@ export function Nutrition({
                     }}
                     // Its calories and day tell same-name entries apart.
                     agentConfirm={`Removes ${entryWords(meals, index)} from ${formatDate(date)}`}
-                    target={`${r.id}:${r.revision}`}
+                    target={seenTarget(r)}
                     onConfirm={(source) => {
-                      if (
-                        !sync.put(null, r.id, r.revision) &&
-                        source === "agent"
-                      )
+                      if (!removeSeen(sync, r) && source === "agent")
                         throw new Error(
                           "The entry wasn't removed. The save status at the top of the page shows why.",
                         );
@@ -461,12 +463,9 @@ export function Nutrition({
                     }}
                     // The control's own words, which tell same-name meals apart.
                     agentConfirm={`Removes the ${(labels.get(r.id)?.remove ?? `Remove saved meal ${r.data.name}`).replace(/^Remove /, "")}`}
-                    target={`${r.id}:${r.revision}`}
+                    target={seenTarget(r)}
                     onConfirm={(source) => {
-                      if (
-                        !sync.put(null, r.id, r.revision) &&
-                        source === "agent"
-                      )
+                      if (!removeSeen(sync, r) && source === "agent")
                         throw new Error(
                           "The saved meal wasn't removed. The save status at the top of the page shows why.",
                         );
@@ -576,19 +575,20 @@ function DayStrip({
 }
 
 /**
- * How an approval names a logged entry: its name, calories and protein, and
- * its place among the entries that read the same, so the person can tell
- * which one the assistant means.
+ * How an approval names a logged entry, within the 200 characters UI SDK
+ * shows: its place among entries that read the same, then its calories and
+ * protein, then its name, shortened, so a long name can't hide the rest.
  */
 function entryWords(entries: { data: Entity }[], index: number) {
+  const round = (value: number) => Math.round(value * 10) / 10;
   const words = ({ data }: { data: Entity }) =>
     data.kind === "meal"
-      ? `${data.name}, ${data.calories} kcal, ${data.protein}g protein`
+      ? `${round(data.calories)} kcal, ${round(data.protein)}g protein: ${data.name.length > 60 ? `${data.name.slice(0, 59)}…` : data.name}`
       : "this entry";
   const own = entries[index];
   if (!own) return "this entry";
   const same = entries.filter((entry) => words(entry) === words(own));
   return same.length > 1
-    ? `${words(own)} (${same.indexOf(own) + 1} of ${same.length} that read the same)`
+    ? `entry ${same.indexOf(own) + 1} of ${same.length} that read the same, ${words(own)}`
     : words(own);
 }

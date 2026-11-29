@@ -30,6 +30,7 @@ import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
 import { ConfirmButton } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { editStatus, seenTarget } from "./record-edit";
 
 type SetEntry = Workout["exercises"][number]["sets"][number];
 const restNoticeSeconds = 10 * 60;
@@ -273,17 +274,21 @@ export function WorkoutEditor({
           agentConfirm="Discards this unfinished workout and the values typed on this device"
           // Acts on the draft and typed values the person saw, not ones
           // changed elsewhere, such as values typed in another tab.
-          target={`${entry.id}:${draftRevision}:${typedHere}`}
+          target={`${seenTarget(entry)}:${typedHere}`}
           onConfirm={(source) => {
-            if (inputs.typedOnDevice() !== typedHere) {
+            if (
+              inputs.typedOnDevice() !== typedHere ||
+              editStatus(entry, sync.latest(entry.id)) !== "current"
+            ) {
               if (source === "agent")
                 throw new Error(
-                  "Values were typed in another tab while the person was deciding, so the draft wasn't discarded.",
+                  "The draft changed while the person was deciding, so it wasn't discarded.",
                 );
               return;
             }
             if (sync.put(null, entry.id, draftRevision)) {
-              inputs.clear();
+              // Only the values the person saw; a value typed since stays.
+              inputs.clearSeen(typedHere);
               onDiscard();
             } else if (source === "agent")
               throw new Error(

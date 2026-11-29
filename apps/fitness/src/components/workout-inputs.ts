@@ -330,6 +330,20 @@ export class WorkoutInputStorage {
     }
     return kept.sort().join("\n");
   }
+  /**
+   * Clears the values in a snapshot from typedNow, and no others, so a value
+   * another tab adds after the snapshot stays.
+   */
+  clearSeen(seen: string) {
+    for (const line of seen ? seen.split("\n") : []) {
+      const split = line.indexOf("=");
+      const key = line.slice(0, split);
+      if (this.storage.getItem(key) === line.slice(split + 1))
+        this.storage.removeItem(key);
+    }
+    this.observed.clear();
+    this.previous = {};
+  }
   clear() {
     // Explicit discard clears entries present now, while preserving anything
     // another editor appends after this snapshot is taken.
@@ -564,6 +578,14 @@ export function useWorkoutInputs({
   function typedOnDevice() {
     return storage?.typedNow() ?? "";
   }
+  /** Removes the typed values in a snapshot from typedOnDevice, in every tab. */
+  function clearSeen(seen: string) {
+    storage?.clearSeen(seen);
+    latest.current = { ...latest.current, buffer: {} };
+    setBuffer({});
+    setErrors({});
+    setHeld([]);
+  }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
     write({}, true);
@@ -589,6 +611,7 @@ export function useWorkoutInputs({
     saveNow,
     typed,
     typedOnDevice,
+    clearSeen,
     failure,
     commit,
     clear,

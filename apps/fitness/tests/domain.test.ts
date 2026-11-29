@@ -30,6 +30,7 @@ import {
 import { isPublicPage } from "../src/public-pages";
 import { fits } from "../src/components/fields";
 import { setNames } from "../src/components/workout";
+import { approvalWords, withoutTargets } from "../src/components/confirm";
 import {
   matchKey,
   savedMealLabels,
@@ -625,6 +626,18 @@ describe("typed values shared by open tabs", () => {
       },
     };
   }
+  test("a discard clears only the values it checked, not ones typed after", () => {
+    const storage = memoryStorage();
+    const a = new WorkoutInputStorage(storage, "workout");
+    a.write({ "0:0:value": invalid });
+    const checked = a.typedNow();
+    // Another tab types between the check and the clearing.
+    new WorkoutInputStorage(storage, "workout").write({ "0:1:value": invalid });
+    a.clearSeen(checked);
+    expect(new WorkoutInputStorage(storage, "workout").buffer).toEqual({
+      "0:1:value": invalid,
+    });
+  });
   test("overlapping writes retain both fields and each tab removes only its observed entries", () => {
     const storage = memoryStorage();
     const a = new WorkoutInputStorage(storage, "workout");
@@ -1146,6 +1159,31 @@ describe("saved meal variant names", () => {
           if (mine !== other)
             expect(` ${other} `.includes(` ${mine} `)).toBe(false);
     }
+  });
+});
+
+describe("approvals bound to a record's version", () => {
+  const mark = "\u2063";
+  test("the person and the assistant read an approval's words alone", () => {
+    expect(approvalWords(`${mark}k3x9${mark}Removes Oats`)).toBe(
+      "Removes Oats",
+    );
+    // A mark someone typed into a name stays text.
+    expect(approvalWords(`Removes Oats${mark}a12${mark} bowl`)).toBe(
+      `Removes Oats${mark}a12${mark} bowl`,
+    );
+    expect(
+      withoutTargets([
+        {
+          confirm: `${mark}k3x9${mark}Removes Oats`,
+          label: `Oats ${mark}a12${mark}`,
+        },
+        { message: `The person said no to "${mark}k3x9${mark}Removes Oats".` },
+      ]),
+    ).toEqual([
+      { confirm: "Removes Oats", label: `Oats ${mark}a12${mark}` },
+      { message: 'The person said no to "Removes Oats".' },
+    ]);
   });
 });
 

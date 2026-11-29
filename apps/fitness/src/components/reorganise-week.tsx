@@ -29,6 +29,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
+import { editStatus, seenTarget } from "./record-edit";
 
 /** The plan and week the sheet opened with. A save always targets this week. */
 type Origin = { settings: Settings; revision: number; days: string[] };
@@ -58,6 +59,12 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   const days = weekDays(monday);
   const settingsRevision =
     sync.records.find((record) => record.id === settingsId)?.revision ?? 0;
+  // The plan the person sees, which a reset must still match.
+  const seenPlan = {
+    id: settingsId,
+    revision: settingsRevision,
+    data: settings,
+  };
   const weekRange = `${formatShortDate(days[0] ?? monday)} – ${formatShortDate(days[6] ?? monday)}`;
   const movable = movableDays(days, today, sync.records);
   // A different week, from browser history or a link, closes the sheet
@@ -109,9 +116,12 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         // Names the week, so an approval for one week can't reset another,
         // and binds the answer to the plan the person saw.
         agentConfirm={`Resets ${weekRange} to the repeating schedule`}
-        target={`${monday}:${settingsRevision}`}
+        target={`${monday}:${seenTarget(seenPlan)}`}
         onConfirm={(source) => {
-          if (sync.put(resetWeek(settings, days), settingsId, settingsRevision))
+          if (
+            editStatus(seenPlan, sync.latest(settingsId)) === "current" &&
+            sync.put(resetWeek(settings, days), settingsId, settingsRevision)
+          )
             setNotice(
               "Week reset. Check the saving status above for cloud confirmation.",
             );
