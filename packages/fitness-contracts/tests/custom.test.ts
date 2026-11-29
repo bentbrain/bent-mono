@@ -887,11 +887,13 @@ describe("switching only where the recording matches", () => {
         e.id === "raise" ? { ...e, mode: "seconds" as const } : e,
       ),
     };
-    const linked = linkToCatalogue(
-      { ...settings, routines: [timedRaise, ...settings.routines.slice(1)] },
-      sideRaise.id,
-      raise,
-    );
+    const mixed = {
+      ...settings,
+      routines: [timedRaise, ...settings.routines.slice(1)],
+    };
+    // The app doesn't offer the switch while the two would share a history.
+    expect(catalogueLinkFor(mixed, sideRaise.id)).toBeUndefined();
+    const linked = linkToCatalogue(mixed, sideRaise.id, raise);
     expect(
       linked.routines[0]?.exercises
         .filter((e) => e.id === "raise")

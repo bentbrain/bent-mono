@@ -8,6 +8,7 @@ import type { CatalogueExercise } from "./catalogue";
 import {
   customExercisePrefix,
   exercises,
+  loadTypeOf,
   maximumExerciseLinks,
   settingsSchema,
 } from "./domain";
@@ -386,7 +387,7 @@ export function catalogueMatch(
 /**
  * The account's custom exercise `id` and the catalogue entry that now
  * covers it, while the account can record another link and every routine
- * and dated plan records it the way the entry does.
+ * and dated plan records both the way the entry does.
  */
 export function catalogueLinkFor(
   settings:
@@ -402,8 +403,9 @@ export function catalogueLinkFor(
   const custom = customExerciseFor(settings, id);
   const entry = custom ? catalogueMatch(custom, entries) : undefined;
   if (!custom || !entry) return undefined;
-  // A routine or dated plan that records it another way, such as in
-  // seconds or for each side, keeps it until the owner changes that back.
+  // While a routine or dated plan records either exercise another way, such
+  // as in seconds or for each side, the switch waits: the two would share
+  // one history.
   const planned = [
     ...(settings?.routines ?? []),
     ...Object.values(settings?.dayPlans ?? {}).flatMap((plan) =>
@@ -412,8 +414,10 @@ export function catalogueLinkFor(
   ].flatMap((routine) => routine.exercises);
   return planned.every(
     (exercise) =>
-      exercise.id !== id ||
-      (exercise.mode === entry.mode && exercise.side === entry.side),
+      (exercise.id !== id && exercise.id !== entry.id) ||
+      (exercise.mode === entry.mode &&
+        exercise.side === entry.side &&
+        loadTypeOf(exercise) === entry.load),
   )
     ? { custom, entry }
     : undefined;
