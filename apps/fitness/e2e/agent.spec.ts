@@ -1131,6 +1131,10 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await expect(
     page.getByRole("button", { name: label ?? "", exact: true }),
   ).toHaveCount(1);
+  // Both tabs finish saving before the other one closes.
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await settleWrites(page.context());
   await other.close();
 });
 
@@ -1167,5 +1171,9 @@ test("an assistant's approval does nothing once its record is gone", async ({
   const result = await waiting;
   expect(result.ok).toBe(false);
   expect(result.error?.message).toContain("changed or left the page");
+  // Both tabs finish saving before the other one closes.
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await settleWrites(page.context());
   await other.close();
 });
