@@ -16,6 +16,7 @@ const {
 } = await import("../src/server/contract");
 const { StoreRuleError, loadRecords, loadServed, saveRecord } =
   await import("../src/server/store");
+const { exportResponse } = await import("../src/server/export");
 const { raiseContract, raiseStored, RaiseRefused } =
   await import("../scripts/contract-raise");
 const { defaultSettings, settingsId } =
@@ -423,6 +424,34 @@ test.skipIf(!configured)(
     const served = await loadServed(owner, 5);
     expect(served.records.find((r) => r.id === settingsId)?.revision).toBe(1);
     expect((await saveRecord(owner, change(1), 5)).status).toBe("saved");
+  },
+);
+
+test.skipIf(!configured)(
+  "an export checks the reader against the contract its own snapshot reads",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    // A contract 4 build exports while Fitness stores 4.
+    const before = await exportResponse(owner, 4);
+    expect(before.status).toBe(200);
+    expect(
+      ((await before.json()) as { records: { id: string }[] }).records.map(
+        (r) => r.id,
+      ),
+    ).toEqual([settingsId]);
+    // Authenticated before a raise, its export reads the raised contract
+    // and is refused before any record is sent.
+    await raiseStored(database(), 5, 15);
+    await expect(exportResponse(owner, 4)).rejects.toThrow(ReaderOutdated);
+    const after = await exportResponse(owner, 5);
+    expect(after.status).toBe(200);
+    expect(
+      ((await after.json()) as { records: { id: string }[] }).records.map(
+        (r) => r.id,
+      ),
+    ).toEqual([settingsId]);
+    // The website sends no reader and gets the records as they are.
+    expect((await exportResponse(owner)).status).toBe(200);
   },
 );
 

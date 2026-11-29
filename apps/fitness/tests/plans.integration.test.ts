@@ -512,7 +512,7 @@ test.skipIf(!configured)("dismissing a proposal keeps the plan", async () => {
   );
 
   // The account export includes its proposals with their status.
-  const exported = (await exportResponse(dismisser).json()) as {
+  const exported = (await (await exportResponse(dismisser)).json()) as {
     planProposals: { id: string; status: string }[];
   };
   expect(

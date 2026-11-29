@@ -339,5 +339,6 @@ export async function handleIllustrationReport(request: Request) {
 export async function handleExport(request: Request) {
   const auth = await authenticateApp(request, ["read"]);
   if (!auth.ok) return auth.response;
-  return guarded(async () => exportResponse(auth.owner));
+  // The export checks the build's contract against the one it reads.
+  return guarded(() => exportResponse(auth.owner, auth.reader));
 }
