@@ -115,6 +115,7 @@ export function PlanScreen({
             sync.records,
             exercise.id,
             settings.exerciseLinks,
+            exercise,
           );
           const advice = progression(exercise, previous, settings);
           return (

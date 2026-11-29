@@ -4,6 +4,7 @@ import {
   mondayOf,
   scheduled,
   trainingRecords,
+  linkedExerciseId,
 } from "./domain";
 import type { Exercise, RecordEntry, Settings, Workout } from "./domain";
 import type { LoadType } from "./catalogue";
@@ -131,7 +132,7 @@ export function strengthSeries(
       // would have without one charts apart. Timed holds record seconds
       // whatever the load type, so they keep one chart.
       // A custom exercise switched to a catalogue entry charts with it.
-      const id = links?.[p.id] ?? p.id;
+      const id = linkedExerciseId(p, links);
       const implicit = loadTypeOf({ id, mode: p.mode });
       const key = `${id}:${p.mode}:${p.side ? "sides" : "single"}${
         load === implicit || p.mode === "seconds" ? "" : `:${load}`

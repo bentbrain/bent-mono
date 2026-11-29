@@ -309,7 +309,7 @@ function Recording({ id }: { id: string }) {
   const measured = measuredExercise(settings, id);
   if (!measured) return null;
   const plan = planEntries(routines, id);
-  const previous = lastResult(sync.records, id, settings?.units ?? "kg", settings?.exerciseLinks);
+  const previous = lastResult(sync.records, id, settings?.units ?? "kg", settings?.exerciseLinks, measured);
   return (
     <ListSection title="How to record it" testID="exercise-recording">
       <ListRow icon="square.and.pencil" label={recordingNotes(measured)} />

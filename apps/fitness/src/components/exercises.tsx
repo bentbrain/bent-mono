@@ -98,7 +98,12 @@ function RecordingFacts({
       .map((exercise) => ({ routine: routine.name, exercise })),
   );
   const measured = inPlan[0]?.exercise ?? fallback;
-  const previous = lastExercise(sync.records, id, settings.exerciseLinks);
+  const previous = lastExercise(
+    sync.records,
+    id,
+    settings.exerciseLinks,
+    measured,
+  );
   if (!measured) return null;
   return (
     <div className="fact-list">

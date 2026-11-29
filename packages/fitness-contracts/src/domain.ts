@@ -797,7 +797,7 @@ export function createWorkout(
     restUntil: null,
     exercises: routine.exercises.map((p) => {
       const prescription = effectivePrescription(p, intro);
-      const previous = lastExercise(history, p.id, settings.exerciseLinks);
+      const previous = lastExercise(history, p.id, settings.exerciseLinks, p);
       const suggestion = progression(p, previous, settings);
       return {
         prescription,
@@ -815,29 +815,42 @@ export function createWorkout(
   });
 }
 /**
+ * The exercise a result counts toward: the catalogue entry a custom
+ * exercise was switched to, when the result was recorded the way the entry
+ * records it, and otherwise its own id.
+ */
+export function linkedExerciseId(
+  p: Pick<Exercise, "id" | "mode" | "side" | "load">,
+  links: Settings["exerciseLinks"],
+) {
+  const target = links?.[p.id];
+  const entry = target ? catalogueEntry(target) : undefined;
+  return entry &&
+    entry.mode === p.mode &&
+    entry.side === p.side &&
+    entry.load === loadTypeOf(p)
+    ? entry.id
+    : p.id;
+}
+/**
  * The latest completed workout's results for exercise `id`. `links` maps
- * custom exercises the owner switched to a catalogue entry, so results
- * under either id count for both, including in a workout started before
- * the switch.
+ * custom exercises the owner switched to a catalogue entry, so their
+ * results count for the entry, including in a workout started before the
+ * switch. With `like`, only results recorded the same way count: the same
+ * reps or seconds, sides and load type.
  */
 export function lastExercise(
   history: RecordEntry[],
   id: string,
   links?: Settings["exerciseLinks"],
+  like?: Pick<Exercise, "id" | "mode" | "side" | "load">,
 ) {
-  // A linked result counts for the catalogue entry only when it was
-  // recorded the way the entry records it.
-  const linked = (p: Exercise) => {
-    const target = links?.[p.id];
-    const entry = target ? catalogueEntry(target) : undefined;
-    return entry &&
-      entry.mode === p.mode &&
-      entry.side === p.side &&
-      entry.load === loadTypeOf(p)
-      ? entry.id
-      : p.id;
-  };
   const wanted = links?.[id] ?? id;
+  const same = (p: Exercise) =>
+    !like ||
+    (p.mode === like.mode &&
+      p.side === like.side &&
+      loadTypeOf(p) === loadTypeOf(like));
   return trainingRecords(history)
     .flatMap((r) =>
       r.data.kind === "workout" && r.data.finishedAt ? [r.data] : [],
@@ -846,7 +859,9 @@ export function lastExercise(
     .flatMap((workout) => workout.exercises)
     .find(
       (e) =>
-        (e.prescription.id === id || linked(e.prescription) === wanted) &&
+        (e.prescription.id === id ||
+          linkedExerciseId(e.prescription, links) === wanted) &&
+        same(e.prescription) &&
         e.sets.some((set) => set.done),
     );
 }

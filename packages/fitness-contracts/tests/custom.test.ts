@@ -945,5 +945,30 @@ describe("switching only where the recording matches", () => {
     expect(lastExercise(history, "raise", links)?.prescription.id).toBe(
       "raise",
     );
+    // A newer timed catalogue result doesn't count for a reps prescription.
+    const timedRaise = finished("2026-11-25", "2026-11-25T10:00:00.000Z", [
+      { ...lateral, mode: "seconds", min: 20, max: 30 },
+    ]);
+    const withTimed = [...history, timedRaise];
+    expect(lastExercise(withTimed, "raise", links)?.prescription.mode).toBe(
+      "seconds",
+    );
+    const reps = lastExercise(withTimed, "raise", links, lateral);
+    expect(reps?.prescription.mode).toBe("reps");
+    expect(reps?.sets[0]?.loadKg).toBe(8);
+    const next = createWorkout(
+      { ...settings, exerciseLinks: links },
+      { ...routine, exercises: [lateral] },
+      "2026-11-30",
+      false,
+      withTimed,
+    );
+    expect(next.exercises[0]?.sets[0]?.loadKg).toBe(8);
+    // Progress charts the timed custom results apart from the entry.
+    expect(
+      strengthSeries(history, links)
+        .map((series) => series.key)
+        .sort(),
+    ).toEqual(["custom-side-raise:seconds:single", "raise:reps:single"]);
   });
 });

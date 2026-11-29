@@ -51,8 +51,9 @@ export function lastResult(
   id: string,
   units: Settings["units"],
   links?: Settings["exerciseLinks"],
+  like?: Exercise,
 ) {
-  const previous = lastExercise(records, id, links);
+  const previous = lastExercise(records, id, links, like);
   if (!previous) return null;
   return previous.sets.map((set) => setResult(set, previous.prescription, units)).join(" · ");
 }
