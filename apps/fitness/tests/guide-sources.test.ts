@@ -15,7 +15,8 @@ import {
   sourcesDirectory,
   thumbnailChecksum,
 } from "../scripts/guide-source";
-import { picturesIn } from "../scripts/guide-assets";
+import { legacyPictures, picturesIn } from "../scripts/guide-assets";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 // A guide's text, video, variation, sheet and thumbnail were reviewed
@@ -66,4 +67,31 @@ test("the picture manifest lists every picture the site serves", () => {
     readFileSync(new URL("manifest.json", directory), "utf8"),
   ) as { pictures: Record<string, string> };
   expect(manifest.pictures).toEqual(picturesIn(directory));
+});
+
+// Installed iPhone builds load these pictures from the website, and releases
+// ship only current main, so a change may add pictures but never drop or
+// alter one that main lists. CI checks out main's history; a local checkout
+// without it still checks the original plain pictures.
+test("no change drops or alters a picture main serves", () => {
+  const manifest = "apps/fitness/public/exercise-guides/manifest.json";
+  const main = spawnSync("git", ["show", `origin/main:${manifest}`], {
+    encoding: "utf8",
+  });
+  const known = spawnSync("git", ["rev-parse", "--verify", "origin/main"], {
+    encoding: "utf8",
+  });
+  if (process.env.CI) expect(known.status).toBe(0);
+  const released: Record<string, string> = {
+    ...legacyPictures,
+    ...(main.status === 0
+      ? (JSON.parse(main.stdout) as { pictures: Record<string, string> })
+          .pictures
+      : {}),
+  };
+  const current = picturesIn(
+    new URL("../public/exercise-guides/", import.meta.url),
+  );
+  for (const [path, hash] of Object.entries(released))
+    expect({ path, hash: current[path] }).toEqual({ path, hash });
 });

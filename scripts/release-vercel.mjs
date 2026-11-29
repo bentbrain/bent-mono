@@ -130,7 +130,7 @@ export function validateTarget({
 
 export function validateRuntime(
   receipt,
-  { app, deployment, sha, fingerprint, production = null, now = Date.now() },
+  { app, deployment, sha, fingerprint, now = Date.now() },
 ) {
   if (!receipt || typeof receipt !== "object")
     fail("A protected runtime qualification receipt is required.");
@@ -160,16 +160,6 @@ export function validateRuntime(
       : ["applicationSmoke"];
   if (required.some((name) => receipt.checks?.[name] !== true))
     fail("Application runtime checks have not passed.");
-  // Released iPhone builds load guide pictures from the website, so a
-  // Fitness candidate must have been checked against the production
-  // deployment it replaces.
-  if (
-    app.name === "fitness" &&
-    receipt.checks?.guideAssets?.baselineDeploymentId !== production
-  )
-    fail(
-      "Guide pictures haven't been checked against the current production deployment.",
-    );
 }
 
 function requiredPolicy(config, definitions) {
@@ -351,13 +341,7 @@ export async function releaseVercel(
       (run) => run.checkId === config.requiredCheckId,
     );
     if (action === "promote")
-      validateRuntime(receipt, {
-        app,
-        deployment,
-        sha,
-        fingerprint,
-        production: productionId(project),
-      });
+      validateRuntime(receipt, { app, deployment, sha, fingerprint });
   }
   const report = {
     app: app.name,
@@ -453,13 +437,7 @@ export async function releaseVercel(
       finalRuns.runs,
       deployment,
     );
-    validateRuntime(receipt, {
-      app,
-      deployment,
-      sha,
-      fingerprint,
-      production: productionId(finalProject),
-    });
+    validateRuntime(receipt, { app, deployment, sha, fingerprint });
   }
   await checkout(sha);
   const handle = await releaseJournal(journalPath);

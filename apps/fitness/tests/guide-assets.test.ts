@@ -48,29 +48,6 @@ test("a deployment that serves every picture in the checkout passes", async () =
   expect(failures).toEqual([]);
 });
 
-test("a release that drops a picture production serves is refused", async () => {
-  // The candidate's checkout deleted the superseded revision.
-  const kept = { "row.png": released["row.png"], "row-bbbb.png": "row second" };
-  const checkout = Object.fromEntries(
-    Object.entries(kept).map(([name, bytes]) => [name, hash(bytes)]),
-  );
-  const failures = await checkGuideAssets({
-    origin: candidate,
-    checkout,
-    baseline: production,
-    fetcher: fetcherFor({
-      [production]: site(released),
-      [candidate]: site(kept),
-    }),
-  });
-  expect(failures).toContain(
-    `row-aaaa.png: served by ${production} but missing here`,
-  );
-  expect(failures).toContain(
-    `thumbs/row-aaaa.jpg: served by ${production} but missing here`,
-  );
-});
-
 test("changed bytes and missing pictures are reported", async () => {
   const checkout = Object.fromEntries(
     Object.entries(released).map(([name, bytes]) => [name, hash(bytes)]),
@@ -92,69 +69,29 @@ test("changed bytes and missing pictures are reported", async () => {
   );
 });
 
-test("before production has a manifest, the legacy pictures must stay as they were", async () => {
-  const legacy = { "row.png": hash("legacy row") };
-  const edited = { "row.png": "edited legacy row" };
-  const changed = await checkGuideAssets({
-    origin: candidate,
-    checkout: { "row.png": hash(edited["row.png"]) },
-    baseline: production,
-    legacy,
-    fetcher: fetcherFor({
-      [production]: site({ "row.png": "legacy row" }, false),
-      [candidate]: site(edited),
-    }),
-  });
-  expect(changed).toContain(
-    `row.png: different bytes here than on ${production}`,
-  );
-  const dropped = await checkGuideAssets({
-    origin: candidate,
-    checkout: { "row-bbbb.png": hash("row second") },
-    baseline: production,
-    legacy,
-    fetcher: fetcherFor({
-      [production]: site({ "row.png": "legacy row" }, false),
-      [candidate]: site({ "row-bbbb.png": "row second" }),
-    }),
-  });
-  expect(dropped).toContain(
-    `row.png: served by ${production} but missing here`,
-  );
-});
-
-test("an invalid baseline manifest or a candidate without one is refused", async () => {
+test("a deployment without a valid manifest is refused", async () => {
   const checkout = { "row.png": hash("legacy row") };
-  const failures = await checkGuideAssets({
+  const missing = await checkGuideAssets({
     origin: candidate,
     checkout,
-    baseline: production,
     fetcher: fetcherFor({
-      [production]: (path) =>
-        path === "manifest.json"
-          ? Response.json({})
-          : new Response("missing", { status: 404 }),
       [candidate]: site({ "row.png": "legacy row" }, false),
     }),
   });
-  expect(failures).toContain(
-    `${production}'s picture manifest: invalid manifest: it has no pictures`,
-  );
-  expect(failures).toContain("manifest.json: HTTP 404");
-});
-
-test("a promoted candidate's manifest lists exactly the checkout's pictures", async () => {
-  const checkout = { "row.png": hash("legacy row") };
-  const failures = await checkGuideAssets({
+  expect(missing).toEqual(["manifest.json: HTTP 404"]);
+  const empty = await checkGuideAssets({
     origin: candidate,
     checkout,
-    baseline: production,
     fetcher: fetcherFor({
-      [production]: site({ "row.png": "legacy row" }),
-      [candidate]: site({ "row.png": "legacy row", "extra.png": "extra" }),
+      [candidate]: (path) =>
+        path === "manifest.json"
+          ? Response.json({})
+          : new Response("legacy row"),
     }),
   });
-  expect(failures).toEqual(["manifest.json: lists pictures that aren't here"]);
+  expect(empty).toEqual([
+    "manifest.json: invalid manifest: it has no pictures",
+  ]);
 });
 
 test("redirects are refused", async () => {

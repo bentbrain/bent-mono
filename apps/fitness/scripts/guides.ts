@@ -375,6 +375,11 @@ const chrome =
 function compose(id: string, round: string) {
   const { variation } = readSource(id);
   const directory = join(work, id, `round-${round}`);
+  const missing = ["v1-1", "v1-2", "v1-3", "v2-1", "v2-2", "v2-3"].filter(
+    (name) => !readIfPresent(join(directory, `${name}.png`)),
+  );
+  if (missing.length)
+    throw new Error(`Round ${round} of ${id} has no ${missing.join(", ")}.`);
   const frame = (view: number, phase: number) =>
     `<div class="frame"><img src="v${view}-${phase}.png" alt="">${view === 1 ? `<span class="pill row">${escape(variation.phases[phase - 1]!.label)}</span>` : ""}</div>`;
   const html = `<!doctype html><meta charset="utf-8"><style>

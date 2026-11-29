@@ -3,7 +3,9 @@
  * deployment serves them. `public/exercise-guides/manifest.json` lists every
  * picture the site serves: each revision's sheet and thumbnail, earlier
  * revisions that released builds still use, and the plain `<id>.png` files
- * that the earliest builds load. Pictures are only ever added.
+ * that the earliest builds load. Pictures are only ever added:
+ * tests/guide-sources.test.ts fails when a change drops or alters a picture
+ * that main's manifest lists, and releases ship only current main.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -54,8 +56,8 @@ async function served(
 
 /**
  * The pictures Fitness served before the manifest existed: the plain sheets
- * and thumbnails that the earliest iPhone builds load. A site without a
- * manifest is checked against these.
+ * and thumbnails that the earliest iPhone builds load. Every checkout keeps
+ * them.
  */
 export const legacyPictures: Pictures = {
   "bench.png":
@@ -147,65 +149,31 @@ async function manifestOf(
 }
 
 /**
- * The problems with a deployment's guide pictures. The deployment must
- * serve a valid manifest and every picture in `checkout` byte for byte.
- * Without a baseline (checking production for an iPhone build), its
- * manifest must include the checkout's pictures. With a `baseline` (the
- * current production site, before promoting a website deployment), its
- * manifest must equal the checkout's, and every picture the baseline lists
- * (or, before the baseline has a manifest, every legacy picture) must be in
- * the checkout with the same bytes, so no release drops or changes a
- * picture an installed app uses.
+ * The problems with a deployment's guide pictures: it must serve a valid
+ * manifest that lists every picture in `checkout` with the same hash, and
+ * serve each of those pictures byte for byte.
  */
 export async function checkGuideAssets({
   origin,
   checkout,
-  baseline,
   headers = new Headers(),
   fetcher = fetch,
-  legacy = legacyPictures,
 }: {
   origin: string;
   checkout: Pictures;
-  baseline?: string;
   headers?: Headers;
   fetcher?: Fetch;
-  legacy?: Pictures;
 }) {
   const failures: string[] = [];
-  if (baseline) {
-    const before = await manifestOf(fetcher, baseline, new Headers());
-    if (before.kind === "error")
-      failures.push(`${baseline}'s picture manifest: ${before.error}`);
-    const listed =
-      before.kind === "pictures"
-        ? before.pictures
-        : before.kind === "missing"
-          ? legacy
-          : {};
-    for (const [path, hash] of Object.entries(listed)) {
-      const ours = checkout[path];
-      if (ours === undefined)
-        failures.push(`${path}: served by ${baseline} but missing here`);
-      else if (ours !== hash)
-        failures.push(`${path}: different bytes here than on ${baseline}`);
-    }
-  }
   const manifest = await manifestOf(fetcher, origin, headers);
   if (manifest.kind !== "pictures")
     failures.push(
       `manifest.json: ${manifest.kind === "error" ? manifest.error : "HTTP 404"}`,
     );
-  else {
+  else
     for (const [path, hash] of Object.entries(checkout))
       if (manifest.pictures[path] !== hash)
         failures.push(`manifest.json: ${path} isn't listed as it is here`);
-    if (
-      baseline &&
-      Object.keys(manifest.pictures).length !== Object.keys(checkout).length
-    )
-      failures.push("manifest.json: lists pictures that aren't here");
-  }
   for (const [path, hash] of Object.entries(checkout)) {
     const result = await served(fetcher, origin, path, headers);
     if ("error" in result) failures.push(`${path}: ${result.error}`);
