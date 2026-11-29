@@ -3577,10 +3577,17 @@ legend {
   font-weight: 650;
 }
 
-.pebble-picture {
+.pebble-live {
+  position: relative;
   display: inline-flex;
-  width: fit-content;
   flex: none;
+}
+.pebble-live canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
 }
 .pebble-day-heading {
   display: flex;

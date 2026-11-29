@@ -1,5 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { guideImagePath, guideThumbPath } from "@bent/fitness-contracts/guides";
+
+// Exercise WebGL on the local test pages even on runners without a GPU.
+test.use({
+  launchOptions: {
+    args: [
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ],
+  },
+});
+
 test("fails closed without provider configuration and serves installation assets", async ({
   page,
   request,
@@ -45,21 +57,24 @@ test("fails closed without provider configuration and serves installation assets
     return context.getImageData(0, 0, 1, 1).data[3];
   });
   expect(cornerAlpha).toBe(0);
+  const livePebble = page.locator("canvas[data-pebble-live=default]");
+  await expect(livePebble).toBeHidden();
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect
-    .poll(() =>
-      mascot.evaluate(
-        (image) => image instanceof HTMLImageElement && image.naturalWidth,
-      ),
-    )
-    .toBe(256);
-  await expect
-    .poll(() =>
-      mascot.evaluate(
-        (image) => image instanceof HTMLImageElement && image.currentSrc,
-      ),
-    )
-    .toMatch(/\.webp$/);
+  const supportsWebGL = await livePebble.evaluate(
+    (canvas) =>
+      canvas instanceof HTMLCanvasElement &&
+      Boolean(canvas.getContext("webgl")),
+  );
+  if (supportsWebGL) {
+    await expect(livePebble).toBeVisible();
+    await expect(mascot).toBeHidden();
+  } else {
+    await expect(livePebble).toBeHidden();
+    await expect(mascot).toBeVisible();
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(livePebble).toBeHidden();
+  await expect(mascot).toBeVisible();
   for (const src of [
     "/apple-touch-icon.png",
     "/icon-192.png",
@@ -69,6 +84,68 @@ test("fails closed without provider configuration and serves installation assets
     expect(response.ok()).toBe(true);
     expect(response.headers()["content-type"]).toContain("image/png");
   }
+});
+
+test.describe("Pebble rendering fallback", () => {
+  test("keeps the still when WebGL fails its first draw", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => {
+      const gl = WebGLRenderingContext.prototype;
+      const draw = gl.drawElements;
+      const deleteProgram = gl.deleteProgram;
+      gl.drawElements = function (...args) {
+        document.documentElement.dataset.pebbleDrawAttempted = "true";
+        this.bindBuffer(this.ELEMENT_ARRAY_BUFFER, null);
+        draw.apply(this, args);
+      };
+      gl.deleteProgram = function (program) {
+        deleteProgram.call(this, program);
+        document.documentElement.dataset.pebbleProgramReleased = String(
+          program !== null && !this.isProgram(program),
+        );
+      };
+    });
+    await page.goto("/");
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-pebble-draw-attempted", "true");
+    await expect(root).toHaveAttribute("data-pebble-program-released", "true");
+    await expect(page.locator("canvas[data-pebble-live=default]")).toBeHidden();
+    await expect(page.locator("[data-pebble=default]")).toBeVisible();
+  });
+
+  test("releases the program and both shaders when fragment compilation fails", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => {
+      const gl = WebGLRenderingContext.prototype;
+      const shaderSource = gl.shaderSource;
+      const deleteShader = gl.deleteShader;
+      const deleteProgram = gl.deleteProgram;
+      gl.shaderSource = function (shader, source) {
+        const fragment =
+          this.getShaderParameter(shader, this.SHADER_TYPE) ===
+          this.FRAGMENT_SHADER;
+        shaderSource.call(this, shader, fragment ? "invalid GLSL" : source);
+      };
+      gl.deleteShader = function (shader) {
+        deleteShader.call(this, shader);
+        const flags = document.documentElement.dataset;
+        flags.pebbleShadersDeleted = String(
+          Number(flags.pebbleShadersDeleted ?? 0) + 1,
+        );
+      };
+      gl.deleteProgram = function (program) {
+        deleteProgram.call(this, program);
+        document.documentElement.dataset.pebbleProgramDeleted = "true";
+      };
+    });
+    await page.goto("/");
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-pebble-program-deleted", "true");
+    await expect(root).toHaveAttribute("data-pebble-shaders-deleted", "2");
+    await expect(page.locator("[data-pebble=default]")).toBeVisible();
+  });
 });
 
 test("serves the privacy policy without provider configuration", async ({
