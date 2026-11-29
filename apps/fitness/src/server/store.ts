@@ -211,7 +211,7 @@ export async function decideProposal(
  * Counts the custom exercises an accepted plan adds, by name, equipment,
  * load type and movement pattern, so the catalogue can grow toward what
  * people train. Nothing about the account is recorded, and a name counts
- * only when it is made of common exercise words; others count as "other".
+ * only when it is a known exercise name; others count as "other".
  */
 async function recordCustomExerciseDemand(
   sql: TransactionSql,

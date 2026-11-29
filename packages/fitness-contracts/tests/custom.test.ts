@@ -689,7 +689,7 @@ function present<T>(value: T | undefined): T {
 }
 
 describe("demand names", () => {
-  test("count a name made of exercise words, and any other as other", () => {
+  test("count a known exercise name, and any other as other", () => {
     expect(demandExerciseName("Cable Face Pulls")).toBe("cable face pull");
     expect(demandExerciseName("Single-arm landmine press")).toBe(
       "single arm landmine press",
@@ -699,6 +699,11 @@ describe("demand names", () => {
     expect(demandExerciseName("Taylor Reed ACL rehab")).toBe("other");
     expect(demandExerciseName("Knee extension after surgery")).toBe("other");
     expect(demandExerciseName("バンド・プルアパート")).toBe("other");
+    // A person's name made only of words that appear in exercise names.
+    expect(demandExerciseName("Jack Smith")).toBe("other");
+    expect(demandExerciseName("Press Hill")).toBe("other");
+    // Catalogue names and aliases count as they are.
+    expect(demandExerciseName("Dumbbell RDL")).toBe("dumbbell rdl");
     expect(demandExerciseName("one arm cable row with pause and hold")).toBe(
       "other",
     );

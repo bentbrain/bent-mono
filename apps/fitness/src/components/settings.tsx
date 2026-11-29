@@ -659,7 +659,11 @@ export function SettingsEditor({
                             id={`min-${ri}-${ei}`}
                             required
                             type="number"
-                            min={1}
+                            // Reps are whole numbers from 1; timed sets take
+                            // any positive number of seconds, as the plan
+                            // checks and the iPhone app allow.
+                            min={ex.mode === "reps" ? 1 : undefined}
+                            step={ex.mode === "reps" ? 1 : "any"}
                             max={600}
                             value={ex.min}
                             onValueChange={(value) =>
@@ -672,7 +676,11 @@ export function SettingsEditor({
                             id={`max-${ri}-${ei}`}
                             required
                             type="number"
-                            min={1}
+                            // Reps are whole numbers from 1; timed sets take
+                            // any positive number of seconds, as the plan
+                            // checks and the iPhone app allow.
+                            min={ex.mode === "reps" ? 1 : undefined}
+                            step={ex.mode === "reps" ? 1 : "any"}
                             max={600}
                             value={ex.max}
                             onValueChange={(value) =>
