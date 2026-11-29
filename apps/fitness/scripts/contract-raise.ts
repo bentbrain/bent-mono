@@ -5,8 +5,9 @@
  *
  * Run it with the production DATABASE_URL and `gh` signed in, while every
  * production promotion, rollback and alias change for the Fitness project
- * is held; `--production-frozen` says they are. It prints when the freeze
- * can end. It never
+ * is held; `--production-frozen` says they are. Every run ends by checking
+ * production against the stored contract, and says the freeze can end only
+ * when production serves it. It never
  * lowers the stored contract. Before raising it, it checks that production
  * (https://fitness.bent.build) serves a deployment that understands the
  * contract, and that GitHub has a successful Deploy Fitness iOS run of a
@@ -19,14 +20,14 @@
  * contract. Code written for an earlier contract, in any deployment,
  * preview or build, then fails with "Fitness has been updated…" instead
  * of reading or saving records. A promotion or rollback during the raise
- * is not allowed. The command checks production again after the
+ * is not allowed. The command samples production again after the
  * TestFlight check and as the last step before it commits, and rolls back
- * when either check fails, which catches most of them. One that lands in
- * the moment before the commit leaves production failing loads and saves
- * on the tombstones, with nothing lost, until a deployment built from
- * current main is promoted. Afterwards, and when the contract was already
- * raised, it reads production's /api/contract and fails, with that
- * recovery step, unless production serves the stored contract.
+ * when either sample fails, which catches most of them. A rollback just
+ * before the commit, or a rollback and restoration between samples, goes
+ * unseen and leaves production failing loads and saves on the tombstones,
+ * with nothing lost, until a deployment built from current main is
+ * promoted. Running it again with the stored contract as the target only
+ * confirms production serves it.
  */
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
@@ -40,6 +41,8 @@ const contractSource = "packages/fitness-contracts/src/app.ts";
 
 /** A refusal with the reason to show. Nothing changed. */
 export class RaiseRefused extends Error {}
+/** Production's `/api/contract` couldn't be reached. */
+class ProductionUnreachable extends RaiseRefused {}
 /** The raise committed, but production doesn't serve the new minimum. */
 export class RaiseUnconfirmed extends Error {}
 
@@ -105,7 +108,9 @@ export async function checkProduction(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new RaiseRefused(`Couldn't reach ${url}. Try again shortly.`);
+    throw new ProductionUnreachable(
+      `Couldn't reach ${url}. Try again shortly.`,
+    );
   }
   if (response.status !== 200)
     throw new RaiseRefused(
@@ -374,10 +379,7 @@ export async function raiseStored(
   );
 }
 
-/**
- * Throws `RaiseUnconfirmed`, after `lines`, with the step that releases
- * forward, unless production serves `contract` as its minimum.
- */
+/** Throws `RaiseUnconfirmed`, after `lines`, unless production serves `contract` as its minimum. */
 async function confirmServed(
   contract: number,
   lines: string[],
@@ -393,8 +395,7 @@ async function confirmServed(
   throw new RaiseUnconfirmed(
     [
       ...lines,
-      `https://fitness.bent.build doesn't serve records contract ${contract}${served ? `; it reports ${served.minimum}` : ""}.`,
-      `Promote a deployment built from current main now to release forward. Until then, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost. If production already runs current main, check that DATABASE_URL names production's database.`,
+      `https://fitness.bent.build doesn't serve records contract ${contract}${served ? `; it reports ${served.minimum}` : ""}. Until a deployment that does is promoted, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost.`,
     ].join("\n"),
   );
 }
@@ -452,9 +453,48 @@ export async function raiseContract(
 }
 
 /**
- * Runs the raise and reports it through `out` and `err`, with when the
- * production freeze can end. Returns the exit code: 0 once production
- * serves the stored contract, 1 otherwise.
+ * Whether the production freeze can end: only when production serves the
+ * records contract the database stores. Otherwise, the steps that keep it.
+ */
+export async function freezeAdvice(sql: Sql, get?: Fetch) {
+  let stored: number;
+  try {
+    const [row] =
+      await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
+    stored = storedRow.parse(row).contract;
+  } catch {
+    return {
+      ends: false,
+      text: "Couldn't read the stored records contract. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.",
+    };
+  }
+  let served: z.infer<typeof status> | undefined;
+  try {
+    served = await checkProduction(stored, get);
+  } catch (error) {
+    if (error instanceof ProductionUnreachable)
+      return {
+        ends: false,
+        text: `Fitness stores records contract ${stored}, and https://fitness.bent.build/api/contract couldn't be reached. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.`,
+      };
+    served = undefined;
+  }
+  if (served?.minimum === stored)
+    return {
+      ends: true,
+      text: `https://fitness.bent.build serves records contract ${stored}, the one Fitness stores, so the production freeze can end now.`,
+    };
+  return {
+    ends: false,
+    text: `Fitness stores records contract ${stored}, and https://fitness.bent.build doesn't serve it${served ? `; it reports ${served.minimum}` : ""}. Keep the production freeze. Promote a deployment built from current main through the guarded release route, which the freeze allows, then run bun run contract:raise ${stored} --testflight-build <number> --production-frozen to confirm. End the freeze only once that run confirms it. If production already runs current main, check that DATABASE_URL names production's database.`,
+  };
+}
+
+/**
+ * Runs the raise and reports it through `out` and `err`. Every run ends
+ * with `freezeAdvice`, from the stored contract and production as they are
+ * then. Returns the exit code: 0 when the raise or its confirmation
+ * succeeded and production serves the stored contract, 1 otherwise.
  */
 export async function runRaise(
   sql: Sql,
@@ -463,29 +503,23 @@ export async function runRaise(
   out: (line: string) => void = console.log,
   err: (line: string) => void = console.error,
 ) {
+  let succeeded = false;
+  let unexpected: unknown;
   try {
     out(await raiseContract(sql, args, checks));
-    out("The production freeze can end now.");
-    return 0;
+    succeeded = true;
   } catch (error) {
-    if (error instanceof RaiseRefused) {
+    if (error instanceof RaiseRefused || error instanceof RaiseUnconfirmed)
       err(error.message);
-      if (args.includes("--production-frozen"))
-        err("Nothing changed, so the production freeze can end now.");
-      return 1;
+    else {
+      err("The raise stopped unexpectedly.");
+      unexpected = error;
     }
-    if (error instanceof RaiseUnconfirmed) {
-      err(error.message);
-      err(
-        "End the production freeze by promoting that deployment from current main.",
-      );
-      return 1;
-    }
-    err(
-      "The raise stopped unexpectedly. Check fitness_records_contract and production's /api/contract before ending the production freeze.",
-    );
-    throw error;
   }
+  const advice = await freezeAdvice(sql, checks.get);
+  (advice.ends ? out : err)(advice.text);
+  if (unexpected) throw unexpected;
+  return succeeded && advice.ends ? 0 : 1;
 }
 
 if (import.meta.main) {

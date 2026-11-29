@@ -38,21 +38,22 @@ import { pageOutdatedMessage } from "../page-outdated";
  * 4. Hold every production promotion, rollback and alias change for the
  *    Fitness project, then run `bun run contract:raise 5
  *    --testflight-build <number> --production-frozen` with the production
- *    `DATABASE_URL`. It prints when the freeze can end.
+ *    `DATABASE_URL`. It says when the freeze can end.
  *
  * The raise renames the tables whose rows a newer contract changes, as
  * src/server/fence.ts describes, and leaves tombstones under the earlier
  * names. Deployments from before it then fail every load and save with
  * "Fitness has been updated…", so release forward rather than rolling
  * back to one. A promotion or rollback during the raise is not allowed.
- * The raise checks production's `/api/contract` before it locks, after
+ * The raise samples production's `/api/contract` before it locks, after
  * the TestFlight check and as the last step before it commits, and rolls
- * back when a check fails, which catches most of them. One that lands in
- * the moment before the commit leaves production failing loads and saves
- * on the tombstones, with nothing lost, until a deployment built from
- * current main is promoted. If production doesn't serve the stored
- * contract afterwards, the command fails with that step. Each transaction
- * here names the tables for the contract it reads.
+ * back when a sample fails, which catches most of them. A rollback just
+ * before the commit, or a rollback and restoration between samples, goes
+ * unseen: production then fails loads and saves on the tombstones, with
+ * nothing lost, until a deployment built from current main is promoted.
+ * Every run ends by checking production against the stored contract, and
+ * says the freeze can end only when production serves it. Each
+ * transaction here names the tables for the contract it reads.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;

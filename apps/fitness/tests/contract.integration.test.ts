@@ -787,49 +787,99 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "the raise runs only during a production freeze, says when it can end, and confirms production on a database already raised",
+  "every raise run ends the production freeze only once production serves the stored contract",
   async () => {
     const lines: string[] = [];
-    const run = (args: string[], get: () => Promise<Response>) => {
+    const gh = github([run(sha("a"), 1)], {
+      [sha("a")]: { contract: 5, build: "15", compare: "identical" },
+    }).gh;
+    const run_ = (
+      args: string[],
+      get: (url: string, init: RequestInit) => Promise<Response>,
+      sql = database(),
+    ) => {
       lines.length = 0;
       return runRaise(
-        database(),
+        sql,
         args,
-        { get, gh: () => Promise.reject(new Error("Not checked")) },
+        { get, gh },
         (line) => void lines.push(line),
         (line) => void lines.push(line),
       );
     };
+    const frozen = (target = "5") => [
+      target,
+      "--testflight-build",
+      "15",
+      "--production-frozen",
+    ];
     const notFound = () =>
       Promise.resolve(new Response("Not found", { status: 404 }));
-    // Without the freeze it changes and checks nothing.
-    expect(await run(["5", "--testflight-build", "15"], notFound)).toBe(1);
-    expect(lines.join("\n")).toStartWith(
+    const real = () => handleContractStatus();
+    const keep =
+      /^Fitness stores records contract 5, and https:\/\/fitness\.bent\.build doesn't serve it\. Keep the production freeze\. Promote a deployment built from current main through the guarded release route, which the freeze allows, then run bun run contract:raise 5 --testflight-build <number> --production-frozen to confirm\./;
+    const ends =
+      "https://fitness.bent.build serves records contract 5, the one Fitness stores, so the production freeze can end now.";
+
+    // Without the freeze nothing changes, and production serving the
+    // stored contract 4 lets it end.
+    expect(await run_(["5", "--testflight-build", "15"], real)).toBe(1);
+    expect(lines[0]).toStartWith(
       "Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.",
     );
-    expect(await minimumAppContract()).toBe(4);
-    // A refusal during the freeze changed nothing, so the freeze can end.
-    const frozen = ["5", "--testflight-build", "15", "--production-frozen"];
-    expect(await run(frozen, notFound)).toBe(1);
     expect(lines.at(-1)).toBe(
-      "Nothing changed, so the production freeze can end now.",
+      "https://fitness.bent.build serves records contract 4, the one Fitness stores, so the production freeze can end now.",
     );
-    // Already raised: production at 5 is confirmed.
-    await storeContractForTests(5);
-    expect(await run(frozen, () => handleContractStatus())).toBe(0);
+    expect(await minimumAppContract()).toBe(4);
+
+    // Production is rolled back just before the commit: the raise commits
+    // and production answers 404.
+    let call = 0;
+    expect(
+      await run_(frozen(), () => (++call <= 3 ? real() : notFound())),
+    ).toBe(1);
+    expect(await minimumAppContract()).toBe(5);
+    expect(lines.join("\n")).toContain(
+      "https://fitness.bent.build doesn't serve records contract 5.",
+    );
+    expect(lines.at(-1)).toMatch(keep);
+    // A mistyped target, an argument refusal and a preflight refusal
+    // afterwards change nothing and keep the freeze.
+    for (const args of [
+      frozen("6"),
+      ["5", "--production-frozen"],
+      ["5", "--testflight-build", "15"],
+    ]) {
+      expect(await run_(args, notFound)).toBe(1);
+      expect(lines.join("\n")).not.toContain("can end");
+      expect(lines.at(-1)).toMatch(keep);
+    }
+    // Neither can be checked: keep the freeze and check both.
+    expect(
+      await run_(frozen(), () => Promise.reject(new TypeError("offline"))),
+    ).toBe(1);
+    expect(lines.at(-1)).toBe(
+      "Fitness stores records contract 5, and https://fitness.bent.build/api/contract couldn't be reached. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.",
+    );
+    const unreachable = postgres("postgres://test@127.0.0.1:1/nowhere", {
+      max: 1,
+      connect_timeout: 1,
+      onnotice: () => undefined,
+    });
+    await expect(run_(frozen(), real, unreachable)).rejects.toThrow();
+    expect(lines.at(-1)).toBe(
+      "Couldn't read the stored records contract. Keep the production freeze, and check fitness_records_contract in the production database and https://fitness.bent.build/api/contract.",
+    );
+    await unreachable.end();
+    // Once a deployment from current main is promoted, running it again
+    // with the stored contract confirms it, changes nothing and ends the
+    // freeze.
+    expect(await run_(frozen(), real)).toBe(0);
     expect(lines).toEqual([
       "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
-      "The production freeze can end now.",
+      ends,
     ]);
-    // Already raised, while production answers 404: a deployment from
-    // before the raise, which fails on the tombstones.
-    expect(await run(frozen, notFound)).toBe(1);
-    expect(lines.join("\n")).toContain(
-      "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build doesn't serve records contract 5.\nPromote a deployment built from current main now to release forward.",
-    );
-    expect(lines.at(-1)).toBe(
-      "End the production freeze by promoting that deployment from current main.",
-    );
+    expect(await minimumAppContract()).toBe(5);
   },
 );
 
@@ -882,7 +932,7 @@ test.skipIf(!configured)(
     );
     expect(message).toStartWith("Raised the records contract from 4 to 5.");
     expect(message).toContain(
-      "https://fitness.bent.build doesn't serve records contract 5; it reports 4.\nPromote a deployment built from current main now to release forward.",
+      "https://fitness.bent.build doesn't serve records contract 5; it reports 4. Until a deployment that does is promoted, deployments from before the raise fail every load and save",
     );
     expect(await minimumAppContract()).toBe(5);
     // When production, here the real handler on the raised database,
