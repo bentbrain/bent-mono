@@ -251,21 +251,38 @@ describe("chart points an agent names", () => {
     },
   ];
   test("a point is named by its index, its text or a title only it has", () => {
-    expect(pointIndex(items, 2)).toBe(2);
-    expect(pointIndex(items, "Tue 6 Jan 2026: Weigh-in 71.2 kg.")).toBe(1);
-    expect(pointIndex(items, " Mon 5 Jan 2026 ")).toBe(0);
-    expect(pointIndex(items, "1")).toBe(1);
+    expect(pointIndex(items.length, () => items, 2)).toBe(2);
+    expect(
+      pointIndex(
+        items.length,
+        () => items,
+        "Tue 6 Jan 2026: Weigh-in 71.2 kg.",
+      ),
+    ).toBe(1);
+    expect(pointIndex(items.length, () => items, " Mon 5 Jan 2026 ")).toBe(0);
+    expect(pointIndex(items.length, () => items, "1")).toBe(1);
+  });
+  test("an index never reads every point", () => {
+    const unread = () => {
+      throw new Error("read every point");
+    };
+    expect(pointIndex(3, unread, 2)).toBe(2);
+    expect(pointIndex(3, unread, "0")).toBe(0);
   });
   test("a title two points share asks for an index", () => {
-    expect(() => pointIndex(items, "Tue 6 Jan 2026")).toThrow(
+    expect(() =>
+      pointIndex(items.length, () => items, "Tue 6 Jan 2026"),
+    ).toThrow(
       '2 points are named "Tue 6 Jan 2026". Name one by its index: 1, 2.',
     );
   });
   test("anything else lists what the chart takes", () => {
     for (const point of [3, -1, 1.5, "3", "Wed 7 Jan 2026", null])
-      expect(() => pointIndex(items, point)).toThrow(
+      expect(() => pointIndex(items.length, () => items, point)).toThrow(
         'Name a point by its index, from 0 to 2, or by its title, such as "Mon 5 Jan 2026".',
       );
-    expect(() => pointIndex([], 0)).toThrow("The chart has no points.");
+    expect(() => pointIndex(0, () => [], 0)).toThrow(
+      "The chart has no points.",
+    );
   });
 });

@@ -246,6 +246,53 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(card).toHaveCount(0);
   await expect(slider).toHaveAttribute("aria-valuetext", "No point selected");
 
+  // An agent's selection of the point under the mouse stays when the
+  // mouse leaves the chart.
+  const plotted = page.locator(".weight-chart");
+  const box = await plotted.boundingBox();
+  await plotted.hover({ position: { x: (box?.width ?? 2) - 2, y: 100 } });
+  await expect(card).toContainText("Tue 6 Jan 2026");
+  const hovered = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
+  ]);
+  expect(hovered.ok, hovered.error?.message).toBe(true);
+  await page.mouse.move(0, 0);
+  await expect(card).toContainText("Tue 6 Jan 2026");
+
+  // The selection follows its weigh-in when another tab adds an earlier
+  // one, and clears when that weigh-in is removed.
+  const tuesday = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
+  ]);
+  expect(tuesday.ok, tuesday.error?.message).toBe(true);
+  const other = await page.context().newPage();
+  await setupClerkTestingToken({ page: other });
+  await other.goto("/body");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await other.getByLabel("Date", { exact: true }).fill("2026-01-04");
+  await other.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await other.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(slider).toHaveAttribute("aria-valuemax", "3");
+  await expect(slider).toHaveAttribute("aria-valuenow", "3");
+  await expect(card).toContainText("Tue 6 Jan 2026");
+  await other.getByRole("button", { name: "All weigh-ins" }).click();
+  await other
+    .getByRole("button", { name: "Remove weigh-in Tue 6 Jan 2026" })
+    .click();
+  await other
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(slider).toHaveAttribute("aria-valuemax", "2");
+  await expect(card).toHaveCount(0);
+  await expect(slider).toHaveAttribute("aria-valuetext", "No point selected");
+  // Both tabs finish saving before the other one closes.
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await settleWrites(page.context());
+  await other.close();
+
   // The day's totals read as meters toward their targets.
   await page.goto("/food");
   await expect(page.locator(".sync-state")).toHaveText("Saved");

@@ -186,7 +186,8 @@ function useCardPlacement(
 /**
  * Closes an open card on Escape, wherever focus is, and on a press outside
  * the chart. The open chart joins UI SDK's layer stack, so Escape closes a
- * menu or dialog opened over it first.
+ * menu or dialog opened over it first. A touch outside closes it as soon as
+ * it starts, so scrolling the page away from a chart closes its card too.
  */
 export function useDismiss(
   open: boolean,
@@ -198,7 +199,21 @@ export function useDismiss(
   useEffect(() => {
     const element = frame.current;
     if (!open || !element) return;
-    return bindLayer(element, { onDismiss: () => latest.current() });
+    const unbind = bindLayer(element, { onDismiss: () => latest.current() });
+    // UI SDK waits for the click a tap makes, which a scroll never sends.
+    const onTouch = (event: globalThis.PointerEvent) => {
+      if (
+        event.pointerType === "touch" &&
+        event.target instanceof Node &&
+        !element.contains(event.target)
+      )
+        latest.current();
+    };
+    document.addEventListener("pointerdown", onTouch);
+    return () => {
+      unbind();
+      document.removeEventListener("pointerdown", onTouch);
+    };
   }, [open, frame]);
 }
 
@@ -209,7 +224,9 @@ export function useDismiss(
  * keyboard focus: the arrow keys, Home and End move between points and
  * screen readers read each one. Escape, a press elsewhere, moving focus
  * away or moving the mouse off the chart hides the popover; the popover
- * stays while the pointer is over it. `points` are in the SVG's viewBox units.
+ * stays while the pointer is over it. `points` are in the SVG's viewBox units,
+ * each with a key that stays the same when other points come and go, so a
+ * selection follows its point and clears when the point leaves the chart.
  */
 export function ChartPopover({
   width,
@@ -224,7 +241,7 @@ export function ChartPopover({
 }: {
   width: number;
   height: number;
-  points: { x: number; y: number }[];
+  points: { key: string; x: number; y: number }[];
   detail: (index: number) => ChartDetail;
   /** The chart's summary, read as the image's name. */
   label: string;
@@ -235,7 +252,18 @@ export function ChartPopover({
   plot?: { top: number; bottom: number };
   children: ReactNode;
 }) {
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const found =
+    selectedKey === null
+      ? -1
+      : points.findIndex((each) => each.key === selectedKey);
+  const selected = found < 0 ? null : found;
+  const setSelected = (index: number | null) =>
+    setSelectedKey(index === null ? null : (points[index]?.key ?? null));
+  // A selected point that left the chart, such as after a sync, stays cleared.
+  useEffect(() => {
+    if (selectedKey !== null && found < 0) setSelectedKey(null);
+  }, [selectedKey, found]);
   const frame = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -243,7 +271,7 @@ export function ChartPopover({
     id: number;
     x: number;
     y: number;
-    before: number | null;
+    before: string | null;
     scrubbing: boolean;
   } | null>(null);
   // Whether the mouse made the selection, so leaving the chart clears only that.
@@ -298,7 +326,7 @@ export function ChartPopover({
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      before: selected,
+      before: selectedKey,
       scrubbing: false,
     };
   };
@@ -333,7 +361,7 @@ export function ChartPopover({
     const current = touch.current;
     if (!current || current.id !== event.pointerId) return;
     touch.current = null;
-    setSelected(current.before);
+    setSelectedKey(current.before);
   };
 
   return (
@@ -368,15 +396,17 @@ export function ChartPopover({
         aria-label={name}
         aria-describedby={hint}
         value={selected}
-        points={points.map((_, index) => {
+        count={points.length}
+        point={(index) => {
           const each = detail(index);
           return { title: each.title, text: spokenDetail(each) };
-        })}
-        onValueChange={(next) => {
-          // Keys and an agent's steps make the selection.
-          byMouse.current = false;
-          setSelected(next);
         }}
+        onPick={() => {
+          // Keys and an agent's steps make the selection, even of the
+          // point the mouse is over.
+          byMouse.current = false;
+        }}
+        onValueChange={setSelected}
         onBlur={() => {
           if (!pressing.current) setSelected(null);
         }}

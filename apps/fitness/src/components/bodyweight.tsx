@@ -88,7 +88,11 @@ export function Bodyweight({
             height={250}
             plot={{ top: 36, bottom: 190 }}
             label={`Bodyweight across ${points.length} recorded dates, from ${shown(lowest)} to ${shown(highest)}. All weigh-ins are listed below.`}
-            points={points.map((w) => ({ x: x(w.date), y: y(w.kg) }))}
+            points={points.map((w) => ({
+              key: w.date,
+              x: x(w.date),
+              y: y(w.kg),
+            }))}
             detail={(index) =>
               weighInDetail(points, index, settings.units, {
                 kg: trend[index]?.kg ?? 0,

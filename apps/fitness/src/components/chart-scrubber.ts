@@ -44,31 +44,38 @@ type ChartScrubberOptions = {
     value: number | null,
     details: ChangeDetails<ChartPointReason>,
   ) => void;
-  points?: ChartPoint[];
+  /**
+   * Runs for each key that moves the selection and each agent selection,
+   * even when the point stays the same, before the value changes.
+   */
+  onPick?: () => void;
+  /** How many points the chart has. */
+  count?: number;
+  /** Describes one point. Only the selected point is read while scrubbing. */
+  point?: (index: number) => ChartPoint;
 };
 
 type Item = { value: number; label: string; title: string };
 
-const itemsOf = (points: ChartPoint[] = []): Item[] =>
-  points.map((point, value) => ({
-    value,
-    label: point.text,
-    title: point.title,
-  }));
-
 /**
  * The index of the point a step names: its index, its whole text, or its
- * title. Throws with what the chart has when nothing matches.
+ * title. `items` lists the points, and is only built for names that aren't
+ * an index. Throws with what the chart has when nothing matches.
  */
-export function pointIndex(items: Item[], point: unknown) {
-  if (typeof point === "number") {
-    if (Number.isInteger(point) && point >= 0 && point < items.length)
-      return point;
-  } else if (typeof point === "string") {
+export function pointIndex(count: number, items: () => Item[], point: unknown) {
+  const index =
+    typeof point === "number"
+      ? point
+      : typeof point === "string" && /^\d+$/.test(point.trim())
+        ? // The bridge passes an item's value, its index, as text.
+          Number(point.trim())
+        : null;
+  if (index !== null && Number.isInteger(index) && index >= 0 && index < count)
+    return index;
+  const all = count ? items() : [];
+  if (typeof point === "string" && index === null) {
     const text = point.trim();
-    // The bridge passes an item's value, its index, as text.
-    if (/^\d+$/.test(text) && Number(text) < items.length) return Number(text);
-    const found = items.filter(
+    const found = all.filter(
       (item) => item.label === text || item.title === text,
     );
     if (found.length === 1 && found[0]) return found[0].value;
@@ -78,8 +85,8 @@ export function pointIndex(items: Item[], point: unknown) {
       );
   }
   throw new Error(
-    items.length
-      ? `No point ${JSON.stringify(point)}. Name a point by its index, from 0 to ${items.length - 1}, or by its title, such as "${items[0]?.title}".`
+    all.length
+      ? `No point ${JSON.stringify(point)}. Name a point by its index, from 0 to ${all.length - 1}, or by its title, such as "${all[0]?.title}".`
       : "The chart has no points.",
   );
 }
@@ -95,16 +102,18 @@ export const chartScrubber = definePrimitive({
   options: {
     value: "value",
     onValueChange: "callback",
-    points: "value",
+    onPick: "callback",
+    count: "number",
+    point: "value",
   },
   controlled: ["value"],
   state: (options: ChartScrubberOptions) => ({
     value: options.value ?? null,
-    items: itemsOf(options.points),
+    count: options.count ?? 0,
   }),
   sync: (options) => ({
     ...(options.value === undefined ? {} : { value: options.value }),
-    items: itemsOf(options.points),
+    count: options.count ?? 0,
   }),
   api: (context) => {
     const change = createChange(context);
@@ -112,18 +121,35 @@ export const chartScrubber = definePrimitive({
       value: number | null,
       reason: ChartPointReason,
       event?: Event,
-    ) => change("value", value, { reason, event });
+    ) => {
+      context.options().onPick?.();
+      return change("value", value, { reason, event });
+    };
+    const describe = (index: number) =>
+      context.options().point?.(index) ?? { title: "", text: "" };
+    const points = (): Item[] =>
+      Array.from({ length: context.store.get().count }, (_, value) => {
+        const { title, text } = describe(value);
+        return { value, label: text, title };
+      });
     return {
       /** Every point, as the agent's items. */
-      points: () => context.store.get().items,
+      points,
+      /** What the slider reads for a point. */
+      text: (index: number) => describe(index).text,
       /** Selects a point by its index, its text or its title. */
       select: (point: number | string, event?: Event) =>
-        set(pointIndex(context.store.get().items, point), "item-press", event),
+        set(
+          pointIndex(context.store.get().count, points, point),
+          "item-press",
+          event,
+        ),
       /** Clears the selection, which hides the point's card. */
       clear: (event?: Event) => set(null, "escape-key", event),
-      keydown(event: KeyboardEvent) {
-        const { value, items } = context.store.get();
-        const next = keySelection(event.key, value, items.length);
+      keydown(event: Event) {
+        if (!(event instanceof KeyboardEvent)) return;
+        const { value, count } = context.store.get();
+        const next = keySelection(event.key, value, count);
         if (next === undefined) return;
         event.preventDefault();
         set(next, next === null ? "escape-key" : "list-navigation", event);
@@ -143,19 +169,16 @@ export const chartScrubber = definePrimitive({
         "End",
         "Escape",
       ],
-      attrs: (state) => {
-        const point =
-          state.value === null ? undefined : state.items[state.value];
-        return {
-          tabindex: "0",
-          "aria-valuemin": "0",
-          "aria-valuemax": String(state.items.length),
-          "aria-valuenow": String((state.value ?? -1) + 1),
-          "aria-valuetext": point?.label ?? "No point selected",
-        };
-      },
+      attrs: (state, { api }) => ({
+        tabindex: "0",
+        "aria-valuemin": "0",
+        "aria-valuemax": String(state.count),
+        "aria-valuenow": String((state.value ?? -1) + 1),
+        "aria-valuetext":
+          state.value === null ? "No point selected" : api.text(state.value),
+      }),
       on: {
-        keydown: (event, { api }) => api.keydown(event as KeyboardEvent),
+        keydown: (event, { api }) => api.keydown(event),
       },
     }),
   }),
