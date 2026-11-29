@@ -6,7 +6,7 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import { database } from "../src/server/db";
+import { testDatabase } from "./test-database";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
 import { guideImagePath } from "@bent/fitness-contracts/guides";
@@ -32,39 +32,40 @@ async function openBodyweight(page: Page) {
     .click();
 }
 test.beforeEach(async () => {
-  if (!process.env.CLERK_SECRET_KEY?.startsWith("sk_test_"))
-    throw new Error("Provider checks require a Clerk development application.");
-  for (const email of syntheticEmails) {
-    const r = await fetch(
-      "https://api.clerk.com/v1/users?email_address=" +
-        encodeURIComponent(email),
-      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
-    );
-    if (!r.ok) throw new Error("Could not load synthetic users.");
-    const users = z.array(z.object({ id: z.string() })).parse(await r.json());
-    for (const user of users) {
-      const sql = database();
-      // Plan proposals and illustration reports reference the account.
-      // Databases that haven't had those tables applied yet have none to
-      // remove.
-      const [{ proposals, reports }] =
-        await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
-      if (proposals)
-        await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
-      if (reports)
-        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
+  const sql = await testDatabase();
+  try {
+    for (const email of syntheticEmails) {
+      const r = await fetch(
+        "https://api.clerk.com/v1/users?email_address=" +
+          encodeURIComponent(email),
+        {
+          headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` },
+        },
+      );
+      if (!r.ok) throw new Error("Could not load synthetic users.");
+      const users = z.array(z.object({ id: z.string() })).parse(await r.json());
+      for (const user of users) {
+        // Plan proposals and illustration reports reference the account.
+        // Databases that haven't had those tables applied yet have none to
+        // remove.
+        const [{ proposals, reports }] =
+          await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
+        if (proposals)
+          await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
+        if (reports)
+          await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
+        await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
+        await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
+        await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
+        await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
+      }
     }
+  } finally {
+    await sql.end();
   }
 });
 test.afterEach(async ({ context }) => {
   await settleWrites(context);
-});
-test.afterAll(async () => {
-  await database().end();
 });
 
 test.beforeAll(async () => {

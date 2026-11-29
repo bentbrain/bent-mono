@@ -6,7 +6,7 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import postgres from "postgres";
+import { testDatabase, withTestDatabase } from "./test-database";
 import { z } from "zod";
 import { appContract } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
@@ -37,40 +37,34 @@ test.afterEach(async ({ context }) => {
   await settleWrites(context);
 });
 test.beforeAll(async () => {
-  await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
-  // These checks save exercises from the newest records contract, so the
-  // development database stores it.
-  const url = process.env.DATABASE_URL;
-  if (!url) return;
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
-  try {
+  // The configuration check runs before anything reads or changes a row.
+  await withTestDatabase(async (sql) => {
+    // These checks save exercises from the newest records contract, so
+    // the test database stores it.
     const [{ ready }] =
       await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
     if (!ready)
-      throw Error("Run bun run db:migrate on the development database first");
+      throw Error("Run bun run db:migrate on the test database first");
     await sql`UPDATE fitness_records_contract SET contract=${appContract} WHERE singleton AND contract < ${appContract}`;
-  } finally {
-    await sql.end();
-  }
+  });
+  await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });
 /**
  * Removes the synthetic account's illustration reports, so a run that ends
  * mid-test leaves none behind for other runs' account cleanup.
  */
 async function removeIllustrationReports() {
-  const secret = process.env.CLERK_SECRET_KEY;
-  const url = process.env.DATABASE_URL;
-  if (!secret || !url) return;
-  const response = await fetch(
-    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
-    { headers: { Authorization: `Bearer ${secret}` } },
-  );
-  if (!response.ok) throw Error("Synthetic account lookup failed");
-  const users = z
-    .array(z.object({ id: z.string() }))
-    .parse(await response.json());
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  const sql = await testDatabase();
   try {
+    const response = await fetch(
+      "https://api.clerk.com/v1/users?email_address=" +
+        encodeURIComponent(email),
+      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+    );
+    if (!response.ok) throw Error("Synthetic account lookup failed");
+    const users = z
+      .array(z.object({ id: z.string() }))
+      .parse(await response.json());
     for (const user of users)
       await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
   } finally {
@@ -80,20 +74,17 @@ async function removeIllustrationReports() {
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
   page.setDefaultTimeout(10000);
-  const secret = process.env.CLERK_SECRET_KEY;
-  const url = process.env.DATABASE_URL;
-  if (!secret?.startsWith("sk_test_") || !url)
-    throw Error("Dedicated development configuration is required");
-  const response = await fetch(
-    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
-    { headers: { Authorization: `Bearer ${secret}` } },
-  );
-  if (!response.ok) throw Error("Synthetic account lookup failed");
-  const users = z
-    .array(z.object({ id: z.string() }))
-    .parse(await response.json());
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  const sql = await testDatabase();
   try {
+    const response = await fetch(
+      "https://api.clerk.com/v1/users?email_address=" +
+        encodeURIComponent(email),
+      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+    );
+    if (!response.ok) throw Error("Synthetic account lookup failed");
+    const users = z
+      .array(z.object({ id: z.string() }))
+      .parse(await response.json());
     // Plan proposals and illustration reports reference the account.
     // Databases that haven't had those tables applied yet have none to
     // remove.
@@ -656,19 +647,8 @@ async function keepTypedValues(page: Page, key: string, values: object) {
     value: JSON.stringify(values),
   });
 }
-/** Runs a query against the synthetic development database. */
-async function withDatabase<T>(
-  run: (sql: postgres.Sql) => Promise<T>,
-): Promise<T> {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw Error("Dedicated development configuration is required");
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
-  try {
-    return await run(sql);
-  } finally {
-    await sql.end();
-  }
-}
+/** Runs a query against the provider checks' database. */
+const withDatabase = withTestDatabase;
 async function openSecondTab(page: Page, path: string) {
   const other = await page.context().newPage();
   other.setDefaultTimeout(10000);
@@ -3202,6 +3182,74 @@ test("a replayed save keeps the newer version this page loaded", async ({
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await expect(page.locator(".big-number")).toHaveText("82.4 kg");
   expect(await revision()).toBe(2);
+});
+
+test("a replayed save of a weigh-in removed elsewhere stays removed when the next load fails", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const id = crypto.randomUUID();
+  const change = (revision: number, kg: number | null, at: number) => ({
+    request: {
+      id,
+      revision,
+      operationId: crypto.randomUUID(),
+      data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
+    },
+    at,
+  });
+  const queue = (item: ReturnType<typeof change>) =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: prefix + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const saved = async () => (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  await openBodyweight(page);
+  const first = change(0, 81.5, Date.now());
+  await queue(first);
+  await page.reload();
+  await expect.poll(saved).toBe(true);
+  // Another device removes the weigh-in.
+  await queue(change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(saved).toBe(false);
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+
+  // The page sends the first change again, as when Fitness saved it but
+  // the reply was lost, then can't load the account afterwards.
+  let sent = false;
+  let refused = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      sent = true;
+      return route.fulfill({ response });
+    }
+    if (!sent) return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  await queue(first);
+  await page.reload();
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await page.unroute("**/_serverFn/**");
+  expect(await saved()).toBe(false);
 });
 
 test("catalogue exercises without an illustration show their written guide and video", async ({
