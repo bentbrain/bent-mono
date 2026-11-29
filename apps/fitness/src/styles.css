@@ -1211,6 +1211,55 @@ small,
   color: var(--muted);
   margin-top: 6px;
 }
+.exercise-illustration .report-link {
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.8125rem;
+  text-align: start;
+  cursor: pointer;
+}
+.report-sheet {
+  width: min(480px, 100%);
+}
+.report-form {
+  display: grid;
+  gap: 16px;
+}
+.report-form > p {
+  margin: 0;
+}
+.report-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.report-reasons h3 {
+  margin: 0 0 4px;
+  font-size: 0.9375rem;
+}
+.report-form [role="alert"] {
+  margin: 0;
+  color: var(--missed-ink);
+  font-weight: 600;
+}
+.report-sent {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.report-sent > .icon {
+  color: var(--done);
+}
+.report-sent h3,
+.report-sent p {
+  margin: 0;
+}
+.report-sent .bent-button {
+  margin-top: 8px;
+}
 /* One spacing scale for the guide text: 8px inside a group, 12px between
    paragraphs, 20px before the record box and 24px before each section. */
 .exercise-copy > * {

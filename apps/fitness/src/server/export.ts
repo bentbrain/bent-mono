@@ -3,10 +3,21 @@ import { recordSchema } from "@bent/fitness-contracts/domain";
 import { database } from "./db";
 import { proposalOf } from "./store";
 
+const reportRow = z.object({
+  exercise: z.string(),
+  revision: z.string(),
+  reason: z.string(),
+  note: z.string(),
+  status: z.string(),
+  created_at: z.coerce.date(),
+  updated_at: z.coerce.date(),
+  resolved_at: z.coerce.date().nullable(),
+});
+
 /**
- * The owner's records, plan proposals and photos as one `bent-fitness-v1`
- * JSON download,
- * streamed from a single read-only snapshot.
+ * The owner's records, plan proposals, illustration reports and photos as
+ * one `bent-fitness-v1` JSON download, streamed from a single read-only
+ * snapshot.
  */
 export function exportResponse(owner: string) {
   const encoder = new TextEncoder();
@@ -51,6 +62,32 @@ export function exportResponse(owner: string) {
               for (const row of rows) {
                 controller.enqueue(
                   encoder.encode(separator + JSON.stringify(proposalOf(row))),
+                );
+                separator = ",";
+              }
+            }
+            // Reports the owner sent about exercise illustrations.
+            controller.enqueue(encoder.encode('],"illustrationReports":['));
+            separator = "";
+            for await (const rows of sql`SELECT exercise,revision,reason,note,status,created_at,updated_at,resolved_at FROM fitness_illustration_reports WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+              25,
+            )) {
+              for (const row of rows) {
+                const report = reportRow.parse(row);
+                controller.enqueue(
+                  encoder.encode(
+                    separator +
+                      JSON.stringify({
+                        exercise: report.exercise,
+                        revision: report.revision,
+                        reason: report.reason,
+                        note: report.note,
+                        status: report.status,
+                        createdAt: report.created_at.toISOString(),
+                        updatedAt: report.updated_at.toISOString(),
+                        resolvedAt: report.resolved_at?.toISOString() ?? null,
+                      }),
+                  ),
                 );
                 separator = ",";
               }

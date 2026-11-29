@@ -23,6 +23,15 @@ A source record holds:
 
 Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent-fitness-guides`) and are never committed. `FITNESS_GUIDE_SOURCES` names a folder of draft source records for exercises not yet in the catalogue.
 
+## Reports
+
+People can report that an illustration looks wrong from its guide, on the website and in the iPhone app. Each report names the exercise, the revision of the sheet they saw, a reason and an optional note. To act on them:
+
+1. `bun run reports:illustrations` with the production `DATABASE_URL` lists open reports by exercise and revision, with their counts, reasons and notes. `--json` prints the same list for scripts. A sheet marked as an earlier sheet has already been replaced; check whether the current one has the same problem.
+2. Copy the reported sheet, `public/exercise-guides/<id>-<revision>.png`, into `$FITNESS_GUIDE_WORK/<id>/` as the next round's `round-<n>.png`, and run `bun scripts/guides.ts snapshot <id> <n>`. Give the reviewer the snapshot, the guide text, the variation, the key frames and the report reasons and notes. The review starts with `SNAPSHOT: <hash>` as any other round.
+3. If the reviewer agrees the sheet is wrong, redraw it through the normal loop: `panels <id> <n+1> --base <n> --only <frames> --fix-file <notes>`, with the review's notes and the report reasons, up to four reviewed rounds, then the owner's approval and `install`. Release the new revision as below.
+4. `bun run reports:illustrations --resolve <id>:<revision>` resolves that sheet's open reports, once it's replaced or the reviewer finds it correct. `--resolve <id>` resolves every revision of the exercise. Someone who sees a problem again can send a new report.
+
 ## Releasing new sheets
 
 Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. `public/exercise-guides/manifest.json` lists them all with their hashes, and the site serves it.

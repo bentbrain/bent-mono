@@ -1,0 +1,11 @@
+import { reportCopy } from "@bent/fitness-contracts/reports";
+import { ApiError, SignedOutError } from "../../data/api";
+import { OfflineError } from "../../data/sync-engine";
+
+/** What the report sheet says when a report didn't send. */
+export function reportFailure(error: unknown) {
+  if (error instanceof OfflineError) return reportCopy.offline;
+  // Fitness's refusals and sign-in messages are safe to show.
+  if (error instanceof ApiError || error instanceof SignedOutError) return error.message;
+  return reportCopy.failed;
+}

@@ -8,6 +8,8 @@ import {
 import type { PhotoSummary, PhotoUpload } from "@bent/fitness-contracts";
 import { resultSchema } from "@bent/fitness-contracts/domain";
 import type { Mutation, SaveResult } from "@bent/fitness-contracts/domain";
+import { IllustrationReportReply } from "@bent/fitness-contracts/reports";
+import type { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { OfflineError } from "./sync-engine";
 
 /** A reply from Fitness that was not a success. `message` is safe to show. */
@@ -144,6 +146,15 @@ export function createApi(
           Authorization: `Bearer ${await session.token({ generation: session.generation() })}`,
         },
       };
+    },
+    /**
+     * Reports that an exercise illustration looks wrong. `updated` means the
+     * account had already reported that sheet.
+     */
+    async reportIllustration(report: IllustrationReport): Promise<IllustrationReportReply> {
+      return read("/api/app/illustration-reports", json(report), async (response) =>
+        IllustrationReportReply.parse(await response.json()),
+      );
     },
     /** The account export as text. */
     async exportAccount() {

@@ -12,6 +12,7 @@ import {
   FieldLabel,
 } from "@ui-sdk/react/field";
 import { Input as SdkInput } from "@ui-sdk/react/input";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import {
   SegmentedControl,
@@ -147,6 +148,57 @@ export function Segments({
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
+  );
+}
+
+/**
+ * One choice from a short list, each option a radio with its label beside
+ * it. Name the group with `aria-labelledby`, such as a legend's id.
+ */
+export function Radios({
+  items,
+  value,
+  onValueChange,
+  name,
+  disabled,
+  className,
+  ...labels
+}: {
+  items: Choice[];
+  value?: string | null;
+  onValueChange?: (value: string) => void;
+  name?: string;
+  disabled?: boolean;
+  className?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+}) {
+  return (
+    <RadioGroup
+      value={value ?? null}
+      onValueChange={(next, details) => {
+        // A choice once made stays made; an agent can't clear it.
+        if (next === null) details.cancel();
+        else onValueChange?.(next);
+      }}
+      name={name}
+      disabled={disabled}
+      className={cn("bent-radios", className)}
+      {...labels}
+    >
+      {items.map((item) => (
+        <label key={item.value} className="bent-radio-option">
+          <Radio
+            value={item.value}
+            disabled={item.disabled}
+            className="bent-radio"
+          >
+            <RadioIndicator className="bent-radio-indicator" />
+          </Radio>
+          {item.label}
+        </label>
+      ))}
+    </RadioGroup>
   );
 }
 

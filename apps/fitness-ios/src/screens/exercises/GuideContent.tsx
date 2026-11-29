@@ -8,6 +8,7 @@ import { catalogueLinkFor, customExerciseFor, linkToCatalogue } from "@bent/fitn
 import { settingsId } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Exercise } from "@bent/fitness-contracts/domain";
 import type { Guide } from "@bent/fitness-contracts/guides";
+import { reportCopy } from "@bent/fitness-contracts/reports";
 import { useAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
@@ -185,9 +186,13 @@ function GuideSteps({ setup, steps, avoid }: { setup: string; steps: string[]; a
   );
 }
 
-/** The illustration, tappable to view it full screen. */
+/**
+ * The illustration, tappable to view it full screen, and the action that
+ * reports a problem with it.
+ */
 function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
   const [open, setOpen] = useState(false);
+  const navigation = useNavigation();
   const full = guideImage(guide.id);
   return (
     <View className="gap-2">
@@ -229,6 +234,21 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
       <AppText textRole="footnote" tone="muted" className="px-1">
         AI-generated reference. Compare both views with the written cues and video demonstration.
       </AppText>
+      <Pressable
+        testID="exercise-illustration-report"
+        accessibilityRole="button"
+        accessibilityHint="Opens a short form for the app owner"
+        onPress={() => {
+          haptic("light");
+          navigation.navigate("IllustrationReport", { id: guide.id, revision: guide.revision });
+        }}
+        className="min-h-11 flex-row items-center gap-1.5 self-start px-1 active:opacity-60"
+      >
+        <Symbol name="flag" size={13} weight="semibold" tintColorClassName="accent-primary" />
+        <AppText textRole="footnote" weight="semibold" tone="primary">
+          {reportCopy.action}
+        </AppText>
+      </Pressable>
       <IllustrationViewer
         uri={full}
         alt={guide.illustrationAlt}

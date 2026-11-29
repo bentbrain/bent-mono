@@ -14,7 +14,8 @@
     "./custom": "./src/custom.ts",
     "./plan": "./src/plan.ts",
     "./proposal": "./src/proposal.ts",
-    "./week": "./src/week.ts"
+    "./week": "./src/week.ts",
+    "./reports": "./src/reports.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

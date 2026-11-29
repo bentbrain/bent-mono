@@ -1,0 +1,183 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Button } from "@bent/ui/sdk/button";
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Radios,
+  Textarea,
+} from "@bent/ui/sdk/field";
+import {
+  illustrationReportReasons,
+  reportConfirmation,
+  reportCopy,
+  reportProblem,
+} from "@bent/fitness-contracts/reports";
+import type {
+  IllustrationReportReason,
+  IllustrationReportReply,
+} from "@bent/fitness-contracts/reports";
+import { reportIllustration } from "../server/report-functions";
+import { Icon } from "./icons";
+
+const reasons = illustrationReportReasons.map(({ value, label }) => ({
+  value,
+  label,
+}));
+const isReason = (value: string): value is IllustrationReportReason =>
+  reasons.some((reason) => reason.value === value);
+
+/**
+ * "Report a problem with this illustration" under a guide's illustration.
+ * It opens a sheet with a reason, an optional note and, once sent, a
+ * confirmation. Closing it returns focus to the button.
+ */
+export function IllustrationReport({
+  exercise,
+  revision,
+  name,
+}: {
+  exercise: string;
+  /** The revision of the sheet the guide shows. */
+  revision: string;
+  name: string;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const legend = useId();
+  const [reason, setReason] = useState<IllustrationReportReason | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<IllustrationReportReply["status"] | null>(
+    null,
+  );
+  useEffect(() => {
+    const element = dialog.current;
+    return () => element?.close();
+  }, []);
+  function open() {
+    setReason(null);
+    setNote("");
+    setError(null);
+    setSent(null);
+    dialog.current?.showModal();
+  }
+  const close = () => dialog.current?.close();
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    const problem = reportProblem(reason, note);
+    if (problem || !reason) {
+      setError(problem);
+      return;
+    }
+    setError(null);
+    setSending(true);
+    try {
+      const result = await reportIllustration({
+        data: { exercise, revision, reason, note },
+      });
+      if (result.status) setSent(result.status);
+      else setError(result.error);
+    } catch {
+      setError(navigator.onLine ? reportCopy.failed : reportCopy.offline);
+    } finally {
+      setSending(false);
+    }
+  }
+  const confirmation = sent ? reportConfirmation[sent] : null;
+  return (
+    <>
+      <Button
+        className="text-link report-link"
+        aria-haspopup="dialog"
+        onClick={open}
+      >
+        <Icon name="flag" size={16} />
+        {reportCopy.action}
+      </Button>
+      <dialog
+        ref={dialog}
+        className="sheet report-sheet"
+        aria-labelledby={title}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+      >
+        <div className="sheet-body">
+          <div className="sheet-head">
+            <h2 id={title}>{reportCopy.title}</h2>
+            <Button
+              className="icon-button"
+              aria-label="Close report"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </Button>
+          </div>
+          {confirmation ? (
+            <div className="report-sent" role="status">
+              <Icon name="check" size={28} />
+              <h3>{confirmation.title}</h3>
+              <p>{confirmation.body}</p>
+              <Button appearance="primary" onClick={close}>
+                {reportCopy.done}
+              </Button>
+            </div>
+          ) : (
+            <form
+              className="report-form"
+              onSubmit={(event) => void send(event)}
+            >
+              <p className="muted">
+                <strong>{name}</strong> · {reportCopy.intro}
+              </p>
+              <div className="report-reasons">
+                <h3 id={legend}>{reportCopy.reasonLabel}</h3>
+                <Radios
+                  items={reasons}
+                  value={reason}
+                  onValueChange={(next) => {
+                    if (isReason(next)) setReason(next);
+                    setError(null);
+                  }}
+                  aria-labelledby={legend}
+                />
+              </div>
+              <Field>
+                <FieldLabel>{reportCopy.noteLabel}</FieldLabel>
+                <Textarea
+                  value={note}
+                  rows={3}
+                  onValueChange={(next) => {
+                    setNote(next);
+                    setError(null);
+                  }}
+                />
+                <FieldDescription className="report-hint">
+                  {reportCopy.noteHint}
+                </FieldDescription>
+              </Field>
+              {error && <p role="alert">{error}</p>}
+              <div className="form-actions">
+                <Button
+                  appearance="primary"
+                  type="submit"
+                  disabled={sending}
+                  data-agent-confirm={`Sends a report about the ${name} illustration to the app owner`}
+                >
+                  {reportCopy.send}
+                </Button>
+                <Button appearance="outline" onClick={close}>
+                  {reportCopy.cancel}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </dialog>
+    </>
+  );
+}
