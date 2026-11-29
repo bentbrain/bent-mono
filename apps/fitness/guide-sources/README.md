@@ -25,4 +25,8 @@ Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent
 
 ## Releasing new sheets
 
-Revision files are only ever added. The iPhone app loads each sheet from the website at its revision path, so release the website before an iPhone build that uses new revisions, and don't roll the website back to a deployment older than the newest revision a released iPhone build uses. To undo a sheet, install the earlier round again; it gets its own revision and both apps pick it up.
+Revision files are only ever added. The iPhone app loads each sheet from the website at its revision path, so the website must serve every revision a released iPhone build uses:
+
+- Release the website before an iPhone build that uses new revisions. The iPhone release workflow runs `node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build` before it builds and stops if production doesn't serve the build's sheets and thumbnails byte for byte.
+- Before promoting any website deployment, including a rollback, run the same check against the candidate and record `guideAssets: true` in its runtime receipt; `scripts/release-vercel.mjs` refuses a Fitness promotion without it. A rollback to a deployment that predates a released build's revisions fails the check; roll forward instead.
+- To undo a sheet, install the earlier round again. It gets its own revision, which a new build of both apps uses.

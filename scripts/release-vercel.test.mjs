@@ -838,3 +838,24 @@ test("release inputs reject symlinks and broadly readable files", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+test("a Fitness promotion needs the guide picture check", () => {
+  const f = fixture();
+  const fitness = { ...app, name: "fitness" };
+  const inputs = {
+    app: fitness,
+    deployment: f.state.deployment,
+    sha,
+    fingerprint: configurationHash(f.state.project, f.state.definitions),
+  };
+  const receipt = {
+    ...f.receipt,
+    app: "fitness",
+    checks: { applicationSmoke: true },
+  };
+  assert.throws(
+    () => validateRuntime(receipt, inputs),
+    /Application runtime checks have not passed/,
+  );
+  receipt.checks.guideAssets = true;
+  validateRuntime(receipt, inputs);
+});

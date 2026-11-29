@@ -157,7 +157,10 @@ export function validateRuntime(
           "guestGuidePhotos",
           "guestEditorDenied",
         ]
-      : ["applicationSmoke"];
+      : app.name === "fitness"
+        ? // Released iPhone builds load guide pictures from the website.
+          ["applicationSmoke", "guideAssets"]
+        : ["applicationSmoke"];
   if (required.some((name) => receipt.checks?.[name] !== true))
     fail("Application runtime checks have not passed.");
 }

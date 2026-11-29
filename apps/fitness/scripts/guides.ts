@@ -458,6 +458,10 @@ function snapshotOf(
   guide: Guide,
   source: GuideSource,
 ): Snapshot {
+  if (guide.video !== source.video.id)
+    throw new Error(
+      `The ${guide.id} guide links video ${guide.video} but its source follows ${source.video.id}.`,
+    );
   const parts = {
     sheet: sha256(sheet),
     guide: guideChecksum(guide),
@@ -584,22 +588,22 @@ function install(id: string) {
     },
   };
   const files = illustrationFiles(id, revision);
-  // One lock per checkout, whatever work folder each install uses.
-  const lock = join(
-    tmpdir(),
-    `fitness-guide-install-${sha256(fileURLToPath(contractGuides)).slice(0, 16)}`,
-  );
+  // One lock beside the contracts file, so every install into this
+  // checkout waits for the others whatever its work or temporary folder.
+  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
   try {
     mkdirSync(lock);
   } catch {
     throw new Error(`Another install is running; remove ${lock} if it isn't.`);
   }
   // Every output is written next to its destination first, then published
-  // by rename. A failure restores what it can and reports every step that
-  // couldn't be undone.
+  // by rename. A failure moves each backup back into place; a backup that
+  // can't be restored is kept and named in the error.
   const stamp = `${process.pid}-${Date.now()}`;
   const staged: { path: string; temporary: string; backup?: string }[] = [];
   const published: typeof staged = [];
+  const kept: string[] = [];
+  let failed = false;
   try {
     const contracts = readFileSync(contractGuides, "utf8");
     const entry = new RegExp(`(\n    id: "${id}",\n    revision: ")[^"]*(")`);
@@ -613,11 +617,12 @@ function install(id: string) {
     ];
     for (const [url, contents] of outputs) {
       const path = fileURLToPath(url);
-      const temporary = `${path}.${stamp}.new`;
-      writeFileSync(temporary, contents);
-      const step: (typeof staged)[number] = { path, temporary };
+      const step: (typeof staged)[number] = {
+        path,
+        temporary: `${path}.${stamp}.new`,
+      };
       staged.push(step);
-      // Keep the earlier file, if there is one, to restore on failure.
+      writeFileSync(step.temporary, contents);
       const backup = `${path}.${stamp}.old`;
       try {
         copyFileSync(path, backup);
@@ -631,24 +636,35 @@ function install(id: string) {
       published.push(step);
     }
   } catch (error) {
-    const failures: string[] = [];
+    failed = true;
+    const unrestored: string[] = [];
     for (const step of [...published].reverse())
       try {
-        if (step.backup) copyFileSync(step.backup, step.path);
+        if (step.backup) renameSync(step.backup, step.path);
         else rmSync(step.path, { force: true });
       } catch (undo) {
-        failures.push(`${step.path}: ${String(undo)}`);
+        unrestored.push(`${step.path}: ${String(undo)}`);
+        if (step.backup) kept.push(step.backup);
       }
-    if (failures.length)
+    if (unrestored.length)
       throw new Error(
-        `${String(error)}\nThese files couldn't be restored:\n${failures.join("\n")}`,
+        `${String(error)}\nThese files couldn't be restored; their earlier versions are kept beside them:\n${unrestored.join("\n")}`,
       );
     throw error;
   } finally {
     for (const step of staged)
       for (const leftover of [step.temporary, step.backup])
-        if (leftover) rmSync(leftover, { force: true });
-    rmSync(lock, { recursive: true, force: true });
+        if (leftover && !kept.includes(leftover))
+          try {
+            rmSync(leftover, { force: true });
+          } catch {
+            if (failed) kept.push(leftover);
+          }
+    try {
+      rmSync(lock, { recursive: true, force: true });
+    } catch {
+      console.error(`Remove ${lock} before the next install.`);
+    }
   }
   console.log(`Installed round ${round} of ${id} as ${revision}.`);
 }
@@ -661,7 +677,13 @@ function install(id: string) {
  * Images are copied next to the page so the folder can be shared as it is.
  */
 function page(batch: string, items: string[]) {
-  const directory = folder("batches", batch);
+  // Each run writes a new folder, and its page last, so an earlier page
+  // never points at images from a later run.
+  const directory = folder(
+    "batches",
+    batch,
+    new Date().toISOString().replace(/[:.]/g, "-"),
+  );
   const drafts = option("--drafts");
   // Each card reads its sheet, guide and source once and renders from those
   // same inputs, so a pass is shown only beside the files it covers.
@@ -681,12 +703,12 @@ function page(batch: string, items: string[]) {
       const rounds = files
         .map((file) => /^round-(\d+)\.png$/.exec(file)?.[1])
         .filter((round): round is string => round !== undefined)
-        .map(Number)
-        .sort((a, b) => a - b);
+        .sort((a, b) => Number(a) - Number(b));
+      // Rounds keep the spelling of their file names; numbers only sort them.
       const round =
         chosen === undefined
           ? rounds.at(-1)
-          : Number(checked(chosen, roundPattern, "round"));
+          : checked(chosen, roundPattern, "round");
       const source = readSource(id);
       const draftFile = drafts
         ? readIfPresent(join(drafts, `${id}.json`))

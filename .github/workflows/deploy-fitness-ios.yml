@@ -170,6 +170,9 @@ jobs:
           set -euo pipefail
           node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-build.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-build.json"
+      - name: Require production to serve the build's guide pictures
+        timeout-minutes: 5
+        run: node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build
       - name: Build on EAS
         timeout-minutes: 150
         working-directory: apps/fitness-ios
