@@ -361,6 +361,50 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "every statement a raise runs gives up on a held lock in time, and tries again",
+  async () => {
+    const sql = database();
+    // Something holds the stored contract's table exclusively, so even the
+    // raise's first read of it waits.
+    const holding = gate();
+    const hold = sql.begin(async (tx) => {
+      await tx`LOCK TABLE fitness_records_contract IN ACCESS EXCLUSIVE MODE`;
+      holding.reached();
+      await holding.held;
+    });
+    await holding.at;
+    const pauses: number[] = [];
+    const retry = {
+      attempts: 2,
+      lockTimeoutMs: 100,
+      wait: async (ms: number) => void pauses.push(ms),
+    };
+    const started = performance.now();
+    await expect(
+      raiseContract(database(), ["5", "--testflight-build", "15"], {
+        get: () =>
+          Promise.resolve(
+            Response.json({ highest: 6, minimum: 4, deployment: null }),
+          ),
+        gh: () => Promise.reject(new Error("Not checked")),
+        retry,
+      }),
+    ).rejects.toThrow("stayed in use through 2 attempts");
+    await expect(raiseStored(sql, 5, 15, retry)).rejects.toThrow(
+      "stayed in use through 2 attempts",
+    );
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(pauses).toHaveLength(2);
+    holding.release();
+    await hold;
+    expect(await raiseStored(sql, 5, 15, { lockTimeoutMs: 100 })).toEqual({
+      before: 4,
+      after: 5,
+    });
+  },
+);
+
+test.skipIf(!configured)(
   "main's saves running alongside a raise either finish first or meet the tombstone",
   async () => {
     await earlier.saveRecord(owner, {

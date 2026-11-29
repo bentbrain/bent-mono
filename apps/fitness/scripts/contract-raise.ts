@@ -19,7 +19,7 @@
  * /api/contract again to show production serves the new minimum.
  */
 import { z } from "zod";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { fenceTables, lockBusy } from "../src/server/fence";
 
 const production = "https://fitness.bent.build";
@@ -254,57 +254,33 @@ async function githubApi(path: string, raw = false) {
 const storedRow = z.object({ contract: z.number().int().positive() });
 
 /** The stored records contract. Refuses when schema.sql hasn't been applied. */
-export async function storedContract(sql: Sql) {
-  const [row] =
-    await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
-  if (!row)
-    throw new RaiseRefused(
-      "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
-    );
-  return storedRow.parse(row).contract;
-}
-
 type RaiseRetry = {
   attempts?: number;
   wait?: (ms: number) => Promise<void>;
+  /** How long any statement waits for a lock before the attempt rolls back. */
+  lockTimeoutMs?: number;
 };
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Stores `target` as the records contract unless the stored one is already
- * that or higher, in one transaction. It takes the lock on the stored
- * contract first, without waiting, and holds new loads and saves until it
- * commits. It then moves the fenced tables to
- * their names for `target`, leaving tombstones under the earlier names,
- * and writes the new contract. Nothing outside the database is awaited
- * while the lock is held. While earlier code is using the tables, the
- * transaction rolls back and runs again after a growing pause, up to
- * `attempts` times.
+ * Runs `work` in a transaction whose statements each wait at most
+ * `lockTimeoutMs` for a lock. While locks stay busy, the transaction rolls
+ * back and runs again after a growing pause, up to `attempts` times.
  */
-export async function raiseStored(
+async function withLockRetry<T>(
   sql: Sql,
-  target: number,
-  testflightBuild: number | null,
-  { attempts = 40, wait = sleep }: RaiseRetry = {},
-) {
+  work: (tx: TransactionSql) => Promise<T>,
+  { attempts = 40, wait = sleep, lockTimeoutMs = 2000 }: RaiseRetry = {},
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await sql.begin(async (tx) => {
-        const [row] =
-          // Without waiting: a load or save holding the stored contract
-          // makes this attempt roll back and the next one try again.
-          await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE NOWAIT`;
-        if (!row)
-          throw new RaiseRefused(
-            "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
-          );
-        const before = storedRow.parse(row).contract;
-        if (before >= target) return { before, after: before };
-        await fenceTables(tx, before, target);
-        await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
-        return { before, after: target };
-      });
+      return (await sql.begin(async (tx) => {
+        await tx.unsafe(
+          `SET LOCAL lock_timeout = '${Math.max(1, Math.floor(lockTimeoutMs))}ms'`,
+        );
+        return work(tx);
+      })) as T;
     } catch (error) {
       // A load or save held the stored contract, or earlier code was using
       // the tables. The transaction rolled back, so try again shortly.
@@ -318,20 +294,76 @@ export async function raiseStored(
   }
 }
 
+/** The stored records contract. Refuses when schema.sql hasn't been applied. */
+export async function storedContract(sql: Sql, retry: RaiseRetry = {}) {
+  return withLockRetry(
+    sql,
+    async (tx) => {
+      const [row] =
+        await tx`SELECT contract FROM fitness_records_contract WHERE singleton`;
+      if (!row)
+        throw new RaiseRefused(
+          "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
+        );
+      return storedRow.parse(row).contract;
+    },
+    retry,
+  );
+}
+
+/**
+ * Stores `target` as the records contract unless the stored one is already
+ * that or higher, in one transaction. It takes the lock on the stored
+ * contract first, without waiting, and holds new loads and saves until it
+ * commits. It then moves the fenced tables to
+ * their names for `target`, leaving tombstones under the earlier names,
+ * and writes the new contract. Nothing outside the database is awaited
+ * while the lock is held. Every statement waits at most `lockTimeoutMs`
+ * for a lock; while the stored contract or the tables stay busy, the
+ * transaction rolls back and runs again after a growing pause, up to
+ * `attempts` times.
+ */
+export async function raiseStored(
+  sql: Sql,
+  target: number,
+  testflightBuild: number | null,
+  retry: RaiseRetry = {},
+) {
+  return withLockRetry(
+    sql,
+    async (tx) => {
+      const [row] =
+        // Without waiting: a load or save holding the stored contract
+        // makes this attempt roll back and the next one try again.
+        await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE NOWAIT`;
+      if (!row)
+        throw new RaiseRefused(
+          "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
+        );
+      const before = storedRow.parse(row).contract;
+      if (before >= target) return { before, after: before };
+      await fenceTables(tx, before, target);
+      await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
+      return { before, after: target };
+    },
+    retry,
+  );
+}
+
 /** Checks production and TestFlight, then raises the stored contract. */
 export async function raiseContract(
   sql: Sql,
   args: readonly string[],
-  checks: { get?: Fetch; gh?: Gh } = {},
+  checks: { get?: Fetch; gh?: Gh; retry?: RaiseRetry } = {},
 ) {
   const { target, testflightBuild } = raiseArguments(args);
-  const stored = await storedContract(sql);
+  const stored = await storedContract(sql, checks.retry);
   if (stored >= target)
     return `Fitness already stores records contract ${stored}. Nothing changed.`;
   // Every outside check runs before the lock is taken.
   const served = await checkProduction(target, checks.get);
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
-  const raised = await raiseStored(sql, target, testflightBuild);
+  const raised = await raiseStored(sql, target, testflightBuild, checks.retry);
   if (raised.after === raised.before)
     return `Fitness already stores records contract ${raised.before}. Nothing changed.`;
   const lines = [
