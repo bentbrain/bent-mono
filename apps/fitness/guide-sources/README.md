@@ -23,6 +23,15 @@ A source record holds:
 
 Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent-fitness-guides`) and are never committed. `FITNESS_GUIDE_SOURCES` names a folder of draft source records for exercises not yet in the catalogue.
 
+## Reports
+
+People can report that an illustration looks wrong from its guide, on the website and in the iPhone app. Each report names the exercise, the revision of the sheet they saw, a reason and an optional note. To act on them:
+
+1. `bun run reports:illustrations` with the production `DATABASE_URL` lists open reports by exercise and revision, with their counts, reasons and notes. `--json` prints the same list for scripts. A sheet marked as an earlier sheet has already been replaced; check whether the current one has the same problem.
+2. Copy the reported sheet, `public/exercise-guides/<id>-<revision>.png`, into `$FITNESS_GUIDE_WORK/<id>/` as `round-<n>.png`, where `<n>` is the next unused round, and run `bun scripts/guides.ts snapshot <id> <n>`. Give the reviewer the snapshot, the guide text, the variation, the key frames and the report reasons and notes. The review starts with `SNAPSHOT: <hash>` as any other round.
+3. If the reviewer agrees the sheet is wrong, redraw it through the normal loop, with the review's notes and the report reasons in the fix file. `panels <id> <n+1> --base <round> --only <frames> --fix-file <notes>` redraws the named frames and copies the others from `round-<round>/`, so `--base` names the approved round whose frames are still in the work folder (its `approval.json` records it). When those frames are gone, `panels <id> <n+1> --fix-file <notes>` redraws all six. `compose` typesets the view and phase labels and the footer cues from the source record's `variation`, so for wrong labels correct them there, copy the approved round's frames into `round-<n+1>/` and skip `panels`. Then `compose <id> <n+1>`, snapshot and review it, for up to four reviewed rounds, followed by the owner's approval and `install`. Release the new revision as below.
+4. `bun run reports:illustrations --resolve <id>:<revision>` resolves that sheet's open reports, once it's replaced or the reviewer finds it correct. `--resolve <id>` resolves every revision of the exercise. Someone who sees a problem again can send a new report.
+
 ## Releasing new sheets
 
 Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. `public/exercise-guides/manifest.json` lists them all with their hashes, and the site serves it.

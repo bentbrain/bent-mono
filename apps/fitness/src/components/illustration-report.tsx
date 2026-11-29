@@ -1,0 +1,214 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Button } from "@bent/ui/sdk/button";
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Radios,
+  Textarea,
+} from "@bent/ui/sdk/field";
+import {
+  illustrationReportReasons,
+  reportConfirmation,
+  reportCopy,
+  reportProblem,
+  reportQueue,
+} from "@bent/fitness-contracts/reports";
+import type {
+  IllustrationReportReason,
+  IllustrationReportReply,
+} from "@bent/fitness-contracts/reports";
+import { reportIllustration } from "../server/report-functions";
+import { useAccount } from "./account-context";
+import { Icon } from "./icons";
+
+const reasons = illustrationReportReasons.map(({ value, label }) => ({
+  value,
+  label,
+}));
+/** Reports of one sheet go one at a time, so the latest is saved last. */
+const queued = reportQueue();
+const isReason = (value: string): value is IllustrationReportReason =>
+  reasons.some((reason) => reason.value === value);
+
+/**
+ * "Report a problem with this illustration" under a guide's illustration.
+ * It opens a sheet with a reason, an optional note and, once sent, a
+ * confirmation. Closing it returns focus to the button.
+ */
+export function IllustrationReport({
+  exercise,
+  revision,
+  name,
+}: {
+  exercise: string;
+  /** The revision of the sheet the guide shows. */
+  revision: string;
+  name: string;
+}) {
+  const { owner } = useAccount();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const legend = useId();
+  const [reason, setReason] = useState<IllustrationReportReason | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<IllustrationReportReply["status"] | null>(
+    null,
+  );
+  // Each opening of the sheet starts a new report. A reply to an earlier
+  // one never changes the form shown now.
+  const opened = useRef(0);
+  const done = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    return () => element?.close();
+  }, []);
+  useEffect(() => {
+    if (sent) done.current?.focus();
+  }, [sent]);
+  function open() {
+    opened.current += 1;
+    setReason(null);
+    setNote("");
+    setError(null);
+    setSending(false);
+    setSent(null);
+    dialog.current?.showModal();
+  }
+  const close = () => dialog.current?.close();
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    const problem = reportProblem(reason, note);
+    if (problem || !reason) {
+      setError(problem);
+      return;
+    }
+    setError(null);
+    setSending(true);
+    const sheet = opened.current;
+    const current = () => sheet === opened.current;
+    try {
+      const result = await queued({ exercise, revision }, () =>
+        reportIllustration({
+          data: {
+            owner,
+            report: { exercise, revision, reason, note: note.trim() },
+          },
+        }),
+      );
+      if (!current()) return;
+      if (result.status) setSent(result.status);
+      else setError(result.error);
+    } catch {
+      if (current())
+        setError(navigator.onLine ? reportCopy.failed : reportCopy.offline);
+    } finally {
+      if (current()) setSending(false);
+    }
+  }
+  const confirmation = sent ? reportConfirmation[sent] : null;
+  return (
+    <>
+      <Button
+        className="text-link report-link"
+        aria-haspopup="dialog"
+        onClick={open}
+      >
+        <Icon name="flag" size={16} />
+        {reportCopy.action}
+      </Button>
+      <dialog
+        ref={dialog}
+        className="sheet report-sheet"
+        aria-labelledby={title}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+      >
+        <div className="sheet-body">
+          <div className="sheet-head">
+            <h2 id={title}>{reportCopy.title}</h2>
+            <Button
+              className="icon-button"
+              aria-label="Close report"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </Button>
+          </div>
+          {confirmation ? (
+            <div className="report-sent" role="status">
+              <Icon name="check" size={28} />
+              <h3>{confirmation.title}</h3>
+              <p>{confirmation.body}</p>
+              <Button ref={done} appearance="primary" onClick={close}>
+                {reportCopy.done}
+              </Button>
+            </div>
+          ) : (
+            <form
+              className="report-form"
+              onSubmit={(event) => void send(event)}
+            >
+              <p className="muted">
+                <strong>{name}</strong> · {reportCopy.intro}
+              </p>
+              <div className="report-reasons">
+                <h3 id={legend}>{reportCopy.reasonLabel}</h3>
+                <Radios
+                  items={reasons}
+                  value={reason}
+                  // The report sends the values shown when Send was pressed.
+                  disabled={sending}
+                  onValueChange={(next) => {
+                    if (isReason(next)) setReason(next);
+                    setError(null);
+                  }}
+                  aria-labelledby={legend}
+                />
+              </div>
+              <Field>
+                <FieldLabel>
+                  {reason === "other"
+                    ? reportCopy.noteRequiredLabel
+                    : reportCopy.noteLabel}
+                </FieldLabel>
+                <Textarea
+                  value={note}
+                  rows={3}
+                  disabled={sending}
+                  onValueChange={(next) => {
+                    setNote(next);
+                    setError(null);
+                  }}
+                />
+                <FieldDescription className="report-hint">
+                  {reportCopy.noteHint}
+                </FieldDescription>
+              </Field>
+              {error && <p role="alert">{error}</p>}
+              <div className="form-actions">
+                <Button
+                  appearance="primary"
+                  type="submit"
+                  disabled={sending}
+                  aria-busy={sending || undefined}
+                  data-agent-confirm={`Sends a report about the ${name} illustration to the app owner`}
+                >
+                  {sending ? reportCopy.sending : reportCopy.send}
+                </Button>
+                <Button appearance="outline" onClick={close}>
+                  {reportCopy.cancel}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </dialog>
+    </>
+  );
+}

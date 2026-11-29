@@ -8,6 +8,8 @@ import {
 import type { PhotoSummary, PhotoUpload } from "@bent/fitness-contracts";
 import { resultSchema } from "@bent/fitness-contracts/domain";
 import type { Mutation, SaveResult } from "@bent/fitness-contracts/domain";
+import { IllustrationReportReply } from "@bent/fitness-contracts/reports";
+import type { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { OfflineError } from "./sync-engine";
 
 /** A reply from Fitness that was not a success. `message` is safe to show. */
@@ -52,6 +54,8 @@ export function createApi(
     generation = session.generation(),
     retried = false,
   ): Promise<Response> {
+    // A request queued under an earlier sign-in is never sent.
+    if (generation !== session.generation()) throw new SignedOutError();
     const token = await session.token({ generation });
     if (generation !== session.generation()) throw new SignedOutError();
     let response: Response;
@@ -144,6 +148,19 @@ export function createApi(
           Authorization: `Bearer ${await session.token({ generation: session.generation() })}`,
         },
       };
+    },
+    /**
+     * Reports that an exercise illustration looks wrong. `updated` means the
+     * account had already reported that sheet. With `generation`, only under
+     * that sign-in.
+     */
+    async reportIllustration(report: IllustrationReport, generation?: number): Promise<IllustrationReportReply> {
+      return read(
+        "/api/app/illustration-reports",
+        json(report),
+        async (response) => IllustrationReportReply.parse(await response.json()),
+        generation,
+      );
     },
     /** The account export as text. */
     async exportAccount() {

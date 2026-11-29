@@ -37,12 +37,15 @@ test.beforeEach(async () => {
     const users = z.array(z.object({ id: z.string() })).parse(await r.json());
     for (const user of users) {
       const sql = database();
-      // Plan proposals reference the account. Databases that haven't had
-      // the proposals table applied yet have none to remove.
-      const [{ proposals }] =
-        await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals`;
+      // Plan proposals and illustration reports reference the account.
+      // Databases that haven't had those tables applied yet have none to
+      // remove.
+      const [{ proposals, reports }] =
+        await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
       if (proposals)
         await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
+      if (reports)
+        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;

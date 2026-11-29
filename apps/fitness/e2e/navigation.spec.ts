@@ -21,7 +21,7 @@ import { customPrescription } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { storePlan } from "@bent/fitness-contracts/proposal";
 import { settleWrites, trackWrites } from "./quiescence";
-import { guideImagePath } from "@bent/fitness-contracts/guides";
+import { guideImagePath, guides } from "@bent/fitness-contracts/guides";
 const email = "fitness-a+clerk_test@example.com";
 const exportSchema = z.object({ records: z.array(recordSchema) });
 test.afterEach(async ({ context }) => {
@@ -30,6 +30,30 @@ test.afterEach(async ({ context }) => {
 test.beforeAll(async () => {
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });
+/**
+ * Removes the synthetic account's illustration reports, so a run that ends
+ * mid-test leaves none behind for other runs' account cleanup.
+ */
+async function removeIllustrationReports() {
+  const secret = process.env.CLERK_SECRET_KEY;
+  const url = process.env.DATABASE_URL;
+  if (!secret || !url) return;
+  const response = await fetch(
+    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
+    { headers: { Authorization: `Bearer ${secret}` } },
+  );
+  if (!response.ok) throw Error("Synthetic account lookup failed");
+  const users = z
+    .array(z.object({ id: z.string() }))
+    .parse(await response.json());
+  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  try {
+    for (const user of users)
+      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
+  } finally {
+    await sql.end();
+  }
+}
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
   page.setDefaultTimeout(10000);
@@ -47,13 +71,16 @@ test.beforeEach(async ({ page, context }) => {
     .parse(await response.json());
   const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
   try {
-    // Plan proposals reference the account. Databases that haven't had
-    // the proposals table applied yet have none to remove.
-    const [{ proposals }] =
-      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals`;
+    // Plan proposals and illustration reports reference the account.
+    // Databases that haven't had those tables applied yet have none to
+    // remove.
+    const [{ proposals, reports }] =
+      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
     for (const user of users) {
       if (proposals)
         await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
+      if (reports)
+        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
@@ -2841,6 +2868,167 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
     "plank",
     facePull.id,
   ]);
+});
+
+const reportsSchema = z.object({
+  illustrationReports: z.array(
+    z.object({
+      exercise: z.string(),
+      revision: z.string(),
+      reason: z.string(),
+      note: z.string(),
+      status: z.string(),
+    }),
+  ),
+});
+async function illustrationReports(page: Page) {
+  return reportsSchema.parse(
+    await (await page.request.get("/api/export")).json(),
+  ).illustrationReports;
+}
+
+test("an illustration takes one problem report per sheet, from its page or a guide sheet", async ({
+  page,
+}, info) => {
+  const squat = guides.find((guide) => guide.id === "squat");
+  if (!squat) throw Error("Missing squat guide");
+  try {
+    await page.goto("/guides?exercise=squat");
+    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await page.screenshot({
+      path: `private/screenshots/report-guide-${info.project.name}.png`,
+      fullPage: true,
+    });
+    const open = page.getByRole("button", {
+      name: "Report a problem with this illustration",
+    });
+    await open.click();
+    const form = page.getByRole("dialog", { name: "Report a problem" });
+    await expect(form).toContainText("Goblet squat");
+    await expect(form.getByRole("radio")).toHaveCount(5);
+    await expect(form.locator(".bent-radio-option")).toHaveText([
+      "Doesn't match the video",
+      "Body position looks wrong",
+      "Equipment looks wrong",
+      "Labels are wrong",
+      "Other",
+    ]);
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect(form.getByRole("alert")).toHaveText(
+      "Choose what looks wrong.",
+    );
+    await form.getByRole("radio", { name: "Other" }).click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect(form.getByRole("alert")).toHaveText(
+      "Add a note that says what looks wrong.",
+    );
+    // Other needs a note, so its label drops "(optional)".
+    await form
+      .getByRole("textbox", { name: "Note", exact: true })
+      .fill("  The dumbbell has no handle  ");
+    await page.screenshot({
+      path: `private/screenshots/report-form-${info.project.name}.png`,
+    });
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect(form.getByRole("status")).toContainText("Report sent");
+    await expect(form.getByRole("button", { name: "Done" })).toBeFocused();
+    await page.screenshot({
+      path: `private/screenshots/report-sent-${info.project.name}.png`,
+    });
+    await form.getByRole("button", { name: "Done" }).click();
+    await expect(form).toBeHidden();
+    await expect(open).toBeFocused();
+    expect(await illustrationReports(page)).toEqual([
+      {
+        exercise: "squat",
+        revision: squat.revision,
+        reason: "other",
+        note: "The dumbbell has no handle",
+        status: "open",
+      },
+    ]);
+
+    // Reporting the same sheet from a guide sheet replaces the reason and note.
+    await page.goto("/?date=2026-01-05");
+    await page
+      .getByRole("link", { name: "View workout plan", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "How to do Goblet squat", exact: true })
+      .first()
+      .click();
+    const guide = page.getByRole("dialog", { name: "Goblet squat" });
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await form.getByRole("radio", { name: "Labels are wrong" }).click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect(form.getByRole("status")).toContainText("Report updated");
+    await expect(form.getByRole("status")).toContainText(
+      "You'd already reported this illustration",
+    );
+    await form.getByRole("button", { name: "Done" }).click();
+    await expect(form).toBeHidden();
+    await expect(guide).toBeVisible();
+    expect(
+      (await illustrationReports(page)).map(({ reason, note }) => ({
+        reason,
+        note,
+      })),
+    ).toEqual([{ reason: "labels", note: "" }]);
+
+    // A report sent after the sheet closed and opened again waits for the
+    // earlier one, so Fitness saves the later reason last, and the earlier
+    // reply doesn't change the reopened sheet.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let sends = 0;
+    await page.route("**/_serverFn/**", async (route) => {
+      if (route.request().method() === "POST") sends += 1;
+      if (sends === 1) await held;
+      await route.continue();
+    });
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect.poll(() => sends).toBe(1);
+    await form.getByRole("button", { name: "Close report" }).click();
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await form
+      .getByRole("radio", { name: "Body position looks wrong" })
+      .click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    // The form keeps the values it's sending until Fitness replies.
+    await expect(form.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await expect(
+      form.getByRole("radio", { name: "Other", exact: true }),
+    ).toBeDisabled();
+    await expect(form.getByRole("textbox")).toBeDisabled();
+    expect(sends).toBe(1);
+    release();
+    await expect(form.getByRole("status")).toContainText("Report updated");
+    expect(sends).toBe(2);
+    await page.unroute("**/_serverFn/**");
+    await form.getByRole("button", { name: "Done" }).click();
+    expect(
+      (await illustrationReports(page)).map(({ reason }) => reason),
+    ).toEqual(["body"]);
+
+    // Cancel leaves the report as it was.
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await expect(form.getByRole("radio", { name: "Other" })).not.toBeChecked();
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toBeHidden();
+    expect(await illustrationReports(page)).toHaveLength(1);
+  } finally {
+    await removeIllustrationReports();
+  }
 });
 
 test("a proposal shows the exercises an assistant wrote and accepting saves them", async ({

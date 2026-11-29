@@ -114,6 +114,15 @@ function Privacy() {
         import, Fitness deletes it the next time any iPhone connects.
       </p>
       <p>
+        When you report a problem with an exercise illustration, Fitness keeps
+        the exercise, the version of the illustration you were viewing, the
+        reason you chose, your note and when you sent it, linked to your
+        account. The app owner's list of reports leaves out the accounts that
+        sent them, and the owner marks each report resolved once the
+        illustration has been checked. Reports stay with your account and are
+        part of its export.
+      </p>
+      <p>
         On the iPhone, the app keeps the Health sync device key in the Keychain
         on that device only. Its sync progress file holds Health query
         positions, the IDs of samples waiting to be sent and counts from recent
