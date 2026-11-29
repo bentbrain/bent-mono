@@ -1,4 +1,3 @@
-import { Pebble } from "../../ui/Pebble";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, View } from "react-native";
@@ -55,16 +54,13 @@ export function FoodScreen(): JSX.Element {
   useLayoutEffect(() => {
     navigation.setOptions({
       headerRight: () => (
-        <View className="flex-row items-center gap-2">
-          <Pebble size={24} />
-          <IconButton
-            tone="plain"
-            icon="plus"
-            label="Add food"
-            onPress={() => navigation.navigate("FoodMeal", { date })}
-            testID="food-add"
-          />
-        </View>
+        <IconButton
+          tone="plain"
+          icon="plus"
+          label="Add food"
+          onPress={() => navigation.navigate("FoodMeal", { date })}
+          testID="food-add"
+        />
       ),
     });
   }, [navigation, date]);

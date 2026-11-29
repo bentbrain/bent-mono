@@ -34,6 +34,20 @@ final class ScreenTourTests: XCTestCase {
     app.descendants(matching: .any)[id].firstMatch
   }
 
+  @discardableResult
+  private func assertHeaderHasNoPebble(
+    _ title: String, control identifier: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> XCUIElement {
+    let header = app.navigationBars[title]
+    XCTAssertTrue(header.waitForExistence(timeout: 5), "The \(title) navigation bar is missing.", file: file, line: line)
+    let control = header.descendants(matching: .any)[identifier].firstMatch
+    XCTAssertTrue(control.exists, "The \(identifier) control is missing from \(title).", file: file, line: line)
+    let art = header.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "pebble-")).firstMatch
+    XCTAssertFalse(art.exists, "Pebble appears in the \(title) navigation bar.", file: file, line: line)
+    return control
+  }
+
   /// Taps the element with this test ID or label, if it appears.
   @discardableResult
   private func tap(_ id: String, timeout: TimeInterval = 5) -> Bool {
@@ -343,6 +357,23 @@ final class ScreenTourTests: XCTestCase {
     captureScreen("reminders-08-banner-closed-app")
     shownReminder().tap()
     assertWeekShowsToday("reminders-09-cold-launch-week")
+  }
+
+  func testHeaderControls() throws {
+    app.launch()
+    if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
+    XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
+    assertHeaderHasNoPebble("Your week", control: "sync-status")
+    capture("header-week")
+
+    openTab("Food")
+    let addFood = assertHeaderHasNoPebble("Food", control: "food-add")
+    capture("header-food")
+    guard addFood.exists else { return }
+    addFood.tap()
+    assertHeaderHasNoPebble("Add food", control: "meal-cancel")
+    capture("header-add-food")
   }
 
   func testScreenTour() throws {
