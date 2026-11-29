@@ -356,7 +356,9 @@ export function ExerciseList({
     : -1;
   return workout.exercises.map((exercise, ei) => {
     const p = exercise.prescription;
-    const previous = history ? lastExercise(history, p.id) : undefined;
+    const previous = history
+      ? lastExercise(history, p.id, settings.exerciseLinks)
+      : undefined;
     const advice = history ? progression(p, previous, settings) : undefined;
     function act(si: number, set: SetEntry, change: Partial<SetEntry>) {
       inputs.commit({

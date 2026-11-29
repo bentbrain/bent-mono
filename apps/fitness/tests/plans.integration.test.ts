@@ -22,7 +22,7 @@ import {
   localDate,
   settingsId,
 } from "@bent/fitness-contracts/domain";
-import type { Settings } from "@bent/fitness-contracts/domain";
+import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -535,7 +535,7 @@ test.skipIf(!configured)(
   },
 );
 
-const sledPush = {
+const sledPush: CustomExercise = {
   id: "custom-sled-push",
   name: "Sled Push",
   equipment: [],
@@ -603,12 +603,22 @@ test.skipIf(!configured)(
             ...sledPush,
             id: "custom-goblet-squat",
             name: "Goblet squats",
+            equipment: ["dumbbells"],
             load: "dumbbell",
             mode: "reps",
             min: 8,
             max: 12,
           },
           sledPush,
+        ],
+        routines: [
+          ...withCustom.routines,
+          {
+            name: "Legs",
+            exercises: [
+              { id: "custom-goblet-squat", sets: 3, min: 8, max: 12 },
+            ],
+          },
         ],
       }),
     ).toContain("in the exercise catalogue as squat");
@@ -657,6 +667,37 @@ test.skipIf(!configured)(
     expect(after?.data.kind === "settings" && after.data.customExercises).toBe(
       undefined,
     );
+    // A name longer than a movement's isn't counted.
+    const story: CustomExercise = {
+      ...sledPush,
+      id: "custom-towel-knee-extension",
+      name: "Towel knee extension after my operation last spring",
+      load: "bodyweight",
+      pattern: "isolation",
+      mode: "reps",
+      min: 10,
+      max: 15,
+    };
+    const long = await call(
+      "fitness_propose_plan",
+      {
+        requestId: key(),
+        ...proposal,
+        customExercises: [story],
+        routines: [
+          proposal.routines[0],
+          {
+            name: "Full body B",
+            exercises: [{ id: story.id, sets: 2, min: 10, max: 15 }],
+          },
+        ],
+      },
+      proposed,
+    );
+    await accept(writer, long.proposal.id);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name LIKE 'towel knee%'`,
+    ).toHaveLength(0);
     // The demand rows name no account.
     const columns =
       await sql`SELECT column_name FROM information_schema.columns WHERE table_name='fitness_custom_exercise_demand' AND table_schema=current_schema() ORDER BY ordinal_position`;

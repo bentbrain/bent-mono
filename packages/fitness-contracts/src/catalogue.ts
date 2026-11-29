@@ -260,7 +260,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "press",
     name: "Seated dumbbell shoulder press",
-    aliases: ["Dumbbell shoulder press", "Seated shoulder press"],
+    aliases: ["Seated dumbbell press"],
     equipment: ["dumbbells", "adjustable-bench"],
     load: "dumbbell",
     pattern: "vertical-push",

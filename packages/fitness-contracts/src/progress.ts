@@ -101,7 +101,10 @@ function bestSet(exercise: Workout["exercises"][number], band: boolean) {
  * measurement and sides, oldest session first. Corrections replace or hide
  * their original workouts.
  */
-export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
+export function strengthSeries(
+  records: RecordEntry[],
+  links?: Settings["exerciseLinks"],
+): StrengthSeries[] {
   const workouts = trainingRecords(records)
     .flatMap((record) =>
       record.data.kind === "workout" && record.data.finishedAt
@@ -123,8 +126,10 @@ export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
       // A weighed exercise recorded with a load type other than the one it
       // would have without one charts apart. Timed holds record seconds
       // whatever the load type, so they keep one chart.
-      const implicit = loadTypeOf({ id: p.id, mode: p.mode });
-      const key = `${p.id}:${p.mode}:${p.side ? "sides" : "single"}${
+      // A custom exercise switched to a catalogue entry charts with it.
+      const id = links?.[p.id] ?? p.id;
+      const implicit = loadTypeOf({ id, mode: p.mode });
+      const key = `${id}:${p.mode}:${p.side ? "sides" : "single"}${
         load === implicit || p.mode === "seconds" ? "" : `:${load}`
       }`;
       const entry = series.get(key) ?? {

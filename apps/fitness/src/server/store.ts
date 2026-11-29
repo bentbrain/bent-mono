@@ -197,10 +197,14 @@ export async function decideProposal(
     return proposalOf(row);
   });
 }
+/** The longest exercise name demand counts, in words and characters. */
+const demandName = { words: 6, characters: 60 };
 /**
  * Counts the custom exercises an accepted plan adds, by normalised name,
  * equipment, load type and movement pattern, so the catalogue can grow
- * toward what people train. Nothing about the account is recorded.
+ * toward what people train. Nothing about the account is recorded. Names
+ * longer than a movement's name are left out, since they may describe
+ * the person rather than the exercise.
  */
 async function recordCustomExerciseDemand(
   sql: TransactionSql,
@@ -217,9 +221,19 @@ async function recordCustomExerciseDemand(
       load: exercise.load,
       pattern: exercise.pattern,
     };
-    if (row.name) rows.set(JSON.stringify(row), row);
+    if (
+      row.name &&
+      row.name.length <= demandName.characters &&
+      row.name.split(" ").length <= demandName.words
+    )
+      rows.set(JSON.stringify(row), row);
   }
-  for (const { name, equipment, load, pattern } of rows.values())
+  // Every acceptance updates rows in the same order, so two at once can't
+  // each wait on a row the other holds.
+  const ordered = [...rows.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, row]) => row);
+  for (const { name, equipment, load, pattern } of ordered)
     await sql`INSERT INTO fitness_custom_exercise_demand(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=fitness_custom_exercise_demand.requests+1, last_requested=current_date`;
 }
 /**

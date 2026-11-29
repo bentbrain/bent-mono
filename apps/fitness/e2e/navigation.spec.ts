@@ -2828,6 +2828,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
   expect(saved.customExercises?.map((e) => e.id)).toEqual([facePull.id]);
+  expect(saved.exerciseLinks).toEqual({ [sideRaise.id]: "raise" });
   expect(saved.routines[0]?.exercises.map((e) => e.id)).toEqual([
     "squat",
     "bench",

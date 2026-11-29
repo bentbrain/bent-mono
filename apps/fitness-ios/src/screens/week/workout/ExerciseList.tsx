@@ -133,7 +133,7 @@ function ExerciseCard({
   const exercise = workout.exercises[ei];
   if (!exercise) return null;
   const p = exercise.prescription;
-  const previous = history ? lastExercise(history, p.id) : undefined;
+  const previous = history ? lastExercise(history, p.id, settings.exerciseLinks) : undefined;
   const advice = history ? progression(p, previous, settings) : undefined;
   const fields = setInputs(p, settings.units);
 

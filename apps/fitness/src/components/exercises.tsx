@@ -97,7 +97,7 @@ function RecordingFacts({
       .map((exercise) => ({ routine: routine.name, exercise })),
   );
   const measured = inPlan[0]?.exercise ?? fallback;
-  const previous = lastExercise(sync.records, id);
+  const previous = lastExercise(sync.records, id, settings.exerciseLinks);
   if (!measured) return null;
   return (
     <div className="fact-list">
@@ -213,7 +213,7 @@ function WrittenDetail({
   return (
     <div
       className="exercise-detail is-written"
-      data-feedback-id={`guide-${custom.id}`}
+      data-feedback-id="guide-written"
       data-feedback-private
       data-feedback-redact
     >
@@ -398,7 +398,12 @@ export function ExerciseHelp({
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
       >
-        <div className="sheet-body">
+        <div
+          className="sheet-body"
+          {...(guideFor(id)
+            ? {}
+            : { "data-feedback-private": true, "data-feedback-redact": true })}
+        >
           <div className="sheet-head">
             <h2 id={title}>{name}</h2>
             <Button
@@ -443,8 +448,16 @@ export function ExercisesScreen({ exercise }: { exercise?: string }) {
     exercise && !selected ? customExerciseFor(settings, exercise) : undefined;
   if (selected ?? custom) {
     const id = selected?.id ?? custom?.id ?? "";
+    // A written exercise's name and id belong to the account, so feedback
+    // captures leave the whole page out.
+    const own = custom
+      ? {
+          "data-feedback-private": true,
+          "data-feedback-redact": true,
+        }
+      : {};
     return (
-      <section className="exercise-page">
+      <section className="exercise-page" {...own}>
         <Button
           className="back-link"
           render={<Link to="/guides" search={{}} />}

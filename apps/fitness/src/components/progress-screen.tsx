@@ -204,7 +204,7 @@ export function ProgressScreen() {
     (week) =>
       week.monday >= start || week.strength.done > 0 || week.runs.done > 0,
   );
-  const series = strengthSeries(sync.records);
+  const series = strengthSeries(sync.records, settings.exerciseLinks);
   const daily = dailyWeights(sync.records);
   const trend = weightTrend(daily);
   const recent = trainingRecords(sync.records)

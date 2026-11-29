@@ -102,16 +102,24 @@ export const customExercisePrefix = "custom-";
  * starting prescription, and a written guide in place of pictures and a
  * video. Routines refer to it by `id`, with its load type.
  */
+const customExerciseId = z
+  .string()
+  .max(64)
+  .regex(
+    /^custom-[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    "Start a custom exercise id with custom- followed by lowercase words joined by hyphens, such as custom-cable-face-pull.",
+  );
 export const customExerciseSchema = z
   .object({
-    id: z
+    id: customExerciseId,
+    name: z
       .string()
-      .max(64)
-      .regex(
-        /^custom-[a-z0-9]+(?:-[a-z0-9]+)*$/,
-        "Start a custom exercise id with custom- followed by lowercase words joined by hyphens, such as custom-cable-face-pull.",
+      .trim()
+      .min(1)
+      .max(80)
+      .describe(
+        "The movement's common name, such as 'Cable face pull'. Name the movement only, without people's names, injuries or other personal details.",
       ),
-    name: z.string().trim().min(1).max(80),
     equipment: z
       .array(z.enum(equipmentTypes))
       .max(6)
@@ -246,6 +254,17 @@ export const settingsSchema = z
       .refine(
         (items) => unique(items.map((item) => item.id)),
         "Give each custom exercise its own id.",
+      )
+      .optional(),
+    /**
+     * Custom exercises the owner switched to a catalogue entry, by custom id,
+     * so their recorded results count toward the catalogue entry.
+     */
+    exerciseLinks: z
+      .record(customExerciseId, label)
+      .refine(
+        (links) => Object.keys(links).length <= 100,
+        "Keep up to 100 exercise links.",
       )
       .optional(),
   })
@@ -774,7 +793,7 @@ export function createWorkout(
     restUntil: null,
     exercises: routine.exercises.map((p) => {
       const prescription = effectivePrescription(p, intro);
-      const previous = lastExercise(history, p.id);
+      const previous = lastExercise(history, p.id, settings.exerciseLinks);
       const suggestion = progression(p, previous, settings);
       return {
         prescription,
@@ -791,14 +810,27 @@ export function createWorkout(
     }),
   });
 }
-export function lastExercise(history: RecordEntry[], id: string) {
+/**
+ * The latest completed workout's results for exercise `id`. `links` maps
+ * custom exercises the owner switched to a catalogue entry, so their
+ * results count for that entry.
+ */
+export function lastExercise(
+  history: RecordEntry[],
+  id: string,
+  links?: Settings["exerciseLinks"],
+) {
   return trainingRecords(history)
     .flatMap((r) =>
       r.data.kind === "workout" && r.data.finishedAt ? [r.data] : [],
     )
     .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))
     .flatMap((workout) => workout.exercises)
-    .find((e) => e.prescription.id === id && e.sets.some((set) => set.done));
+    .find(
+      (e) =>
+        (links?.[e.prescription.id] ?? e.prescription.id) === id &&
+        e.sets.some((set) => set.done),
+    );
 }
 /** The weights an account can load, from its settings. */
 export type LoadOptions = Pick<Settings, "dumbbellsKg"> &

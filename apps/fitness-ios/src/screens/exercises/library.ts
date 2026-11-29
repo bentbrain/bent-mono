@@ -46,8 +46,13 @@ export function measuredExercise(settings: Pick<Settings, "routines" | "customEx
 }
 
 /** The last completed workout's results for an exercise, or null when it has none. */
-export function lastResult(records: RecordEntry[], id: string, units: Settings["units"]) {
-  const previous = lastExercise(records, id);
+export function lastResult(
+  records: RecordEntry[],
+  id: string,
+  units: Settings["units"],
+  links?: Settings["exerciseLinks"],
+) {
+  const previous = lastExercise(records, id, links);
   if (!previous) return null;
   return previous.sets.map((set) => setResult(set, previous.prescription, units)).join(" · ");
 }

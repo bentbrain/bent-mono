@@ -9,7 +9,12 @@
  */
 import { z } from "zod";
 import { catalogueEntry, equipmentNames } from "./catalogue";
-import { catalogueMatch, isCustomExerciseId, usedExerciseIds } from "./custom";
+import {
+  catalogueMatch,
+  isCustomExerciseId,
+  normaliseExerciseName,
+  usedExerciseIds,
+} from "./custom";
 import {
   customExerciseSchema,
   defaultIncrementsKg,
@@ -93,7 +98,7 @@ const proposalFields = {
     .max(10)
     .optional()
     .describe(
-      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. An id already in the account replaces that exercise.",
+      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
     ),
 };
 
@@ -192,8 +197,9 @@ export function proposedPrescription(
  * The settings `plan` produces from `current` on `today`. The proposed
  * routines and week get the full plan checks, and the result must be valid
  * settings. Exercises take their name, mode and sides from the catalogue or
- * their custom exercise. A custom exercise the catalogue already covers is
- * an error. The result keeps the custom exercises its routines and dated
+ * their custom exercise. A custom exercise the catalogue already covers, one
+ * no routine uses, or one that reuses an id for a different movement or way
+ * of recording is an error. The result keeps the custom exercises its routines and dated
  * plans use.
  */
 export function reviewPlan(
@@ -212,6 +218,38 @@ export function reviewPlan(
         message: `${custom.name}: give each custom exercise its own id.`,
       });
     ids.add(custom.id);
+    const linked = current.exerciseLinks?.[custom.id];
+    if (linked)
+      errors.push({
+        path: `${at}.id`,
+        message: `${custom.id} was switched to the catalogue's ${linked}. Use ${linked}, or give a new exercise its own id.`,
+      });
+    // An id names one movement, recorded one way, so dated plans and
+    // recorded results that use it keep their meaning.
+    const existing = current.customExercises?.find(
+      (item) => item.id === custom.id,
+    );
+    if (
+      existing &&
+      (normaliseExerciseName(existing.name) !==
+        normaliseExerciseName(custom.name) ||
+        existing.mode !== custom.mode ||
+        existing.side !== custom.side ||
+        existing.load !== custom.load)
+    )
+      errors.push({
+        path: `${at}.id`,
+        message: `${custom.id} is ${existing.name} in this account. Keep its name and how it is recorded, or give a new exercise its own id.`,
+      });
+    if (
+      !plan.routines.some((routine) =>
+        routine.exercises.some((exercise) => exercise.id === custom.id),
+      )
+    )
+      errors.push({
+        path: at,
+        message: `${custom.name} isn't in any routine. Use it in a routine or leave it out.`,
+      });
     const match = catalogueMatch(custom);
     if (match)
       errors.push({

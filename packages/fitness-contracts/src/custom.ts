@@ -3,7 +3,7 @@
  * nothing that fits, and the rules that link one to a catalogue entry once
  * the catalogue covers it. Both apps show them from these rules.
  */
-import { catalogue } from "./catalogue";
+import { catalogue, missingEquipment } from "./catalogue";
 import type { CatalogueExercise } from "./catalogue";
 import { customExercisePrefix, exercises, settingsSchema } from "./domain";
 import type { CustomExercise, Exercise, Routine, Settings } from "./domain";
@@ -77,13 +77,16 @@ export function normaliseExerciseName(name: string) {
 const nameKey = (name: string) =>
   singular(normaliseExerciseName(name).replace(/ /g, ""));
 
-type Matchable = Pick<CustomExercise, "name" | "mode" | "side" | "load">;
+type Matchable = Pick<
+  CustomExercise,
+  "name" | "mode" | "side" | "load" | "equipment"
+>;
 
 /**
  * The catalogue entry that covers `exercise`: one named the same, by its
  * name or an alias, that records it the same way (reps or seconds, each
- * side or not, and the same load type). Entries added to the catalogue
- * later match the same way.
+ * side or not, and the same load type) and needs no equipment the exercise
+ * doesn't use. Entries added to the catalogue later match the same way.
  */
 export function catalogueMatch(
   exercise: Matchable,
@@ -95,6 +98,7 @@ export function catalogueMatch(
       entry.mode === exercise.mode &&
       entry.side === exercise.side &&
       entry.load === exercise.load &&
+      missingEquipment(entry, exercise.equipment).length === 0 &&
       [entry.name, ...(entry.aliases ?? [])].some(
         (name) => nameKey(name) === key,
       ),
@@ -116,8 +120,9 @@ export function catalogueLinkFor(
  * Settings that use catalogue `entry` in place of custom exercise `id`:
  * routines and dated plans keep their sets, ranges and rest, and a routine
  * that already has the entry drops the custom exercise. The custom exercise
- * is removed. Recorded workouts are separate records and keep the custom
- * exercise's name and results.
+ * is removed, and `exerciseLinks` records the switch so its recorded results
+ * count toward the entry for last results, weight suggestions and progress.
+ * Recorded workouts keep the custom exercise's name and results.
  */
 export function linkToCatalogue(
   settings: Settings,
@@ -164,9 +169,11 @@ export function linkToCatalogue(
       : {}),
   };
   delete next.customExercises;
-  return settingsSchema.parse(
-    remaining.length ? { ...next, customExercises: remaining } : next,
-  );
+  return settingsSchema.parse({
+    ...next,
+    ...(remaining.length ? { customExercises: remaining } : {}),
+    exerciseLinks: { ...settings.exerciseLinks, [id]: entry.id },
+  });
 }
 
 /** The ids of the exercises that `settings`' routines and dated plans use. */

@@ -11,15 +11,17 @@ import {
   linkToCatalogue,
   normaliseExerciseName,
 } from "../src/custom";
+import { strengthSeries } from "../src/progress";
 import {
   createWorkout,
   customExercisePrefix,
+  lastExercise,
   customExerciseSchema,
   defaultSettings,
   loadTag,
   settingsSchema,
 } from "../src/domain";
-import type { CustomExercise, Settings } from "../src/domain";
+import type { CustomExercise, RecordEntry, Settings } from "../src/domain";
 import { requiredContract } from "../src/app";
 import { checkPlan } from "../src/plan";
 import { reviewPlan, storePlan } from "../src/proposal";
@@ -198,6 +200,7 @@ describe("catalogue links", () => {
     );
     const pushUp = {
       name: "Push-ups",
+      equipment: [],
       mode: "reps" as const,
       side: false,
       load: "bodyweight" as const,
@@ -222,6 +225,7 @@ describe("catalogue links", () => {
   test("match a catalogue name or alias that records the exercise the same way", () => {
     const goblet = {
       name: "dumbbell goblet squats",
+      equipment: ["dumbbells" as const],
       mode: "reps" as const,
       side: false,
       load: "dumbbell" as const,
@@ -234,6 +238,24 @@ describe("catalogue links", () => {
     expect(catalogueMatch({ ...goblet, load: "kettlebell" })).toBeUndefined();
     expect(catalogueMatch({ ...goblet, side: true })).toBeUndefined();
     expect(catalogueMatch(facePull)).toBeUndefined();
+  });
+  test("an entry that needs equipment the exercise doesn't use doesn't match", () => {
+    // The seated press needs a bench; a press done standing doesn't.
+    const press = {
+      name: "Seated dumbbell press",
+      equipment: ["dumbbells" as const],
+      mode: "reps" as const,
+      side: false,
+      load: "dumbbell" as const,
+    };
+    expect(catalogueMatch(press)).toBeUndefined();
+    expect(
+      catalogueMatch({ ...press, equipment: ["dumbbells", "adjustable-bench"] })
+        ?.id,
+    ).toBe("press");
+    expect(
+      catalogueMatch({ ...press, name: "Dumbbell shoulder press" }),
+    ).toBeUndefined();
   });
   test("find entries added to the catalogue later", () => {
     const settings = withCustom();
@@ -307,8 +329,12 @@ describe("catalogue links", () => {
       { ...entry, id: "pull-apart", name: "Band pull-apart", load: "band" },
     );
     expect("customExercises" in all).toBe(false);
-    // Catalogue entries carry their own load type.
-    expect(requiredContract(all)).toBe(1);
+    expect(all.exerciseLinks).toEqual({
+      [facePull.id]: "face-pull",
+      [pullApart.id]: "pull-apart",
+    });
+    // The links need contract 4.
+    expect(requiredContract(all)).toBe(4);
   });
   test("linking drops the custom exercise from a routine that already has the entry", () => {
     const squatLike: CustomExercise = {
@@ -401,6 +427,7 @@ describe("proposals with custom exercises", () => {
               id: "custom-goblet-squat",
               name: "Goblet squats",
               load: "dumbbell",
+              equipment: ["dumbbells"],
             },
             facePull,
           ],
@@ -412,6 +439,7 @@ describe("proposals with custom exercises", () => {
     expect(check.ok).toBe(false);
     if (!check.ok)
       expect(check.errors.map((e) => e.message)).toEqual([
+        "Goblet squats isn't in any routine. Use it in a routine or leave it out.",
         "Goblet squats is in the exercise catalogue as squat. Use that id instead of writing it.",
         "Cable face pull: give each custom exercise its own id.",
       ]);
@@ -429,3 +457,153 @@ describe("proposals with custom exercises", () => {
       );
   });
 });
+
+describe("custom exercise ids", () => {
+  const today = "2026-11-30";
+  const ids = () => crypto.randomUUID();
+  const reuse = (custom: CustomExercise): PlanProposal => ({
+    summary: "Pulling day.",
+    schedule: ["strength", "rest", "rest", "rest", "rest", "rest", "rest"],
+    customExercises: [custom],
+    routines: [
+      {
+        name: "Pull",
+        exercises: [{ id: custom.id, sets: 3, min: 12, max: 15 }],
+      },
+    ],
+  });
+  test("a proposal can rewrite an exercise's guide under its id", () => {
+    const check = reviewPlan(
+      withCustom(),
+      storePlan(
+        reuse({ ...facePull, name: "Cable Face Pulls", avoid: "Go slowly." }),
+        ids,
+      ),
+      today,
+    );
+    if (!check.ok) throw new Error(JSON.stringify(check.errors));
+    expect(check.settings.customExercises?.[0]?.avoid).toBe("Go slowly.");
+  });
+  test("a proposal can't reuse an id for another movement or way of recording", () => {
+    for (const changed of [
+      { ...facePull, name: "Sled drag" },
+      { ...facePull, mode: "seconds" as const, min: 20, max: 30 },
+      { ...facePull, load: "band" as const },
+    ]) {
+      const check = reviewPlan(
+        withCustom(),
+        storePlan(reuse(changed), ids),
+        today,
+      );
+      expect(check.ok).toBe(false);
+      if (!check.ok)
+        expect(check.errors.map((e) => e.message)).toContain(
+          "custom-cable-face-pull is Cable face pull in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
+        );
+    }
+  });
+  test("a proposal can't reuse the id of an exercise switched to the catalogue", () => {
+    const later: CatalogueExercise = {
+      id: "face-pull",
+      name: "Cable face pull",
+      equipment: ["cable-station"],
+      load: "cable",
+      pattern: "horizontal-pull",
+      muscles: ["shoulders"],
+      level: "beginner",
+      mode: "reps",
+      side: false,
+      sets: 3,
+      min: 12,
+      max: 15,
+      rest: 75,
+    };
+    const linked = linkToCatalogue(withCustom(), facePull.id, later);
+    const check = reviewPlan(linked, storePlan(reuse(facePull), ids), today);
+    expect(check.ok).toBe(false);
+    if (!check.ok)
+      expect(check.errors[0]?.message).toBe(
+        "custom-cable-face-pull was switched to the catalogue's face-pull. Use face-pull, or give a new exercise its own id.",
+      );
+  });
+});
+
+describe("results after switching to the catalogue", () => {
+  test("count toward the catalogue entry for last results, suggestions and progress", () => {
+    const squatLike: CustomExercise = {
+      ...facePull,
+      id: "custom-dumbbell-squat",
+      name: "Dumbbell squat",
+      load: "dumbbell",
+      equipment: ["dumbbells"],
+      min: 8,
+      max: 12,
+    };
+    const settings = withCustom([squatLike]);
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a routine.");
+    const done = createWorkout(settings, routine, "2026-11-23", false, []);
+    const workout = {
+      ...done,
+      finishedAt: "2026-11-23T10:00:00.000Z",
+      exercises: done.exercises.map((e) => ({
+        ...e,
+        sets: e.sets.map((set) => ({
+          ...set,
+          loadKg: 20,
+          value: e.prescription.max,
+          right: e.prescription.side ? e.prescription.max : null,
+          done: true,
+        })),
+      })),
+    };
+    const history: RecordEntry[] = [
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        updatedAt: "2026-11-23T10:00:00.000Z",
+        data: workout,
+      },
+    ];
+    const squat = catalogue.find((e) => e.id === "squat");
+    if (!squat) throw new Error("Expected the goblet squat.");
+    const linked = linkToCatalogue(settings, squatLike.id, squat);
+    const only = history.map((r) => ({
+      ...r,
+      data:
+        r.data.kind === "workout"
+          ? {
+              ...r.data,
+              exercises: r.data.exercises.filter(
+                (e) => e.prescription.id === squatLike.id,
+              ),
+            }
+          : r.data,
+    }));
+    expect(lastExercise(only, "squat")).toBeUndefined();
+    expect(
+      lastExercise(only, "squat", linked.exerciseLinks)?.prescription.id,
+    ).toBe(squatLike.id);
+    const next = createWorkout(
+      linked,
+      present(linked.routines[0]),
+      "2026-11-30",
+      false,
+      only,
+    );
+    // The custom squat's 20 kg carries over to the catalogue squat.
+    expect(next.exercises[0]?.prescription.id).toBe("squat");
+    expect(next.exercises[0]?.sets[0]?.loadKg).toBeGreaterThan(0);
+    expect(strengthSeries(only).map((s) => s.key)).toEqual([
+      "custom-dumbbell-squat:reps:single",
+    ]);
+    expect(
+      strengthSeries(only, linked.exerciseLinks).map((s) => s.key),
+    ).toEqual(["squat:reps:single"]);
+  });
+});
+
+function present<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Expected a value.");
+  return value;
+}
