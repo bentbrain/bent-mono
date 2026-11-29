@@ -106,6 +106,8 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
             key={option.value}
             label={option.label}
             selected={reason === option.value}
+            // The report sends the values shown when Send was tapped.
+            disabled={sending}
             onPress={() => {
               setReason(option.value);
               setError(null);
@@ -118,6 +120,7 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
         label={reason === "other" ? reportCopy.noteRequiredLabel : reportCopy.noteLabel}
         hint={reportCopy.noteHint}
         value={note}
+        editable={!sending}
         onChangeText={(text) => {
           setNote(text);
           setError(null);

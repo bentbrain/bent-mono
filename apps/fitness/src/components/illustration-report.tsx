@@ -162,6 +162,8 @@ export function IllustrationReport({
                 <Radios
                   items={reasons}
                   value={reason}
+                  // The report sends the values shown when Send was pressed.
+                  disabled={sending}
                   onValueChange={(next) => {
                     if (isReason(next)) setReason(next);
                     setError(null);
@@ -178,6 +180,7 @@ export function IllustrationReport({
                 <Textarea
                   value={note}
                   rows={3}
+                  disabled={sending}
                   onValueChange={(next) => {
                     setNote(next);
                     setError(null);
@@ -193,9 +196,10 @@ export function IllustrationReport({
                   appearance="primary"
                   type="submit"
                   disabled={sending}
+                  aria-busy={sending || undefined}
                   data-agent-confirm={`Sends a report about the ${name} illustration to the app owner`}
                 >
-                  {reportCopy.send}
+                  {sending ? reportCopy.sending : reportCopy.send}
                 </Button>
                 <Button appearance="outline" onClick={close}>
                   {reportCopy.cancel}

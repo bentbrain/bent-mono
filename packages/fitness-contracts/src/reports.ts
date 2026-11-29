@@ -37,11 +37,13 @@ export const reportCopy = {
   noteRequiredLabel: "Note",
   noteHint: `Up to ${illustrationNoteLimit} characters.`,
   send: "Send report",
+  sending: "Sending…",
   cancel: "Cancel",
   done: "Done",
   chooseReason: "Choose what looks wrong.",
   explainOther: "Add a note that says what looks wrong.",
   noteTooLong: `Keep the note to ${illustrationNoteLimit} characters or fewer.`,
+  noteHasNull: "Remove the hidden null character from the note.",
   unknownExercise: "This exercise has no illustration to report.",
   unknownRevision:
     "This illustration has changed. Reopen the guide to report the one it shows now.",
@@ -73,6 +75,8 @@ export function reportProblem(
   if (!reason) return reportCopy.chooseReason;
   const text = note.trim();
   if ([...text].length > illustrationNoteLimit) return reportCopy.noteTooLong;
+  // Fitness stores notes as Postgres text, which can't hold one.
+  if (text.includes("\u0000")) return reportCopy.noteHasNull;
   if (reason === "other" && !text) return reportCopy.explainOther;
   return null;
 }
@@ -93,6 +97,7 @@ export const IllustrationReport = z
         (note) => [...note].length <= illustrationNoteLimit,
         reportCopy.noteTooLong,
       )
+      .refine((note) => !note.includes("\u0000"), reportCopy.noteHasNull)
       .default(""),
   })
   .strict()

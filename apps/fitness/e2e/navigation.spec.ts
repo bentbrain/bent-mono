@@ -3002,9 +3002,12 @@ test("an illustration takes one problem report per sheet, from its page or a gui
       .getByRole("radio", { name: "Body position looks wrong" })
       .click();
     await form.getByRole("button", { name: "Send report" }).click();
+    // The form keeps the values it's sending until Fitness replies.
+    await expect(form.getByRole("button", { name: "Sending…" })).toBeDisabled();
     await expect(
-      form.getByRole("button", { name: "Send report" }),
+      form.getByRole("radio", { name: "Other", exact: true }),
     ).toBeDisabled();
+    await expect(form.getByRole("textbox")).toBeDisabled();
     expect(sends).toBe(1);
     release();
     await expect(form.getByRole("status")).toContainText("Report updated");

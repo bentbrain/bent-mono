@@ -43,6 +43,17 @@ describe("illustration reports", () => {
     ).toBe(false);
   });
 
+  test("refuse a note with a null character, which Fitness can't store", () => {
+    expect(reportProblem("body", "before\u0000after")).toBe(
+      reportCopy.noteHasNull,
+    );
+    const parsed = IllustrationReport.safeParse({
+      ...report,
+      note: "before\u0000after",
+    });
+    expect(parsed.error?.issues[0]?.message).toBe(reportCopy.noteHasNull);
+  });
+
   test("trim the note and default it to empty", () => {
     expect(
       IllustrationReport.parse({ ...report, note: "  Arms bend  " }).note,
