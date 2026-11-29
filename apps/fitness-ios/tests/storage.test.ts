@@ -2,7 +2,14 @@ import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { RecordEntry } from "@bent/fitness-contracts/domain";
-import { forgetAccountIn, openTables, recordsMarker, tableDrafts, tableStorage } from "../src/data/tables";
+import {
+  forgetAccountIn,
+  openTables,
+  preparedDatabase,
+  recordsMarker,
+  tableDrafts,
+  tableStorage,
+} from "../src/data/tables";
 import type { Database } from "../src/data/tables";
 import type { Pending } from "../src/data/sync-engine";
 
@@ -203,5 +210,27 @@ describe("device storage", () => {
     expect(drafts.all(owner)).toEqual({});
     expect(rows("drafts").map((row) => (row as { key: string }).key)).toEqual([recordsMarker]);
     expect(storage.readPending(owner)).toHaveLength(1);
+  });
+
+  test("the database is kept only once its tables are set up, and set up again after a failure", () => {
+    const opened: string[] = [];
+    let fail = true;
+    const database = preparedDatabase(
+      () => {
+        const name = `handle-${opened.length + 1}`;
+        opened.push(name);
+        return name;
+      },
+      () => {
+        if (fail) throw new Error("disk I/O error");
+      },
+      (db) => opened.push(`closed ${db}`),
+    );
+    expect(() => database()).toThrow("disk I/O error");
+    expect(opened).toEqual(["handle-1", "closed handle-1"]);
+    fail = false;
+    expect(database()).toBe("handle-3");
+    expect(database()).toBe("handle-3");
+    expect(opened).toEqual(["handle-1", "closed handle-1", "handle-3"]);
   });
 });

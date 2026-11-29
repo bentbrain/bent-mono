@@ -14,6 +14,31 @@ export type Database = {
 };
 
 /**
+ * The database `open` returns, kept once `prepare` succeeds on it. When
+ * `prepare` fails, the handle is closed and the next call opens and
+ * prepares it again, so no caller uses tables that weren't set up.
+ */
+export function preparedDatabase<T>(open: () => T, prepare: (db: T) => void, close: (db: T) => void) {
+  let ready: T | undefined;
+  return () => {
+    if (ready) return ready;
+    const db = open();
+    try {
+      prepare(db);
+    } catch (error) {
+      try {
+        close(db);
+      } catch {
+        // The failure that matters is the one rethrown below.
+      }
+      throw error;
+    }
+    ready = db;
+    return db;
+  };
+}
+
+/**
  * Builds before records contract 5 keep each account's records in
  * `snapshots` and its queued changes in `pending`. This build keeps them in
  * `snapshots_v2` and `pending_v2`, which those builds don't read, so an

@@ -1,7 +1,7 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { FitnessHealth } from "../../modules/fitness-health";
-import { forgetAccountIn, openTables, tableDrafts, tableStorage } from "./tables";
+import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
@@ -12,19 +12,19 @@ import type { SyncStorage } from "./sync-engine";
  * deletes the account's rows and keeps the iPhone's settings. `openTables`
  * describes the tables.
  */
-let db: SQLiteDatabase | undefined;
-function database() {
-  if (db) return db;
-  db = openDatabaseSync("fitness.db");
-  // Excluding is checked natively; a failure keeps the app usable and is tried again on the next launch.
-  try {
-    if (typeof defaultDatabaseDirectory === "string") FitnessHealth.excludeFromBackup(defaultDatabaseDirectory);
-  } catch {
-    // The data still works; only its backup status is unchanged.
-  }
-  openTables(db);
-  return db;
-}
+const database = preparedDatabase(
+  () => openDatabaseSync("fitness.db"),
+  (db) => {
+    // Excluding is checked natively; a failure keeps the app usable and is tried again on the next launch.
+    try {
+      if (typeof defaultDatabaseDirectory === "string") FitnessHealth.excludeFromBackup(defaultDatabaseDirectory);
+    } catch {
+      // The data still works; only its backup status is unchanged.
+    }
+    openTables(db);
+  },
+  (db: SQLiteDatabase) => db.closeSync(),
+);
 
 export const sqliteStorage: SyncStorage = tableStorage(database);
 
