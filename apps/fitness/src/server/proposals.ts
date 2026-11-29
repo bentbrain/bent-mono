@@ -25,13 +25,15 @@ export const planProposal = createServerFn({ method: "GET" }).handler(
     const owner = await requireOwner();
     const proposal = await pendingProposal(owner);
     if (!proposal) return { proposal: null, review: null };
-    const record = (await loadRecords(owner)).find((r) => r.id === settingsId);
+    const records = await loadRecords(owner);
+    const record = records.find((r) => r.id === settingsId);
     if (record?.data.kind !== "settings") return { proposal, review: null };
     const settings = record.data;
     const check = reviewPlan(
       settings,
       proposal.plan,
       localDate(settings.timezone),
+      records,
     );
     return {
       proposal,

@@ -9,7 +9,7 @@ import { Symbol } from "../../../ui/Symbol";
 import { AppText, AppTextInput } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { cn, shape } from "../../../ui/typography";
-import { ExerciseThumb, prescriptionText } from "../../shared/exercise";
+import { ExerciseThumb, helpTitle, prescriptionText } from "../../shared/exercise";
 import { HoldCountdown } from "./HoldTimer";
 import type { HoldTimer } from "./HoldTimer";
 import { targetLabel, targetSeconds } from "./hold";
@@ -133,7 +133,7 @@ function ExerciseCard({
   const exercise = workout.exercises[ei];
   if (!exercise) return null;
   const p = exercise.prescription;
-  const previous = history ? lastExercise(history, p.id) : undefined;
+  const previous = history ? lastExercise(history, p.id, settings.exerciseLinks, p) : undefined;
   const advice = history ? progression(p, previous, settings) : undefined;
   const fields = setInputs(p, settings.units);
 
@@ -172,7 +172,7 @@ function ExerciseCard({
           </View>
           <IconButton
             icon="questionmark"
-            label={`How to do ${p.name}`}
+            label={`How to do ${helpTitle(p.id, settings, p)}`}
             size={36}
             testID={`exercise-${ei}-guide`}
             onPress={() => navigation.navigate("ExerciseGuide", { id: p.id, prescription: p })}

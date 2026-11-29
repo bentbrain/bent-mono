@@ -22,7 +22,7 @@ import {
   localDate,
   settingsId,
 } from "@bent/fitness-contracts/domain";
-import type { Settings } from "@bent/fitness-contracts/domain";
+import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -31,17 +31,11 @@ if (process.env.CI && !configured)
 if (configured)
   process.env.DATABASE_URL = process.env.FITNESS_TEST_DATABASE_URL;
 const owners = Array.from(
-  { length: 6 },
+  { length: 7 },
   () => "integration:" + crypto.randomUUID(),
 );
-const [planner, newcomer, decider, dismisser, profiler, refused] = owners as [
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [planner, newcomer, decider, dismisser, profiler, refused, writer] =
+  owners as [string, string, string, string, string, string, string];
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 const yesterday = addDays(today, -1);
@@ -67,7 +61,7 @@ beforeAll(async () => {
   await database().unsafe(
     await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
   );
-  for (const owner of [planner, decider, dismisser, profiler, refused])
+  for (const owner of [planner, decider, dismisser, profiler, refused, writer])
     await saveRecord(owner, {
       operationId: crypto.randomUUID(),
       id: settingsId,
@@ -181,6 +175,7 @@ const trainingPlan = z.object({
     })
     .nullable(),
   profileSaved: z.boolean(),
+  customExercisesSaved: z.boolean(),
   pendingProposal: summary.nullable(),
 });
 const settingsOf = async (owner: string) =>
@@ -275,6 +270,7 @@ test.skipIf(!configured)(
     expect(current).toMatchObject({
       today,
       profileSaved: true,
+      customExercisesSaved: true,
       pendingProposal: null,
       plan: {
         routines: [{ name: "Strength A" }, { name: "Strength B" }],
@@ -536,5 +532,186 @@ test.skipIf(!configured)(
       sessionMinutes: 45,
       availableEquipment: ["dumbbells", "adjustable-bench"],
     });
+  },
+);
+
+const sledPush: CustomExercise = {
+  id: "custom-sled-push",
+  name: "Sled Push",
+  equipment: [],
+  load: "machine",
+  pattern: "carry",
+  muscles: ["quads", "glutes"],
+  mode: "seconds",
+  side: false,
+  sets: 3,
+  min: 20,
+  max: 30,
+  rest: 120,
+  setup: "Load the sled lightly and hold the upright handles.",
+  steps: ["Lean in with straight arms.", "Drive forward with short steps."],
+  avoid: "Keep your back flat and stop if your lower back aches.",
+};
+const withCustom = {
+  ...proposal,
+  customExercises: [sledPush],
+  routines: [
+    proposal.routines[0],
+    {
+      name: "Full body B",
+      exercises: [
+        { id: "rdl", sets: 3, min: 8, max: 10 },
+        { id: sledPush.id, sets: 3, min: 20, max: 30 },
+      ],
+    },
+  ],
+};
+
+test.skipIf(!configured)(
+  "custom exercises are offered and saved only while every served build shows them",
+  async () => {
+    setMinimumAppContractForTests(3);
+    const early = await connect(writer);
+    const input = (await early.client.listTools()).tools.find(
+      (t) => t.name === "fitness_propose_plan",
+    )?.inputSchema.properties;
+    expect(Object.keys(input ?? {})).toContain("profile");
+    expect(Object.keys(input ?? {})).not.toContain("customExercises");
+    expect(early.instructions()).not.toContain("custom exercise");
+    expect(
+      await early.failure("fitness_propose_plan", {
+        requestId: key(),
+        ...withCustom,
+      }),
+    ).toContain("customExercises");
+    expect(await pendingProposal(writer)).toBeNull();
+
+    setMinimumAppContractForTests();
+    const { client, call, failure, instructions } = await connect(writer);
+    const offered = (await client.listTools()).tools.find(
+      (t) => t.name === "fitness_propose_plan",
+    )?.inputSchema.properties;
+    expect(Object.keys(offered ?? {})).toContain("customExercises");
+    expect(instructions()).toContain("customExercises");
+    // A custom exercise the catalogue already has is refused.
+    expect(
+      await failure("fitness_propose_plan", {
+        requestId: key(),
+        ...withCustom,
+        customExercises: [
+          {
+            ...sledPush,
+            id: "custom-goblet-squat",
+            name: "Goblet squats",
+            equipment: ["dumbbells"],
+            load: "dumbbell",
+            mode: "reps",
+            min: 8,
+            max: 12,
+          },
+          sledPush,
+        ],
+        routines: [
+          ...withCustom.routines,
+          {
+            name: "Legs",
+            exercises: [
+              { id: "custom-goblet-squat", sets: 3, min: 8, max: 12 },
+            ],
+          },
+        ],
+      }),
+    ).toContain("in the exercise catalogue as squat");
+    const made = await call(
+      "fitness_propose_plan",
+      { requestId: key(), ...withCustom },
+      proposed,
+    );
+    const sql = database();
+    const demand = async () =>
+      sql`SELECT requests FROM fitness_custom_exercise_demand WHERE name='sled push' AND equipment='' AND load='machine' AND pattern='carry'`;
+    const before = Number((await demand())[0]?.requests ?? 0);
+    await accept(writer, made.proposal.id);
+    const saved = await settingsOf(writer);
+    if (saved?.data.kind !== "settings") throw new Error("Expected settings.");
+    expect(saved.data.customExercises).toEqual([sledPush]);
+    expect(
+      saved.data.routines[1]?.exercises.find((e) => e.id === sledPush.id),
+    ).toMatchObject({ name: "Sled Push", mode: "seconds", load: "machine" });
+    expect(Number((await demand())[0]?.requests)).toBe(before + 1);
+    const current = await call(
+      "fitness_get_training_plan",
+      {},
+      z.object({
+        plan: z.object({ customExercises: z.array(z.unknown()) }),
+      }),
+    );
+    expect(current.plan.customExercises).toEqual([sledPush]);
+
+    // A later plan that keeps the exercise counts nothing new, and one that
+    // leaves it out keeps it in the account.
+    const again = await call(
+      "fitness_propose_plan",
+      { requestId: key(), ...withCustom, customExercises: undefined },
+      proposed,
+    );
+    await accept(writer, again.proposal.id);
+    expect(Number((await demand())[0]?.requests)).toBe(before + 1);
+    const without = await call(
+      "fitness_propose_plan",
+      { requestId: key(), ...proposal },
+      proposed,
+    );
+    await accept(writer, without.proposal.id);
+    const after = await settingsOf(writer);
+    expect(
+      after?.data.kind === "settings" && after.data.customExercises,
+    ).toEqual([sledPush]);
+    // A name with words outside the exercise vocabulary counts as other.
+    const story: CustomExercise = {
+      ...sledPush,
+      id: "custom-towel-knee-extension",
+      name: "Towel knee extension after my operation last spring",
+      load: "bodyweight",
+      pattern: "isolation",
+      mode: "reps",
+      min: 10,
+      max: 15,
+    };
+    const long = await call(
+      "fitness_propose_plan",
+      {
+        requestId: key(),
+        ...proposal,
+        customExercises: [story],
+        routines: [
+          proposal.routines[0],
+          {
+            name: "Full body B",
+            exercises: [{ id: story.id, sets: 2, min: 10, max: 15 }],
+          },
+        ],
+      },
+      proposed,
+    );
+    await accept(writer, long.proposal.id);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name LIKE 'towel knee%'`,
+    ).toHaveLength(0);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='other' AND load='bodyweight' AND pattern='isolation'`,
+    ).toHaveLength(1);
+    // The demand rows name no account.
+    const columns =
+      await sql`SELECT column_name FROM information_schema.columns WHERE table_name='fitness_custom_exercise_demand' AND table_schema=current_schema() ORDER BY ordinal_position`;
+    expect(columns.map((c) => c.column_name)).toEqual([
+      "name",
+      "equipment",
+      "load",
+      "pattern",
+      "requests",
+      "first_requested",
+      "last_requested",
+    ]);
   },
 );

@@ -4,6 +4,7 @@ import {
   mondayOf,
   scheduled,
   trainingRecords,
+  linkedExerciseId,
 } from "./domain";
 import type { Exercise, RecordEntry, Settings, Workout } from "./domain";
 import type { LoadType } from "./catalogue";
@@ -101,7 +102,10 @@ function bestSet(exercise: Workout["exercises"][number], band: boolean) {
  * measurement and sides, oldest session first. Corrections replace or hide
  * their original workouts.
  */
-export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
+export function strengthSeries(
+  records: RecordEntry[],
+  links?: Settings["exerciseLinks"],
+): StrengthSeries[] {
   const workouts = trainingRecords(records)
     .flatMap((record) =>
       record.data.kind === "workout" && record.data.finishedAt
@@ -114,7 +118,11 @@ export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
         (a.finishedAt ?? "").localeCompare(b.finishedAt ?? ""),
     );
   const series = new Map<string, StrengthSeries>();
-  for (const workout of workouts)
+  for (const workout of workouts) {
+    // One point per series in a workout: an exercise listed twice, or a
+    // custom exercise and the catalogue entry it switched to, keep the
+    // better set.
+    const session = new Map<string, StrengthPoint>();
     for (const exercise of workout.exercises) {
       const p = exercise.prescription;
       const load = loadTypeOf(p);
@@ -123,8 +131,10 @@ export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
       // A weighed exercise recorded with a load type other than the one it
       // would have without one charts apart. Timed holds record seconds
       // whatever the load type, so they keep one chart.
-      const implicit = loadTypeOf({ id: p.id, mode: p.mode });
-      const key = `${p.id}:${p.mode}:${p.side ? "sides" : "single"}${
+      // A custom exercise switched to a catalogue entry charts with it.
+      const id = linkedExerciseId(p, links);
+      const implicit = loadTypeOf({ id, mode: p.mode });
+      const key = `${id}:${p.mode}:${p.side ? "sides" : "single"}${
         load === implicit || p.mode === "seconds" ? "" : `:${load}`
       }`;
       const entry = series.get(key) ?? {
@@ -136,9 +146,21 @@ export function strengthSeries(records: RecordEntry[]): StrengthSeries[] {
         points: [],
       };
       entry.name = p.name;
-      entry.points.push({ date: workout.date, ...best });
+      const earlier = session.get(key);
+      if (!earlier) {
+        const point = { date: workout.date, ...best };
+        session.set(key, point);
+        entry.points.push(point);
+      } else if (
+        best.loadKg > earlier.loadKg ||
+        (best.loadKg === earlier.loadKg && best.value > earlier.value)
+      ) {
+        earlier.loadKg = best.loadKg;
+        earlier.value = best.value;
+      }
       series.set(key, entry);
     }
+  }
   return [...series.values()].sort(
     (a, b) =>
       (b.points.at(-1)?.date ?? "").localeCompare(

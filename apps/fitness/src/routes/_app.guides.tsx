@@ -6,7 +6,8 @@ export const Route = createFileRoute("/_app/guides")({
   validateSearch: (search: Record<string, unknown>): { exercise?: string } => ({
     exercise: z
       .string()
-      .regex(/^[a-z]{2,20}$/)
+      .max(64)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
       .optional()
       .catch(undefined)
       .parse(search.exercise),

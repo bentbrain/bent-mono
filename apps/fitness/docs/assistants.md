@@ -4,23 +4,23 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 
 ## Tools
 
-| Tool                          | What it does                                                                            |
-| ----------------------------- | --------------------------------------------------------------------------------------- |
-| `fitness_get_day`             | One day's meals, totals against targets, weigh-in, plan, workouts and runs              |
-| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                              |
-| `fitness_list_saved_meals`    | Saved meals                                                                             |
-| `fitness_add_meals`           | Logs meals to a day                                                                     |
-| `fitness_update_meal`         | Changes a meal                                                                          |
-| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                         |
-| `fitness_update_saved_meal`   | Changes a saved meal                                                                    |
-| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track          |
-| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                     |
-| `fitness_log_weight`          | Records the day's bodyweight in kg or lb, replacing that date's value                   |
-| `fitness_log_run`             | Records a run today or earlier                                                          |
-| `fitness_list_exercises`      | The exercise catalogue with equipment, load type, movement pattern, muscles and level   |
-| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, planning profile and any proposal |
-| `fitness_propose_plan`        | Proposes a repeating week and routines for the owner to accept                          |
-| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                          |
+| Tool                          | What it does                                                                                              |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `fitness_get_day`             | One day's meals, totals against targets, weigh-in, plan, workouts and runs                                |
+| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                                                |
+| `fitness_list_saved_meals`    | Saved meals                                                                                               |
+| `fitness_add_meals`           | Logs meals to a day                                                                                       |
+| `fitness_update_meal`         | Changes a meal                                                                                            |
+| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                                           |
+| `fitness_update_saved_meal`   | Changes a saved meal                                                                                      |
+| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                            |
+| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                       |
+| `fitness_log_weight`          | Records the day's bodyweight in kg or lb, replacing that date's value                                     |
+| `fitness_log_run`             | Records a run today or earlier                                                                            |
+| `fitness_list_exercises`      | The exercise catalogue with equipment, load type, movement pattern, muscles and level                     |
+| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal |
+| `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept       |
+| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                            |
 
 Dates use the account timezone; a tool without a date uses today. Strength workouts are read-only here, so record and correct them in the app.
 
@@ -68,9 +68,19 @@ The `set_up_training` prompt has the assistant ask about goals, experience, avai
 
 A plan names catalogue exercises by `id` with `sets`, `min` and `max` reps (seconds for timed exercises) and optional `rest` in seconds. A proposal adds a `summary`, the `schedule` from Monday to Sunday, and optionally a `goal`, `dumbbellsKg` and a `profile` with experience, session length, limitations, equipment, kettlebell sizes and weight increments.
 
-`fitness_propose_plan` refuses unknown fields, exercises outside the catalogue and rep ranges that aren't whole numbers, listing every problem. Warnings, such as an exercise listed twice or equipment the profile doesn't have, come back with the proposal. The owner must have set up Fitness first, so proposals fail on an account without settings. An account keeps one pending proposal; a new one replaces it.
+`fitness_propose_plan` refuses unknown fields, exercises outside the catalogue and the custom exercises, and rep ranges that aren't whole numbers, listing every problem. Warnings, such as an exercise listed twice or equipment the profile doesn't have, come back with the proposal. The owner must have set up Fitness first, so proposals fail on an account without settings. An account keeps one pending proposal; a new one replaces it.
 
 Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting replaces the routines, the repeating week and dated plans from that day on, and sets the goal, dumbbell weights and planning profile fields the proposal supplies. A supplied `incrementsKg` replaces all the weight increments, so load types it leaves out go back to their defaults. Other values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
+
+### Custom exercises
+
+When no catalogue exercise fits, a proposal can carry `customExercises`: up to 10 exercises written for the account. Each has an `id` of `custom-` followed by lowercase words joined by hyphens, which catalogue ids never use, and a `name`, `equipment`, `load`, `pattern`, `muscles`, optional `level`, `mode`, `side`, a starting `sets`, `min`, `max` and `rest`, and a written guide: `setup`, one to six `steps` and `avoid`. Routines name it by `id` and take its name, mode, sides and load type. A routine can also name a custom exercise the account already has.
+
+The proposal fails when a custom exercise isn't in any routine, or when the catalogue already has it: the same name or alias, recorded the same way, with no equipment the custom one doesn't use. The error names the catalogue id to use. Reusing a custom `id` the account has, or one its recorded workouts used, rewrites the guide but must keep the name and how it is recorded, and the `id` of an exercise switched to the catalogue can't be reused. Accepted custom exercises stay in the account, up to 40, whether or not later plans use them, so an `id` keeps naming one movement; a plan that would pass 40 fails. `fitness_get_training_plan` returns `customExercisesSaved`, and `fitness_propose_plan` offers `customExercises` once Fitness serves records contract 4 and newer.
+
+Exercises and the How to sheet show a custom exercise as "Written by your assistant", with its steps, how to record it and a Find a demonstration link that searches YouTube. Once the catalogue has the same exercise, and every routine and dated plan records both the way the catalogue entry does, its page offers Use the illustrated guide. That switches routines and dated plans to the catalogue entry, removes the custom exercise and records the switch in `exerciseLinks`, so earlier results recorded the way the entry records them count for Last time, weight suggestions and Progress. Recorded workouts keep the custom exercise's name.
+
+Each accepted plan that adds a custom exercise to an account counts one request in `fitness_custom_exercise_demand`, by normalised name, equipment, load type and movement pattern, with the dates of the first and latest request. The table has no account column and none of the written guide. A name counts only when the whole name is a known exercise name, such as `cable face pull`, or a catalogue entry's name or alias; any other name counts as `other` with its equipment, load type and pattern. The tool also asks assistants to name the movement only. `bun run demand:custom-exercises [count]` with the production `DATABASE_URL` prints the most requested, 25 by default. Apply `schema.sql` before releasing, since accepting a plan with custom exercises writes to this table.
 
 ## Browser agents
 

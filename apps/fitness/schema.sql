@@ -150,3 +150,19 @@ CREATE TABLE IF NOT EXISTS fitness_plan_proposals (
   CHECK ((status = 'pending') = (decided_at IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON fitness_plan_proposals(owner_id) WHERE status = 'pending';
+-- How often accepted plans add each kind of custom exercise, so the exercise
+-- catalogue can grow toward what people train. A row holds the exercise's
+-- normalised name, its equipment as sorted comma-separated types, its load
+-- type and movement pattern, how many accepted plans added it and the UTC
+-- dates of the first and latest. Rows hold no account. A name made of
+-- anything but common exercise words is stored as 'other'.
+CREATE TABLE IF NOT EXISTS fitness_custom_exercise_demand (
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
+  equipment text NOT NULL,
+  load text NOT NULL,
+  pattern text NOT NULL,
+  requests integer NOT NULL DEFAULT 1 CHECK (requests > 0),
+  first_requested date NOT NULL DEFAULT current_date,
+  last_requested date NOT NULL DEFAULT current_date,
+  PRIMARY KEY (name, equipment, load, pattern)
+);

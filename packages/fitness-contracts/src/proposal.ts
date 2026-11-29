@@ -1,14 +1,27 @@
 /**
  * Plan proposals: a training plan an assistant suggests and the owner
  * accepts in the app. A proposal names catalogue exercises by id with their
- * sets, ranges and rest. Accepting it replaces the repeating week, the
- * routines and the dated plans from that day on; earlier dated plans, the
- * plan start date and the food settings stay as they are.
+ * sets, ranges and rest, and can include exercises the assistant writes for
+ * the account when the catalogue has nothing that fits. Accepting it
+ * replaces the repeating week, the routines and the dated plans from that
+ * day on; earlier dated plans, the plan start date and the food settings
+ * stay as they are.
  */
 import { z } from "zod";
 import { catalogueEntry, equipmentNames } from "./catalogue";
-import { defaultIncrementsKg, displayLoad, settingsSchema } from "./domain";
-import type { Settings } from "./domain";
+import {
+  catalogueMatch,
+  isCustomExerciseId,
+  normaliseExerciseName,
+} from "./custom";
+import {
+  customExerciseSchema,
+  defaultIncrementsKg,
+  displayLoad,
+  maximumCustomExercises,
+  settingsSchema,
+} from "./domain";
+import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
 import { checkPlan } from "./plan";
 import type { PlanCheck } from "./plan";
 
@@ -16,7 +29,9 @@ const label = z.string().trim().min(1).max(160);
 
 export const proposedExerciseSchema = z
   .object({
-    id: label.describe("Catalogue exercise id"),
+    id: label.describe(
+      "A catalogue exercise id, or the id of a custom exercise in customExercises or already in the account",
+    ),
     sets: z.number().int().min(1).max(8),
     min: z
       .number()
@@ -34,7 +49,9 @@ export const proposedExerciseSchema = z
       .min(15)
       .max(600)
       .optional()
-      .describe("Rest between sets in seconds. Defaults to the catalogue's."),
+      .describe(
+        "Rest between sets in seconds. Defaults to the exercise's own rest.",
+      ),
   })
   .strict();
 export type ProposedExercise = z.infer<typeof proposedExerciseSchema>;
@@ -75,6 +92,14 @@ const proposalFields = {
     .optional()
     .describe("Each dumbbell weight available, in kg"),
   profile: planProfileSchema.optional(),
+  customExercises: z
+    .array(customExerciseSchema)
+    .min(1)
+    .max(10)
+    .optional()
+    .describe(
+      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. Accepted custom exercises stay in the account, up to 40. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
+    ),
 };
 
 /** A plan as an assistant proposes it. */
@@ -129,52 +154,172 @@ export function storePlan(
 }
 
 /**
+ * The exercises a proposal's routines can name besides the catalogue: the
+ * account's custom exercises, replaced by the proposal's own where they
+ * share an id.
+ */
+export function proposalCustomExercises(
+  current: Pick<Settings, "customExercises">,
+  plan: Pick<StoredPlan, "customExercises">,
+) {
+  const library = new Map<string, CustomExercise>();
+  for (const item of current.customExercises ?? []) library.set(item.id, item);
+  for (const item of plan.customExercises ?? []) library.set(item.id, item);
+  return library;
+}
+
+/**
+ * A proposed exercise as a routine records it, with its name, mode, sides
+ * and load type from the catalogue or a custom exercise in `library`.
+ */
+export function proposedPrescription(
+  exercise: ProposedExercise,
+  library: ReadonlyMap<string, CustomExercise>,
+): Exercise | undefined {
+  const entry = catalogueEntry(exercise.id);
+  const custom = entry ? undefined : library.get(exercise.id);
+  const known = entry ?? custom;
+  if (!known) return undefined;
+  return {
+    id: known.id,
+    name: known.name,
+    mode: known.mode,
+    side: known.side,
+    sets: exercise.sets,
+    min: exercise.min,
+    max: exercise.max,
+    rest: exercise.rest ?? known.rest,
+    ...(custom ? { load: custom.load } : {}),
+  };
+}
+
+/**
  * The settings `plan` produces from `current` on `today`. The proposed
  * routines and week get the full plan checks, and the result must be valid
- * settings. Exercises take their name, mode and sides from the catalogue.
+ * settings. Exercises take their name, mode and sides from the catalogue or
+ * their custom exercise. A custom exercise the catalogue already covers, one
+ * no routine uses, or one that reuses an id, from the account or its
+ * recorded workouts in `records`, for a different movement or way of
+ * recording is an error. The result keeps every custom exercise the account
+ * had, with the proposal's added or rewritten, up to the account's limit.
  */
 export function reviewPlan(
   current: Settings,
   plan: StoredPlan,
   today: string,
+  records: readonly RecordEntry[] = [],
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
+  // Recorded workouts keep the custom exercises they used, so an id stays
+  // with its movement after a plan drops its definition. Hidden workouts
+  // count too, since History can restore them.
+  const recorded = new Map<string, Exercise>();
+  for (const { data } of records) {
+    const workout =
+      data.kind === "workout"
+        ? data
+        : data.kind === "workoutCorrection"
+          ? data.replacement
+          : null;
+    for (const { prescription } of workout?.exercises ?? [])
+      if (isCustomExerciseId(prescription.id))
+        recorded.set(prescription.id, prescription);
+  }
+  const proposed = plan.customExercises ?? [];
+  const ids = new Set<string>();
+  proposed.forEach((custom, c) => {
+    const at = `customExercises.${c}`;
+    if (ids.has(custom.id))
+      errors.push({
+        path: `${at}.id`,
+        message: `${custom.name}: give each custom exercise its own id.`,
+      });
+    ids.add(custom.id);
+    const linked = current.exerciseLinks?.[custom.id];
+    if (linked)
+      errors.push({
+        path: `${at}.id`,
+        message: `${custom.id} was switched to the catalogue's ${linked}. Use ${linked}, or give a new exercise its own id.`,
+      });
+    // An id names one movement, recorded one way, so dated plans and
+    // recorded results that use it keep their meaning.
+    const existing =
+      current.customExercises?.find((item) => item.id === custom.id) ??
+      recorded.get(custom.id);
+    if (
+      existing &&
+      (normaliseExerciseName(existing.name) !==
+        normaliseExerciseName(custom.name) ||
+        existing.mode !== custom.mode ||
+        existing.side !== custom.side ||
+        (existing.load ?? "dumbbell") !== custom.load)
+    )
+      errors.push({
+        path: `${at}.id`,
+        message: `${custom.id} is ${existing.name} in this account. Keep its name and how it is recorded, or give a new exercise its own id.`,
+      });
+    if (
+      !plan.routines.some((routine) =>
+        routine.exercises.some((exercise) => exercise.id === custom.id),
+      )
+    )
+      errors.push({
+        path: at,
+        message: `${custom.name} isn't in any routine. Use it in a routine or leave it out.`,
+      });
+    const match = catalogueMatch(custom);
+    if (match)
+      errors.push({
+        path: at,
+        message: `${custom.name} is in the exercise catalogue as ${match.id}. Use that id instead of writing it.`,
+      });
+  });
+  const library = proposalCustomExercises(current, plan);
   const routines = plan.routines.map((routine, r) => ({
     id: routine.id,
     name: routine.name,
     exercises: routine.exercises.flatMap((exercise, e) => {
-      const entry = catalogueEntry(exercise.id);
-      if (!entry) {
+      const prescription = proposedPrescription(exercise, library);
+      if (!prescription) {
         errors.push({
           path: `routines.${r}.exercises.${e}.id`,
-          message: `${routine.name}: ${exercise.id} is not in the exercise catalogue.`,
+          message: `${routine.name}: ${exercise.id} is not in the exercise catalogue${isCustomExerciseId(exercise.id) ? " or the custom exercises" : ""}.`,
         });
         return [];
       }
-      return [
-        {
-          id: entry.id,
-          name: entry.name,
-          mode: entry.mode,
-          side: entry.side,
-          sets: exercise.sets,
-          min: exercise.min,
-          max: exercise.max,
-          rest: exercise.rest ?? entry.rest,
-        },
-      ];
+      return [prescription];
     }),
   }));
   if (errors.length) return { ok: false, errors, warnings: [] };
+  const earlier = Object.fromEntries(
+    Object.entries(current.dayPlans ?? {}).filter(([date]) => date < today),
+  );
+  // Custom exercises stay in the account once accepted, so their ids keep
+  // naming one movement for workouts started or recorded under them.
+  const kept = [...library.values()];
+  if (kept.length > maximumCustomExercises)
+    return {
+      ok: false,
+      errors: [
+        {
+          path: "customExercises",
+          message: `An account keeps up to ${maximumCustomExercises} custom exercises, and this plan would make ${kept.length}. Reuse the account's custom exercises or use catalogue exercises.`,
+        },
+      ],
+      warnings: [],
+    };
+  const base: Settings = { ...current };
+  delete base.customExercises;
   // The plan's own routines get the full plan checks. Earlier dated plans
   // stay as the owner recorded them and only need to remain valid settings.
   const check = checkPlan({
-    ...current,
+    ...base,
     ...plan.profile,
     ...(plan.goal === undefined ? {} : { goal: plan.goal }),
     ...(plan.dumbbellsKg === undefined
       ? {}
       : { dumbbellsKg: plan.dumbbellsKg }),
+    ...(kept.length ? { customExercises: kept } : {}),
     schedule: plan.schedule,
     routines,
     dayPlans: {},
@@ -182,9 +327,7 @@ export function reviewPlan(
   if (!check.ok) return check;
   const merged = settingsSchema.safeParse({
     ...check.settings,
-    dayPlans: Object.fromEntries(
-      Object.entries(current.dayPlans ?? {}).filter(([date]) => date < today),
-    ),
+    dayPlans: earlier,
   });
   if (!merged.success)
     return {

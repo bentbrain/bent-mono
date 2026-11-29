@@ -111,7 +111,12 @@ export function PlanScreen({
       <div className="plan-list">
         {routine.exercises.map((prescription, index) => {
           const exercise = effectivePrescription(prescription, intro);
-          const previous = lastExercise(sync.records, exercise.id);
+          const previous = lastExercise(
+            sync.records,
+            exercise.id,
+            settings.exerciseLinks,
+            exercise,
+          );
           const advice = progression(exercise, previous, settings);
           return (
             <article className="plan-exercise" key={`${exercise.id}:${index}`}>

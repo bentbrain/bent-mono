@@ -19,6 +19,7 @@ import {
   withNutrient,
 } from "@bent/fitness-contracts/domain";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
+import { libraryExercises } from "@bent/fitness-contracts/custom";
 import type { Nutrient, Settings } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sync } from "../sync";
@@ -677,7 +678,11 @@ export function SettingsEditor({
                             id={`min-${ri}-${ei}`}
                             required
                             type="number"
-                            min={1}
+                            // Reps are whole numbers from 1; timed sets take
+                            // any positive number of seconds, as the plan
+                            // checks and the iPhone app allow.
+                            min={ex.mode === "reps" ? 1 : undefined}
+                            step={ex.mode === "reps" ? 1 : "any"}
                             max={600}
                             value={ex.min}
                             onValueChange={(value) =>
@@ -690,7 +695,11 @@ export function SettingsEditor({
                             id={`max-${ri}-${ei}`}
                             required
                             type="number"
-                            min={1}
+                            // Reps are whole numbers from 1; timed sets take
+                            // any positive number of seconds, as the plan
+                            // checks and the iPhone app allow.
+                            min={ex.mode === "reps" ? 1 : undefined}
+                            step={ex.mode === "reps" ? 1 : "any"}
                             max={600}
                             value={ex.max}
                             onValueChange={(value) =>
@@ -758,7 +767,9 @@ export function SettingsEditor({
                   })}
                   <Menu
                     onAction={(value) => {
-                      const ex = exercises.find((v) => v.id === value);
+                      const ex = libraryExercises(draft).find(
+                        (v) => v.id === value,
+                      );
                       if (
                         ex &&
                         !routine.exercises.some((item) => item.id === ex.id)
@@ -777,7 +788,7 @@ export function SettingsEditor({
                       data-feedback-private
                       data-feedback-redact
                     >
-                      {exercises.map((ex) => {
+                      {libraryExercises(draft).map((ex) => {
                         const added = routine.exercises.some(
                           (item) => item.id === ex.id,
                         );
