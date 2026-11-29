@@ -12,6 +12,7 @@ import {
   FieldLabel,
 } from "@ui-sdk/react/field";
 import { Input as SdkInput } from "@ui-sdk/react/input";
+import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -44,6 +45,13 @@ export function Input({
   return <SdkInput {...props} className={cn("bent-control", className)} />;
 }
 
+export function Textarea({
+  className,
+  ...props
+}: ComponentProps<typeof SdkTextarea> & { className?: string }) {
+  return <SdkTextarea {...props} className={cn("bent-control", className)} />;
+}
+
 /** A list of choices in a popup, with the shared control look. */
 export function Select({
   items,
@@ -61,7 +69,7 @@ export function Select({
   contentProps?: Omit<
     ComponentProps<typeof SelectContent>,
     "children" | "className"
-  >;
+  > & { [attribute: `data-${string}`]: string | boolean | undefined };
   value?: string | null;
   onValueChange?: (value: string | null) => void;
   placeholder?: string;
@@ -73,7 +81,11 @@ export function Select({
   return (
     <SdkSelect
       value={value}
-      onValueChange={(next) => onValueChange?.(next)}
+      onValueChange={(next, details) => {
+        // An agent can ask for a list, which a single choice refuses.
+        if (next !== null && typeof next !== "string") details.cancel();
+        else onValueChange?.(next);
+      }}
       placeholder={placeholder}
       name={name}
       disabled={disabled}
@@ -139,6 +151,10 @@ export function Segments({
 }
 
 /** A checkbox whose field label sits beside it. */
+type CheckedDetails = Parameters<
+  NonNullable<ComponentProps<typeof SdkCheckbox>["onCheckedChange"]>
+>[1];
+
 export function Checkbox({
   label,
   checked,
@@ -149,7 +165,8 @@ export function Checkbox({
 }: {
   label: ReactNode;
   checked?: boolean;
-  onCheckedChange?: (checked: boolean) => void;
+  /** `details.source` says whether a person or an agent changed it. */
+  onCheckedChange?: (checked: boolean, details: CheckedDetails) => void;
   name?: string;
   disabled?: boolean;
   className?: string;
@@ -158,7 +175,11 @@ export function Checkbox({
     <SdkField className={cn("bent-check", className)}>
       <SdkCheckbox
         checked={checked}
-        onCheckedChange={(next) => onCheckedChange?.(next === true)}
+        onCheckedChange={(next, details) => {
+          // A two-state box refuses "indeterminate" instead of unchecking.
+          if (typeof next !== "boolean") details.cancel();
+          else onCheckedChange?.(next, details);
+        }}
         name={name}
         value="on"
         disabled={disabled}

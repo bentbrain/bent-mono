@@ -339,6 +339,8 @@ type CommitOptions = {
   dropInvalid?: boolean;
   /** Where to show a message when the save is blocked. */
   place?: string;
+  /** New text to save in place of what's kept on the device. */
+  typed?: InputBuffer;
 };
 
 /**
@@ -378,6 +380,8 @@ export function useWorkoutInputs({
   const [message, setMessage] = useState<{ place: string; text: string }>();
   const [storageError, setStorageError] = useState("");
   const latest = useRef({ workout, buffer, save, units });
+  // Why the last save the editor asked for didn't happen.
+  const problem = useRef<string>(undefined);
   useLayoutEffect(() => {
     latest.current = { workout, buffer, save, units };
   });
@@ -406,7 +410,10 @@ export function useWorkoutInputs({
       const done: string[] = [];
       const failed: Record<string, string> = {};
       const kept: string[] = [];
-      for (const [key, entry] of Object.entries(current.buffer)) {
+      for (const [key, entry] of Object.entries({
+        ...current.buffer,
+        ...options.typed,
+      })) {
         if (options.keys && !options.keys.includes(key)) continue;
         // Background saves keep values whose starting point changed or is unknown.
         if (
@@ -437,23 +444,27 @@ export function useWorkoutInputs({
         setErrors(failed);
       } else if (Object.keys(failed).length) {
         setErrors((value) => ({ ...value, ...failed }));
+        problem.current = `${Object.values(failed)[0]} The field is marked on the page.`;
         return false;
       }
       if (options.change) next = options.change(next);
       const parsed = workoutSchema.safeParse(next);
       if (!parsed.success) {
+        const text = parsed.error.issues[0]?.message ?? "Check your results.";
         if (!options.background)
-          setMessage({
-            place: options.place ?? "finish",
-            text: parsed.error.issues[0]?.message ?? "Check your results.",
-          });
+          setMessage({ place: options.place ?? "finish", text });
+        problem.current = text;
         return false;
       }
-      if (
-        JSON.stringify(parsed.data) !== JSON.stringify(current.workout) &&
-        !current.save(parsed.data)
-      )
-        return false;
+      if (JSON.stringify(parsed.data) !== JSON.stringify(current.workout)) {
+        if (!current.save(parsed.data)) {
+          problem.current =
+            "The save didn't go through. The save status at the top of the page shows why.";
+          return false;
+        }
+        // A save in the same task, before React renders, builds on this one.
+        latest.current = { ...latest.current, workout: parsed.data };
+      }
       setMessage(undefined);
       setErrors((value) =>
         Object.fromEntries(
@@ -497,18 +508,36 @@ export function useWorkoutInputs({
       ? shownText(key, entry, units)
       : (savedText(workout, key, units) ?? "");
   }
-  function setText(key: string, value: string) {
+  function entry(key: string, value: string) {
     const previous = latest.current.buffer[key];
     const base = previous
       ? previous.base
       : (savedBase(latest.current.workout, key) ?? "");
-    write({
-      ...latest.current.buffer,
-      [key]: { text: value, base, units: latest.current.units },
-    });
+    return { text: value, base, units: latest.current.units };
+  }
+  function setText(key: string, value: string) {
+    write({ ...latest.current.buffer, [key]: entry(key, value) });
     setErrors((current) =>
       Object.fromEntries(Object.entries(current).filter(([k]) => k !== key)),
     );
+  }
+  /**
+   * Saves one field's new value straight away, for a browser agent that never
+   * leaves the field. Other typed values stay on the device. When the save
+   * fails, the field and the device keep the earlier text, and the reason
+   * shows as usual.
+   */
+  function saveNow(key: string, value: string, place: string) {
+    return commit({ keys: [key], place, typed: { [key]: entry(key, value) } });
+  }
+  /** Why the last save the editor asked for didn't happen. */
+  function failure() {
+    return problem.current ?? "The save didn't go through.";
+  }
+  /** The text kept on the device for this field, as the field shows it. */
+  function typed(key: string) {
+    const kept = latest.current.buffer[key];
+    return kept && shownText(key, kept, latest.current.units);
   }
   /** Removes every typed value for this workout, in every tab. */
   function clear() {
@@ -532,6 +561,9 @@ export function useWorkoutInputs({
     storageError,
     text,
     setText,
+    saveNow,
+    typed,
+    failure,
     commit,
     clear,
   };
