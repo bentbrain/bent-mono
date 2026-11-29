@@ -4,10 +4,7 @@
     "id": "zC3nLlEvin4",
     "title": "How To: Dumbbell Hammer Curl",
     "channel": "Scott Herman Fitness",
-    "demo": [
-      50,
-      89
-    ]
+    "demo": [50, 89]
   },
   "variation": {
     "title": "Hammer curl",
@@ -16,10 +13,7 @@
     "position": "Standing tall, feet about shoulder width and flat, knees soft. Elbows held slightly in front of the hips and kept there throughout.",
     "grip": "Neutral grip, palms facing each other, wrists straight in line with the forearms. With the arms hanging, the handles run front to back; the dumbbells rotate with the forearms as the elbows bend, so the handles stand upright at the top.",
     "range": "Bottom: arms almost straight with a small bend left at the elbow, dumbbells just in front of the thighs. Top: elbows bent just past 90 degrees, dumbbells in front of the shoulders, upper arms still.",
-    "views": [
-      "FRONT VIEW",
-      "SIDE VIEW"
-    ],
+    "views": ["FRONT VIEW", "SIDE VIEW"],
     "viewDetails": [
       "Camera straight in front at chest height showing both palms facing in and both arms curling together.",
       "Strict side view showing the elbow held just in front of the hip in every row and the soft knees."
@@ -38,11 +32,7 @@
         "pose": "Lowering under control back to the slight bend at the bottom. Arrows point down."
       }
     ],
-    "footer": [
-      "Palms face in",
-      "Elbows stay put",
-      "No swinging"
-    ],
+    "footer": ["Palms face in", "Elbows stay put", "No swinging"],
     "fixed": "the feet, legs, hips, torso and head, and both upper arms with the elbows held just in front of the hips"
   },
   "checksums": {

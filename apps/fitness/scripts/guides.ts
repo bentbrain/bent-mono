@@ -88,6 +88,26 @@ function checked(value: string | undefined, pattern: RegExp, what: string) {
 const escape = (value: string) =>
   value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/**
+ * JSON as the repository's Prettier writes it: two-space indents, and short
+ * arrays of plain values on one line when they fit in 80 columns.
+ */
+function json(value: unknown) {
+  return (
+    JSON.stringify(value, null, 2).replace(
+      /^( *)("[^"\n]*": )?\[\n((?: *[^\n[\]{}]+,?\n)+?) *\](,?)$/gm,
+      (whole, indent: string, key = "", body: string, comma: string) => {
+        const items = body
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => line.trim().replace(/,$/, ""));
+        const line = `${indent}${key}[${items.join(", ")}]${comma}`;
+        return line.length <= 80 ? line : whole;
+      },
+    ) + "\n"
+  );
+}
+
 /** The downloaded video and key-frame grid for a source's exact video and window. */
 function videoFiles(source: GuideSource) {
   const [start, end] = source.video.demo;
@@ -401,10 +421,7 @@ function approve(id: string, round: string) {
     reviewed: today,
     approved: today,
   };
-  writeFileSync(
-    join(work, id, "approval.json"),
-    JSON.stringify(approval, null, 2) + "\n",
-  );
+  writeFileSync(join(work, id, "approval.json"), json(approval));
   console.log(`Approved round ${round} of ${id}.`);
 }
 
@@ -463,10 +480,7 @@ function install(id: string) {
     reviewed: approval.reviewed,
     approved: approval.approved,
   };
-  writeFileSync(
-    new URL(`${id}.json`, sourcesDirectory),
-    JSON.stringify(source, null, 2) + "\n",
-  );
+  writeFileSync(new URL(`${id}.json`, sourcesDirectory), json(source));
   const revision = illustrationRevision(
     source.checksums.illustration,
     source.checksums.thumbnail,

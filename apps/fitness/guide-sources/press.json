@@ -4,10 +4,7 @@
     "id": "qEwKCR5JCog",
     "title": "How To: Dumbbell Shoulder Press",
     "channel": "Scott Herman Fitness",
-    "demo": [
-      71,
-      83
-    ]
+    "demo": [71, 83]
   },
   "variation": {
     "title": "Seated dumbbell shoulder press",
@@ -16,10 +13,7 @@
     "position": "Seated with hips, back and head against the pad, feet flat on the floor and apart, ribs down and trunk braced.",
     "grip": "Overhand grip, palms facing forward, wrists straight and stacked over the elbows.",
     "range": "Bottom: elbows bent about 90 degrees, slightly in front of the torso rather than flared straight out to the sides, upper arms about level with the shoulders, dumbbells beside the head at about ear height, forearms vertical. Top: arms nearly straight overhead with a soft elbow and the dumbbells closer together above the head.",
-    "views": [
-      "FRONT VIEW",
-      "SIDE VIEW"
-    ],
+    "views": ["FRONT VIEW", "SIDE VIEW"],
     "viewDetails": [
       "Camera straight in front at chest height showing both elbows at about 90 degrees at the bottom with forearms vertical, and the dumbbells closer together at the top.",
       "Strict side view showing the back and head on the upright pad, the elbows slightly in front of the torso at the bottom and the arms nearly straight overhead at the top."
@@ -38,11 +32,7 @@
         "pose": "Lowering under control back to elbows at about 90 degrees. Arrows point down."
       }
     ],
-    "footer": [
-      "Elbows slightly forward",
-      "Back to 90°",
-      "Ribs down"
-    ]
+    "footer": ["Elbows slightly forward", "Back to 90°", "Ribs down"]
   },
   "thumbTop": 570,
   "checksums": {

@@ -4,10 +4,7 @@
     "id": "Y_7aHqXeCfQ",
     "title": "How To: Dumbbell Bench Press | 3 GOLDEN RULES",
     "channel": "Scott Herman Fitness",
-    "demo": [
-      372,
-      433
-    ]
+    "demo": [372, 433]
   },
   "variation": {
     "title": "Flat dumbbell bench press",
@@ -16,10 +13,7 @@
     "position": "Lying flat with head, upper back and hips on the pad. Shoulder blades pulled back and down, chest lifted, small natural low-back arch. Feet planted wide on the floor and drawn back slightly toward the bench.",
     "grip": "Overhand grip, palms facing toward the feet, handles running across the body with a slight angle so the thumb ends are a little closer together. Wrists straight and stacked directly over the elbows.",
     "range": "Top: arms nearly straight with a soft elbow, dumbbells above the mid chest and close together but not touching. Bottom: elbows bent about 90 degrees and dropped just below the level of the torso, upper arms about 45 degrees out from the torso (not flared out to the sides, not pinned to the ribs), forearms vertical, dumbbells beside the lower chest.",
-    "views": [
-      "SIDE VIEW",
-      "HEAD-END VIEW"
-    ],
+    "views": ["SIDE VIEW", "HEAD-END VIEW"],
     "viewDetails": [
       "Strict side view with the whole head, torso, hips, legs, feet and bench visible.",
       "Camera at the head of the bench looking down the body toward the feet, so both elbows, the 45-degree upper-arm angle and the stacked forearms are clearly visible."
@@ -38,11 +32,7 @@
         "pose": "Pressing back up and slightly inward to the top position, dumbbells finishing close together above the chest. Arrow points up and slightly inward."
       }
     ],
-    "footer": [
-      "Elbows about 45°",
-      "Wrists over elbows",
-      "Feet planted"
-    ]
+    "footer": ["Elbows about 45°", "Wrists over elbows", "Feet planted"]
   },
   "checksums": {
     "guide": "ced8de7a1955f87d60e27f45cf7f245ccb765e64ed8b52db31176a7416960513",

@@ -4,10 +4,7 @@
     "id": "MeIiIdhvXT4",
     "title": "How To: Goblet Squat",
     "channel": "Scott Herman Fitness",
-    "demo": [
-      103,
-      151
-    ]
+    "demo": [103, 151]
   },
   "variation": {
     "title": "Goblet squat",
@@ -16,10 +13,7 @@
     "position": "Feet about shoulder width with toes turned slightly out, whole feet flat and heels down. Tall spine, shoulder blades back, chin tucked. Elbows point down and stay close to the body.",
     "grip": "Both palms cup the underside of the dumbbell's upper head so the handle hangs vertically against the chest.",
     "range": "Top: standing tall with hips fully extended. Bottom: hips sit back and down until the hip crease is below the knees, knees track out over the toes, heels stay down, torso stays upright and the elbows sit inside the knees.",
-    "views": [
-      "FRONT VIEW",
-      "SIDE VIEW"
-    ],
+    "views": ["FRONT VIEW", "SIDE VIEW"],
     "viewDetails": [
       "Camera straight in front at hip height. Feet stay at the same shoulder-width spots and angle in all three rows; knees track out over the toes at the bottom.",
       "Strict side view at hip height showing the vertical dumbbell at the chest, the upright torso, the hip crease below the knee at the bottom and flat heels."
@@ -38,11 +32,7 @@
         "pose": "Driving back up to full standing with hips extended, same foot placement. Arrow points up."
       }
     ],
-    "footer": [
-      "Heels down",
-      "Knees follow toes",
-      "Stand tall at the top"
-    ]
+    "footer": ["Heels down", "Knees follow toes", "Stand tall at the top"]
   },
   "thumbTop": 626,
   "thumbHeight": 372,

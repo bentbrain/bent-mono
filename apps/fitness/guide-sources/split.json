@@ -4,10 +4,7 @@
     "id": "4bNQITw0VdY",
     "title": "How To Perform PERFECT Split Squats (Everything You Need To Know)",
     "channel": "E3 Rehab",
-    "demo": [
-      94,
-      101
-    ]
+    "demo": [94, 101]
   },
   "variation": {
     "title": "Stationary split squat",
@@ -16,10 +13,7 @@
     "position": "One long step back from a shoulder-width stance, so the feet are staggered front to back and about hip width apart side to side. Front foot flat, rear foot on the ball with the heel raised. Torso tall with a slight forward lean, arms hanging straight at the sides. The feet stay in the same spots for every rep.",
     "grip": "Neutral grip, palms facing the body, dumbbells hanging beside the hips.",
     "range": "Top: standing tall in the split stance with only a small bend in the front knee. Bottom: lowered until the back knee is just above or lightly touching the floor, front knee over the front foot with the shin angled slightly forward, most weight through the front foot. Both foot contacts stay exactly where they were.",
-    "views": [
-      "SIDE VIEW",
-      "FRONT THREE-QUARTER"
-    ],
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
     "viewDetails": [
       "Strict side view showing the long stance, front foot flat, rear heel raised, and the body moving straight down and up without the feet moving.",
       "Camera in front and to one side at hip height, showing the hip-width side-to-side spacing of the feet and the dumbbells hanging at both sides."
@@ -38,11 +32,7 @@
         "pose": "Pushing through the front foot back to the top, feet in the same spots. Arrow points up."
       }
     ],
-    "footer": [
-      "Feet stay put",
-      "Rear heel up",
-      "Lower straight down"
-    ],
+    "footer": ["Feet stay put", "Rear heel up", "Lower straight down"],
     "fixed": "both feet and shoes and their exact contact points on the floor (front foot flat, rear foot on the ball with the heel raised)"
   },
   "checksums": {

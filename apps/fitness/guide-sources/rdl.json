@@ -4,10 +4,7 @@
     "id": "FQKfr1YDhEk",
     "title": "How To: Dumbbell Romanian Deadlift",
     "channel": "Scott Herman Fitness",
-    "demo": [
-      64,
-      93
-    ]
+    "demo": [64, 93]
   },
   "variation": {
     "title": "Dumbbell Romanian deadlift",
@@ -16,10 +13,7 @@
     "position": "Standing with feet about shoulder width and flat. Knees bent only slightly, about 15–20 degrees, and EXACTLY the same small bend in all three rows: the knees do not bend further as the body hinges, and the shins stay vertical. Chest up, shoulder blades together, trunk braced, neutral spine and neck.",
     "grip": "Overhand grip, palms facing the legs, dumbbells horizontal in front of the thighs.",
     "range": "Top: standing tall, dumbbells against the front of the thighs. Bottom: hips pushed far back, torso hinged well forward with a flat back, shins nearly vertical, dumbbells lowered close along the front of the legs to about mid shin.",
-    "views": [
-      "SIDE VIEW",
-      "FRONT THREE-QUARTER"
-    ],
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
     "viewDetails": [
       "Strict side view showing the flat back, hips far behind the heels at the bottom, nearly vertical shins and the dumbbells travelling straight down close to the legs.",
       "Camera in front and to one side at hip height, showing the overhand grip with palms toward the legs and both dumbbells in front of the thighs and shins."
@@ -38,11 +32,7 @@
         "pose": "Driving the hips forward to stand tall again, dumbbells sliding up the front of the legs. Arrow points up."
       }
     ],
-    "footer": [
-      "Hips back",
-      "Weights close to legs",
-      "Flat back"
-    ],
+    "footer": ["Hips back", "Weights close to legs", "Flat back"],
     "fixed": "both feet and shoes, which stay flat in the same spots, and the knees, which keep the same slight bend with vertical shins"
   },
   "checksums": {
