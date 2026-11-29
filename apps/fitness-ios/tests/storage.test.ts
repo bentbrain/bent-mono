@@ -101,6 +101,9 @@ describe("device storage", () => {
     const storage = tableStorage(() => db);
     expect(storage.readSnapshot(owner)).toEqual(records);
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
+    // The older build may have sent them already, so they count as sent
+    // before any load.
+    expect(storage.readPending(owner).map((p) => p.sentAt)).toEqual([0, 0]);
     expect(rows("snapshots")).toEqual([]);
     expect(rows("pending")).toEqual([]);
     // Drafts and this iPhone's settings stay where every build reads them,
@@ -223,7 +226,7 @@ describe("device storage", () => {
     expect(Object.keys(exported.typed)).toEqual([recordsMarker, "typed"]);
     const marker = JSON.parse(exported.typed[recordsMarker] ?? "") as { note: string; pending: Pending[] };
     expect(marker.note).toBe("Changes a newer bent Fitness build had not saved yet.");
-    expect(marker.pending).toEqual([change(operation(1), 1), change(operation(3), 3)]);
+    expect(marker.pending).toEqual([{ ...change(operation(1), 1), sentAt: 0 }, change(operation(3), 3)]);
     expect(marker.pending).toEqual(storage.readPending(owner));
     // This build never counts or exports the marker as a typed value.
     expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });

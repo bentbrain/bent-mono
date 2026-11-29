@@ -1,4 +1,7 @@
+import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { openTables, tableStorage } from "../src/data/tables";
+import type { Database } from "../src/data/tables";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { Mutation, RecordEntry, SaveResult } from "@bent/fitness-contracts/domain";
 import { OfflineError, RejectedChange, SyncEngine } from "../src/data/sync-engine";
@@ -571,6 +574,69 @@ describe("sync engine", () => {
     await engine.flush();
     expect(engine.getState().pending).toBe(0);
     expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+  });
+
+  test("a change an older build queued can't bring back a record removed elsewhere", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const id = "48484848-4848-4848-8848-484848484848";
+    // Fitness from before replayed replies repeats the first reply as it was.
+    const save = fitness.transport.save;
+    const receipts = new Map<string, SaveResult>();
+    fitness.transport.save = async (request) => {
+      const stored = receipts.get(request.operationId);
+      if (stored) return stored;
+      const result = await save(request);
+      receipts.set(request.operationId, result);
+      return result;
+    };
+    // An older build sent the change, lost the reply and kept it queued.
+    const change: Pending = {
+      request: { operationId: "49494949-4949-4949-8949-494949494949", id, revision: 0, data: meal("Oats") },
+      at: 1,
+    };
+    await fitness.transport.save(change.request);
+    const sqlite = new SQLite(":memory:");
+    sqlite.exec(`
+      CREATE TABLE pending (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+      CREATE TABLE snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+    `);
+    sqlite
+      .query("INSERT INTO pending (operation_id, owner, at, item) VALUES (?, ?, ?, ?)")
+      .run(change.request.operationId, owner, change.at, JSON.stringify(change));
+    // Another device removes the record.
+    fitness.records.delete(id);
+    // This build opens, loads, sends the moved change and can't load again.
+    const db: Database = {
+      execSync: (source) => void sqlite.exec(source),
+      runSync: (source, ...params) => sqlite.query(source).run(...params),
+      getFirstSync: (source, ...params) => sqlite.query(source).get(...params) ?? null,
+      getAllSync: (source, ...params) => sqlite.query(source).all(...params),
+      withTransactionSync: (task) => sqlite.transaction(task)(),
+    };
+    openTables(db);
+    const storage = tableStorage(() => db);
+    const load = fitness.transport.load;
+    let loads = 0;
+    fitness.transport.load = async () => {
+      if (++loads > 1) throw new OfflineError();
+      return load();
+    };
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage, now });
+    await engine.start();
+    expect(loads).toBe(2);
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(storage.readSnapshot(owner)?.some((r) => r.id === id)).toBe(false);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage, now });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
   });
 
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {

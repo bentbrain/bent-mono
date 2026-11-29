@@ -124,8 +124,10 @@ export function openTables(db: Database) {
   db.withTransactionSync(() => {
     if (present.has("pending")) {
       markMoved(db, "pending");
+      // An older build may have sent a change already without recording
+      // it, so a moved change counts as sent before any load.
       db.runSync(
-        "INSERT OR IGNORE INTO pending_v2 (operation_id, owner, at, item) SELECT operation_id, owner, at, item FROM pending",
+        "INSERT OR IGNORE INTO pending_v2 (operation_id, owner, at, item) SELECT operation_id, owner, at, json_set(item, '$.sentAt', coalesce(json_extract(item, '$.sentAt'), 0)) FROM pending",
       );
       db.runSync("DELETE FROM pending");
     }

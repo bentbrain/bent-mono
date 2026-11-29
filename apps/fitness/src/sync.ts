@@ -71,7 +71,13 @@ export function useSync(owner: string, transport: Transport) {
       if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
         const raw = localStorage.getItem(key);
         if (raw) {
-          const item = pendingSchema.parse(JSON.parse(raw));
+          const parsed = pendingSchema.parse(JSON.parse(raw));
+          // An older page may have sent its change already without
+          // recording it, so it counts as sent before any load.
+          const item =
+            key.startsWith(legacyPrefix) && parsed.sentAt === undefined
+              ? { ...parsed, sentAt: 0 }
+              : parsed;
           items.set(item.request.operationId, item);
         }
       }
