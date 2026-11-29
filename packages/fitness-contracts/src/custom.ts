@@ -385,10 +385,15 @@ export function catalogueMatch(
 
 /**
  * The account's custom exercise `id` and the catalogue entry that now
- * covers it, while the account can record another link.
+ * covers it, while the account can record another link and every routine
+ * and dated plan records it the way the entry does.
  */
 export function catalogueLinkFor(
-  settings: WithLinks,
+  settings:
+    | (Pick<Settings, "customExercises" | "exerciseLinks"> &
+        Partial<Pick<Settings, "routines" | "dayPlans">>)
+    | null
+    | undefined,
   id: string,
   entries: readonly CatalogueExercise[] = catalogue,
 ) {
@@ -396,7 +401,22 @@ export function catalogueLinkFor(
     return undefined;
   const custom = customExerciseFor(settings, id);
   const entry = custom ? catalogueMatch(custom, entries) : undefined;
-  return custom && entry ? { custom, entry } : undefined;
+  if (!custom || !entry) return undefined;
+  // A routine or dated plan that records it another way, such as in
+  // seconds or for each side, keeps it until the owner changes that back.
+  const planned = [
+    ...(settings?.routines ?? []),
+    ...Object.values(settings?.dayPlans ?? {}).flatMap((plan) =>
+      plan.routine ? [plan.routine] : [],
+    ),
+  ].flatMap((routine) => routine.exercises);
+  return planned.every(
+    (exercise) =>
+      exercise.id !== id ||
+      (exercise.mode === entry.mode && exercise.side === entry.side),
+  )
+    ? { custom, entry }
+    : undefined;
 }
 
 /**
@@ -413,7 +433,14 @@ export function linkToCatalogue(
   entry: CatalogueExercise,
 ): Settings {
   const relink = (routine: Routine): Routine => {
-    const has = routine.exercises.some((exercise) => exercise.id === entry.id);
+    // Drop the custom exercise from a routine that already has the entry
+    // recorded the same way.
+    const has = routine.exercises.some(
+      (exercise) =>
+        exercise.id === entry.id &&
+        exercise.mode === entry.mode &&
+        exercise.side === entry.side,
+    );
     return {
       ...routine,
       exercises: routine.exercises.flatMap((exercise) => {

@@ -25,7 +25,12 @@ import {
   loadTag,
   settingsSchema,
 } from "../src/domain";
-import type { CustomExercise, RecordEntry, Settings } from "../src/domain";
+import type {
+  CustomExercise,
+  Exercise,
+  RecordEntry,
+  Settings,
+} from "../src/domain";
 import { requiredContract } from "../src/app";
 import { checkPlan } from "../src/plan";
 import { reviewPlan, storePlan } from "../src/proposal";
@@ -842,5 +847,101 @@ describe("custom exercise limits and progress", () => {
     expect(squat?.points).toEqual([
       { date: "2026-11-23", loadKg: 20, value: 8 },
     ]);
+  });
+});
+
+describe("switching only where the recording matches", () => {
+  const sideRaise: CustomExercise = {
+    ...facePull,
+    id: "custom-side-raise",
+    name: "Side raise",
+    equipment: ["dumbbells"],
+    load: "dumbbell",
+    pattern: "isolation",
+  };
+  test("no switch is offered while a routine records it another way", () => {
+    const settings = withCustom([sideRaise]);
+    expect(catalogueLinkFor(settings, sideRaise.id)?.entry.id).toBe("raise");
+    const timed = {
+      ...settings,
+      routines: settings.routines.map((r) => ({
+        ...r,
+        exercises: r.exercises.map((e) =>
+          e.id === sideRaise.id
+            ? { ...e, mode: "seconds" as const, min: 25, max: 35 }
+            : e,
+        ),
+      })),
+    };
+    expect(catalogueLinkFor(timed, sideRaise.id)).toBeUndefined();
+  });
+  test("a routine keeps an entry recorded another way beside the switched one", () => {
+    const settings = withCustom([sideRaise]);
+    const raise = catalogue.find((e) => e.id === "raise");
+    if (!raise) throw new Error("Expected the lateral raise.");
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a routine.");
+    const timedRaise = {
+      ...routine,
+      exercises: routine.exercises.map((e) =>
+        e.id === "raise" ? { ...e, mode: "seconds" as const } : e,
+      ),
+    };
+    const linked = linkToCatalogue(
+      { ...settings, routines: [timedRaise, ...settings.routines.slice(1)] },
+      sideRaise.id,
+      raise,
+    );
+    expect(
+      linked.routines[0]?.exercises
+        .filter((e) => e.id === "raise")
+        .map((e) => e.mode),
+    ).toEqual(["seconds", "reps"]);
+  });
+  test("linked results recorded another way don't count for the entry", () => {
+    const settings = withCustom([sideRaise]);
+    const raise = catalogue.find((e) => e.id === "raise");
+    if (!raise) throw new Error("Expected the lateral raise.");
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a routine.");
+    const finished = (date: string, at: string, exercises: Exercise[]) => {
+      const started = createWorkout(
+        settings,
+        { ...routine, exercises },
+        date,
+        false,
+        [],
+      );
+      return {
+        id: crypto.randomUUID(),
+        revision: 1,
+        updatedAt: at,
+        data: {
+          ...started,
+          finishedAt: at,
+          exercises: started.exercises.map((e) => ({
+            ...e,
+            sets: e.sets.map((set) => ({ ...set, loadKg: 8, done: true })),
+          })),
+        },
+      } satisfies RecordEntry;
+    };
+    const lateral = routine.exercises.find((e) => e.id === "raise");
+    if (!lateral) throw new Error("Expected the raise.");
+    const history = [
+      finished("2026-11-16", "2026-11-16T10:00:00.000Z", [lateral]),
+      finished("2026-11-23", "2026-11-23T10:00:00.000Z", [
+        {
+          ...customPrescription(sideRaise),
+          mode: "seconds",
+          min: 25,
+          max: 35,
+        },
+      ]),
+    ];
+    const links = { [sideRaise.id]: "raise" };
+    expect(lastExercise(history, "raise", links)?.prescription.id).toBe(
+      "raise",
+    );
   });
 });

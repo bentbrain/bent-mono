@@ -825,6 +825,19 @@ export function lastExercise(
   id: string,
   links?: Settings["exerciseLinks"],
 ) {
+  // A linked result counts for the catalogue entry only when it was
+  // recorded the way the entry records it.
+  const linked = (p: Exercise) => {
+    const target = links?.[p.id];
+    const entry = target ? catalogueEntry(target) : undefined;
+    return entry &&
+      entry.mode === p.mode &&
+      entry.side === p.side &&
+      entry.load === loadTypeOf(p)
+      ? entry.id
+      : p.id;
+  };
+  const wanted = links?.[id] ?? id;
   return trainingRecords(history)
     .flatMap((r) =>
       r.data.kind === "workout" && r.data.finishedAt ? [r.data] : [],
@@ -833,8 +846,8 @@ export function lastExercise(
     .flatMap((workout) => workout.exercises)
     .find(
       (e) =>
-        (links?.[e.prescription.id] ?? e.prescription.id) ===
-          (links?.[id] ?? id) && e.sets.some((set) => set.done),
+        (e.prescription.id === id || linked(e.prescription) === wanted) &&
+        e.sets.some((set) => set.done),
     );
 }
 /** The weights an account can load, from its settings. */

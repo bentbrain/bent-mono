@@ -444,8 +444,15 @@ export function ExerciseHelp({
 }
 
 /** The exercise library, or one exercise when `exercise` is set. */
-export function ExercisesScreen({ exercise }: { exercise?: string }) {
+export function ExercisesScreen({
+  exercise: requested,
+}: {
+  exercise?: string;
+}) {
   const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide,
+  // even on a page opened before the switch synced.
+  const exercise = requested && guideExerciseId(settings, requested);
   const selected = exercise ? guideFor(exercise) : undefined;
   const custom =
     exercise && !selected ? customExerciseFor(settings, exercise) : undefined;
