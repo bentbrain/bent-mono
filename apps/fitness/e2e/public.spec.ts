@@ -45,21 +45,24 @@ test("fails closed without provider configuration and serves installation assets
     return context.getImageData(0, 0, 1, 1).data[3];
   });
   expect(cornerAlpha).toBe(0);
+  const livePebble = page.locator("canvas[data-pebble-live=default]");
+  await expect(livePebble).toBeHidden();
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect
-    .poll(() =>
-      mascot.evaluate(
-        (image) => image instanceof HTMLImageElement && image.naturalWidth,
-      ),
-    )
-    .toBe(256);
-  await expect
-    .poll(() =>
-      mascot.evaluate(
-        (image) => image instanceof HTMLImageElement && image.currentSrc,
-      ),
-    )
-    .toMatch(/\.webp$/);
+  const supportsWebGL = await livePebble.evaluate(
+    (canvas) =>
+      canvas instanceof HTMLCanvasElement &&
+      Boolean(canvas.getContext("webgl")),
+  );
+  if (supportsWebGL) {
+    await expect(livePebble).toBeVisible();
+    await expect(mascot).toBeHidden();
+  } else {
+    await expect(livePebble).toBeHidden();
+    await expect(mascot).toBeVisible();
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(livePebble).toBeHidden();
+  await expect(mascot).toBeVisible();
   for (const src of [
     "/apple-touch-icon.png",
     "/icon-192.png",
