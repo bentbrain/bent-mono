@@ -575,17 +575,46 @@ export function checkXcodeLog(text) {
 const ansi = /\u001b\[[0-9;]*m/g;
 
 /**
- * The last build phase the local build's output names, such as INSTALL_PODS.
- * The plugin starts each line with its phase in brackets. Only a name in
- * capitals counts, so nothing else from the output can reach the log.
+ * The phases the iOS builder runs after a failure, to clean up and run the
+ * error and completion hooks. They log after the phase that failed.
  */
-export function lastBuildPhase(text) {
-  let phase = null;
+export const afterFailurePhases = new Set([
+  "CLEAN_UP_CREDENTIALS",
+  "ON_BUILD_ERROR_HOOK",
+  "ON_BUILD_COMPLETE_HOOK",
+  "UPLOAD_BUILD_ARTIFACTS",
+]);
+
+/**
+ * The build phase a failed local build stopped in, such as INSTALL_PODS. The
+ * plugin starts each line with its phase in brackets, and a phase that fails
+ * reports its error under its own name, as `Error: <message>` or, for an
+ * unknown error, an empty message before the stack. The builder stops at the
+ * phase that fails, so that is the last phase named before the cleanup
+ * phases, when it reported an error. Otherwise a cleanup phase that reported
+ * one failed; without any report, it is the last phase before cleanup. Only a
+ * name in capitals counts, so nothing else from the output can reach the log.
+ */
+export function failedBuildPhase(text) {
+  let main = null;
+  let mainReported = false;
+  let cleanupError = null;
+  let any = null;
   for (const line of String(text).split("\n")) {
-    const match = /^\[([A-Z][A-Z0-9_]{1,63})\] /.exec(line.replace(ansi, ""));
-    if (match) phase = match[1];
+    const match = /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line.replace(ansi, "").replace(/\r$/, ""));
+    if (!match) continue;
+    const [, phase, message] = match;
+    const reportsError = message.trim() === "" || message.startsWith("Error: ");
+    any = phase;
+    if (afterFailurePhases.has(phase)) {
+      if (reportsError) cleanupError = phase;
+    } else {
+      if (phase !== main) mainReported = false;
+      main = phase;
+      if (reportsError) mainReported = true;
+    }
   }
-  return phase;
+  return (mainReported ? main : null) ?? cleanupError ?? main ?? any;
 }
 
 /** At most this many builds of one commit are checked; `eas build:list` is asked for this many. */
@@ -1131,7 +1160,7 @@ const commands = {
   },
   async "build-phase"(argv) {
     const found = options(argv, { values: ["--log"] });
-    const phase = lastBuildPhase(await readFile(required(found, "--log"), "utf8"));
+    const phase = failedBuildPhase(await readFile(required(found, "--log"), "utf8"));
     console.log(phase ? `The local build stopped in ${phase}.` : "The local build output names no build phase.");
   },
   async "record-build-job"(argv) {

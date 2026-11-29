@@ -58,7 +58,7 @@ import {
   checkNoEarlierSubmit,
   checkPluginVersion,
   currentRun,
-  lastBuildPhase,
+  failedBuildPhase,
   releaseJobs,
   submissionIdFrom,
   submissionQuery,
@@ -211,18 +211,51 @@ describe("committed release settings", () => {
   });
 
   test("a failed build names only the phase it stopped in, in capitals", () => {
-    const output = [
+    const lines = (...rows) => `${rows.join("\n")}\n`;
+    const start = [
       "[SETUP_WORKINGDIR] Preparing workingdir /runner/temp/eas-local",
       "\u001b[33m[INSTALL_DEPENDENCIES]\u001b[39m bun install --frozen-lockfile",
+      "[INSTALL_DEPENDENCIES] Error: a dependency printed this and the phase still passed",
+      "[PREPARE_CREDENTIALS] Using distribution certificate",
       "[INSTALL_PODS] Installing pods",
       "    at owner@example.invalid https://storage.example.invalid/?X-Amz-Signature=x",
-      "[Run fastlane] custom step display name",
-      "[lowercase] not a phase",
-      "",
-    ].join("\n");
-    expect(lastBuildPhase(output)).toBe("INSTALL_PODS");
-    expect(lastBuildPhase("plain output\n")).toBeNull();
-    expect(lastBuildPhase(`[${"A".repeat(65)}] too long`)).toBeNull();
+    ];
+    const cleanup = ["[CLEAN_UP_CREDENTIALS] Removing keychain", "[ON_BUILD_COMPLETE_HOOK] Running hook"];
+    // The failed phase reports its error, then the cleanup phases log after it.
+    expect(
+      failedBuildPhase(
+        lines(...start, "[INSTALL_PODS] Error: Compatible versions of some pods could not be resolved.", ...cleanup),
+      ),
+    ).toBe("INSTALL_PODS");
+    // An unknown error is an empty message before the stack.
+    expect(
+      failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "Error: spawn fastlane ENOENT", "    at spawn", ...cleanup)),
+    ).toBe("RUN_FASTLANE");
+    // Cleanup that fails after the build passed names the cleanup phase.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[RUN_FASTLANE] Archive succeeded",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("CLEAN_UP_CREDENTIALS");
+    // A phase that failed while cleanup failed too still names the phase that failed first.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[INSTALL_PODS] Error: pods",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("INSTALL_PODS");
+    // Without a report, the last phase before cleanup.
+    expect(failedBuildPhase(lines(...start, ...cleanup))).toBe("INSTALL_PODS");
+    expect(failedBuildPhase(lines("[CLEAN_UP_CREDENTIALS] Removing keychain"))).toBe("CLEAN_UP_CREDENTIALS");
+    expect(failedBuildPhase("plain output\n[Run fastlane] custom step\n[lowercase] x\n")).toBeNull();
+    expect(failedBuildPhase(`[${"A".repeat(65)}] too long`)).toBeNull();
   });
 
   test("the local build plugin is the one this EAS CLI would fetch", () => {
