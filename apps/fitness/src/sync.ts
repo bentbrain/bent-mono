@@ -242,6 +242,7 @@ export function useSync(owner: string, transport: Transport) {
           }
           cloud.current = acknowledged.records;
           setRecords(acknowledged.records);
+          if (result.contract !== undefined) setStoredContract(result.contract);
           forget(item.request.operationId);
           queue.current = readPending();
           setPending(queue.current);

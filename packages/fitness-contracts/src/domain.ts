@@ -444,7 +444,9 @@ export type Mutation = z.infer<typeof mutationSchema>;
  * Repeating a saved change returns its first reply with `replayed`, which
  * holds the record as Fitness has it now, or null once it's removed, since
  * the record may have changed after that first save. Releases before these
- * markers send neither.
+ * markers send neither. `contract` is the records contract Fitness stores,
+ * read in the save's own transaction, so a client knows the contract the
+ * records in the reply belong to; earlier releases leave it out.
  */
 export const resultSchema = z.discriminatedUnion("status", [
   z.object({
@@ -452,8 +454,13 @@ export const resultSchema = z.discriminatedUnion("status", [
     record: recordSchema.nullable(),
     first: z.literal(true).optional(),
     replayed: z.object({ current: recordSchema.nullable() }).optional(),
+    contract: z.number().int().positive().optional(),
   }),
-  z.object({ status: z.literal("conflict"), current: recordSchema.nullable() }),
+  z.object({
+    status: z.literal("conflict"),
+    current: recordSchema.nullable(),
+    contract: z.number().int().positive().optional(),
+  }),
 ]);
 export type SaveResult = z.infer<typeof resultSchema>;
 /**

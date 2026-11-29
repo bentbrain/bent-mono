@@ -89,13 +89,14 @@ function mark(db: Database, owner: string) {
  * so the records this build loads are ones those builds read, and it keeps
  * a copy of each snapshot in their `snapshots` table. An older build
  * installed over this one then opens with them and reaches Settings, to
- * export changes and sign out. From contract 5 on, the copy stops, and the
- * last one stays.
+ * export changes and sign out. A saved change's copy follows the contract
+ * its reply names, since the reply can carry records stored after the
+ * last load. From contract 5 on, the copy stops, and the last one stays.
  */
 const mirroredBelow = 5;
-function mirror(db: Database, owner: string, records: string) {
+function mirror(db: Database, owner: string, records: string, contract?: number) {
   const [row] = db.getAllSync("SELECT contract FROM contracts WHERE owner = ?", owner);
-  const stored = row ? contractRow.parse(row).contract : 1;
+  const stored = contract ?? (row ? contractRow.parse(row).contract : 1);
   if (stored >= mirroredBelow) return;
   db.runSync("CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL)");
   db.runSync(
@@ -244,10 +245,25 @@ export function tableStorage(db: () => Database): SyncStorage {
         mark(db(), owner);
       });
     },
-    acknowledge(owner, operationId, records) {
+    acknowledge(owner, operationId, records, contract) {
       db().withTransactionSync(() => {
         db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);
-        mirror(db(), owner, writeRecords(owner, records));
+        const text = writeRecords(owner, records);
+        if (contract === undefined) {
+          // A reply without the contract comes from a release before it,
+          // which stores only records older builds read; the records held
+          // here follow the contract the last load named.
+          mirror(db(), owner, text);
+          return;
+        }
+        db().runSync(
+          "INSERT INTO contracts (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
+          owner,
+          contract,
+        );
+        // The reply's own contract decides, since a save can return records
+        // stored after the last load.
+        mirror(db(), owner, text, contract);
       });
     },
   };

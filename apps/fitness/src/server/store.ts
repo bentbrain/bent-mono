@@ -90,6 +90,7 @@ export async function loadServed(owner: string, reader: number) {
 /**
  * Saves one change. With `reader`, the contract the client was built with,
  * a client older than the minimum gets `ReaderOutdated` and nothing saves.
+ * The reply carries the stored contract this transaction read.
  */
 export async function saveRecord(
   owner: string,
@@ -99,7 +100,9 @@ export async function saveRecord(
   const request = mutationSchema.parse(input);
   return database().begin(async (sql) => {
     await lockAccount(sql, owner);
-    return saveWithin(sql, owner, request, reader);
+    const result = await saveWithin(sql, owner, request, reader);
+    // The contract the reply's records belong to, from this transaction.
+    return { ...result, contract: (await storedContract(sql)).minimum };
   });
 }
 /** A record rule rejected the change. The message is safe to show. */

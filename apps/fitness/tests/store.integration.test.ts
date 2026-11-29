@@ -61,6 +61,7 @@ test.skipIf(!configured)(
       status: "saved",
       record: first.record,
       replayed: { current: first.record },
+      contract: 4,
     });
     expect(first.first).toBe(true);
     expect(await loadRecords(ownerB)).toEqual([]);

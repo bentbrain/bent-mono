@@ -248,16 +248,17 @@ describe.skipIf(!configured)("app API", () => {
       );
     const first = await body(await send(0));
     // A first save says so.
-    expect(first).toMatchObject({ status: "saved", first: true });
+    expect(first).toMatchObject({ status: "saved", first: true, contract: 4 });
     // The same operation replays its stored result, with the record as
     // Fitness has it now.
     expect(await body(await send(0))).toEqual({
       status: "saved",
       record: first.record,
       replayed: { current: first.record },
+      contract: 4,
     });
     const stale = await body(await send(0, crypto.randomUUID()));
-    expect(stale.status).toBe("conflict");
+    expect(stale).toMatchObject({ status: "conflict", contract: 4 });
     expect((stale.current as { revision: number }).revision).toBe(1);
     // Once another device removes it, a replay says so.
     const removed = await api.handleRecordSave(
@@ -272,6 +273,7 @@ describe.skipIf(!configured)("app API", () => {
       status: "saved",
       record: first.record,
       replayed: { current: null },
+      contract: 4,
     });
   });
 

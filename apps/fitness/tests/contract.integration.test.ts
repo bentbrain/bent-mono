@@ -188,7 +188,11 @@ test.skipIf(!configured)(
     );
     const raised = await raiseStored(database(), 5, 15);
     expect(raised).toEqual({ before: 4, after: 5 });
-    expect((await saveRecord(owner, change(1), 5)).status).toBe("saved");
+    // The reply names the contract its records belong to.
+    expect(await saveRecord(owner, change(1), 5)).toMatchObject({
+      status: "saved",
+      contract: 5,
+    });
     // Contract 4 pages and builds are asked to update.
     await expect(loadServed(owner, 4)).rejects.toThrow(ReaderOutdated);
     await expect(saveRecord(owner, change(2), 4)).rejects.toThrow(

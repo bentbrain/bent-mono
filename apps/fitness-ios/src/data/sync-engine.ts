@@ -44,8 +44,11 @@ export type SyncStorage = {
   removePending(owner: string, operationId: string): void;
   /** Stores a queued change in place of the one with its operation ID. */
   updatePending(owner: string, item: Pending): void;
-  /** Removes a saved change from the queue and stores the records it produced, together. */
-  acknowledge(owner: string, operationId: string, records: RecordEntry[]): void;
+  /**
+   * Removes a saved change from the queue and stores the records it
+   * produced, together, with the stored contract the reply named, if any.
+   */
+  acknowledge(owner: string, operationId: string, records: RecordEntry[], contract?: number): void;
   /** The records contract Fitness last said it stores, or null before it has. */
   readContract(owner: string): number | null;
 };
@@ -315,8 +318,9 @@ export class SyncEngine {
           continue;
         }
         const next = acknowledged.records;
-        this.storage.acknowledge(this.owner, item.request.operationId, next);
+        this.storage.acknowledge(this.owner, item.request.operationId, next, result.contract);
         this.cloud = next;
+        if (result.contract !== undefined) this.base = { ...this.base, storedContract: result.contract };
         this.readQueue();
         this.emit({ online: true, error: "" });
       }

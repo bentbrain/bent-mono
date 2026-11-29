@@ -751,6 +751,38 @@ describe("sync engine", () => {
     expect(device.pending.get(owner)).toEqual([]);
   });
 
+  test("a replay after a raise doesn't copy contract 5 records for older builds", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = legacyDevice([]);
+    // Fitness stores contract 4 when the iPhone loads.
+    const load = fitness.transport.load;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 4 });
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await engine.start();
+    const older = () =>
+      (device.sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null)
+        ?.records;
+    const before = older();
+    expect(before).toBeDefined();
+    // Then the contract is raised and another device saves settings that
+    // use contract 5. A repeated save replies with them, under contract 5.
+    const raised: RecordEntry = { ...settingsRecord, revision: 5 };
+    fitness.transport.save = async (request) => ({
+      status: "saved",
+      record: { id: request.id, revision: 1, data: meal("Oats"), updatedAt: new Date(0).toISOString() },
+      replayed: { current: raised },
+      contract: 5,
+    });
+    fitness.transport.load = async () => {
+      throw new OfflineError();
+    };
+    engine.put(meal("Oats"), settingsId === raised.id ? raised.id : crypto.randomUUID());
+    await engine.flush();
+    expect(engine.getState().storedContract).toBe(5);
+    expect(device.storage.readContract(owner)).toBe(5);
+    expect(older()).toBe(before);
+  });
+
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {
     const fitness = fakeFitness([settingsRecord]);
     const device = memoryStorage();

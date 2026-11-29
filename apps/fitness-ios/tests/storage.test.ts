@@ -169,6 +169,35 @@ describe("device storage", () => {
     expect(olderSnapshot(sqlite)).toBeNull();
   });
 
+  test("a saved change's copy for older builds follows the contract its reply names", () => {
+    const { sqlite, db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    // Loaded while Fitness stores contract 4.
+    storage.writeSnapshot(owner, records, 4);
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    // Then raised: the reply carries records stored under contract 5.
+    const raised = [{ ...records[0], revision: 7 }] as RecordEntry[];
+    storage.addPending(owner, change(operation(1), 1));
+    storage.acknowledge(owner, operation(1), raised, 5);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+    expect(storage.readContract(owner)).toBe(5);
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    // A reply naming contract 4, or none, from a release before the field,
+    // keeps the copy current.
+    const other = device();
+    openTables(other.db);
+    const otherStorage = tableStorage(() => other.db);
+    otherStorage.writeSnapshot(owner, records, 4);
+    for (const contract of [4, undefined]) {
+      const saved = [{ ...records[0], revision: contract ?? 9 }] as RecordEntry[];
+      otherStorage.addPending(owner, change(operation(2), 2));
+      otherStorage.acknowledge(owner, operation(2), saved, contract);
+      expect(olderSnapshot(other.sqlite)).toEqual(saved);
+    }
+    expect(otherStorage.readContract(owner)).toBe(4);
+  });
+
   test("an account first used after the raise leaves older builds no snapshot", () => {
     const { sqlite, db } = device();
     openTables(db);
