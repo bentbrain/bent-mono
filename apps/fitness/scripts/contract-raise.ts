@@ -274,8 +274,8 @@ const sleep = (ms: number) =>
 /**
  * Stores `target` as the records contract unless the stored one is already
  * that or higher, in one transaction. It takes the lock on the stored
- * contract first, which waits for loads and saves that read it before and
- * holds new ones until it commits. It then moves the fenced tables to
+ * contract first, without waiting, and holds new loads and saves until it
+ * commits. It then moves the fenced tables to
  * their names for `target`, leaving tombstones under the earlier names,
  * and writes the new contract. Nothing outside the database is awaited
  * while the lock is held. While earlier code is using the tables, the
@@ -292,7 +292,9 @@ export async function raiseStored(
     try {
       return await sql.begin(async (tx) => {
         const [row] =
-          await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
+          // Without waiting: a load or save holding the stored contract
+          // makes this attempt roll back and the next one try again.
+          await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE NOWAIT`;
         if (!row)
           throw new RaiseRefused(
             "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
@@ -304,12 +306,12 @@ export async function raiseStored(
         return { before, after: target };
       });
     } catch (error) {
-      // Earlier code was using the tables. The transaction rolled back, so
-      // try again shortly.
+      // A load or save held the stored contract, or earlier code was using
+      // the tables. The transaction rolled back, so try again shortly.
       if (!lockBusy(error)) throw error;
       if (attempt >= attempts)
         throw new RaiseRefused(
-          `The records tables stayed in use through ${attempts} attempts, so nothing changed. Run it again when Fitness is quieter.`,
+          `The stored contract or the records tables stayed in use through ${attempts} attempts, so nothing changed. Run it again when Fitness is quieter.`,
         );
       await wait(Math.min(2000, 25 * 2 ** attempt) * (0.5 + Math.random() / 2));
     }

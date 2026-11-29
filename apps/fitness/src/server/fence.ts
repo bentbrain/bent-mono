@@ -79,9 +79,13 @@ export async function fenceTables(
   }
 }
 
-/** Whether `error` is PostgreSQL's lock_not_available or deadlock_detected. */
+/**
+ * Whether `error` is lock contention a later attempt can get past:
+ * PostgreSQL's lock_not_available, deadlock_detected, or a statement or
+ * lock timeout (query_canceled).
+ */
 export function lockBusy(error: unknown) {
   const code =
     error && typeof error === "object" ? Reflect.get(error, "code") : null;
-  return code === "55P03" || code === "40P01";
+  return code === "55P03" || code === "40P01" || code === "57014";
 }

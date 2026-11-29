@@ -19,6 +19,7 @@ const { StoreRuleError, loadRecords, loadServed, saveRecord } =
 const { exportResponse } = await import("../src/server/export");
 const { raiseContract, raiseStored, RaiseRefused } =
   await import("../scripts/contract-raise");
+const { lockBusy } = await import("../src/server/fence");
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { forgetContractForTests, storeContractForTests } =
@@ -302,7 +303,7 @@ test.skipIf(!configured)(
         wait: async (ms) => void pauses.push(ms),
       }),
     ).rejects.toThrow(
-      "The records tables stayed in use through 3 attempts, so nothing changed.",
+      "The stored contract or the records tables stayed in use through 3 attempts, so nothing changed.",
     );
     expect(pauses).toHaveLength(2);
     busy.release();
@@ -311,6 +312,47 @@ test.skipIf(!configured)(
     await expect(
       sql`SELECT 1 FROM fitness_records LIMIT 1`,
     ).resolves.toBeDefined();
+  },
+);
+
+test.skipIf(!configured)(
+  "a raise doesn't wait on a load holding the stored contract, and tries again",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    const sql = database();
+    // A load that read the stored contract and hasn't finished.
+    const loading = gate();
+    const load = sql.begin(async (tx) => {
+      const contract = await minimumAppContract(tx);
+      loading.reached();
+      await loading.held;
+      return contract;
+    });
+    await loading.at;
+    const pauses: number[] = [];
+    await expect(
+      raiseStored(sql, 5, 15, {
+        attempts: 3,
+        wait: async (ms) => void pauses.push(ms),
+      }),
+    ).rejects.toThrow("stayed in use through 3 attempts");
+    expect(pauses).toHaveLength(2);
+    // A later attempt gets in once the load ends.
+    let attempts = 0;
+    const raise = raiseStored(sql, 5, 15, {
+      wait: async () => {
+        attempts += 1;
+        if (attempts === 2) loading.release();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      },
+    });
+    expect(await raise).toEqual({ before: 4, after: 5 });
+    expect(await load).toBe(4);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    // A statement or lock timeout counts as contention too.
+    expect(lockBusy({ code: "57014" })).toBe(true);
+    expect(lockBusy({ code: "55P03" })).toBe(true);
+    expect(lockBusy({ code: "23505" })).toBe(false);
   },
 );
 
