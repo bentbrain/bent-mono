@@ -285,6 +285,30 @@ describe.skipIf(!configured)("app API", () => {
       expect((await body(custom)).error).toContain("can't read yet");
       setMinimumAppContractForTests(4);
       expect((await body(await save(written, 3, "4"))).status).toBe("saved");
+      // Builds before 5 would record a back squat's weight as one dumbbell.
+      const lifts = {
+        ...written,
+        routines: [
+          {
+            ...routine,
+            exercises: [
+              {
+                id: "barbell-back-squat",
+                name: "Barbell back squat",
+                sets: 3,
+                min: 6,
+                max: 10,
+                mode: "reps",
+                side: false,
+                rest: 180,
+              },
+            ],
+          },
+        ],
+      };
+      const squat = await save(lifts, 4, "4");
+      expect(squat.status).toBe(422);
+      expect((await body(squat)).error).toContain("can't read yet");
     } finally {
       setMinimumAppContractForTests();
     }

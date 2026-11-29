@@ -13,6 +13,8 @@ import type { Exercise, RecordEntry, Settings, Workout } from "../src/domain";
 import { guides } from "../src/guides";
 import {
   appContract,
+  exerciseContract,
+  storedExercises,
   requestContract,
   requiredContract,
   ApiError,
@@ -562,6 +564,82 @@ describe("app contract", () => {
         ],
       }),
     ).toBe(3);
+  });
+  test("needs contract 5 for the catalogue exercises it adds", () => {
+    // Every entry after the original ten names the contract that adds it.
+    const original = [
+      "squat",
+      "bench",
+      "row",
+      "rdl",
+      "raise",
+      "plank",
+      "split",
+      "incline",
+      "press",
+      "curl",
+    ];
+    for (const { id } of catalogue)
+      expect({ id, contract: exerciseContract(id) }).toEqual({
+        id,
+        contract: original.includes(id) ? 1 : 5,
+      });
+    const settings = base();
+    const routine = present(settings.routines[0], "routines");
+    const backSquat = {
+      ...routine,
+      exercises: [
+        {
+          id: "barbell-back-squat",
+          name: "Barbell back squat",
+          sets: 3,
+          min: 6,
+          max: 10,
+          mode: "reps" as const,
+          side: false,
+          rest: 180,
+        },
+      ],
+    };
+    expect(requiredContract({ ...settings, routines: [backSquat] })).toBe(5);
+    expect(
+      requiredContract({
+        ...settings,
+        dayPlans: { "2026-12-01": { type: "strength", routine: backSquat } },
+      }),
+    ).toBe(5);
+    expect(
+      requiredContract({
+        ...settings,
+        exerciseLinks: { "custom-back-squat": "barbell-back-squat" },
+      }),
+    ).toBe(5);
+    expect(
+      requiredContract({
+        ...settings,
+        exerciseLinks: { "custom-goblet-squat": "squat" },
+      }),
+    ).toBe(4);
+    const workout = createWorkout(settings, backSquat, "2026-11-30", false, []);
+    expect(requiredContract(workout)).toBe(5);
+    expect(
+      requiredContract({
+        kind: "workoutCorrection",
+        workoutId: "00000000-0000-4000-8000-000000000099",
+        replacement: { ...workout, finishedAt: workout.startedAt },
+        reason: "Wrong exercise",
+      }),
+    ).toBe(5);
+  });
+  test("offers the exercises a contract added once Fitness stores it", () => {
+    const ids = ["squat", "barbell-back-squat", "custom-high-row"].map(
+      (id) => ({ id }),
+    );
+    expect(storedExercises(ids, 4).map((item) => item.id)).toEqual([
+      "squat",
+      "custom-high-row",
+    ]);
+    expect(storedExercises(ids, 5)).toEqual(ids);
   });
   test("keeps the message of an error code this build does not know", () => {
     expect(ApiError.parse({ error: "Update", code: "future_code" })).toEqual({
