@@ -1,8 +1,9 @@
 /**
- * Whether a Fitness deployment understands the records contract an iPhone
- * build declares, from its `/api/contract`. The iPhone release checks
- * production with it before building and again before submitting, since a
- * build declaring a newer contract than production understands can't sync.
+ * Whether a Fitness deployment serves the records contract an iPhone build
+ * declares, from its `/api/contract`. The iPhone release checks production
+ * with it before building and again before submitting, since a build can
+ * sync only while its contract is between the minimum the deployment
+ * serves and the highest it understands.
  */
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -14,7 +15,8 @@ export function declaredContract(source: string) {
 
 /**
  * The problem with `origin`'s records contract for a build declaring
- * `declared`, or null when it understands it. Redirects are refused.
+ * `declared`, or null when `minimum <= declared <= highest`. Redirects are
+ * refused.
  */
 export async function recordsContractProblem({
   origin,
@@ -45,11 +47,17 @@ export async function recordsContractProblem({
   } catch {
     return `${url} didn't answer with JSON.`;
   }
-  const highest =
-    body && typeof body === "object" ? Reflect.get(body, "highest") : undefined;
+  const field = (name: string) =>
+    body && typeof body === "object" ? Reflect.get(body, name) : undefined;
+  const highest = field("highest");
+  const minimum = field("minimum");
   if (typeof highest !== "number" || !Number.isSafeInteger(highest))
     return `${url} didn't report the highest records contract it understands.`;
+  if (typeof minimum !== "number" || !Number.isSafeInteger(minimum))
+    return `${url} didn't report the records contract it serves.`;
   if (highest < declared)
     return `${url} understands records contract ${highest}, and this build declares ${declared}. Release the website that understands it first.`;
+  if (minimum > declared)
+    return `${url} serves records contract ${minimum} and later, and this build declares ${declared}. Build from a commit that declares ${minimum} or later.`;
   return null;
 }

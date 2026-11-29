@@ -1429,14 +1429,14 @@ describe("the Deploy Fitness iOS workflow", () => {
     const xcode = index(/xcode-select/);
     const clean = index(/Require a clean checkout/);
     const guidePictures = index(/Require production to serve the build's guide pictures/);
-    const recordsContract = index(/Require production to understand the build's records contract/);
+    const recordsContract = index(/Require production to serve the build's records contract/);
     const requalifyBuild = index(/quality-build\.json/);
     const easBuild = index(/ build --local --profile production/);
     const phase = index(/build-phase --log/);
     const verify = index(/verify-archive/);
     const readmit = index(/--current-env-file/);
     const guidePicturesSubmit = index(/Require production to still serve the build's guide pictures/);
-    const recordsContractSubmit = index(/Require production to still understand the build's records contract/);
+    const recordsContractSubmit = index(/Require production to still serve the build's records contract/);
     const requalifySubmit = index(/quality-submit\.json/);
     const submit = index(/ submit --profile production/);
     const order = [
@@ -1472,7 +1472,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     // Production serves the build's guide pictures before it's built and again before it's submitted.
     for (const position of [guidePictures, guidePicturesSubmit])
       expect(steps[position].run).toBe("node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build");
-    // And it understands the records contract the build declares, both times.
+    // And it serves the records contract the build declares, both times.
     for (const position of [recordsContract, recordsContractSubmit])
       expect(steps[position].run).toBe(
         "node apps/fitness/scripts/check-records-contract.ts https://fitness.bent.build",

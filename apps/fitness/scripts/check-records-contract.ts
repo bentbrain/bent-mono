@@ -1,5 +1,5 @@
 /**
- * Checks that a Fitness deployment understands the records contract this
+ * Checks that a Fitness deployment serves the records contract this
  * checkout's iPhone build declares (`appContract` in
  * packages/fitness-contracts/src/app.ts). The iPhone release runs it against
  * production before building and again before submitting:
@@ -29,4 +29,4 @@ if (problem) {
   console.error(problem);
   process.exit(1);
 }
-console.log(`${origin} understands records contract ${declared}.`);
+console.log(`${origin} serves records contract ${declared}.`);

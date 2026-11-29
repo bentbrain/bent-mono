@@ -179,7 +179,7 @@ jobs:
       - name: Require production to serve the build's guide pictures
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build
-      - name: Require production to understand the build's records contract
+      - name: Require production to serve the build's records contract
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-records-contract.ts https://fitness.bent.build
       - name: Qualify again immediately before the build
@@ -259,7 +259,7 @@ jobs:
       - name: Require production to still serve the build's guide pictures
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build
-      - name: Require production to still understand the build's records contract
+      - name: Require production to still serve the build's records contract
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-records-contract.ts https://fitness.bent.build
       - name: Qualify again immediately before submitting
