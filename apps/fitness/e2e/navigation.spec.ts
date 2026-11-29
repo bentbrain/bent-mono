@@ -3165,6 +3165,11 @@ test("catalogue exercises without an illustration show their written guide and v
   );
   await expect(page.locator(".exercise-illustration")).toHaveCount(0);
   await expect(
+    page.getByRole("button", {
+      name: "Report a problem with this illustration",
+    }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole("link", { name: /Watch tutorial/ }),
   ).toHaveAttribute(
     "href",
