@@ -2,25 +2,30 @@
  * Raises the records contract Fitness stores and serves:
  *
  *   bun run contract:raise <contract> --testflight-build <number>
- *     --vercel-config <file>
+ *     --vercel-config <file> [--remove-older-deployments]
  *
  * Run it with the production DATABASE_URL, VERCEL_TOKEN set and `gh`
- * signed in. It never lowers the stored contract. Before raising it, it
+ * signed in. It never lowers the stored contract. Earlier deployments read
+ * records without checking the stored contract, so before raising it, it
  * checks that:
  *
  * - production (https://fitness.bent.build) serves a deployment that
  *   understands the contract, and Vercel names that deployment as the
  *   project's production deployment;
- * - the project's deployment protection covers generated deployment URLs,
- *   so earlier deployments, which don't check the stored contract, answer
- *   only signed-in team members;
- * - skew protection can no longer send requests to an earlier deployment;
+ * - the project has no other ready production deployment, which could
+ *   still serve the database through its own URL, a shared link, a bypass
+ *   or a rollback. `--remove-older-deployments` deletes them first, after
+ *   listing them;
+ * - the project's DATABASE_URL for production isn't also given to preview
+ *   or development deployments;
  * - GitHub has a successful Deploy Fitness iOS run of a main commit whose
  *   app declares the contract, and that run submitted `--testflight-build`.
  *
- * `--vercel-config` is the protected release configuration the Vercel
- * release uses, with `teamId` and `projectId`. Confirm testers can install
- * the TestFlight build before running it.
+ * It then locks the stored contract, so loads and saves wait, checks
+ * production and Vercel again and writes the new contract before
+ * unlocking. `--vercel-config` is the protected release configuration the
+ * Vercel release uses, with `teamId` and `projectId`. Confirm testers can
+ * install the TestFlight build before running it.
  */
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
@@ -43,7 +48,7 @@ const positive = (value: string | undefined) => {
 };
 
 const usage =
-  "Usage: bun run contract:raise <contract> --testflight-build <number> --vercel-config <file>";
+  "Usage: bun run contract:raise <contract> --testflight-build <number> --vercel-config <file> [--remove-older-deployments]";
 
 /** The contract, the TestFlight build and the release configuration's path, from the arguments. */
 export function raiseArguments(args: readonly string[]) {
@@ -57,6 +62,8 @@ export function raiseArguments(args: readonly string[]) {
   };
   const build = option("--testflight-build");
   const vercelConfig = option("--vercel-config");
+  const removal = rest.indexOf("--remove-older-deployments");
+  if (removal !== -1) rest.splice(removal, 1);
   const [value, ...extra] = rest;
   const target = positive(value);
   if (!target || target < 2 || extra.length) throw new RaiseRefused(usage);
@@ -69,7 +76,12 @@ export function raiseArguments(args: readonly string[]) {
     throw new RaiseRefused(
       `Name the protected Vercel release configuration with --vercel-config.\n${usage}`,
     );
-  return { target, testflightBuild, vercelConfig };
+  return {
+    target,
+    testflightBuild,
+    vercelConfig,
+    removeOlderDeployments: removal !== -1,
+  };
 }
 
 const status = z.object({
@@ -280,13 +292,15 @@ export async function storedContract(sql: Sql) {
 
 /**
  * Stores `target` as the records contract unless the stored one is already
- * that or higher. The update waits for loads and saves that read the
- * contract before it.
+ * that or higher. The lock waits for loads and saves that read the
+ * contract before it, and holds new ones while `whileLocked` runs and the
+ * new contract is written.
  */
 export async function raiseStored(
   sql: Sql,
   target: number,
   testflightBuild: number,
+  whileLocked: () => Promise<void> = async () => undefined,
 ) {
   return sql.begin(async (tx) => {
     const [row] =
@@ -297,6 +311,8 @@ export async function raiseStored(
       );
     const before = storedRow.parse(row).contract;
     if (before >= target) return { before, after: before };
+    // Loads and saves wait while the last checks run.
+    await whileLocked();
     await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
     return { before, after: target };
   });
@@ -344,11 +360,14 @@ export async function readReleaseConfig(path: string): Promise<ReleaseConfig> {
   }
 }
 
-type Vercel = (path: string) => Promise<unknown>;
+type Vercel = (path: string, method?: "GET" | "DELETE") => Promise<unknown>;
 
-/** Reads the Vercel API with VERCEL_TOKEN, which it never shows. */
+/**
+ * Calls the Vercel API with VERCEL_TOKEN, which it never shows. Replies
+ * are read only for the fields the checks need.
+ */
 function vercelApi(config: ReleaseConfig): Vercel {
-  return async (path) => {
+  return async (path, method = "GET") => {
     const token = process.env.VERCEL_TOKEN;
     if (!token)
       throw new RaiseRefused("Set VERCEL_TOKEN to read the Vercel project.");
@@ -357,6 +376,7 @@ function vercelApi(config: ReleaseConfig): Vercel {
       response = await fetch(
         `https://api.vercel.com${path}${path.includes("?") ? "&" : "?"}teamId=${config.teamId}`,
         {
+          method,
           headers: { Authorization: `Bearer ${token}` },
           redirect: "error",
           signal: AbortSignal.timeout(30_000),
@@ -369,35 +389,17 @@ function vercelApi(config: ReleaseConfig): Vercel {
     }
     if (!response.ok)
       throw new RaiseRefused(
-        `The Vercel API answered ${response.status} for ${path.split("?")[0]}.`,
+        `The Vercel API answered ${response.status} for ${method} ${path.split("?")[0]}.`,
       );
     return response.json();
   };
 }
 
-/** Deployment protection settings that cover generated deployment URLs. */
-const coveredUrls = new Set([
-  "all",
-  "all_except_custom_domains",
-  "prod_deployment_urls_and_all_previews",
-]);
-const protection = z
-  .object({ deploymentType: z.string() })
-  .nullable()
-  .optional();
 const project = z.object({
   id: z.string(),
   accountId: z.string(),
   name: z.string(),
-  ssoProtection: protection,
-  passwordProtection: protection,
-  skewProtectionMaxAge: z.number().nonnegative().nullable().optional(),
-  targets: z.object({
-    production: z.object({
-      id: z.string(),
-      aliasAssigned: z.number().nullable().optional(),
-    }),
-  }),
+  targets: z.object({ production: z.object({ id: z.string() }) }),
 });
 const deployment = z.object({
   id: z.string(),
@@ -405,18 +407,70 @@ const deployment = z.object({
   target: z.string().nullable(),
   projectId: z.string(),
 });
+const deploymentList = z.object({
+  deployments: z.array(
+    z.object({
+      uid: z.string(),
+      created: z.number(),
+      state: z.string().optional(),
+      readyState: z.string().optional(),
+    }),
+  ),
+  pagination: z
+    .object({ next: z.number().nullable().optional() })
+    .nullable()
+    .optional(),
+});
+const environment = z.object({
+  envs: z.array(z.object({ key: z.string(), target: z.unknown() })),
+});
+/** States in which a deployment may still serve requests. */
+const unfinished = new Set(["INITIALIZING", "QUEUED", "BUILDING"]);
+const gone = new Set(["CANCELED", "ERROR", "DELETED"]);
+type Listed = { id: string; created: number; state: string };
+
+/** The project's production-target deployments, every page of them. */
+async function productionDeployments(config: ReleaseConfig, vercel: Vercel) {
+  const found: Listed[] = [];
+  let until: number | undefined;
+  for (let page = 0; page < 100; page++) {
+    const listed = deploymentList.safeParse(
+      await vercel(
+        `/v6/deployments?projectId=${config.projectId}&target=production&limit=100${until ? `&until=${until}` : ""}`,
+      ),
+    );
+    if (!listed.success)
+      throw new RaiseRefused("Vercel didn't list the production deployments.");
+    for (const item of listed.data.deployments)
+      found.push({
+        id: item.uid,
+        created: item.created,
+        state: item.readyState ?? item.state ?? "UNKNOWN",
+      });
+    const next = listed.data.pagination?.next;
+    if (!next) return found;
+    if (until !== undefined && next >= until)
+      throw new RaiseRefused("Vercel's deployment list didn't move on.");
+    until = next;
+  }
+  throw new RaiseRefused("The project has too many deployments to check.");
+}
 
 /**
- * Refuses unless the deployment that answered production is the Vercel
- * project's production deployment, deployment protection covers the
- * project's generated deployment URLs, and skew protection's window since
- * that deployment took production has passed.
+ * Refuses unless Vercel names the deployment that answered production as
+ * the project's ready production deployment, no other production
+ * deployment is ready or building, and the production DATABASE_URL goes
+ * to production deployments only. With `remove`, it first deletes the
+ * other ready production deployments, after listing them with `log`.
  */
 export async function checkVercel(
   config: ReleaseConfig,
   answered: string,
   vercel: Vercel,
-  now = Date.now(),
+  {
+    remove = false,
+    log = console.log,
+  }: { remove?: boolean; log?: (line: string) => void } = {},
 ) {
   const found = project.safeParse(
     await vercel(`/v9/projects/${config.projectId}`),
@@ -432,49 +486,80 @@ export async function checkVercel(
     throw new RaiseRefused(
       "The release configuration doesn't name the Fitness project.",
     );
-  if (
-    !coveredUrls.has(p.ssoProtection?.deploymentType ?? "") &&
-    !coveredUrls.has(p.passwordProtection?.deploymentType ?? "")
-  )
+  const current = p.targets.production.id;
+  if (current !== answered)
     throw new RaiseRefused(
-      "Deployment protection doesn't cover the project's generated deployment URLs, so earlier deployments would still serve records. Protect them in the project's settings first.",
+      `https://fitness.bent.build answered from ${answered}, but Vercel's production deployment is ${current}. Wait for the release to settle, then run it again.`,
     );
-  const production = p.targets.production;
-  if (production.id !== answered)
-    throw new RaiseRefused(
-      `https://fitness.bent.build answered from ${answered}, but Vercel's production deployment is ${production.id}. Wait for the release to settle, then run it again.`,
-    );
-  const current = deployment.safeParse(
-    await vercel(`/v13/deployments/${production.id}`),
+  const ready = deployment.safeParse(
+    await vercel(`/v13/deployments/${current}`),
   );
   if (
-    !current.success ||
-    current.data.id !== production.id ||
-    current.data.readyState !== "READY" ||
-    current.data.target !== "production" ||
-    current.data.projectId !== config.projectId
+    !ready.success ||
+    ready.data.id !== current ||
+    ready.data.readyState !== "READY" ||
+    ready.data.target !== "production" ||
+    ready.data.projectId !== config.projectId
   )
     throw new RaiseRefused(
-      `Vercel's production deployment ${production.id} isn't ready.`,
+      `Vercel's production deployment ${current} isn't ready.`,
     );
-  const window = (p.skewProtectionMaxAge ?? 0) * 1000;
-  if (window > 0) {
-    const since = production.aliasAssigned;
-    if (typeof since !== "number")
-      throw new RaiseRefused(
-        "Vercel doesn't say when the production deployment took production.",
-      );
-    // Pages loaded from an earlier deployment can send it requests until
-    // skew protection's window ends.
-    if (now - since < window)
-      throw new RaiseRefused(
-        `Skew protection can still send requests to earlier deployments until ${new Date(since + window).toISOString()}. Run it again after that.`,
-      );
+  const envs = environment.safeParse(
+    await vercel(`/v10/projects/${config.projectId}/env`),
+  );
+  if (!envs.success)
+    throw new RaiseRefused("Vercel didn't list the project's variables.");
+  const targets = envs.data.envs
+    .filter((item) => item.key === "DATABASE_URL")
+    .map((item) =>
+      Array.isArray(item.target)
+        ? item.target.filter((t): t is string => typeof t === "string")
+        : typeof item.target === "string"
+          ? [item.target]
+          : [],
+    );
+  if (!targets.some((target) => target.includes("production")))
+    throw new RaiseRefused("The project has no production DATABASE_URL.");
+  if (
+    targets.some(
+      (target) =>
+        target.includes("production") &&
+        (target.includes("preview") || target.includes("development")),
+    )
+  )
+    throw new RaiseRefused(
+      "The production DATABASE_URL also goes to preview or development deployments, which may run earlier code. Give it to production only first.",
+    );
+  const others = (await productionDeployments(config, vercel)).filter(
+    (item) => item.id !== current && !gone.has(item.state),
+  );
+  const building = others.filter((item) => unfinished.has(item.state));
+  if (building.length)
+    throw new RaiseRefused(
+      `Production deployments ${building.map((item) => item.id).join(", ")} are still building. Wait for them to finish, then run it again.`,
+    );
+  if (!others.length) return { production: current };
+  const listing = others.map(
+    (item) => `${item.id} (created ${new Date(item.created).toISOString()})`,
+  );
+  if (!remove)
+    throw new RaiseRefused(
+      [
+        `The project has ${others.length} other ready production deployments, which read records without checking the stored contract:`,
+        ...listing,
+        "Run it again with --remove-older-deployments to delete them.",
+      ].join("\n"),
+    );
+  log(`Deleting ${others.length} earlier production deployments:`);
+  for (const line of listing) log(line);
+  for (const item of others) {
+    if (item.id === current) continue;
+    await vercel(`/v13/deployments/${item.id}`, "DELETE");
   }
-  return { production: production.id };
+  return checkVercel(config, answered, vercel, { remove: false, log });
 }
 
-/** Checks production, Vercel and TestFlight, then raises the stored contract. */
+/** Checks production, TestFlight and Vercel, then raises the stored contract. */
 export async function raiseContract(
   sql: Sql,
   args: readonly string[],
@@ -483,27 +568,32 @@ export async function raiseContract(
     gh?: Gh;
     vercel?: Vercel;
     readConfig?: (path: string) => Promise<ReleaseConfig>;
-    now?: () => number;
+    log?: (line: string) => void;
   } = {},
 ) {
-  const { target, testflightBuild, vercelConfig } = raiseArguments(args);
+  const { target, testflightBuild, vercelConfig, removeOlderDeployments } =
+    raiseArguments(args);
   const stored = await storedContract(sql);
   if (stored >= target)
     return `Fitness already stores records contract ${stored}. Nothing changed.`;
   const config = await (checks.readConfig ?? readReleaseConfig)(vercelConfig);
   const vercel = checks.vercel ?? vercelApi(config);
-  const now = checks.now ?? Date.now;
+  const log = checks.log ?? console.log;
   const served = await checkProduction(target, checks.get);
-  await checkVercel(config, served.deployment, vercel, now());
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
-  // Production may have changed while GitHub was read.
-  const latest = await checkProduction(target, checks.get);
-  if (latest.deployment !== served.deployment)
-    throw new RaiseRefused(
-      "Production changed while the checks ran. Run it again once it settles.",
-    );
-  await checkVercel(config, latest.deployment, vercel, now());
-  const raised = await raiseStored(sql, target, testflightBuild);
+  await checkVercel(config, served.deployment, vercel, {
+    remove: removeOlderDeployments,
+    log,
+  });
+  const raised = await raiseStored(sql, target, testflightBuild, async () => {
+    // Production may have changed since; loads and saves wait meanwhile.
+    const latest = await checkProduction(target, checks.get);
+    if (latest.deployment !== served.deployment)
+      throw new RaiseRefused(
+        "Production changed while the checks ran. Run it again once it settles.",
+      );
+    await checkVercel(config, latest.deployment, vercel, { log });
+  });
   if (raised.after === raised.before)
     return `Fitness already stores records contract ${raised.before}. Nothing changed.`;
   return [

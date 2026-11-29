@@ -71,16 +71,16 @@ To raise it to 5:
 1. Release the iPhone build that declares 5 to TestFlight with Deploy Fitness iOS.
 2. Apply `schema.sql`, then release the website that understands 5. Its runtime qualification records `/api/contract` from the staged deployment. `https://fitness.bent.build/api/contract` then reports `"highest": 5` and `"minimum": 4`.
 3. Confirm testers can install that TestFlight build.
-4. From `apps/fitness`, with the production `DATABASE_URL`, `VERCEL_TOKEN` and `gh` signed in, run `bun run contract:raise 5 --testflight-build <number> --vercel-config <protected release config>`.
+4. From `apps/fitness`, with the production `DATABASE_URL`, `VERCEL_TOKEN` and `gh` signed in, run `bun run contract:raise 5 --testflight-build <number> --vercel-config <protected release config>`. Add `--remove-older-deployments` to delete the project's other ready production deployments, which it lists first.
 
-The raise never lowers the stored contract. It refuses unless:
+Earlier deployments read records without checking the stored contract, so the raise makes sure none can serve the database. It refuses unless:
 
-- production, with redirects refused, reports that it understands the target, and Vercel names the deployment that answered as the project's production deployment;
-- the project's deployment protection covers generated deployment URLs, so earlier deployments, which read records without checking the stored contract, answer only signed-in team members;
-- skew protection's window since that deployment took production has passed, so no page loaded from an earlier deployment can still reach it;
+- production, with redirects refused, reports that it understands the target, and Vercel names the deployment that answered as the project's ready production deployment;
+- the project has no other ready or building production deployment. Their own URLs, shared links, protection bypasses and rollbacks could still reach them, so `--remove-older-deployments` deletes the ready ones, never the current production deployment;
+- the production `DATABASE_URL` goes to production deployments only, not preview or development;
 - GitHub shows a successful Deploy Fitness iOS run of a main commit whose `appContract` is the target or newer, and that run's archive check logged the build number `--testflight-build` names.
 
-Once it commits, loads and saves that started earlier have finished, and older pages reload while older builds ask to update. Keep the stored contract when reverting a release: records saved under it may need it. After a raise, never roll production back to an earlier deployment; revert forward with a new release.
+It then locks the stored contract, so loads and saves wait, checks production and Vercel again and writes the new contract. Once it commits, older pages reload and older builds ask to update. Pages that skew protection kept on a deleted deployment can't reach it. The raise never lowers the stored contract; keep it when reverting a release, since records saved under it may need it. After a raise, never roll production back to an earlier deployment; revert forward with a new release.
 
 ### Provider checks
 

@@ -20,6 +20,7 @@ test("a raise names its contract, the TestFlight build and the release configura
     target: 5,
     testflightBuild: 15,
     vercelConfig: config,
+    removeOlderDeployments: false,
   };
   expect(
     raiseArguments([
@@ -39,6 +40,16 @@ test("a raise names its contract, the TestFlight build and the release configura
       "5",
     ]),
   ).toEqual(parsed);
+  expect(
+    raiseArguments([
+      "5",
+      "--remove-older-deployments",
+      "--testflight-build",
+      "15",
+      "--vercel-config",
+      config,
+    ]),
+  ).toEqual({ ...parsed, removeOlderDeployments: true });
   expect(() => raiseArguments(["5", "--vercel-config", config])).toThrow(
     "--testflight-build",
   );
@@ -102,68 +113,111 @@ test("production must serve a deployment that understands the contract", async (
 });
 
 const team = { teamId: "team_fixture", projectId: "prj_fixture" };
-const hour = 60 * 60 * 1000;
-const now = Date.parse("2026-12-01T12:00:00.000Z");
+const earlier = [
+  {
+    uid: "dpl_earlier",
+    created: Date.parse("2026-11-28T00:00:00.000Z"),
+    state: "READY",
+  },
+  {
+    uid: "dpl_staged",
+    created: Date.parse("2026-11-30T00:00:00.000Z"),
+    state: "READY",
+  },
+  { uid: "dpl_canceled", created: 1500, state: "CANCELED" },
+];
 
-test("Vercel must name the deployment that answered and protect earlier ones", async () => {
-  const assigned = now - 13 * hour;
+test("Vercel must name the deployment that answered and have no other ready production deployment", async () => {
+  const quiet = () => undefined;
   expect(
-    await checkVercel(team, deployment, vercelProject({ assigned }), now),
-  ).toEqual({ production: deployment });
-  // Generated deployment URLs must need a Vercel sign-in or password.
-  for (const ssoProtection of [null, { deploymentType: "preview" }])
-    await expect(
-      checkVercel(
-        team,
-        deployment,
-        vercelProject({ assigned, ssoProtection }),
-        now,
-      ),
-    ).rejects.toThrow("Deployment protection doesn't cover");
-  expect(
-    await checkVercel(
-      team,
-      deployment,
-      vercelProject({
-        assigned,
-        ssoProtection: null,
-        passwordProtection: { deploymentType: "all" },
-      }),
-      now,
-    ),
+    await checkVercel(team, deployment, vercelProject().api, { log: quiet }),
   ).toEqual({ production: deployment });
   // Production answered from a deployment Vercel doesn't name.
   await expect(
-    checkVercel(team, "dpl_earlier", vercelProject({ assigned }), now),
+    checkVercel(team, "dpl_earlier", vercelProject().api),
   ).rejects.toThrow("answered from dpl_earlier");
-  // Skew protection could still route pages to an earlier deployment.
   await expect(
-    checkVercel(team, deployment, vercelProject({ assigned: now - hour }), now),
-  ).rejects.toThrow("Skew protection can still send requests");
-  expect(
-    await checkVercel(
-      team,
-      deployment,
-      vercelProject({ assigned: now - hour, skew: 0 }),
-      now,
-    ),
-  ).toEqual({ production: deployment });
-  await expect(
-    checkVercel(
-      team,
-      deployment,
-      vercelProject({ assigned, readyState: "ERROR" }),
-      now,
-    ),
+    checkVercel(team, deployment, vercelProject({ readyState: "ERROR" }).api),
   ).rejects.toThrow("isn't ready");
   await expect(
     checkVercel(
       { ...team, teamId: "team_other" },
       deployment,
-      vercelProject({ assigned }),
-      now,
+      vercelProject().api,
     ),
   ).rejects.toThrow("doesn't name the Fitness project");
+
+  // Earlier ready deployments could still serve records; canceled ones can't.
+  const listed = vercelProject({ others: earlier });
+  const refusal = checkVercel(team, deployment, listed.api);
+  await expect(refusal).rejects.toThrow(
+    "The project has 2 other ready production deployments",
+  );
+  await expect(refusal).rejects.toThrow(
+    "dpl_earlier (created 2026-11-28T00:00:00.000Z)",
+  );
+  await expect(refusal).rejects.toThrow("--remove-older-deployments");
+  expect(listed.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
+
+  // A deployment still building could become ready.
+  await expect(
+    checkVercel(
+      team,
+      deployment,
+      vercelProject({
+        others: [{ uid: "dpl_building", created: 2100, state: "BUILDING" }],
+      }).api,
+      { remove: true },
+    ),
+  ).rejects.toThrow("dpl_building are still building");
+
+  // The production DATABASE_URL goes to production deployments only.
+  for (const databaseTargets of [
+    [["production", "preview"]],
+    [["development", "production"]],
+    [["development"]],
+  ])
+    await expect(
+      checkVercel(team, deployment, vercelProject({ databaseTargets }).api),
+    ).rejects.toThrow(/DATABASE_URL/);
+  expect(
+    await checkVercel(
+      team,
+      deployment,
+      vercelProject({ databaseTargets: [["production"], ["preview"]] }).api,
+    ),
+  ).toEqual({ production: deployment });
+});
+
+test("removal lists the earlier production deployments, deletes them and never touches production", async () => {
+  const lines: string[] = [];
+  const listed = vercelProject({ others: earlier });
+  expect(
+    await checkVercel(team, deployment, listed.api, {
+      remove: true,
+      log: (line) => lines.push(line),
+    }),
+  ).toEqual({ production: deployment });
+  expect(lines).toEqual([
+    "Deleting 2 earlier production deployments:",
+    "dpl_earlier (created 2026-11-28T00:00:00.000Z)",
+    "dpl_staged (created 2026-11-30T00:00:00.000Z)",
+  ]);
+  const deletes = listed.calls.filter((call) => call.startsWith("DELETE"));
+  expect(deletes).toEqual([
+    "DELETE /v13/deployments/dpl_earlier",
+    "DELETE /v13/deployments/dpl_staged",
+  ]);
+  // Listed before anything was deleted.
+  expect(
+    listed.calls.findIndex((call) => call.startsWith("GET /v6/")),
+  ).toBeLessThan(listed.calls.indexOf(deletes[0] ?? ""));
+  expect(listed.listed().map((item) => item.uid)).toEqual([
+    deployment,
+    "dpl_canceled",
+  ]);
+  // Nothing read from a reply is shown, secrets included.
+  expect(lines.join("\n")).not.toContain("synthetic-secret");
 });
 
 let directory: string | undefined;

@@ -221,43 +221,48 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "the raise command never lowers the contract and checks production, Vercel and TestFlight first",
+  "the raise command never lowers the contract and checks production, TestFlight and Vercel first",
   async () => {
     const refuse = () => Promise.reject(new Error("Not checked"));
-    const args = (target: string, build = "15") => [
+    const args = (target: string, build = "15", ...more: string[]) => [
       target,
       "--testflight-build",
       build,
       "--vercel-config",
       "/private/release-config.json",
+      ...more,
     ];
-    const now = Date.parse("2026-12-01T12:00:00.000Z");
     const production =
       (highest: number, deployment = "dpl_production") =>
       () =>
         Promise.resolve(Response.json({ highest, minimum: 4, deployment }));
-    const ready = {
+    const ready = () => ({
       get: production(6),
       gh: github([run(sha("a"), 1)], {
         [sha("a")]: { contract: 6, build: "15", compare: "identical" },
       }).gh,
-      vercel: vercelProject({ assigned: now - 13 * 60 * 60 * 1000 }),
+      vercel: vercelProject().api,
       readConfig: () =>
         Promise.resolve({ teamId: "team_fixture", projectId: "prj_fixture" }),
-      now: () => now,
-    };
+      log: () => undefined,
+    });
+    const earlier = [{ uid: "dpl_earlier", created: 1000, state: "READY" }];
     const refusals = [
       // Production that doesn't understand the target.
-      { ...ready, get: production(4), gh: refuse },
+      { ...ready(), get: production(4), gh: refuse },
       // Production answering from a deployment Vercel doesn't name.
-      { ...ready, get: production(6, "dpl_earlier"), gh: refuse },
-      // Skew protection could still reach an earlier deployment.
-      { ...ready, now: () => now - 12 * 60 * 60 * 1000, gh: refuse },
-      // No TestFlight release that declares it.
+      { ...ready(), get: production(6, "dpl_earlier") },
+      // An earlier ready production deployment, without removal.
+      { ...ready(), vercel: vercelProject({ others: earlier }).api },
+      // The production DATABASE_URL also goes to previews.
       {
-        ...ready,
-        gh: github([], {}).gh,
+        ...ready(),
+        vercel: vercelProject({
+          databaseTargets: [["production", "preview"]],
+        }).api,
       },
+      // No TestFlight release that declares it.
+      { ...ready(), gh: github([], {}).gh },
     ];
     for (const checks of refusals) {
       await expect(
@@ -267,13 +272,63 @@ test.skipIf(!configured)(
     }
     // A build number that release didn't submit.
     await expect(
-      raiseContract(database(), args("5", "14"), ready),
+      raiseContract(database(), args("5", "14"), ready()),
     ).rejects.toThrow("TestFlight build 14 isn't one");
+    // Production changing while the stored contract is locked.
+    let answers = 0;
+    await expect(
+      raiseContract(database(), args("5"), {
+        ...ready(),
+        get: () => {
+          answers += 1;
+          return production(6, answers > 1 ? "dpl_newer" : "dpl_production")();
+        },
+      }),
+    ).rejects.toThrow("Production changed while the checks ran.");
     expect(await minimumAppContract()).toBe(4);
 
-    expect(await raiseContract(database(), args("5"), ready)).toStartWith(
-      "Raised the records contract from 4 to 5.",
+    // With removal, the earlier deployment goes, then the raise writes
+    // while loads wait for it.
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    let load: Promise<unknown> | undefined;
+    let waiting: boolean | undefined;
+    const removing = vercelProject({
+      others: earlier,
+      onCall: async (path, method) => {
+        // After the deletion, the project is read once to check the
+        // removal, then again under the lock.
+        if (method !== "GET" || path !== "/v9/projects/prj_fixture") return;
+        const deleted = removing.calls.findIndex((call) =>
+          call.startsWith("DELETE"),
+        );
+        if (deleted === -1 || load) return;
+        const reads = removing.calls
+          .slice(deleted)
+          .filter((call) => call === "GET /v9/projects/prj_fixture").length;
+        if (reads < 2) return;
+        load = loadServed(owner, 5);
+        waiting = !(await settled(load));
+      },
+    });
+    const lines: string[] = [];
+    expect(
+      await raiseContract(
+        database(),
+        args("5", "15", "--remove-older-deployments"),
+        { ...ready(), vercel: removing.api, log: (line) => lines.push(line) },
+      ),
+    ).toStartWith("Raised the records contract from 4 to 5.");
+    expect(lines).toEqual([
+      "Deleting 1 earlier production deployments:",
+      "dpl_earlier (created 1970-01-01T00:00:01.000Z)",
+    ]);
+    expect(removing.calls).toContain("DELETE /v13/deployments/dpl_earlier");
+    expect(removing.calls).not.toContain(
+      "DELETE /v13/deployments/dpl_production",
     );
+    expect(waiting).toBe(true);
+    // The load that waited reads the raised contract.
+    expect(await load).toMatchObject({ contract: 5 });
     const [row] =
       await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
     expect(row).toEqual({ contract: 5, testflight_build: 15 });

@@ -87,42 +87,72 @@ export function github(
   return { gh, calls };
 }
 
-type Protection = { deploymentType: string } | null | undefined;
+type Deployment = { uid: string; created: number; state: string };
 
-/** The Vercel API for a Fitness project whose production is `dpl_production`. */
+/**
+ * The Vercel API for a Fitness project whose production is
+ * `dpl_production`, with `others` among its production deployments and
+ * DATABASE_URL entries for `databaseTargets`. Deletions remove a
+ * deployment from the list; `calls` records each request.
+ */
 export function vercelProject({
-  assigned,
-  ssoProtection = { deploymentType: "all_except_custom_domains" },
-  passwordProtection = null,
-  skew = 43200,
+  others = [],
+  databaseTargets = [["production"], ["development"]],
   readyState = "READY",
+  production = "dpl_production",
+  onCall,
 }: {
-  assigned: number;
-  ssoProtection?: Protection;
-  passwordProtection?: Protection;
-  skew?: number;
+  others?: Deployment[];
+  databaseTargets?: string[][];
   readyState?: string;
-}) {
-  return (path: string) => {
+  production?: string;
+  onCall?: (path: string, method: string) => Promise<void> | void;
+} = {}) {
+  const calls: string[] = [];
+  let listed: Deployment[] = [
+    { uid: production, created: 2000, state: "READY" },
+    ...others,
+  ];
+  const api = async (path: string, method = "GET") => {
+    calls.push(`${method} ${path}`);
+    await onCall?.(path, method);
+    if (method === "DELETE") {
+      const id = /^\/v13\/deployments\/(dpl_\w+)$/.exec(path)?.[1];
+      if (!id) throw new Error(`Unexpected Vercel call ${method} ${path}`);
+      listed = listed.filter((item) => item.uid !== id);
+      return { uid: id, state: "DELETED" };
+    }
     if (path === "/v9/projects/prj_fixture")
-      return Promise.resolve({
+      return {
         id: "prj_fixture",
         accountId: "team_fixture",
         name: "fitness",
-        ssoProtection,
-        passwordProtection,
-        skewProtectionMaxAge: skew,
-        targets: {
-          production: { id: "dpl_production", aliasAssigned: assigned },
+        // Fields the checks never read stay unread.
+        protectionBypass: {
+          "synthetic-secret": { scope: "automation-bypass" },
         },
-      });
-    if (path === "/v13/deployments/dpl_production")
-      return Promise.resolve({
-        id: "dpl_production",
+        targets: { production: { id: production } },
+      };
+    if (path === `/v13/deployments/${production}`)
+      return {
+        id: production,
         readyState,
         target: "production",
         projectId: "prj_fixture",
-      });
-    return Promise.reject(new Error(`Unexpected Vercel call ${path}`));
+      };
+    if (path === "/v10/projects/prj_fixture/env")
+      return {
+        envs: databaseTargets.map((target) => ({
+          key: "DATABASE_URL",
+          target,
+          value: "synthetic-encrypted",
+        })),
+      };
+    if (
+      path.startsWith("/v6/deployments?projectId=prj_fixture&target=production")
+    )
+      return { deployments: listed, pagination: { next: null } };
+    throw new Error(`Unexpected Vercel call ${method} ${path}`);
   };
+  return { api, calls, listed: () => listed };
 }

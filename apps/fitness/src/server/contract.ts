@@ -32,7 +32,9 @@ import { database } from "./db";
  * 2. Release the website that understands 5. It keeps serving 4.
  * 3. Confirm testers can install that build.
  * 4. Run `bun run contract:raise 5 --testflight-build <number>
- *    --vercel-config <file>` with the production `DATABASE_URL`.
+ *    --vercel-config <file>` with the production `DATABASE_URL`. It
+ *    refuses while any other production deployment is ready, and
+ *    `--remove-older-deployments` deletes them.
  *
  * Earlier deployments read records without checking the stored contract,
  * so once it's raised, never roll production back to one: revert forward
