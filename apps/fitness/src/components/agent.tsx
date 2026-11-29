@@ -20,6 +20,7 @@ import {
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
 import { useRouterState } from "@tanstack/react-router";
+import { approvalWords } from "./confirm";
 
 type Request = { action: string };
 type Execute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -152,6 +153,7 @@ function createBridge(): Bridge {
   // The person's own question goes in front, and the assistant's step that
   // was waiting is refused.
   const stopClosing = onPersonAsked(dismiss);
+  let lastAsked: { ref: string; confirm: string } | undefined;
   const agent = createAgent({
     allow: async (step, { signal }) => {
       if (!live()) return false;
@@ -163,6 +165,19 @@ function createBridge(): Bridge {
           : agentRefusal(step.label, step.action, step.args);
       if (reason) throw new Error(reason);
       if (!step.confirm) return true;
+      // UI SDK asks again when the approval's text changed while the person
+      // was deciding. Its words being the same means the record changed.
+      const words = approvalWords(step.confirm);
+      const before = lastAsked;
+      lastAsked = { ref: step.ref, confirm: step.confirm };
+      if (
+        before?.ref === step.ref &&
+        before.confirm !== step.confirm &&
+        approvalWords(before.confirm) === words
+      )
+        throw new Error(
+          `What "${words}" acts on changed while the person was deciding. Send the step again to ask about the current version.`,
+        );
       // A native modal dialog makes the question underneath it unanswerable.
       if (document.querySelector("dialog:modal")) return false;
       if (personAsked())
@@ -170,7 +185,7 @@ function createBridge(): Bridge {
           "The person is answering a question in the app. Try again after they answer.",
         );
       signal.addEventListener("abort", closeLater, { once: true });
-      return (await question(step.confirm)) && live();
+      return (await question(words)) && live();
     },
   });
   const refused = (message = closed, step = 0) => ({
@@ -221,6 +236,7 @@ function createBridge(): Bridge {
         );
         const end = startAgentCall();
         forgetStayed();
+        lastAsked = undefined;
         try {
           const result = await agent.act(request.data, { signal });
           // The call stops at the press the person stopped. Steps that don't

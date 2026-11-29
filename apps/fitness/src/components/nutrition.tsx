@@ -376,7 +376,7 @@ export function Nutrition({
       {meals.length ? (
         <ul className="entries">
           {meals.map(
-            (r) =>
+            (r, index) =>
               r.data.kind === "meal" && (
                 <li className="list-row" key={r.id}>
                   <div>
@@ -401,7 +401,7 @@ export function Nutrition({
                       confirm: "Remove",
                     }}
                     // Its calories and day tell same-name entries apart.
-                    agentConfirm={`Removes ${r.data.name}, ${r.data.calories} kcal, from ${formatDate(r.data.date)}`}
+                    agentConfirm={`Removes ${entryWords(meals, index)} from ${formatDate(date)}`}
                     target={`${r.id}:${r.revision}`}
                     onConfirm={(source) => {
                       if (
@@ -573,4 +573,22 @@ function DayStrip({
       </div>
     </div>
   );
+}
+
+/**
+ * How an approval names a logged entry: its name, calories and protein, and
+ * its place among the entries that read the same, so the person can tell
+ * which one the assistant means.
+ */
+function entryWords(entries: { data: Entity }[], index: number) {
+  const words = ({ data }: { data: Entity }) =>
+    data.kind === "meal"
+      ? `${data.name}, ${data.calories} kcal, ${data.protein}g protein`
+      : "this entry";
+  const own = entries[index];
+  if (!own) return "this entry";
+  const same = entries.filter((entry) => words(entry) === words(own));
+  return same.length > 1
+    ? `${words(own)} (${same.indexOf(own) + 1} of ${same.length} that read the same)`
+    : words(own);
 }

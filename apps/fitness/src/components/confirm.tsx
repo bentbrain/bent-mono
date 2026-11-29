@@ -49,6 +49,14 @@ function dismissPerson() {
   ask.controller.close();
 }
 
+/** Separates an approval's words from the target it's bound to. */
+const targetSeparator = "\u2063";
+
+/** The words of an approval, without the target it's bound to. */
+export function approvalWords(confirm: string) {
+  return confirm.split(targetSeparator)[0] ?? confirm;
+}
+
 /** Navigation a press starts, rather than Back or Forward. */
 const leaving = ["PUSH", "REPLACE"];
 
@@ -101,7 +109,13 @@ export function ConfirmButton({
   return (
     <Button
       {...props}
-      data-agent-confirm={when ? agentConfirm : undefined}
+      // UI SDK checks this text again before the press runs, so the target
+      // after an invisible separator binds the approval to it.
+      data-agent-confirm={
+        when
+          ? `${agentConfirm}${target ? `${targetSeparator}${target}` : ""}`
+          : undefined
+      }
       onClick={async (_event, details) => {
         if (when && details.source !== "agent") {
           asking.current = true;

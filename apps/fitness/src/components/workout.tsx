@@ -48,7 +48,8 @@ export function WorkoutEditor({
   onDiscard: () => void;
 }) {
   const workout = entry.data;
-  const draftRevision = sync.latest(entry.id).revision;
+  // The revision of the draft this render shows.
+  const draftRevision = entry.revision;
   const { owner, setInputPending } = useAccount();
   const inputs = useWorkoutInputs({
     workout,

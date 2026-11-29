@@ -222,7 +222,10 @@ test("an agent's remove asks the person once, and their own question stays hidde
   ]);
   expect(toggled.ok, toggled.error?.message).toBe(true);
   const marked = (await snapshot(page)).find((entry) => entry.label === label);
-  expect(marked?.confirm).toBe("Removes the saved meal 1: Oats");
+  // The words before the invisible separator; the target follows it.
+  expect(marked?.confirm?.split("\u2063")[0]).toBe(
+    "Removes the saved meal 1: Oats",
+  );
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -252,7 +255,7 @@ test("an assistant's question ends when the page changes", async ({ page }) => {
     name: "Allow your assistant to do this?",
   });
   const waiting = act(page, [{ ref: "Remove Oats", action: "press" }]);
-  await expect(ask).toContainText("Removes Oats from this day");
+  await expect(ask).toContainText("Removes Oats, 350 kcal, 12g protein from");
   // An approval for one day can't remove from another.
   await page.evaluate(() => history.back());
   await expect(ask).toBeHidden();
@@ -1030,4 +1033,66 @@ test("an agent records a set and notes on the workout screen", async ({
   expect(finish.error?.message).toContain("Enter reps");
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
   expect(failures).toEqual([]);
+});
+
+test("an assistant's approval doesn't carry over to a changed record", async ({
+  page,
+}) => {
+  const other = await page.context().newPage();
+  await setupClerkTestingToken({ page: other });
+  const ask = page.getByRole("alertdialog", {
+    name: "Allow your assistant to do this?",
+  });
+  // A change the person can see in the question is asked about again.
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await other.goto("/food");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  const meal = act(page, [{ ref: "Remove Oats", action: "press" }]);
+  await expect(ask).toContainText("Removes Oats, 350 kcal, 12g protein");
+  await other.getByRole("button", { name: "Edit Oats", exact: true }).click();
+  await other.getByLabel("Protein · g", { exact: true }).fill("14");
+  await other.getByRole("button", { name: "Save food changes" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".entries")).toContainText("14g protein");
+  await ask.getByRole("button", { name: "Allow" }).click();
+  await expect(ask).toContainText("Removes Oats, 350 kcal, 14g protein");
+  await ask.getByRole("button", { name: "Not now" }).click();
+  expect((await meal).ok).toBe(false);
+  await expect(
+    page.getByRole("button", { name: "Remove Oats", exact: true }),
+  ).toBeVisible();
+  // A change the question's words don't show refuses the step instead.
+  await page.goto("/body");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel(/^Weight/).fill("72");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await other.goto("/body");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await page.getByRole("button", { name: "All weigh-ins" }).click();
+  const label = (await snapshot(page)).find((entry) =>
+    (entry.label ?? "").startsWith("Remove weigh-in"),
+  )?.label;
+  const weighIn = act(page, [{ ref: label ?? "", action: "press" }]);
+  await expect(ask).toContainText("Removes the weigh-in for");
+  await other.getByLabel(/^Weight/).fill("73");
+  await other.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".list-row").first()).toContainText("73");
+  await ask.getByRole("button", { name: "Allow" }).click();
+  const result = await weighIn;
+  expect(result.ok).toBe(false);
+  expect(result.error?.message).toContain(
+    "changed while the person was deciding",
+  );
+  await expect(
+    page.getByRole("button", { name: label ?? "", exact: true }),
+  ).toHaveCount(1);
+  await other.close();
 });

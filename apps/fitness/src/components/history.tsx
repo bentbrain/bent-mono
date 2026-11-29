@@ -128,7 +128,7 @@ export function History() {
           Your completed workouts and runs will appear here.
         </p>
       )}
-      {sessions.map((record) => {
+      {sessions.map((record, index) => {
         const label = `${record.data.kind === "run" ? "Easy run" : record.data.name} on ${formatDate(record.data.date)}`;
         if (record.data.kind === "run")
           return (
@@ -160,7 +160,7 @@ export function History() {
                     confirm: "Remove",
                   }}
                   // Its time and distance tell runs on the same day apart.
-                  agentConfirm={`Removes the ${label}, ${record.data.minutes} min, ${record.data.distanceKm} km`}
+                  agentConfirm={`Removes the ${runWords(sessions, index)}`}
                   target={`${record.id}:${record.revision}`}
                   onConfirm={(source) => {
                     if (sync.put(null, record.id, record.revision))
@@ -534,4 +534,22 @@ function CorrectionEditor({
       </div>
     </section>
   );
+}
+
+/**
+ * How an approval names a run: its date, time and distance, and its place
+ * among the runs that read the same, so the person can tell which one the
+ * assistant means.
+ */
+function runWords(records: RecordEntry[], index: number) {
+  const words = ({ data }: RecordEntry) =>
+    data.kind === "run"
+      ? `easy run on ${formatDate(data.date)}, ${data.minutes} min, ${data.distanceKm} km`
+      : "";
+  const own = records[index];
+  if (!own) return "run";
+  const same = records.filter((record) => words(record) === words(own));
+  return same.length > 1
+    ? `${words(own)} (${same.indexOf(own) + 1} of ${same.length} that read the same)`
+    : words(own);
 }
