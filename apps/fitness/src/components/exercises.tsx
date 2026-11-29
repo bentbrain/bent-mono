@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
@@ -13,6 +13,12 @@ import { guides } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from "@ui-sdk/react/dialog";
 
 const guideFor = (id: string) => guides.find((guide) => guide.id === id);
 const nameFor = (id: string) =>
@@ -213,65 +219,56 @@ export function ExerciseHelp({
   /** The prescription being planned or logged, for exercises without a guide. */
   prescription?: Exercise;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
+  const [open, setOpen] = useState(false);
   const name = guideFor(id) ? nameFor(id) : (prescription?.name ?? nameFor(id));
-  useEffect(() => {
-    const element = dialog.current;
-    return () => element?.close();
-  }, []);
   return (
     <>
       <Button
         className="help-button"
         aria-label={`How to do ${name}`}
         aria-haspopup="dialog"
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => setOpen(true)}
       >
         <Icon name="info" size={16} />
         How to
       </Button>
-      <dialog
-        ref={dialog}
-        className="sheet"
-        aria-labelledby={title}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}
-      >
-        <div className="sheet-body">
-          <div className="sheet-head">
-            <h2 id={title}>{name}</h2>
-            <Button
-              className="icon-button"
-              aria-label="Close guide"
-              onClick={() => dialog.current?.close()}
-            >
-              <Icon name="close" />
-            </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogBackdrop className="sheet-backdrop" />
+        <DialogContent className="sheet">
+          <div className="sheet-body">
+            <div className="sheet-head">
+              <DialogTitle>{name}</DialogTitle>
+              <Button
+                className="icon-button"
+                aria-label="Close guide"
+                onClick={() => setOpen(false)}
+              >
+                <Icon name="close" />
+              </Button>
+            </div>
+            <ExerciseDetail
+              id={id}
+              prescription={prescription}
+              headingLevel={3}
+            />
+            {/* Only catalogue exercises have a page in Exercises. */}
+            {guideFor(id) && (
+              <Button
+                className="text-link"
+                render={
+                  <Link
+                    to="/guides"
+                    search={{ exercise: id }}
+                    onClick={() => setOpen(false)}
+                  />
+                }
+              >
+                Open in Exercises
+              </Button>
+            )}
           </div>
-          <ExerciseDetail
-            id={id}
-            prescription={prescription}
-            headingLevel={3}
-          />
-          {/* Only catalogue exercises have a page in Exercises. */}
-          {guideFor(id) && (
-            <Button
-              className="text-link"
-              render={
-                <Link
-                  to="/guides"
-                  search={{ exercise: id }}
-                  onClick={() => dialog.current?.close()}
-                />
-              }
-            >
-              Open in Exercises
-            </Button>
-          )}
-        </div>
-      </dialog>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

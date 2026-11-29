@@ -33,6 +33,8 @@ import { Icon } from "./icons";
 import { savedMealLabels } from "./meal-names";
 import { EditConflict, editStatus } from "./record-edit";
 import type { Opened } from "./record-edit";
+import { ConfirmButton } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 type Meal = Extract<Entity, { kind: "meal" }>;
 export function Nutrition({
   sync,
@@ -391,17 +393,26 @@ export function Nutrition({
                   >
                     Edit
                   </Button>
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={`Remove ${r.data.name}`}
-                    onClick={() =>
-                      window.confirm(
-                        `Remove ${r.data.kind === "regular" || r.data.kind === "meal" ? r.data.name : "this entry"}?`,
-                      ) && sync.put(null, r.id, r.revision)
-                    }
+                    question={{
+                      title: `Remove ${r.data.name}?`,
+                      confirm: "Remove",
+                    }}
+                    agentConfirm={`Removes ${r.data.name} from this day`}
+                    onConfirm={(source) => {
+                      if (
+                        !sync.put(null, r.id, r.revision) &&
+                        source === "agent"
+                      )
+                        throw new Error(
+                          "The entry wasn't removed. The save status at the top of the page shows why.",
+                        );
+                    }}
                   >
                     Remove
-                  </Button>
+                  </ConfirmButton>
                 </li>
               ),
           )}
@@ -430,8 +441,7 @@ export function Nutrition({
           </Button>
         </p>
         {regulars.length > 0 && (
-          <details className="manage-meals">
-            <summary>Manage saved meals</summary>
+          <Disclosure className="manage-meals" summary="Manage saved meals">
             <ul className="saved-list">
               {regulars.map((r) => (
                 <li className="saved-row" key={r.id}>
@@ -439,20 +449,31 @@ export function Nutrition({
                     <strong>{r.data.name}</strong>
                     <p>{foodSummary(r.data, tracked)}</p>
                   </div>
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={labels.get(r.id)?.remove}
-                    onClick={() =>
-                      window.confirm(`Remove ${r.data.name}?`) &&
-                      sync.put(null, r.id, r.revision)
-                    }
+                    question={{
+                      title: `Remove ${r.data.name}?`,
+                      description: "Food you already logged stays on its day.",
+                      confirm: "Remove",
+                    }}
+                    agentConfirm={`Removes the saved meal ${r.data.name}`}
+                    onConfirm={(source) => {
+                      if (
+                        !sync.put(null, r.id, r.revision) &&
+                        source === "agent"
+                      )
+                        throw new Error(
+                          "The saved meal wasn't removed. The save status at the top of the page shows why.",
+                        );
+                    }}
                   >
                     Remove
-                  </Button>
+                  </ConfirmButton>
                 </li>
               ))}
             </ul>
-          </details>
+          </Disclosure>
         )}
       </aside>
     </section>

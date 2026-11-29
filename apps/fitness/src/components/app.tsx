@@ -11,6 +11,7 @@ import { AccountContext, useAccount } from "./account-context";
 import { UserButton, SignInButton, useAuth } from "@clerk/tanstack-react-start";
 import { Button } from "@bent/ui/sdk/button";
 import { AgentBridge } from "./agent";
+import { ConfirmDialog } from "./confirm";
 import { localDate, settingsId } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
 import { useSync } from "../sync";
@@ -21,6 +22,7 @@ import { Onboarding, SettingsEditor } from "./settings";
 import { History } from "./history";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 const transport = {
   load: () => load(),
   save: (request: Parameters<typeof save>[0]["data"]) =>
@@ -137,6 +139,7 @@ function Account({ owner }: { owner: string }) {
   return (
     <div className="app-shell">
       <AgentBridge />
+      <ConfirmDialog />
       <header className="app-header">
         <Button
           className="wordmark"
@@ -239,16 +242,14 @@ function Account({ owner }: { owner: string }) {
               Your device draft is kept until you choose. Export it first if you
               want to keep both versions.
             </p>
-            <details>
-              <summary>Cloud version</summary>
+            <Disclosure summary="Cloud version">
               <pre>
                 {JSON.stringify(sync.conflict.current?.data ?? null, null, 2)}
               </pre>
-            </details>
-            <details>
-              <summary>Device changes</summary>
+            </Disclosure>
+            <Disclosure summary="Device changes">
               <pre>{sync.draftExport()}</pre>
-            </details>
+            </Disclosure>
             <Button
               appearance="outline"
               data-agent-confirm="Replaces this record's changes on this device with the cloud version"

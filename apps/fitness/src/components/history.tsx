@@ -10,11 +10,13 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Workout } from "@bent/fitness-contracts/domain";
 import { useAccount } from "./account-context";
+import { ConfirmButton, confirmAction } from "./confirm";
 import { ExerciseList, InputNotices, NotesField } from "./workout";
 import { useWorkoutInputs } from "./workout-inputs";
 import { ProgressTabs } from "./progress-screen";
 import { correctionStatus, EditConflict } from "./record-edit";
 import type { OpenedCorrection } from "./record-edit";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 
 type WorkoutEntry = RecordEntry & { data: Workout };
 type CorrectionEntry = RecordEntry & {
@@ -68,14 +70,25 @@ export function History() {
         }}
       />
     );
-  function remove(workout: WorkoutEntry) {
+  /** A failed save fails an agent's press with the reason; a person sees it above. */
+  function failed(source: string | undefined) {
+    if (source === "agent")
+      throw new Error(
+        "The change didn't save. The save status at the top of the page shows why.",
+      );
+  }
+  const removeQuestion = (workout: WorkoutEntry) => ({
+    title: "Remove workout?",
+    description: `Remove ${workout.data.name} on ${formatDate(workout.data.date)} from History and weight suggestions? You can restore it from Removed workouts.`,
+    confirm: "Remove",
+  });
+  const restoreQuestion = (name: string) => ({
+    title: "Restore original results?",
+    description: `Restore the original recorded results for ${name}? Your correction will be removed.`,
+    confirm: "Restore",
+  });
+  function remove(workout: WorkoutEntry, source: string | undefined) {
     const correction = corrections.get(workout.id);
-    if (
-      !window.confirm(
-        `Remove ${workout.data.name} on ${formatDate(workout.data.date)} from History and weight suggestions? You can restore it from Removed workouts.`,
-      )
-    )
-      return;
     if (
       sync.put(
         {
@@ -91,15 +104,16 @@ export function History() {
       setNotice(
         `Removed ${workout.data.name} on ${formatDate(workout.data.date)}.`,
       );
+    else failed(source);
   }
-  function restore(correction: CorrectionEntry, name: string) {
-    if (
-      window.confirm(
-        `Restore the original recorded results for ${name}? Your correction will be removed.`,
-      ) &&
-      sync.put(null, correction.id, correction.revision)
-    )
+  function restore(
+    correction: CorrectionEntry,
+    name: string,
+    source: string | undefined,
+  ) {
+    if (sync.put(null, correction.id, correction.revision))
       setNotice(`Restored the original results for ${name}.`);
+    else failed(source);
   }
   return (
     <section data-feedback-private data-feedback-redact>
@@ -137,19 +151,23 @@ export function History() {
                 >
                   Edit run
                 </Button>
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
-                  onClick={() => {
-                    if (
-                      window.confirm(`Remove the ${label}?`) &&
-                      sync.put(null, record.id, record.revision)
-                    )
+                  question={{
+                    title: "Remove run?",
+                    description: `Remove the ${label}?`,
+                    confirm: "Remove",
+                  }}
+                  agentConfirm={`Removes the ${label}`}
+                  onConfirm={(source) => {
+                    if (sync.put(null, record.id, record.revision))
                       setNotice(`Removed the ${label}.`);
+                    else failed(source);
                   }}
                 >
                   Remove run
-                </Button>
+                </ConfirmButton>
               </div>
             </article>
           );
@@ -157,15 +175,18 @@ export function History() {
         const correction = corrections.get(record.id);
         const originalEntry = originals.get(record.id);
         return (
-          <details
+          <Disclosure
             className="card history-entry"
-            key={record.id}
-            open={workout.date === date}
+            // The day the page shows opens, as it does when the date changes.
+            key={`${record.id}:${workout.date === date}`}
+            defaultOpen={workout.date === date}
+            summary={
+              <>
+                {formatDate(workout.date)} · {workout.name}
+                {correction && <span className="tag">Corrected</span>}
+              </>
+            }
           >
-            <summary>
-              {formatDate(workout.date)} · {workout.name}
-              {correction && <span className="tag">Corrected</span>}
-            </summary>
             {workout.exercises.map((exercise, i) => (
               <div className="history-exercise" key={i}>
                 <strong>{exercise.prescription.name}</strong>
@@ -195,24 +216,28 @@ export function History() {
                   Correct results
                 </Button>
                 {correction && (
-                  <Button
+                  <ConfirmButton
                     appearance="ghost"
                     aria-label={`Restore original results for ${label}`}
-                    onClick={() => restore(correction, label)}
+                    question={restoreQuestion(label)}
+                    agentConfirm={`Restores the original results for ${label} and removes your correction`}
+                    onConfirm={(source) => restore(correction, label, source)}
                   >
                     Restore original
-                  </Button>
+                  </ConfirmButton>
                 )}
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Remove ${label}`}
-                  onClick={() => remove(originalEntry)}
+                  question={removeQuestion(originalEntry)}
+                  agentConfirm={`Removes ${label} from History and weight suggestions`}
+                  onConfirm={(source) => remove(originalEntry, source)}
                 >
                   Remove workout
-                </Button>
+                </ConfirmButton>
               </div>
             )}
-          </details>
+          </Disclosure>
         );
       })}
       {removed.length > 0 && (
@@ -227,13 +252,15 @@ export function History() {
             return (
               <div className="list-row" key={correction.id}>
                 <span>{label}</span>
-                <Button
+                <ConfirmButton
                   appearance="ghost"
                   aria-label={`Restore ${label}`}
-                  onClick={() => restore(correction, label)}
+                  question={restoreQuestion(label)}
+                  agentConfirm={`Restores the original results for ${label}`}
+                  onConfirm={(source) => restore(correction, label, source)}
                 >
                   Restore
-                </Button>
+                </ConfirmButton>
               </div>
             );
           })}
@@ -325,8 +352,13 @@ function CorrectionEditor({
       date !== opened.workout.date ||
       JSON.stringify(draft) !== JSON.stringify(opened.workout));
   useBlocker({
-    shouldBlockFn: () =>
-      dirty && !window.confirm("Leave without saving this correction?"),
+    shouldBlockFn: async () =>
+      dirty &&
+      !(await confirmAction({
+        title: "Leave without saving this correction?",
+        confirm: "Leave",
+        cancel: "Keep editing",
+      })),
     enableBeforeUnload: dirty,
   });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -482,21 +514,23 @@ function CorrectionEditor({
         >
           Save correction
         </Button>
-        <Button
+        <ConfirmButton
           appearance="ghost"
-          onClick={() => {
-            if (
-              !dirty ||
-              window.confirm("Discard the changes to this correction?")
-            ) {
-              setClosing(true);
-              inputs.clear();
-              onClose("");
-            }
+          when={dirty}
+          question={{
+            title: "Discard the changes to this correction?",
+            confirm: "Discard",
+            cancel: "Keep editing",
+          }}
+          agentConfirm="Discards the changes to this correction"
+          onConfirm={() => {
+            setClosing(true);
+            inputs.clear();
+            onClose("");
           }}
         >
           Cancel
-        </Button>
+        </ConfirmButton>
       </div>
     </section>
   );

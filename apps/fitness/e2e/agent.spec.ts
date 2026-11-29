@@ -188,6 +188,57 @@ test("an agent moves between sections by pressing links", async ({ page }) => {
   await expect(page).toHaveURL(/\/settings$/);
 });
 
+test("an agent's remove asks the person once, and their own question stays hidden", async ({
+  page,
+}) => {
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByLabel("Save as a regular meal").check();
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const label = "Remove saved meal 1: Oats";
+  const remove = page.getByRole("button", { name: label, exact: true });
+  // A person's press asks in the page, where the agent can't see or answer.
+  await page.getByRole("button", { name: "Manage saved meals" }).click();
+  await remove.click();
+  const question = page.getByRole("alertdialog", { name: "Remove Oats?" });
+  await expect(question).toContainText(
+    "Food you already logged stays on its day.",
+  );
+  expect(
+    (await snapshot(page)).some((entry) => entry.component === "alert-dialog"),
+    "the person's question is hidden from the agent",
+  ).toBe(false);
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toBeHidden();
+  await expect(remove).toBeVisible();
+  // The agent closes and opens the list itself, then waits for the person.
+  const toggled = await act(page, [
+    { ref: "Manage saved meals", action: "setOpen", args: [false] },
+    { ref: "Manage saved meals", action: "setOpen", args: [true] },
+  ]);
+  expect(toggled.ok, toggled.error?.message).toBe(true);
+  const marked = (await snapshot(page)).find((entry) => entry.label === label);
+  expect(marked?.confirm).toBe("Removes the saved meal Oats");
+  const ask = page.getByRole("alertdialog", {
+    name: "Allow your assistant to do this?",
+  });
+  const refused = act(page, [{ ref: marked?.ref ?? "", action: "press" }]);
+  await ask.getByRole("button", { name: "Not now" }).click();
+  expect((await refused).ok).toBe(false);
+  await expect(remove).toBeVisible();
+  const allowed = act(page, [{ ref: marked?.ref ?? "", action: "press" }]);
+  await ask.getByRole("button", { name: "Allow" }).click();
+  const result = await allowed;
+  expect(result.ok, result.error?.message).toBe(true);
+  // Allowing it once is enough: no second question opens.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
 test("an agent's export waits for the person to allow it", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -529,7 +580,9 @@ test("an agent edits a routine by its exercises' names and adds one", async ({
 }) => {
   await page.goto("/schedule");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  for (const summary of await page.locator(".routine-editor > summary").all())
+  for (const summary of await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .all())
     await summary.click();
   const names = (await snapshot(page)).map((entry) => entry.label ?? "");
   const sets = names.filter((name) => name.startsWith("Sets ("));
@@ -606,7 +659,10 @@ test("an agent can't enter a date or number the field doesn't take", async ({
 test("an agent sees why settings didn't save", async ({ page }) => {
   await page.goto("/schedule");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await page.locator(".routine-editor > summary").first().click();
+  await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   const minimum = (await snapshot(page)).find((entry) =>
     /^Minimum \(1\. Goblet squat/.test(entry.label ?? ""),
   );
@@ -652,7 +708,10 @@ test("people's saves still check the form's own rules", async ({ page }) => {
   // An agent that saves over a person's invalid value hears which field and why.
   await page.goto("/schedule");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await page.locator(".routine-editor > summary").first().click();
+  await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   await page
     .getByLabel(/^Sets \(1\. /)
     .first()
@@ -841,8 +900,11 @@ test("an agent records a set and notes on the workout screen", async ({
   await expect(
     page.getByRole("checkbox", { name: "Controlled (Goblet squat set 1)" }),
   ).toBeChecked();
-  // The rest length takes one choice once Rest controls is open.
-  await page.getByText("Rest controls", { exact: true }).click();
+  // The agent opens Rest controls itself; the rest length takes one choice.
+  const opened = await act(page, [
+    { ref: "Rest controls", action: "setOpen", args: [true] },
+  ]);
+  expect(opened.ok, opened.error?.message).toBe(true);
   const rest = (await snapshot(page)).find(
     (entry) => entry.label === "New rest length",
   )?.ref;

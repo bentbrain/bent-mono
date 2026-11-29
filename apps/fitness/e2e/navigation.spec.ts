@@ -16,6 +16,13 @@ import {
   recordSchema,
 } from "@bent/fitness-contracts/domain";
 import { settleWrites, trackWrites } from "./quiescence";
+
+/** Answers the app's own confirmation question in the page. */
+async function answer(page: Page, choice: string) {
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: choice, exact: true }).click();
+  await expect(question).toBeHidden();
+}
 const email = "fitness-a+clerk_test@example.com";
 const exportSchema = z.object({ records: z.array(recordSchema) });
 test.afterEach(async ({ context }) => {
@@ -301,15 +308,15 @@ test("starting a workout runs elapsed time and preserves timers and draft across
     }),
   ).toBeVisible();
   await page.getByText("Discard this workout", { exact: true }).click();
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await page
     .getByRole("button", { name: "Discard draft", exact: true })
     .click();
+  await answer(page, "Cancel");
   await expect(page).toHaveURL(url);
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: "Discard draft", exact: true })
     .click();
+  await answer(page, "Discard draft");
   await expect(
     page.getByRole("heading", { level: 1, name: "Your week" }),
   ).toBeVisible();
@@ -348,7 +355,9 @@ test("finishing a workout opens history and browser Back keeps it completed", as
     timeout: 20000,
   });
   await expect(
-    page.locator("details[open] summary", { hasText: "Mon 5 Jan 2026" }),
+    page.locator(".bent-disclosure-trigger[data-open]", {
+      hasText: "Mon 5 Jan 2026",
+    }),
   ).toContainText("Strength A");
   await page.goBack();
   await expect(page).toHaveURL(/\/plan\?date=2026-01-05/);
@@ -369,7 +378,10 @@ test("finishing a workout opens history and browser Back keeps it completed", as
 test("introductory plan matches a custom one-set workout", async ({ page }) => {
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
-  await page.locator(".routine-editor > summary").first().click();
+  await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   await page
     .getByLabel(/^Sets \(/)
     .first()
@@ -417,7 +429,10 @@ test("toolbar configure, navigation and selection redact private activity URL pa
 }) => {
   const privateRoutine = "Synthetic private teaching plan";
   await page.getByRole("link", { name: "Edit repeating week" }).click();
-  await page.locator(".routine-editor > summary").first().click();
+  await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   await page
     .getByLabel(/^Routine name \(/)
     .first()
@@ -788,7 +803,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
   await finish.click();
   await expect(page).toHaveURL(/\/history\?date=2026-01-05/);
   await expect(status).toHaveText("Saved", { timeout: 20000 });
-  await expect(page.locator("details[open]")).toContainText(
+  await expect(page.locator(".bent-disclosure[data-open]")).toContainText(
     "6.5 kg × 9 reps · Skipped",
   );
   const finished = await workoutData(page, workoutId);
@@ -870,36 +885,40 @@ test("history corrects, removes and restores workouts without changing the origi
     .getByLabel("Reason for correction")
     .fill("Entered the wrong weight");
   // Leaving with unsaved correction changes asks first.
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("link", { name: "Week", exact: true }).click();
+  await answer(page, "Keep editing");
   await expect(page).toHaveURL(/\/history/);
   await page.getByRole("button", { name: "Save correction" }).click();
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const entry = page.locator("details", { hasText: label.split(" on ")[0] });
-  await expect(page.locator("details[open] summary")).toContainText(
-    "Corrected",
+  const entry = page.locator(".history-entry", {
+    hasText: label.split(" on ")[0],
+  });
+  await expect(
+    page.locator(".bent-disclosure-trigger[data-open]"),
+  ).toContainText("Corrected");
+  await expect(page.locator(".bent-disclosure[data-open]")).toContainText(
+    "4 kg × 8 reps",
   );
-  await expect(page.locator("details[open]")).toContainText("4 kg × 8 reps");
   let all = await records(page);
   expect(all.find((record) => record.id === workoutId)?.data).toEqual(original);
   expect(
     all.filter((record) => record.data.kind === "workoutCorrection"),
   ).toHaveLength(1);
   // Restore the original.
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: `Restore original results for ${label}` })
     .click();
+  await answer(page, "Restore");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await expect(entry.first()).not.toContainText("Corrected");
   // Remove, then restore from Removed workouts.
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("button", { name: `Remove ${label}` }).click();
+  await answer(page, "Cancel");
   await expect(
     page.getByRole("heading", { name: "Removed workouts" }),
   ).toHaveCount(0);
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: `Remove ${label}` }).click();
+  await answer(page, "Remove");
   await expect(
     page.getByRole("heading", { name: "Removed workouts" }),
   ).toBeVisible();
@@ -911,8 +930,8 @@ test("history corrects, removes and restores workouts without changing the origi
     }),
   ).toBeVisible();
   await page.goto("/history");
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: `Restore ${label}` }).click();
+  await answer(page, "Restore");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   all = await records(page);
   expect(all.find((record) => record.id === workoutId)?.data).toEqual(original);
@@ -936,8 +955,8 @@ test("history corrects, removes and restores workouts without changing the origi
   await page.getByLabel("Duration · minutes").fill("30");
   await page.getByRole("button", { name: "Save run changes" }).click();
   await expect(page.getByText("30 min · 4 km")).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: `Remove ${run}` }).click();
+  await answer(page, "Remove");
   await expect(page.getByText("30 min · 4 km")).toHaveCount(0);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   expect((await records(page)).some((r) => r.data.kind === "run")).toBe(false);
@@ -969,8 +988,8 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await expect(page.getByLabel(/Dumbbell sizes/)).toBeFocused();
   await page.getByLabel(/Dumbbell sizes/).fill("5, 7.5");
   // Unsaved changes ask before leaving.
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("link", { name: "Food", exact: true }).click();
+  await answer(page, "Keep editing");
   await expect(page).toHaveURL(/\/settings/);
   await expect(page.getByLabel(/Dumbbell sizes/)).toHaveValue("5, 7.5");
   await save.click();
@@ -980,7 +999,10 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
   await expect(page).toHaveTitle("Repeating week · Fitness · bent.build");
   await expect(page.getByText(/Strength days take turns/)).toBeVisible();
-  await page.locator(".routine-editor > summary").first().click();
+  await page
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   const routine = page.locator(".routine-editor").first();
   await routine.getByRole("button", { name: /^Add an exercise/ }).click();
   await expect(
@@ -997,8 +1019,8 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await expect(routine.locator("legend").first()).toHaveText(
     "1. Flat dumbbell bench press",
   );
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("link", { name: "Food", exact: true }).click();
+  await answer(page, "Discard");
   await expect(page).toHaveURL(/\/food/);
   // A failed export does not save a partial file.
   await page.getByRole("link", { name: "Settings", exact: true }).click();
@@ -1098,17 +1120,17 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await expect(
     page.locator(".list-row", { hasText: /synthetic oats/ }),
   ).toContainText("300 kcal");
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await page
     .getByRole("button", { name: "Remove synthetic oats", exact: true })
     .click();
+  await answer(page, "Cancel");
   await expect(
     page.locator(".list-row", { hasText: /synthetic oats/ }),
   ).toHaveCount(1);
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: "Remove synthetic oats", exact: true })
     .click();
+  await answer(page, "Remove");
   await expect(
     page.locator(".list-row", { hasText: /synthetic oats/ }),
   ).toHaveCount(0);
@@ -1161,10 +1183,10 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await expect(
     page.locator(".list-row").getByText("70.25 kg", { exact: true }),
   ).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept());
   await page
     .getByRole("button", { name: "Remove weigh-in Tue 6 Jan 2026" })
     .click();
+  await answer(page, "Remove");
   await expect(chart).not.toContainText("High 71.2 kg");
 });
 
@@ -1392,10 +1414,10 @@ test("food edits keep typed changes when another tab changes or removes the entr
     .getByRole("button", { name: "Edit Local breakfast edit", exact: true })
     .click();
   await page.getByLabel("Calories · kcal").fill("600");
-  other.once("dialog", (dialog) => void dialog.accept());
   await other
     .getByRole("button", { name: "Remove Local breakfast edit", exact: true })
     .click();
+  await answer(other, "Remove");
   await expect(other.locator(".sync-state")).toHaveText("Saved");
   await expect(conflict).toContainText("was removed on another device");
   await expect(page.getByLabel("Calories · kcal")).toHaveValue("600");
@@ -1507,8 +1529,8 @@ test("run edits keep typed changes when another tab changes or removes the run",
     page.getByRole("button", { name: "Save run changes" }),
   ).toBeDisabled();
   // The other tab removes the run.
-  other.once("dialog", (dialog) => void dialog.accept());
   await other.getByRole("button", { name: `Remove ${label}` }).click();
+  await answer(other, "Remove");
   await expect(other.locator(".sync-state")).toHaveText("Saved");
   await expect(conflict).toContainText("was removed on another device");
   await expect(page.getByLabel("Notes")).toHaveValue("Local note");
@@ -2314,10 +2336,10 @@ test("reorganise days manually preserves the next week and recovers after reload
     routine.name,
   );
   await page.goBack();
-  page.once("dialog", (dialog) => dialog.accept());
   await page
     .getByRole("button", { name: "Reset week to repeating plan" })
     .click();
+  await answer(page, "Reset week");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const reset = exportSchema
     .parse(await (await page.request.get("/api/export")).json())
@@ -2452,7 +2474,10 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   const long = `Synthetic${"Longroutinename".repeat(9)}`;
   const editor = await context.newPage();
   await editor.goto("/schedule");
-  await editor.locator(".routine-editor > summary").first().click();
+  await editor
+    .locator(".routine-editor > .bent-disclosure-trigger")
+    .first()
+    .click();
   await editor
     .getByLabel(/^Routine name \(/)
     .first()

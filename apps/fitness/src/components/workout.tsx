@@ -28,6 +28,8 @@ import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
 import { fieldKey, setKeys, useWorkoutInputs } from "./workout-inputs";
 import type { NumberField, WorkoutInputs } from "./workout-inputs";
+import { ConfirmButton } from "./confirm";
+import { Disclosure } from "@bent/ui/sdk/disclosure";
 
 type SetEntry = Workout["exercises"][number]["sets"][number];
 const restNoticeSeconds = 10 * 60;
@@ -175,8 +177,7 @@ export function WorkoutEditor({
           </p>
         )}
       </div>
-      <details className="rest-controls">
-        <summary>Rest controls</summary>
+      <Disclosure className="rest-controls" summary="Rest controls">
         <div className="timer-actions">
           <SelectField
             label="New rest length"
@@ -206,7 +207,7 @@ export function WorkoutEditor({
           Rest starts when you mark a set Done. Your elapsed timer runs from the
           session start.
         </p>
-      </details>
+      </Disclosure>
       <p className="session-guidance">
         Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in
         reserve.{" "}
@@ -256,26 +257,30 @@ export function WorkoutEditor({
           Saved.
         </p>
       </div>
-      <details>
-        <summary>Discard this workout</summary>
+      <Disclosure summary="Discard this workout">
         <p>This removes the draft. Completed history stays available.</p>
-        <Button
+        <ConfirmButton
           appearance="outline"
-          onClick={() => {
-            if (
-              window.confirm(
-                "Discard this unfinished workout and the values typed on this device?",
-              ) &&
-              sync.put(null, entry.id)
-            ) {
+          question={{
+            title: "Discard this workout?",
+            description:
+              "Discard this unfinished workout and the values typed on this device?",
+            confirm: "Discard draft",
+          }}
+          agentConfirm="Discards this unfinished workout and the values typed on this device"
+          onConfirm={(source) => {
+            if (sync.put(null, entry.id)) {
               inputs.clear();
               onDiscard();
-            }
+            } else if (source === "agent")
+              throw new Error(
+                "The draft wasn't discarded. The save status at the top of the page shows why.",
+              );
           }}
         >
           Discard draft
-        </Button>
-      </details>
+        </ConfirmButton>
+      </Disclosure>
     </section>
   );
 }
