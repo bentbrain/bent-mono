@@ -1,12 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   CSSProperties,
-  KeyboardEvent,
   PointerEvent,
   ReactNode,
   Ref,
   RefObject,
 } from "react";
+import { bindLayer } from "@ui-sdk/core";
+import { createParts } from "@ui-sdk/react/primitive";
+import { chartScrubber } from "./chart-scrubber";
+
+const { Root: ChartSlider } = createParts(chartScrubber, { root: "div" });
 
 /** How a popover row's key looks: the chart line, a dashed line or a bar. */
 type ChartMarker = "line" | "dash" | "bar" | "target";
@@ -56,31 +60,6 @@ export function placeCard({
     left: clamp(left, width - cardWidth),
     top: clamp(anchorY - cardHeight / 2, height - cardHeight),
   };
-}
-
-/** The next selected index for a key, or undefined when the key does nothing. */
-export function keySelection(
-  key: string,
-  selected: number | null,
-  count: number,
-): number | null | undefined {
-  if (!count) return undefined;
-  switch (key) {
-    case "ArrowRight":
-    case "ArrowDown":
-      return selected === null ? 0 : Math.min(count - 1, selected + 1);
-    case "ArrowLeft":
-    case "ArrowUp":
-      return selected === null ? count - 1 : Math.max(0, selected - 1);
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    case "Escape":
-      return selected === null ? undefined : null;
-    default:
-      return undefined;
-  }
 }
 
 /** The popover's text as one sentence, for screen readers. */
@@ -206,7 +185,9 @@ function useCardPlacement(
 
 /**
  * Closes an open card on Escape, wherever focus is, and on a press outside
- * the chart.
+ * the chart. The open chart joins UI SDK's layer stack, so Escape closes a
+ * menu or dialog opened over it first. A touch outside closes it as soon as
+ * it starts, so scrolling the page away from a chart closes its card too.
  */
 export function useDismiss(
   open: boolean,
@@ -216,18 +197,22 @@ export function useDismiss(
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") latest.current();
+    const element = frame.current;
+    if (!open || !element) return;
+    const unbind = bindLayer(element, { onDismiss: () => latest.current() });
+    // UI SDK waits for the click a tap makes, which a scroll never sends.
+    const onTouch = (event: globalThis.PointerEvent) => {
+      if (
+        event.pointerType === "touch" &&
+        event.target instanceof Node &&
+        !element.contains(event.target)
+      )
+        latest.current();
     };
-    const onPress = (event: globalThis.PointerEvent) => {
-      if (!frame.current?.contains(event.target as Node)) latest.current();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPress);
+    document.addEventListener("pointerdown", onTouch);
     return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPress);
+      unbind();
+      document.removeEventListener("pointerdown", onTouch);
     };
   }, [open, frame]);
 }
@@ -239,7 +224,9 @@ export function useDismiss(
  * keyboard focus: the arrow keys, Home and End move between points and
  * screen readers read each one. Escape, a press elsewhere, moving focus
  * away or moving the mouse off the chart hides the popover; the popover
- * stays while the pointer is over it. `points` are in the SVG's viewBox units.
+ * stays while the pointer is over it. `points` are in the SVG's viewBox units,
+ * each with a key that stays the same when other points come and go, so a
+ * selection follows its point and clears when the point leaves the chart.
  */
 export function ChartPopover({
   width,
@@ -254,18 +241,29 @@ export function ChartPopover({
 }: {
   width: number;
   height: number;
-  points: { x: number; y: number }[];
+  points: { key: string; x: number; y: number }[];
   detail: (index: number) => ChartDetail;
   /** The chart's summary, read as the image's name. */
   label: string;
-  /** What the points are, such as "Weigh-ins", read as the slider's name. */
+  /** What the points are, such as "Weigh-in chart", read as the slider's name. */
   name: string;
   className: string;
   /** The cursor's vertical extent, in viewBox units. */
   plot?: { top: number; bottom: number };
   children: ReactNode;
 }) {
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const found =
+    selectedKey === null
+      ? -1
+      : points.findIndex((each) => each.key === selectedKey);
+  const selected = found < 0 ? null : found;
+  const setSelected = (index: number | null) =>
+    setSelectedKey(index === null ? null : (points[index]?.key ?? null));
+  // A selected point that left the chart, such as after a sync, stays cleared.
+  useEffect(() => {
+    if (selectedKey !== null && found < 0) setSelectedKey(null);
+  }, [selectedKey, found]);
   const frame = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -273,7 +271,7 @@ export function ChartPopover({
     id: number;
     x: number;
     y: number;
-    before: number | null;
+    before: string | null;
     scrubbing: boolean;
   } | null>(null);
   // Whether the mouse made the selection, so leaving the chart clears only that.
@@ -328,7 +326,7 @@ export function ChartPopover({
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      before: selected,
+      before: selectedKey,
       scrubbing: false,
     };
   };
@@ -363,15 +361,7 @@ export function ChartPopover({
     const current = touch.current;
     if (!current || current.id !== event.pointerId) return;
     touch.current = null;
-    setSelected(current.before);
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = keySelection(event.key, selected, points.length);
-    if (next === undefined) return;
-    event.preventDefault();
-    byMouse.current = false;
-    setSelected(next);
+    setSelectedKey(current.before);
   };
 
   return (
@@ -401,17 +391,24 @@ export function ChartPopover({
           </g>
         )}
       </svg>
-      <div
+      <ChartSlider
         className="chart-slider"
-        role="slider"
-        tabIndex={0}
         aria-label={name}
         aria-describedby={hint}
-        aria-valuemin={0}
-        aria-valuemax={points.length}
-        aria-valuenow={(selected ?? -1) + 1}
-        aria-valuetext={shown ? spokenDetail(shown) : "No point selected"}
-        onKeyDown={onKeyDown}
+        value={selected}
+        count={points.length}
+        // From this render, so an edited point reads its new values.
+        text={shown ? spokenDetail(shown) : undefined}
+        point={(index) => {
+          const each = detail(index);
+          return { title: each.title, text: spokenDetail(each) };
+        }}
+        onPick={() => {
+          // Keys and an agent's steps make the selection, even of the
+          // point the mouse is over.
+          byMouse.current = false;
+        }}
+        onValueChange={setSelected}
         onBlur={() => {
           if (!pressing.current) setSelected(null);
         }}

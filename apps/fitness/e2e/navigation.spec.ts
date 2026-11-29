@@ -1218,7 +1218,7 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await page.keyboard.press("Escape");
   await expect(weightCard).toHaveCount(0);
   // The chart's slider moves between weigh-ins and reads each one.
-  const weighIns = page.getByRole("slider", { name: "Weigh-ins" });
+  const weighIns = page.getByRole("slider", { name: "Weigh-in chart" });
   await expect(weighIns).toHaveAttribute("aria-valuetext", "No point selected");
   await weighIns.focus();
   await page.keyboard.press("End");

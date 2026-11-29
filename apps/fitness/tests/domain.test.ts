@@ -971,7 +971,12 @@ describe("progress", () => {
     expect(
       strengthSeries([entry(later)]).find((s) => s.key === "row:reps:sides")
         ?.points[0],
-    ).toEqual({ date: "2026-01-07", loadKg: 12, value: 9 });
+    ).toEqual({
+      date: "2026-01-07",
+      workoutId: expect.any(String),
+      loadKg: 12,
+      value: 9,
+    });
   });
   test("bodyweight compares averages only with earlier weigh-ins", () => {
     const weights = (count: number) =>

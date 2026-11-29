@@ -182,7 +182,12 @@ test("band charts rank by reps, and naming the implicit load type keeps the char
     session(band, [done(12, 0), done(8, 4)], 1),
   ]);
   expect(bandSeries?.points).toEqual([
-    { date: "2026-11-02", loadKg: 0, value: 12 },
+    {
+      date: "2026-11-02",
+      workoutId: expect.any(String),
+      loadKg: 0,
+      value: 12,
+    },
   ]);
   const press = { ...custom(undefined), id: "custom-press" };
   const series = strengthSeries([

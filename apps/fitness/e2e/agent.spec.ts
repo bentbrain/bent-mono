@@ -146,7 +146,15 @@ test("an agent finds every control by name on each screen", async ({
   const screens: [string, string[]][] = [
     ["/", ["Week", "Exercises", "Food", "Progress", "Settings"]],
     ["/guides", ["Goblet squat"]],
-    ["/food", ["Add food", "Meal or snack", "Save as a regular meal"]],
+    [
+      "/food",
+      [
+        "Add food",
+        "Meal or snack",
+        "Save as a regular meal",
+        "Calories toward the daily target",
+      ],
+    ],
     ["/progress", ["Sessions", "Bodyweight"]],
     ["/history", ["Overview"]],
     ["/body", ["Save weigh-in"]],
@@ -177,6 +185,140 @@ test("an agent finds every control by name on each screen", async ({
         `${path}: ${label} is missing from the snapshot`,
       ).toBe(true);
   }
+});
+
+test("an agent reads a chart's points and shows one to the person", async ({
+  page,
+}) => {
+  await page.goto("/body");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  for (const [date, kg] of [
+    ["2026-01-05", "70.25"],
+    ["2026-01-06", "71.2"],
+  ]) {
+    await page.getByLabel("Date", { exact: true }).fill(date);
+    await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
+    await page.getByRole("button", { name: "Save weigh-in" }).click();
+    await expect(page.locator(".sync-state")).toHaveText("Saved");
+  }
+  const points = [
+    "Mon 5 Jan 2026: Weigh-in 70.3 kg, Average of 1 70.3 kg.",
+    "Tue 6 Jan 2026: Weigh-in 71.2 kg, Average of 2 70.7 kg, Since Mon 5 Jan +1.0 kg.",
+  ];
+  // The agent reads every weigh-in from the chart's items.
+  const entries = z
+    .array(z.record(z.string(), z.unknown()))
+    .parse(await tool(page, "snapshot"));
+  const chart = entries.find((entry) => entry.label === "Weigh-in chart");
+  expect(chart).toMatchObject({
+    component: "chart-scrubber",
+    actions: ["select", "clear"],
+    value: null,
+    items: points.map((label, value) => ({ value: String(value), label })),
+  });
+
+  // Selecting one shows the person its card, as the arrow keys do.
+  const card = page.locator(".chart-frame .chart-card");
+  const slider = page.getByRole("slider", { name: "Weigh-in chart" });
+  const shown = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
+  ]);
+  expect(shown.ok, shown.error?.message).toBe(true);
+  await expect(card).toContainText("Tue 6 Jan 2026");
+  await expect(card).toContainText("71.2 kg");
+  await expect(slider).toHaveAttribute("aria-valuetext", points[1] ?? "");
+  const first = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: [points[0]] },
+  ]);
+  expect(first.ok, first.error?.message).toBe(true);
+  await expect(card).toContainText("Mon 5 Jan 2026");
+
+  // A point the chart doesn't have fails with what it takes.
+  const missing = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Wed 7 Jan 2026"] },
+  ]);
+  expect(missing.ok).toBe(false);
+  expect(missing.error?.message).toContain(
+    'Name a point by its index, from 0 to 1, or by its title, such as "Mon 5 Jan 2026".',
+  );
+  const cleared = await act(page, [{ ref: "Weigh-in chart", action: "clear" }]);
+  expect(cleared.ok, cleared.error?.message).toBe(true);
+  await expect(card).toHaveCount(0);
+  await expect(slider).toHaveAttribute("aria-valuetext", "No point selected");
+
+  // An agent's selection of the point under the mouse stays when the
+  // mouse leaves the chart.
+  const plotted = page.locator(".weight-chart");
+  const box = await plotted.boundingBox();
+  await plotted.hover({ position: { x: (box?.width ?? 2) - 2, y: 100 } });
+  await expect(card).toContainText("Tue 6 Jan 2026");
+  const hovered = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
+  ]);
+  expect(hovered.ok, hovered.error?.message).toBe(true);
+  await page.mouse.move(0, 0);
+  await expect(card).toContainText("Tue 6 Jan 2026");
+
+  // The selection follows its weigh-in when another tab adds an earlier
+  // one, and clears when that weigh-in is removed.
+  const tuesday = await act(page, [
+    { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
+  ]);
+  expect(tuesday.ok, tuesday.error?.message).toBe(true);
+  const other = await page.context().newPage();
+  await setupClerkTestingToken({ page: other });
+  await other.goto("/body");
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await other.getByLabel("Date", { exact: true }).fill("2026-01-04");
+  await other.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await other.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(slider).toHaveAttribute("aria-valuemax", "3");
+  await expect(slider).toHaveAttribute("aria-valuenow", "3");
+  await expect(card).toContainText("Tue 6 Jan 2026");
+  // Saving a new weight for that date updates what the slider reads.
+  await other.getByLabel("Date", { exact: true }).fill("2026-01-06");
+  await other.getByLabel("Weight · kg", { exact: true }).fill("72");
+  await other.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(card).toContainText("72.0 kg");
+  await expect(slider).toHaveAttribute(
+    "aria-valuetext",
+    /^Tue 6 Jan 2026: Weigh-in 72\.0 kg,/,
+  );
+  await other.getByRole("button", { name: "All weigh-ins" }).click();
+  await other
+    .getByRole("button", { name: "Remove weigh-in Tue 6 Jan 2026" })
+    .click();
+  await other
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(slider).toHaveAttribute("aria-valuemax", "2");
+  await expect(card).toHaveCount(0);
+  await expect(slider).toHaveAttribute("aria-valuetext", "No point selected");
+  // Both tabs finish saving before the other one closes.
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await settleWrites(page.context());
+  await other.close();
+
+  // The day's totals read as meters toward their targets.
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const meters = z
+    .array(z.record(z.string(), z.unknown()))
+    .parse(await tool(page, "snapshot"))
+    .filter((entry) => entry.component === "meter");
+  expect(
+    meters.map(({ label, value, max }) => ({ label, value, max })),
+  ).toEqual([
+    { label: "Calories toward the daily target", value: 0, max: 2400 },
+    { label: "Protein toward the daily target", value: 0, max: 120 },
+  ]);
+  await expect(
+    page.getByRole("meter", { name: "Calories toward the daily target" }),
+  ).toHaveAttribute("aria-valuetext", "0 of 2400 kcal");
 });
 
 test("an agent moves between sections by pressing links", async ({ page }) => {

@@ -62,6 +62,8 @@ export function weeklySummary(
 /** One completed session's best set for an exercise. */
 export type StrengthPoint = {
   date: string;
+  /** The workout record the session comes from, which stays the same when it's corrected. */
+  workoutId?: string;
   /** Heaviest completed load in kilograms. Zero for timed exercises. */
   loadKg: number;
   /** Reps or seconds at that load. Sided exercises use the weaker side. */
@@ -109,16 +111,16 @@ export function strengthSeries(
   const workouts = trainingRecords(records)
     .flatMap((record) =>
       record.data.kind === "workout" && record.data.finishedAt
-        ? [record.data]
+        ? [{ id: record.id, workout: record.data }]
         : [],
     )
     .sort(
       (a, b) =>
-        a.date.localeCompare(b.date) ||
-        (a.finishedAt ?? "").localeCompare(b.finishedAt ?? ""),
+        a.workout.date.localeCompare(b.workout.date) ||
+        (a.workout.finishedAt ?? "").localeCompare(b.workout.finishedAt ?? ""),
     );
   const series = new Map<string, StrengthSeries>();
-  for (const workout of workouts) {
+  for (const { id: workoutId, workout } of workouts) {
     // One point per series in a workout: an exercise listed twice, or a
     // custom exercise and the catalogue entry it switched to, keep the
     // better set.
@@ -148,7 +150,7 @@ export function strengthSeries(
       entry.name = p.name;
       const earlier = session.get(key);
       if (!earlier) {
-        const point = { date: workout.date, ...best };
+        const point = { date: workout.date, workoutId, ...best };
         session.set(key, point);
         entry.points.push(point);
       } else if (

@@ -87,7 +87,7 @@ function Sparkline({
       width={width}
       height={height}
       label={label}
-      points={values.map((v, i) => ({ x: x(i), y: y(v.value) }))}
+      points={values.map((v, i) => ({ key: v.key, x: x(i), y: y(v.value) }))}
       detail={(index) => values[index]?.detail() ?? { title: "", rows: [] }}
     >
       <line
@@ -116,9 +116,12 @@ function Sparkline({
 function StrengthCard({
   series,
   units,
+  shared,
 }: {
   series: StrengthSeries;
   units: Settings["units"];
+  /** Whether another card has the same exercise name. */
+  shared: boolean;
 }) {
   const first = series.points[0];
   const latest = series.points.at(-1);
@@ -149,16 +152,16 @@ function StrengthCard({
         : "No change";
     }
   }
+  const variant = `${
+    series.mode === "seconds"
+      ? "Timed"
+      : `Reps · ${loadTypeWording(series.load, units).tag}`
+  }${series.side ? " · each side" : ""}`;
   return (
     <article className="strength-card">
       <header>
         <h3>{series.name}</h3>
-        <span className="chip">
-          {series.mode === "seconds"
-            ? "Timed"
-            : `Reps · ${loadTypeWording(series.load, units).tag}`}
-          {series.side ? " · each side" : ""}
-        </span>
+        <span className="chip">{variant}</span>
       </header>
       {series.points.length > 1 ? (
         <>
@@ -166,10 +169,23 @@ function StrengthCard({
             <strong>{change}</strong> since {formatShortDate(first.date)}
           </p>
           <Sparkline
-            name={`${series.name} sessions`}
+            // Cards that share a name, like a timed and a counted plank,
+            // add what they measure, so an agent can name either chart.
+            // Each side comes first, so no name sits inside another.
+            name={`${series.name} sessions${
+              shared
+                ? ` (${series.side ? "each side, " : ""}${
+                    series.mode === "seconds"
+                      ? "timed"
+                      : `reps, ${loadTypeWording(series.load, units).tag.toLowerCase()}`
+                  })`
+                : ""
+            }`}
             label={`${series.name}: ${measure}, ${series.points.length} sessions from ${pointText(first, series, units)} to ${pointText(latest, series, units)}.`}
             values={series.points.map((point, index) => ({
-              key: `${point.date}:${index}`,
+              // The workout, which keeps the selection on its session when
+              // another session on the same date is removed.
+              key: point.workoutId ?? `${point.date}:${index}`,
               value: byLoad ? displayLoad(point.loadKg, units) : point.value,
               detail: () => strengthDetail(series, index, units),
             }))}
@@ -338,10 +354,10 @@ export function ProgressScreen() {
             </p>
             {daily.length > 1 && (
               <Sparkline
-                name="Weigh-ins"
+                name="Weigh-in chart"
                 label={`Bodyweight across ${Math.min(daily.length, 30)} recorded dates.`}
                 values={daily.slice(-30).map((point, index, shownDays) => ({
-                  key: point.id,
+                  key: point.date,
                   value: point.kg,
                   detail: () => weighInDetail(shownDays, index, settings.units),
                 }))}
@@ -368,6 +384,9 @@ export function ProgressScreen() {
                 key={item.key}
                 series={item}
                 units={settings.units}
+                shared={series.some(
+                  (other) => other !== item && other.name === item.name,
+                )}
               />
             ))}
           </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
+import { Meter } from "@bent/ui/sdk/meter";
 import {
   addDays,
   dateSearch,
@@ -196,9 +197,13 @@ export function Nutrition({
         <div className="food-total">
           <strong>{Math.round(total.calories)}</strong>
           <span>of {settings.calories} kcal</span>
-          <progress
-            value={Math.min(total.calories, settings.calories)}
+          <Meter
+            aria-label="Calories toward the daily target"
+            value={total.calories}
             max={settings.calories}
+            getValueLabel={() =>
+              `${Math.round(total.calories)} of ${settings.calories} kcal`
+            }
           />
           <small>
             {left.calories >= 0
@@ -209,9 +214,13 @@ export function Nutrition({
         <div className="food-total">
           <strong>{Math.round(total.protein)}g</strong>
           <span>of {settings.protein}g protein</span>
-          <progress
-            value={Math.min(total.protein, settings.protein)}
+          <Meter
+            aria-label="Protein toward the daily target"
+            value={total.protein}
             max={settings.protein}
+            getValueLabel={() =>
+              `${Math.round(total.protein)}g of ${settings.protein}g`
+            }
           />
           <small>
             {left.protein > 0
@@ -239,10 +248,11 @@ export function Nutrition({
                     : `of ${target}g ${label.toLowerCase()}`}
                 </span>
                 {target !== null && (
-                  <progress
+                  <Meter
                     aria-label={`${label} toward the daily target`}
-                    value={Math.min(grams, target)}
+                    value={grams}
                     max={target}
+                    getValueLabel={() => `${Math.round(grams)}g of ${target}g`}
                   />
                 )}
                 {target !== null && (

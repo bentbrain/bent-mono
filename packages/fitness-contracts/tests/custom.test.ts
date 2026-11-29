@@ -850,7 +850,12 @@ describe("custom exercise limits and progress", () => {
     );
     const squat = series.find((s) => s.key === "squat:reps:single");
     expect(squat?.points).toEqual([
-      { date: "2026-11-23", loadKg: 20, value: 8 },
+      {
+        date: "2026-11-23",
+        workoutId: expect.any(String),
+        loadKg: 20,
+        value: 8,
+      },
     ]);
   });
 });
