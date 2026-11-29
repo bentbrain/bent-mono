@@ -27,7 +27,11 @@ export function Bodyweight({
 }) {
   const [error, setError] = useState("");
   const weights = sync.records
-    .flatMap((r) => (r.data.kind === "weight" ? [{ ...r.data, id: r.id }] : []))
+    .flatMap((r) =>
+      r.data.kind === "weight"
+        ? [{ ...r.data, id: r.id, revision: r.revision }]
+        : [],
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
   const daily = weights.filter(
     (w, i) => weights.findLastIndex((v) => v.date === w.date) === i,
@@ -223,8 +227,10 @@ export function Bodyweight({
                 confirm: "Remove",
               }}
               agentConfirm={`Removes the weigh-in for ${formatDate(w.date)}`}
+              // Acts on the weigh-in the person saw, not a newer one.
+              target={`${w.id}:${w.revision}`}
               onConfirm={(source) => {
-                if (!sync.put(null, w.id) && source === "agent")
+                if (!sync.put(null, w.id, w.revision) && source === "agent")
                   throw new Error(
                     "The weigh-in wasn't removed. The save status at the top of the page shows why.",
                   );

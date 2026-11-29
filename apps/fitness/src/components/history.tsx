@@ -159,7 +159,9 @@ export function History() {
                     description: `Remove the ${label}?`,
                     confirm: "Remove",
                   }}
-                  agentConfirm={`Removes the ${label}`}
+                  // Its time and distance tell runs on the same day apart.
+                  agentConfirm={`Removes the ${label}, ${record.data.minutes} min, ${record.data.distanceKm} km`}
+                  target={`${record.id}:${record.revision}`}
                   onConfirm={(source) => {
                     if (sync.put(null, record.id, record.revision))
                       setNotice(`Removed the ${label}.`);
@@ -221,6 +223,7 @@ export function History() {
                     aria-label={`Restore original results for ${label}`}
                     question={restoreQuestion(label)}
                     agentConfirm={`Restores the original results for ${label} and removes your correction`}
+                    target={`${correction.id}:${correction.revision}`}
                     onConfirm={(source) => restore(correction, label, source)}
                   >
                     Restore original
@@ -231,6 +234,7 @@ export function History() {
                   aria-label={`Remove ${label}`}
                   question={removeQuestion(originalEntry)}
                   agentConfirm={`Removes ${label} from History and weight suggestions`}
+                  target={`${originalEntry.id}:${correction?.revision ?? 0}`}
                   onConfirm={(source) => remove(originalEntry, source)}
                 >
                   Remove workout
@@ -257,6 +261,7 @@ export function History() {
                   aria-label={`Restore ${label}`}
                   question={restoreQuestion(label)}
                   agentConfirm={`Restores the original results for ${label}`}
+                  target={`${correction.id}:${correction.revision}`}
                   onConfirm={(source) => restore(correction, label, source)}
                 >
                   Restore

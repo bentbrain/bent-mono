@@ -69,7 +69,11 @@ let agentClick = false;
  */
 export function watchAgentClicks() {
   const watch = (event: MouseEvent) => {
-    if (event.isTrusted || calls === 0) return;
+    // A person's click is theirs, even while an agent's mark is still set.
+    if (event.isTrusted || calls === 0) {
+      agentClick = false;
+      return;
+    }
     agentClick = true;
     setTimeout(() => {
       agentClick = false;

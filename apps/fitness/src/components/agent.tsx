@@ -112,6 +112,16 @@ function either(first: AbortSignal, second: AbortSignal) {
 }
 
 /**
+ * The index of the step the person stopped: the last step that ran other
+ * than expect, which only reads. Steps after it that change the page are
+ * refused before they run.
+ */
+function stoppedAt(steps: { action: string }[], done: { step: number }[]) {
+  const changes = done.filter(({ step }) => steps[step]?.action !== "expect");
+  return changes.at(-1)?.step ?? 0;
+}
+
+/**
  * The agent tools for one signed-in account. Calls run one at a time, and
  * each checks the account is still open before it reads the page. Once the
  * account ends, they read nothing, return nothing from the page and refuse
@@ -213,16 +223,17 @@ function createBridge(): Bridge {
         forgetStayed();
         try {
           const result = await agent.act(request.data, { signal });
-          // The press that would have left was the call's last step.
-          if (agentStayed() && result.ok && live())
+          // The call stops at the press the person stopped. Steps that don't
+          // ask first, like expect, may have run after it; they don't count.
+          if (agentStayed() && live()) {
+            const step = stoppedAt(request.data.steps, result.steps);
             return {
               ...result,
               ok: false,
-              error: {
-                step: Math.max(0, result.steps.length - 1),
-                message: stayedMessage,
-              },
+              steps: result.steps.filter((done) => done.step <= step),
+              error: { step, message: stayedMessage },
             };
+          }
           return live() ? result : refused();
         } finally {
           end();

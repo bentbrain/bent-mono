@@ -268,12 +268,13 @@ test("an agent leaving unsaved settings waits for the person's answer", async ({
   page.once("dialog", (dialog) => void dialog.dismiss());
   const kept = await act(page, [
     { ref: "Food", action: "press" },
+    { ref: "Goal", action: "expect", args: ["Synthetic changed goal"] },
     { ref: "Goal", action: "setValue", args: ["Not set"] },
   ]);
   expect(kept.ok).toBe(false);
   expect(kept.error?.message).toContain("keep their unsaved changes");
-  // The step after the press didn't run on the wrong page.
-  expect(kept.error?.step).toBe(1);
+  // The call stops at the press the person stopped, whatever ran after it.
+  expect(kept.error?.step).toBe(0);
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByLabel("Goal")).toHaveValue("Synthetic changed goal");
   page.once("dialog", (dialog) => void dialog.accept());

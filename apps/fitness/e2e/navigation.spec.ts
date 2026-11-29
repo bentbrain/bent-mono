@@ -2922,3 +2922,37 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await page.goto(`/guides?exercise=${facePull.id}`);
   await expect(page.getByText("Written by your assistant")).toBeVisible();
 });
+
+test("a question about a record closes when another tab changes it", async ({
+  page,
+}) => {
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Synthetic oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const other = await openSecondTab(page, "/food");
+  await page
+    .getByRole("button", { name: "Remove Synthetic oats", exact: true })
+    .click();
+  const question = page.getByRole("alertdialog", {
+    name: "Remove Synthetic oats?",
+  });
+  await expect(question).toBeVisible();
+  // The other tab changes the meal while the person is being asked.
+  await other
+    .getByRole("button", { name: "Edit Synthetic oats", exact: true })
+    .click();
+  await other.getByLabel("Calories · kcal").fill("400");
+  await other.getByRole("button", { name: "Save food changes" }).click();
+  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  // An answer can't remove a version the person didn't see.
+  await expect(question).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Remove Synthetic oats", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".entries")).toContainText("400");
+  await other.close();
+});

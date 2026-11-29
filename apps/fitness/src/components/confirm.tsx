@@ -10,7 +10,7 @@ import {
 import { Button } from "@bent/ui/sdk/button";
 import type { ComponentProps } from "react";
 import { noteStayed, startPersonQuestion } from "./agent-hooks";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 
 /** A question for the person, worded as the iPhone app asks it. */
@@ -74,23 +74,43 @@ export function ConfirmButton({
   question,
   agentConfirm,
   when = true,
+  target,
   onConfirm,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick"> & {
   question: Question;
+  /**
+   * What the press acts on, like a record's id and revision. When it
+   * changes or the button leaves the page while the person is being asked,
+   * the question closes unanswered.
+   */
+  target?: string;
   /** What the press does, for the person to allow when an agent presses it. */
   agentConfirm: string;
   when?: boolean;
   /** Runs once the press may go ahead, with who pressed. */
   onConfirm: (source: string | undefined) => unknown;
 }) {
+  const asking = useRef(false);
+  useEffect(
+    () => () => {
+      if (asking.current) dismissPerson();
+    },
+    [target],
+  );
   return (
     <Button
       {...props}
       data-agent-confirm={when ? agentConfirm : undefined}
       onClick={async (_event, details) => {
-        if (when && details.source !== "agent" && !(await askPerson(question)))
-          return;
+        if (when && details.source !== "agent") {
+          asking.current = true;
+          try {
+            if (!(await askPerson(question))) return;
+          } finally {
+            asking.current = false;
+          }
+        }
         await onConfirm(details.source);
       }}
     />

@@ -48,6 +48,7 @@ export function WorkoutEditor({
   onDiscard: () => void;
 }) {
   const workout = entry.data;
+  const draftRevision = sync.latest(entry.id).revision;
   const { owner, setInputPending } = useAccount();
   const inputs = useWorkoutInputs({
     workout,
@@ -268,8 +269,10 @@ export function WorkoutEditor({
             confirm: "Discard draft",
           }}
           agentConfirm="Discards this unfinished workout and the values typed on this device"
+          // Acts on the draft the person saw, not one changed elsewhere.
+          target={`${entry.id}:${draftRevision}`}
           onConfirm={(source) => {
-            if (sync.put(null, entry.id)) {
+            if (sync.put(null, entry.id, draftRevision)) {
               inputs.clear();
               onDiscard();
             } else if (source === "agent")

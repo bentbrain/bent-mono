@@ -400,7 +400,9 @@ export function Nutrition({
                       title: `Remove ${r.data.name}?`,
                       confirm: "Remove",
                     }}
-                    agentConfirm={`Removes ${r.data.name} from this day`}
+                    // Its calories and day tell same-name entries apart.
+                    agentConfirm={`Removes ${r.data.name}, ${r.data.calories} kcal, from ${formatDate(r.data.date)}`}
+                    target={`${r.id}:${r.revision}`}
                     onConfirm={(source) => {
                       if (
                         !sync.put(null, r.id, r.revision) &&
@@ -459,6 +461,7 @@ export function Nutrition({
                     }}
                     // The control's own words, which tell same-name meals apart.
                     agentConfirm={`Removes the ${(labels.get(r.id)?.remove ?? `Remove saved meal ${r.data.name}`).replace(/^Remove /, "")}`}
+                    target={`${r.id}:${r.revision}`}
                     onConfirm={(source) => {
                       if (
                         !sync.put(null, r.id, r.revision) &&
