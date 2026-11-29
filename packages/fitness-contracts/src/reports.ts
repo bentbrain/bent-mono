@@ -17,10 +17,10 @@ export const illustrationReportReasons = [
 ] as const;
 export type IllustrationReportReason =
   (typeof illustrationReportReasons)[number]["value"];
-const reasonValues = illustrationReportReasons.map(({ value }) => value) as [
-  IllustrationReportReason,
-  ...IllustrationReportReason[],
-];
+/** One of the report reasons, by value. */
+export const reportReason = z.enum(
+  illustrationReportReasons.map(({ value }) => value),
+);
 
 /** The longest note a report keeps, in characters. */
 export const illustrationNoteLimit = 280;
@@ -47,6 +47,7 @@ export const reportCopy = {
     "This illustration has changed. Reopen the guide to report the one it shows now.",
   failed: "Your report didn't send. Try again shortly.",
   offline: "You're offline. Try again when you're connected.",
+  signInChanged: "Your Fitness sign-in changed. Sign in again to continue.",
 } as const;
 
 /** What the confirmation says once a report is saved. */
@@ -84,7 +85,7 @@ export const IllustrationReport = z
   .object({
     exercise: z.string().regex(/^[a-z0-9-]{1,80}$/, reportCopy.unknownExercise),
     revision: z.string().regex(/^[0-9a-f]{10}$/, reportCopy.unknownRevision),
-    reason: z.enum(reasonValues, reportCopy.chooseReason),
+    reason: z.enum(reportReason.options, reportCopy.chooseReason),
     note: z
       .string()
       .trim()
@@ -114,7 +115,8 @@ export type IllustrationReportReply = z.infer<typeof IllustrationReportReply>;
  * Sends reports of the same sheet one at a time, in the order they were
  * sent. A report sent after the sheet closed and opened again waits for the
  * earlier one to finish, so Fitness saves the later reason and note last.
- * Each app keeps one queue for as long as it runs.
+ * Each app keeps one queue for as long as it runs, so `work` must carry the
+ * account it was sent for and refuse to send for another.
  */
 export function reportQueue() {
   const pending = new Map<string, Promise<unknown>>();

@@ -9,7 +9,7 @@ import {
   reportProblem,
 } from "@bent/fitness-contracts/reports";
 import type { IllustrationReportReason, IllustrationReportReply } from "@bent/fitness-contracts/reports";
-import { useAccount } from "../../account/AccountProvider";
+import { session, useAccount } from "../../account/AccountProvider";
 import { Button, HeaderIconButton } from "../../ui/Button";
 import { TextField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
@@ -58,8 +58,11 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
     setError(null);
     setSending(true);
     try {
+      // The report belongs to the sign-in that sent it, even while it waits
+      // behind an earlier report of this sheet.
+      const generation = session.generation();
       const reply = await sendReport({ exercise: id, revision }, () =>
-        api.reportIllustration({ exercise: id, revision, reason, note: note.trim() }),
+        api.reportIllustration({ exercise: id, revision, reason, note: note.trim() }, generation),
       );
       haptic("success");
       setSent(reply.status);

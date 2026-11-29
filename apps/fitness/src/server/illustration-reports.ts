@@ -2,8 +2,8 @@ import { z } from "zod";
 import { guides } from "@bent/fitness-contracts/guides";
 import {
   IllustrationReport,
-  illustrationReportReasons,
   reportCopy,
+  reportReason,
 } from "@bent/fitness-contracts/reports";
 import type {
   IllustrationReportReason,
@@ -27,6 +27,20 @@ const sheets = new Set(
   }),
 );
 const reportable = new Set(guides.map((guide) => guide.id));
+
+/**
+ * Saves a report the website sent for `sentFor`, the account its page
+ * showed, once `owner` is signed in. A report that waited behind another
+ * while a different account signed in is refused.
+ */
+export async function saveWebsiteReport(
+  owner: string,
+  sentFor: string,
+  report: IllustrationReport,
+) {
+  if (sentFor !== owner) throw new ReportRuleError(reportCopy.signInChanged);
+  return saveIllustrationReport(owner, report);
+}
 
 /**
  * Saves the account's report of one illustration sheet. A second report of
@@ -57,11 +71,10 @@ export async function saveIllustrationReport(
   };
 }
 
-const reasonValues = illustrationReportReasons.map(({ value }) => value);
 const openRow = z.object({
   exercise: z.string(),
   revision: z.string(),
-  reason: z.enum(reasonValues as [IllustrationReportReason]),
+  reason: reportReason,
   note: z.string(),
   created_at: z.coerce.date(),
   updated_at: z.coerce.date(),

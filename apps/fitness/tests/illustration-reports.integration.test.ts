@@ -160,6 +160,22 @@ describe.skipIf(!configured)("illustration reports", () => {
     expect(await rows()).toEqual([]);
   });
 
+  test("from the website, belong to the account that sent them", async () => {
+    const report = {
+      exercise: "squat",
+      revision: squat.revision,
+      reason: "body",
+    } as const;
+    await expect(
+      reports.saveWebsiteReport("user_second", owner, report),
+    ).rejects.toThrow(reportCopy.signInChanged);
+    expect(await rows()).toEqual([]);
+    expect(await reports.saveWebsiteReport(owner, owner, report)).toEqual({
+      status: "sent",
+    });
+    expect((await rows()).map((row) => row.owner_id)).toEqual([owner]);
+  });
+
   test("need write access from the app", async () => {
     const response = await report(
       { exercise: "squat", revision: squat.revision, reason: "body" },

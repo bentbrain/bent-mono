@@ -20,6 +20,7 @@ import type {
   IllustrationReportReply,
 } from "@bent/fitness-contracts/reports";
 import { reportIllustration } from "../server/report-functions";
+import { useAccount } from "./account-context";
 import { Icon } from "./icons";
 
 const reasons = illustrationReportReasons.map(({ value, label }) => ({
@@ -46,6 +47,7 @@ export function IllustrationReport({
   revision: string;
   name: string;
 }) {
+  const { owner } = useAccount();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const legend = useId();
@@ -92,7 +94,10 @@ export function IllustrationReport({
     try {
       const result = await queued({ exercise, revision }, () =>
         reportIllustration({
-          data: { exercise, revision, reason, note: note.trim() },
+          data: {
+            owner,
+            report: { exercise, revision, reason, note: note.trim() },
+          },
         }),
       );
       if (!current()) return;

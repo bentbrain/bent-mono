@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reportCopy } from "@bent/fitness-contracts/reports";
+import { reportCopy, reportQueue } from "@bent/fitness-contracts/reports";
 import { ApiError, SignedOutError, createApi } from "../src/data/api";
 import { OfflineError } from "../src/data/sync-engine";
 import { reportFailure } from "../src/screens/root/report";
@@ -93,5 +93,32 @@ describe("app API client", () => {
     expect(reportFailure(error)).toBe(reportCopy.unknownRevision);
     expect(reportFailure(new OfflineError())).toBe(reportCopy.offline);
     expect(reportFailure(new Error("socket hang up"))).toBe(reportCopy.failed);
+  });
+
+  test("a report waiting behind another is never sent after the sign-in changes", async () => {
+    const { source, state } = session();
+    const sent: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const api = createApi("https://fitness.example", source, async (_url, init) => {
+      sent.push(String(JSON.parse(String(init?.body)).note));
+      if (sent.length === 1) await held;
+      return Response.json({ status: "sent" });
+    });
+    const send = reportQueue();
+    const squat = { exercise: "squat", revision: "29e7c9a82d", reason: "other" } as const;
+    // Account A sends twice; the second waits behind the first.
+    const generation = source.generation();
+    const first = send(squat, () => api.reportIllustration({ ...squat, note: "first" }, generation));
+    const second = send(squat, () => api.reportIllustration({ ...squat, note: "second" }, generation));
+    while (!sent.length) await new Promise((resolve) => setTimeout(resolve, 1));
+    // Account B signs in before the first reply arrives.
+    state.generation = 2;
+    release();
+    const errors = await Promise.all([first, second].map((report) => report.catch((e: unknown) => e)));
+    expect(sent).toEqual(["first"]);
+    expect(errors[0]).toBeInstanceOf(SignedOutError);
+    expect(reportFailure(errors[0])).toBe(reportCopy.signInChanged);
+    expect(reportFailure(errors[1])).toBe(reportCopy.signInChanged);
   });
 });
