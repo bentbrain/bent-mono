@@ -3626,14 +3626,20 @@ test("the load after a save, when it fails for want of a connection, runs once t
   await page.unroute("**/_serverFn/**");
 });
 
-test("Retry connection runs the load a failed pass left due, once", async ({
+test("Retry connection runs the load a failed pass left due once, and again when another tab asks during it", async ({
   page,
+  context,
 }) => {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
   await openBodyweight(page);
-  // The save goes through; the load after it fails.
+  // The save goes through; the load after it fails. The retry's load
+  // hangs until the test releases it.
   let saved = false;
   let failing = true;
+  let holding = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
   let loadsAfter = 0;
   await page.route("**/_serverFn/**", async (route) => {
     const request = route.request();
@@ -3644,6 +3650,7 @@ test("Retry connection runs the load a failed pass left due, once", async ({
     if (!saved || !isLoad(request.url())) return route.continue();
     if (failing) return route.abort();
     loadsAfter += 1;
+    if (holding && loadsAfter === 1) await released;
     return route.continue();
   });
   await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
@@ -3658,6 +3665,31 @@ test("Retry connection runs the load a failed pass left due, once", async ({
   // No second load follows it.
   await page.waitForTimeout(1500);
   expect(loadsAfter).toBe(1);
+
+  // Again, but another tab changes this account's queue while the
+  // retry's load is still going, so one more load follows it.
+  failing = true;
+  holding = true;
+  saved = false;
+  loadsAfter = 0;
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-06");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("71");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  failing = false;
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(() => loadsAfter).toBe(1);
+  const other = await context.newPage();
+  await other.goto("/privacy");
+  // An empty entry fires the storage event and holds no change.
+  await other.evaluate((key) => {
+    localStorage.setItem(key, "");
+    localStorage.removeItem(key);
+  }, `fitness:pending:v2:${owner}:probe`);
+  await other.close();
+  release();
+  await expect.poll(() => loadsAfter).toBe(2);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
   await page.unroute("**/_serverFn/**");
 });
 
