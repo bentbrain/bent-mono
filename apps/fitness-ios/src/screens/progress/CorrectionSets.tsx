@@ -1,4 +1,5 @@
 import { useTabNavigation } from "../../navigation/hooks";
+import { useAccount } from "../../account/AccountProvider";
 import { Pressable, View } from "react-native";
 import { loadWording } from "@bent/fitness-contracts/domain";
 import type { Settings, Workout } from "@bent/fitness-contracts/domain";
@@ -8,7 +9,7 @@ import { Symbol } from "../../ui/Symbol";
 import { AppText, AppTextInput } from "../../ui/Text";
 import { haptic } from "../../ui/haptics";
 import { cn, shape } from "../../ui/typography";
-import { prescriptionText } from "../shared/exercise";
+import { helpTitle, prescriptionText } from "../shared/exercise";
 import { fieldKey, setKeys } from "./correction-inputs";
 import type { InputField } from "./correction-inputs";
 
@@ -70,6 +71,7 @@ function SetInput({
 /** The exercises of a workout being corrected, with every set's results. */
 export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: CorrectionInputs }) {
   const navigation = useTabNavigation<"ProgressTab">();
+  const { settings } = useAccount();
   const units = inputs.units;
   return workout.exercises.map((exercise, ei) => {
     const p = exercise.prescription;
@@ -92,7 +94,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
             icon="info.circle"
             tone="plain"
             size={32}
-            label={`How to do ${p.name}`}
+            label={`How to do ${helpTitle(p.id, settings, p)}`}
             onPress={() => navigation.navigate("ExerciseGuide", { id: p.id, prescription: p })}
           />
         </View>

@@ -117,7 +117,11 @@ export function strengthSeries(
         (a.finishedAt ?? "").localeCompare(b.finishedAt ?? ""),
     );
   const series = new Map<string, StrengthSeries>();
-  for (const workout of workouts)
+  for (const workout of workouts) {
+    // One point per series in a workout: an exercise listed twice, or a
+    // custom exercise and the catalogue entry it switched to, keep the
+    // better set.
+    const session = new Map<string, StrengthPoint>();
     for (const exercise of workout.exercises) {
       const p = exercise.prescription;
       const load = loadTypeOf(p);
@@ -141,9 +145,21 @@ export function strengthSeries(
         points: [],
       };
       entry.name = p.name;
-      entry.points.push({ date: workout.date, ...best });
+      const earlier = session.get(key);
+      if (!earlier) {
+        const point = { date: workout.date, ...best };
+        session.set(key, point);
+        entry.points.push(point);
+      } else if (
+        best.loadKg > earlier.loadKg ||
+        (best.loadKg === earlier.loadKg && best.value > earlier.value)
+      ) {
+        earlier.loadKg = best.loadKg;
+        earlier.value = best.value;
+      }
       series.set(key, entry);
     }
+  }
   return [...series.values()].sort(
     (a, b) =>
       (b.points.at(-1)?.date ?? "").localeCompare(

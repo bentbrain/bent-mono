@@ -3,7 +3,7 @@ import { Image } from "expo-image";
 import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
 import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
-import { customExerciseFor, exerciseNameFor } from "@bent/fitness-contracts/custom";
+import { customExerciseFor, exerciseNameFor, guideExerciseId } from "@bent/fitness-contracts/custom";
 import { guides } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Symbol } from "../../ui/Symbol";
@@ -21,6 +21,12 @@ export const isListed = (id: string, settings: WithCustom) => Boolean(guideFor(i
 /** The exercise's name, or the prescription's name for an exercise outside the library. */
 export const titleFor = (id: string, settings: WithCustom, prescription?: Exercise) =>
   isListed(id, settings) ? nameFor(id, settings) : (prescription?.name ?? nameFor(id, settings));
+/** The title of the guide How to opens for `id`, following a switch to the catalogue. */
+export const helpTitle = (
+  id: string,
+  settings: Pick<Settings, "customExercises" | "exerciseLinks"> | null | undefined,
+  prescription?: Exercise,
+) => titleFor(guideExerciseId(settings, id), settings, prescription);
 
 /** The full illustration for a guide, served by Fitness and cached on the iPhone. */
 export const guideImage = (id: string) => `${origin}/exercise-guides/${id}.png`;

@@ -13,12 +13,12 @@ import {
   catalogueMatch,
   isCustomExerciseId,
   normaliseExerciseName,
-  usedExerciseIds,
 } from "./custom";
 import {
   customExerciseSchema,
   defaultIncrementsKg,
   displayLoad,
+  maximumCustomExercises,
   settingsSchema,
 } from "./domain";
 import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
@@ -98,7 +98,7 @@ const proposalFields = {
     .max(10)
     .optional()
     .describe(
-      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
+      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. Accepted custom exercises stay in the account, up to 40. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
     ),
 };
 
@@ -200,8 +200,8 @@ export function proposedPrescription(
  * their custom exercise. A custom exercise the catalogue already covers, one
  * no routine uses, or one that reuses an id, from the account or its
  * recorded workouts in `records`, for a different movement or way of
- * recording is an error. The result keeps the custom exercises its routines and dated
- * plans use.
+ * recording is an error. The result keeps every custom exercise the account
+ * had, with the proposal's added or rewritten, up to the account's limit.
  */
 export function reviewPlan(
   current: Settings,
@@ -294,8 +294,20 @@ export function reviewPlan(
   const earlier = Object.fromEntries(
     Object.entries(current.dayPlans ?? {}).filter(([date]) => date < today),
   );
-  const used = usedExerciseIds({ routines, dayPlans: earlier });
-  const kept = [...library.values()].filter((item) => used.has(item.id));
+  // Custom exercises stay in the account once accepted, so their ids keep
+  // naming one movement for workouts started or recorded under them.
+  const kept = [...library.values()];
+  if (kept.length > maximumCustomExercises)
+    return {
+      ok: false,
+      errors: [
+        {
+          path: "customExercises",
+          message: `An account keeps up to ${maximumCustomExercises} custom exercises, and this plan would make ${kept.length}. Reuse the account's custom exercises or use catalogue exercises.`,
+        },
+      ],
+      warnings: [],
+    };
   const base: Settings = { ...current };
   delete base.customExercises;
   // The plan's own routines get the full plan checks. Earlier dated plans

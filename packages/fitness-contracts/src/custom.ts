@@ -346,7 +346,7 @@ export function demandExerciseName(name: string) {
   const words = normalised.split(" ");
   return normalised &&
     words.length <= 6 &&
-    words.every((word) => exerciseWords.has(word) || /^\d+$/.test(word))
+    words.every((word) => exerciseWords.has(word))
     ? normalised
     : "other";
 }
@@ -457,18 +457,4 @@ export function linkToCatalogue(
     ...(remaining.length ? { customExercises: remaining } : {}),
     exerciseLinks: { ...settings.exerciseLinks, [id]: entry.id },
   });
-}
-
-/** The ids of the exercises that `settings`' routines and dated plans use. */
-export function usedExerciseIds(
-  settings: Pick<Settings, "routines" | "dayPlans">,
-) {
-  return new Set(
-    [
-      ...settings.routines,
-      ...Object.values(settings.dayPlans ?? {}).flatMap((plan) =>
-        plan.routine ? [plan.routine] : [],
-      ),
-    ].flatMap((routine) => routine.exercises.map((exercise) => exercise.id)),
-  );
 }

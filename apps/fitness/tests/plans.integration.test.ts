@@ -648,8 +648,8 @@ test.skipIf(!configured)(
     );
     expect(current.plan.customExercises).toEqual([sledPush]);
 
-    // A later plan that keeps the exercise counts nothing new; one that
-    // leaves it out removes it.
+    // A later plan that keeps the exercise counts nothing new, and one that
+    // leaves it out keeps it in the account.
     const again = await call(
       "fitness_propose_plan",
       { requestId: key(), ...withCustom, customExercises: undefined },
@@ -664,9 +664,9 @@ test.skipIf(!configured)(
     );
     await accept(writer, without.proposal.id);
     const after = await settingsOf(writer);
-    expect(after?.data.kind === "settings" && after.data.customExercises).toBe(
-      undefined,
-    );
+    expect(
+      after?.data.kind === "settings" && after.data.customExercises,
+    ).toEqual([sledPush]);
     // A name with words outside the exercise vocabulary counts as other.
     const story: CustomExercise = {
       ...sledPush,

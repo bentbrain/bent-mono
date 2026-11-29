@@ -18,6 +18,7 @@ import {
   createWorkout,
   customExercisePrefix,
   lastExercise,
+  maximumCustomExercises,
   maximumExerciseLinks,
   customExerciseSchema,
   defaultSettings,
@@ -400,11 +401,14 @@ describe("proposals with custom exercises", () => {
     expect(check.settings.routines[0]?.exercises[1]).toEqual({
       ...customPrescription(facePull),
     });
+    // A later plan without it keeps it in the account, so its id keeps
+    // naming the same movement.
     const unused = reviewPlan(
-      settings,
+      check.settings,
       storePlan(
         {
           ...proposal,
+          customExercises: undefined,
           routines: [
             {
               name: "Upper",
@@ -416,7 +420,7 @@ describe("proposals with custom exercises", () => {
       ),
       today,
     );
-    expect(unused.ok && "customExercises" in unused.settings).toBe(false);
+    expect(unused.ok && unused.settings.customExercises).toEqual([facePull]);
   });
   test("routines can use the account's custom exercises", () => {
     const settings = withCustom();
@@ -686,6 +690,7 @@ describe("demand names", () => {
       "single arm landmine press",
     );
     expect(demandExerciseName("90 90 hip switch")).toBe("other");
+    expect(demandExerciseName("Cable row 0412 555 010")).toBe("other");
     expect(demandExerciseName("Taylor Reed ACL rehab")).toBe("other");
     expect(demandExerciseName("Knee extension after surgery")).toBe("other");
     expect(demandExerciseName("バンド・プルアパート")).toBe("other");
@@ -744,5 +749,98 @@ describe("guides after switching to the catalogue", () => {
     };
     expect(settingsSchema.safeParse(full).success).toBe(true);
     expect(catalogueLinkFor(full, facePull.id, later)).toBeUndefined();
+  });
+});
+
+describe("custom exercise limits and progress", () => {
+  test("a plan can't take an account past the most custom exercises", () => {
+    const many = Array.from({ length: maximumCustomExercises }, (_, i) => ({
+      ...facePull,
+      id: `custom-move-${i}`,
+      name: `Move ${i}`,
+    }));
+    const settings = settingsSchema.parse({
+      ...withCustom(),
+      customExercises: many,
+      routines: withCustom().routines.map((r) => ({
+        ...r,
+        exercises: r.exercises.filter((e) => e.id !== facePull.id),
+      })),
+      dayPlans: {},
+    });
+    const check = reviewPlan(
+      settings,
+      storePlan(
+        {
+          summary: "One more.",
+          schedule: [
+            "strength",
+            "rest",
+            "rest",
+            "rest",
+            "rest",
+            "rest",
+            "rest",
+          ],
+          customExercises: [facePull],
+          routines: [
+            {
+              name: "Pull",
+              exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+            },
+          ],
+        },
+        () => crypto.randomUUID(),
+      ),
+      "2026-11-30",
+    );
+    expect(check.ok).toBe(false);
+    if (!check.ok)
+      expect(check.errors[0]?.message).toBe(
+        `An account keeps up to ${maximumCustomExercises} custom exercises, and this plan would make ${maximumCustomExercises + 1}. Reuse the account's custom exercises or use catalogue exercises.`,
+      );
+  });
+  test("a workout with a custom exercise and the entry it switched to charts once", () => {
+    const squatLike: CustomExercise = {
+      ...facePull,
+      id: "custom-dumbbell-squat",
+      name: "Dumbbell squat",
+      load: "dumbbell",
+      equipment: ["dumbbells"],
+    };
+    const settings = withCustom([squatLike]);
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a routine.");
+    const started = createWorkout(settings, routine, "2026-11-23", false, []);
+    const load = (id: string) => (id === "squat" ? 20 : 10);
+    const workout = {
+      ...started,
+      finishedAt: "2026-11-23T10:00:00.000Z",
+      exercises: started.exercises.map((e) => ({
+        ...e,
+        sets: e.sets.map((set) => ({
+          ...set,
+          loadKg: load(e.prescription.id),
+          value: e.prescription.min,
+          right: e.prescription.side ? e.prescription.min : null,
+          done: true,
+        })),
+      })),
+    };
+    const series = strengthSeries(
+      [
+        {
+          id: crypto.randomUUID(),
+          revision: 1,
+          updatedAt: "2026-11-23T10:00:00.000Z",
+          data: workout,
+        },
+      ],
+      { [squatLike.id]: "squat" },
+    );
+    const squat = series.find((s) => s.key === "squat:reps:single");
+    expect(squat?.points).toEqual([
+      { date: "2026-11-23", loadKg: 20, value: 8 },
+    ]);
   });
 });

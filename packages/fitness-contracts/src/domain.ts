@@ -96,6 +96,8 @@ const unique = <T>(items: readonly T[]) => new Set(items).size === items.length;
  * ids never start with it, so the two never collide.
  */
 export const customExercisePrefix = "custom-";
+/** The most custom exercises an account keeps. */
+export const maximumCustomExercises = 40;
 /** The most custom exercises an account can switch to the catalogue. */
 export const maximumExerciseLinks = 500;
 /**
@@ -252,7 +254,7 @@ export const settingsSchema = z
     customExercises: z
       .array(customExerciseSchema)
       .min(1)
-      .max(40)
+      .max(maximumCustomExercises)
       .refine(
         (items) => unique(items.map((item) => item.id)),
         "Give each custom exercise its own id.",
