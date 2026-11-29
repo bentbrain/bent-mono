@@ -5,6 +5,9 @@ import { ActivityIndicator, AppState, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { ApiError } from "./data/api";
+import { deviceCleanup } from "./account/device-cleanup";
+import { signOutAndForget } from "./account/sign-out";
+import { forgetOtherAccounts } from "./data/storage";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { Onboarding } from "./screens/settings/Onboarding";
@@ -93,7 +96,12 @@ function FindAccount() {
     const generation = session.generation();
     api
       .loadRecords()
-      .then((result) => session.setOwner(result.owner, generation))
+      .then((result) => {
+        // Another account's data on this iPhone, left when its sign-in
+        // ended, goes before this account's shows.
+        if (session.generation() === generation) forgetOtherAccounts(result.owner);
+        return session.setOwner(result.owner, generation);
+      })
       .catch((e: unknown) => {
         if (!active) return;
         setError(
@@ -117,7 +125,13 @@ function FindAccount() {
       </AppText>
       <Notice tone="danger">{error}</Notice>
       <Button label="Try again" onPress={() => setAttempt((n) => n + 1)} />
-      <Button label="Sign out" tone="plain" onPress={() => void session.signOut()} />
+      <Button
+        label="Sign out"
+        tone="plain"
+        // The sign-in's account isn't known yet, so every account's data on
+        // this iPhone goes, as Settings deletes the signed-in account's.
+        onPress={() => void signOutAndForget(session, null, deviceCleanup(session))}
+      />
       <HealthOutsideAccount />
     </View>
   );

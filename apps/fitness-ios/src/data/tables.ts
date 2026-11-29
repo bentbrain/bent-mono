@@ -314,17 +314,35 @@ export function tableDrafts(db: () => Database) {
   };
 }
 
-/** Deletes everything `db` keeps for the account. */
-export function forgetAccountIn(db: Database, owner: string) {
+const accountTables = ["snapshots_v2", "pending_v2", "drafts", "contracts"];
+/** This build's account tables and the older build's that `db` has. */
+function tablesWithAccounts(db: Database) {
   const legacy = db
     .getAllSync(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${legacyTables.map(() => "?").join(", ")})`,
       ...legacyTables,
     )
     .map((row) => z.object({ name: z.string() }).parse(row).name);
+  return [...accountTables, ...legacy];
+}
+
+/** Deletes everything `db` keeps for the account, an older build's copy included. */
+export function forgetAccountIn(db: Database, owner: string) {
+  const tables = tablesWithAccounts(db);
   db.withTransactionSync(() => {
-    // An older build's snapshot copy goes too.
-    for (const table of ["snapshots_v2", "pending_v2", "drafts", "contracts", ...legacy])
-      db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
+    for (const table of tables) db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
+  });
+}
+
+/**
+ * Deletes everything `db` keeps for every account, or with `keep`, for
+ * every account but that one. Device values stay.
+ */
+export function forgetAccountsIn(db: Database, keep?: string) {
+  const tables = tablesWithAccounts(db);
+  db.withTransactionSync(() => {
+    for (const table of tables)
+      if (keep === undefined) db.runSync(`DELETE FROM ${table}`);
+      else db.runSync(`DELETE FROM ${table} WHERE owner <> ?`, keep);
   });
 }

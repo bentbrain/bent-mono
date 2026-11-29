@@ -1,20 +1,18 @@
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import Constants from "expo-constants";
-import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { useState } from "react";
 import { ActivityIndicator, Alert } from "react-native";
 import { session, useConfiguredAccount } from "../../account/AccountProvider";
+import { deviceCleanup } from "../../account/device-cleanup";
+import { signOutAndForget } from "../../account/sign-out";
 import { useReminderSettings } from "../../data/reminders";
-import { forgetAccount } from "../../data/storage";
-import { widget } from "../../data/widget";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
 import { haptic } from "../../ui/haptics";
 import { Notice, Screen } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
-import { clearPickerCopies } from "./pickerFiles";
 import { signOutMessage } from "./rules";
 import { shareJson } from "./share";
 
@@ -67,15 +65,7 @@ export function SettingsScreen() {
           // Stop syncing, then sign out: the session refuses requests and
           // clears the Keychain first, then this account's data on the iPhone
           // is deleted, and only then does the sign-in screen show.
-          sync.stop();
-          await session.signOut(async () => {
-            forgetAccount(owner);
-            clearPickerCopies();
-            await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-            // The session cleared the widget when it closed; this waits for that and reports a failure.
-            if ((await widget.signOut(session.generation())) === "failed")
-              throw new Error("The widget still shows this account.");
-          });
+          await signOutAndForget(session, owner, deviceCleanup(session), () => sync.stop());
         },
       },
     ]);
