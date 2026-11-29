@@ -1,31 +1,36 @@
 // Release checks for bent Fitness, run by the Deploy Fitness iOS workflow
-// (.github/workflows/deploy-fitness-ios.yml). The workflow runs the EAS CLI
-// with the Expo token in the steps that need it; these subcommands check what
-// those steps read and write, in files under $RUNNER_TEMP, without the token.
+// (.github/workflows/deploy-fitness-ios.yml). The workflow builds the app on its
+// own runner with `eas build --local` and runs the EAS CLI with the Expo token in
+// the steps that need it; these subcommands check what those steps read and
+// write, in files under $RUNNER_TEMP, without the token.
 //
 //   check-config [--out <path>] [--static-dir <dir>]
-//   check-profile --eas-package <eas-cli package.json>
+//   check-profile --eas-package <eas-cli package.json> --plugin-package <eas-cli-local-build-plugin package.json>
 //   oauth-env --env-file <eas env:list output> --out <path>
 //   oauth-value --oauth-file <oauth-env output> --name issuer|clientId
 //   admit [--current-env-file <eas env:list output>] [--check-privacy]   (reads RELEASE_OAUTH_* from its step)
 //   same-quality --initial <path> --current <path>
-//   check-build --sha <sha> --build-file <eas build JSON> --downloads-dir <dir> --out <path>
-//   submissions-query (--build-list <eas build:list JSON> --sha <sha> | --build-id <id>) --out <path>
-//   check-no-submissions (--build-list <path> --sha <sha> | --build-id <id>) --file <EAS GraphQL reply>
-//   submission-status --build-id <id> --file <EAS GraphQL reply>
-//   verify-archive --archive <ipa> --logs-dir <dir> --build <path> --oauth-file <path> --work-dir <dir> --out <path>
-//   summary --file <verify-build output> --sha <sha> [--status <status>]
+//   submissions-query --build-list <eas build:list JSON> --sha <sha> --out <path>
+//   check-no-submissions --build-list <path> --sha <sha> --file <EAS GraphQL reply>
+//   check-no-earlier-submit --sha <sha>   (reads GH_TOKEN, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT)
+//   record-build-job --sha <sha> --out <path>   (reads EAS_LOCAL_BUILD_PLUGIN_INPUT, from local-build-plugin.sh)
+//   build-phase --log <eas build log>
+//   verify-archive --archive <ipa> --log <eas build log> --expected <record-build-job output>
+//                  --oauth-file <path> --work-dir <dir> --out <path>
+//   submission-query --submit-output <eas submit output> --out <path>
+//   submission-status --query <submission-query output> --file <EAS GraphQL reply>
+//   summary --file <verify-archive output> --sha <sha> [--status <status>]
 //
-// Nothing here prints a signed URL: check-build writes the archive and log URLs
-// into private curl config files, which the workflow downloads with curl.
+// Nothing here prints the build output or a provider's reply: build-phase
+// prints only a phase name in capitals, and the other checks print only
+// values they have validated.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   bundleIds,
   checkAppContents,
@@ -41,6 +46,8 @@ import {
 const app = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repoRoot = resolve(app, "../..");
 const FITNESS_ORIGIN = "https://fitness.bent.build";
+const REPOSITORY = "bentbrain/bent-mono";
+const WORKFLOW = "deploy-fitness-ios.yml";
 const XCODE = "26.6";
 const IMAGE = "macos-tahoe-26.5-xcode-26.6";
 const SHA = /^[a-f0-9]{40}$/;
@@ -453,24 +460,20 @@ export async function pinnedIosProfile(easCliPackage, projectDir) {
   return EasJsonUtils.getBuildProfileAsync(EasJsonAccessor.fromProjectPath(projectDir), "ios", "production");
 }
 
-/** The finished EAS build must be the exact source and the production app. */
-export function checkBuild(builds, { sha, projectId }) {
-  if (!Array.isArray(builds) || builds.length !== 1) fail("EAS must report exactly one build.");
-  const [build] = builds;
-  if (
-    build.status !== "FINISHED" ||
-    build.platform !== "IOS" ||
-    build.buildProfile !== "production" ||
-    build.distribution !== "STORE" ||
-    build.isForIosSimulator !== false ||
-    build.appIdentifier !== bundleIds.production ||
-    build.gitCommitHash !== sha ||
-    build.app?.id !== projectId ||
-    !isUuid(build.id) ||
-    !build.artifacts?.applicationArchiveUrl?.startsWith("https://")
-  )
-    fail("The EAS build is not the finished production build of the qualified commit.");
-  return build;
+/**
+ * The local build plugin must be the one this EAS CLI would fetch for
+ * `eas build --local`: the package of that name, at the version of the
+ * `@expo/eas-build-job` the CLI builds its jobs with.
+ */
+export function checkPluginVersion(plugin, jobVersion) {
+  if (plugin?.name !== "eas-cli-local-build-plugin" || typeof jobVersion !== "string" || plugin.version !== jobVersion)
+    fail("The local build plugin must be eas-cli-local-build-plugin at the EAS CLI's build job version.");
+}
+
+/** Checks the installed local build plugin against the pinned EAS CLI. */
+export function checkLocalBuildPlugin(easCliPackage, pluginPackage) {
+  const { version } = createRequire(easCliPackage)("@expo/eas-build-job");
+  checkPluginVersion(JSON.parse(readFileSync(pluginPackage, "utf8")), version);
 }
 
 /**
@@ -562,37 +565,64 @@ async function checkArchive(archive, directory, oauth) {
   return { health, version: plist.CFBundleShortVersionString, buildNumber: plist.CFBundleVersion };
 }
 
-/**
- * The text of a downloaded EAS build log. EAS stores logs Brotli-compressed
- * and serves them with `Content-Encoding: br`, which the runner's curl saves
- * as is. A log that is valid UTF-8 is read as text, since a short text prefix
- * such as `=` is also a complete Brotli stream; gzip and Brotli bytes are
- * decoded. A log that is none of these, or is cut short, contributes no text.
- */
-export function logText(bytes) {
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    try {
-      return gunzipSync(bytes).toString("utf8");
-    } catch {
-      return "";
-    }
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    // Compressed bytes are not valid UTF-8.
-  }
-  try {
-    return brotliDecompressSync(bytes).toString("utf8");
-  } catch {
-    return "";
-  }
+/** The build hook prints this line after checking the runner's Xcode. */
+export function checkXcodeLog(text) {
+  if (typeof text !== "string" || !text.includes(`Verified Xcode ${XCODE}.`))
+    fail(`The build output does not show the Xcode ${XCODE} check.`);
 }
 
-/** The build hook prints this line after checking the image's Xcode. */
-export function checkXcodeLog(logs) {
-  if (!logs.some((text) => text.includes(`Verified Xcode ${XCODE}.`)))
-    fail(`The EAS build log does not show the Xcode ${XCODE} check.`);
+// eslint-disable-next-line no-control-regex
+const ansi = /\u001b\[[0-9;]*m/g;
+
+/**
+ * The phases the iOS builder runs after a failure, to clean up and run the
+ * error and completion hooks. They log after the phase that failed.
+ */
+export const afterFailurePhases = new Set([
+  "CLEAN_UP_CREDENTIALS",
+  "ON_BUILD_ERROR_HOOK",
+  "ON_BUILD_COMPLETE_HOOK",
+  "UPLOAD_BUILD_ARTIFACTS",
+]);
+
+/**
+ * The build phase a failed local build stopped in, such as INSTALL_PODS. The
+ * plugin starts each line with its phase in brackets, and a phase that fails
+ * reports its error under its own name, as `Error: <message>` or, for an
+ * unknown error, an empty message with the error's stack on the next line. A
+ * blank line a tool prints, such as Fastlane during an export, has no stack
+ * after it and reports nothing. The builder stops at the
+ * phase that fails, so that is the last phase named before the cleanup
+ * phases, when it reported an error. Otherwise a cleanup phase that reported
+ * one failed; without any report, it is the last phase before cleanup. Only a
+ * name in capitals counts, so nothing else from the output can reach the log.
+ */
+export function failedBuildPhase(text) {
+  const lines = String(text)
+    .split("\n")
+    .map((line) => line.replace(ansi, "").replace(/\r$/, ""));
+  const phaseLine = (line) => /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line ?? "");
+  // The stack the plugin prints right after an unknown error's empty message.
+  const stackStart = (line) => line !== undefined && !phaseLine(line) && /^([A-Za-z]*Error\b|\s+at )/.test(line);
+  let main = null;
+  let mainReported = false;
+  let cleanupError = null;
+  let any = null;
+  for (const [index, line] of lines.entries()) {
+    const match = phaseLine(line);
+    if (!match) continue;
+    const [, phase, message] = match;
+    const reportsError = message.startsWith("Error: ") || (message.trim() === "" && stackStart(lines[index + 1]));
+    any = phase;
+    if (afterFailurePhases.has(phase)) {
+      if (reportsError) cleanupError = phase;
+    } else {
+      if (phase !== main) mainReported = false;
+      main = phase;
+      if (reportsError) mainReported = true;
+    }
+  }
+  return (mainReported ? main : null) ?? cleanupError ?? main ?? any;
 }
 
 /** At most this many builds of one commit are checked; `eas build:list` is asked for this many. */
@@ -626,14 +656,52 @@ async function getJsonOk(url, endpoint) {
 
 /**
  * What a release reports when it finishes, each value checked: a known
- * status, a UUID build ID, and the version and build number in Apple's
- * format. It is the only build data a step logs or writes to the summary.
+ * status, and the version and build number in Apple's format. It is the only
+ * build data a step logs or writes to the summary.
  */
 export function summary(value) {
-  const { status, buildId, version, buildNumber } = value ?? {};
-  if (!releaseStatuses.has(status) || !isUuid(buildId) || !isBundleVersion(version) || !isBundleVersion(buildNumber))
-    fail("The build summary holds a value that is not a release status, an EAS build ID or an app version.");
-  return { status, buildId, version, buildNumber };
+  const { status, version, buildNumber } = value ?? {};
+  if (!releaseStatuses.has(status) || !isBundleVersion(version) || !isBundleVersion(buildNumber))
+    fail("The build summary holds a value that is not a release status or an app version.");
+  return { status, version, buildNumber };
+}
+
+/**
+ * What the build must produce, from the job the EAS CLI hands the local
+ * build plugin: a production store build of `sha` for iOS, with the build
+ * number EAS assigned it and the app version from the app config.
+ */
+export function buildJobRecord(input, sha) {
+  const { job, metadata } = input ?? {};
+  if (
+    job?.platform !== "ios" ||
+    metadata?.buildProfile !== "production" ||
+    metadata.distribution !== "store" ||
+    metadata.gitCommitHash !== sha ||
+    !job.secrets?.buildCredentials
+  )
+    fail("The local build job is not a production store build of the qualified commit.");
+  const buildNumber = job.version?.buildNumber;
+  const version = metadata.appVersion;
+  if (!isBundleVersion(buildNumber) || metadata.appBuildVersion !== buildNumber || !isBundleVersion(version))
+    fail("The local build job has a malformed version or build number.");
+  return { sha, version, buildNumber };
+}
+
+/** A build job record read back from its file, checked again. */
+export function buildJobRecordFromFile(record) {
+  if (!SHA.test(record?.sha ?? "") || !isBundleVersion(record.version) || !isBundleVersion(record.buildNumber))
+    fail("The build job record holds a value that is not a commit or an app version.");
+  return { sha: record.sha, version: record.version, buildNumber: record.buildNumber };
+}
+
+/** The local build job from the plugin's input variable: base64 JSON, as the EAS CLI encodes it. */
+export function decodeBuildJob(encoded) {
+  try {
+    return JSON.parse(Buffer.from(String(encoded), "base64").toString("utf8"));
+  } catch {
+    return fail("The local build job was not valid base64 JSON.");
+  }
 }
 
 /**
@@ -725,47 +793,102 @@ export function checkSameQuality(initial, current) {
     fail("Quality qualification changed during the release.");
 }
 
-/** The repository must have no .easignore, so EAS uploads exactly the commit. */
+/** The repository must have no .easignore, so the build's project archive holds exactly the commit. */
 export function checkNoEasIgnore(root = repoRoot) {
   for (const path of [join(root, ".easignore"), join(root, "apps/fitness-ios/.easignore")])
     if (existsSync(path)) fail("The release checkout must not contain an .easignore file.");
 }
 
-/** A signed download URL from EAS: HTTPS, on one line, with nothing a shell could split. */
-const downloadUrl = (url) =>
-  typeof url === "string" && /^https:\/\/[^\s"'`$\\]+$/.test(url) ? url : fail("EAS gave a malformed download URL.");
-
-/** A path curl writes to, which must be quoted safely in its config. */
-const configPath = (path) =>
-  /^\/[^\s"\\]+$/.test(path) ? path : fail("Download paths must be absolute, with no spaces, quotes or backslashes.");
+/** The step that submits to TestFlight, by the name every release run gives it. */
+export const submitStep = "Submit the build to TestFlight";
 
 /**
- * A curl config that downloads `url` to `output`. curl reads the URL from
- * this private file, so it never appears in a process list or a log.
+ * Every job of the commit's release runs, from the GitHub API, must leave
+ * the commit unsubmitted: no job but this one may have started the submit
+ * step. GitHub marks a step that never ran as skipped; any other state,
+ * finished or not, counts as submitted. This job must be among them, which
+ * shows the list is this run's.
  */
-export function curlConfig(url, output) {
-  return `url = "${downloadUrl(url)}"\noutput = "${configPath(output)}"\n`;
+export function checkNoEarlierSubmit(jobs, { runId, runAttempt }) {
+  if (!Array.isArray(jobs)) fail("GitHub did not list the commit's release jobs.");
+  let current = false;
+  for (const job of jobs) {
+    if (!isId(job?.run_id) || !isId(job.run_attempt) || !Array.isArray(job.steps))
+      fail("GitHub listed a malformed release job.");
+    if (job.run_id === runId && job.run_attempt === runAttempt) {
+      current = true;
+      continue;
+    }
+    if (job.steps.some((step) => step?.name === submitStep && step.conclusion !== "skipped"))
+      fail(
+        `Release run ${job.run_id} (attempt ${job.run_attempt}) already reached the TestFlight submission of this commit. Check it in EAS and App Store Connect.`,
+      );
+  }
+  if (!current) fail("GitHub did not list this release job among the commit's release jobs.");
 }
 
-/**
- * Checks the finished EAS build this run started. Returns the curl configs
- * for the archive and logs, which hold the signed URLs, and what the archive
- * must match.
- */
-export function buildDownloads(builds, { sha, projectId, directory }) {
-  const build = checkBuild(builds, { sha, projectId });
-  const archive = join(directory, "app.ipa");
-  return {
-    archive: curlConfig(build.artifacts.applicationArchiveUrl, archive),
-    logs: (build.logFiles ?? []).map((url, index) => curlConfig(url, join(directory, "logs", `${index + 1}.txt`))),
-    build: {
-      buildId: build.id,
-      version: isBundleVersion(build.appVersion) ? build.appVersion : fail("EAS reported a malformed app version."),
-      buildNumber: isBundleVersion(build.appBuildVersion)
-        ? build.appBuildVersion
-        : fail("EAS reported a malformed build number."),
+/** A GitHub API reply for `path`, with the workflow's read-only token. A failure names only `label`. */
+async function githubJson(path, label) {
+  if (!process.env.GH_TOKEN) fail("Pass GH_TOKEN to read the commit's release runs.");
+  const response = await fetch(`https://api.github.com${path}`, {
+    headers: {
+      Authorization: `Bearer ${process.env.GH_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
     },
-  };
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) fail(`GitHub replied HTTP ${Number(response.status)} for ${label}.`);
+  try {
+    return JSON.parse(await response.text());
+  } catch {
+    return fail(`GitHub returned an unreadable response for ${label}.`);
+  }
+}
+
+/** One page of GitHub's list `field` from `reply`, which must hold every item. */
+function wholePage(reply, field, label) {
+  const items = reply?.[field];
+  if (!Array.isArray(items) || !Number.isSafeInteger(reply.total_count))
+    fail(`GitHub returned a malformed list of ${label}.`);
+  if (reply.total_count > items.length) fail(`GitHub lists more ${label} than one page holds; check them in Actions.`);
+  return items;
+}
+
+/** The jobs of every Deploy Fitness iOS run of `sha`, each attempt included. */
+export async function releaseJobs(sha, api = githubJson) {
+  const runs = wholePage(
+    await api(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW}/runs?head_sha=${sha}&per_page=100`, "release runs"),
+    "workflow_runs",
+    "release runs",
+  );
+  const jobs = [];
+  for (const run of runs) {
+    if (!isId(run?.id) || run.head_sha !== sha) fail("GitHub listed a release run of another commit.");
+    jobs.push(
+      ...wholePage(
+        await api(`/repos/${REPOSITORY}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, "release jobs"),
+        "jobs",
+        "release jobs",
+      ),
+    );
+  }
+  return jobs;
+}
+
+/** This run's ID and attempt, from the runner's environment. */
+export function currentRun(environment = process.env) {
+  const runId = Number(environment.GITHUB_RUN_ID);
+  const runAttempt = Number(environment.GITHUB_RUN_ATTEMPT);
+  if (
+    !/^\d+$/.test(environment.GITHUB_RUN_ID ?? "") ||
+    !/^\d+$/.test(environment.GITHUB_RUN_ATTEMPT ?? "") ||
+    !isId(runId) ||
+    !isId(runAttempt)
+  )
+    fail("Run check-no-earlier-submit in the release workflow, which sets GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.");
+  return { runId, runAttempt };
 }
 
 /**
@@ -813,44 +936,64 @@ export function checkNoSubmissions(reply, buildIds) {
 /** The submission statuses EAS reports. */
 const submissionStatuses = new Set(["AWAITING_BUILD", "IN_QUEUE", "IN_PROGRESS", "FINISHED", "ERRORED", "CANCELED"]);
 
-/** The one submission of the build this run submitted, as safe values: its ID and status. */
-export function submissionStatus(reply, buildId) {
-  const [submissions] = submissionsOf(reply, [buildId]);
-  if (submissions.length !== 1) fail("EAS does not list exactly one submission of the build.");
-  const [submission] = submissions;
-  if (!isUuid(submission?.id) || !submissionStatuses.has(submission.status))
-    fail("EAS reported a malformed submission.");
-  return { submissionId: submission.id, status: submission.status };
+/**
+ * The ID of the submission `eas submit` made, from its captured output, which
+ * prints the submission's page on expo.dev. Exactly one submission of this
+ * project must appear there.
+ */
+export function submissionIdFrom(output, { owner, slug }) {
+  const page = new RegExp(
+    `https://expo\\.dev/accounts/${owner}/projects/${slug}/submissions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f-])`,
+    "gi",
+  );
+  const ids = new Set([...String(output).replace(ansi, "").matchAll(page)].map((match) => match[1].toLowerCase()));
+  if (ids.size !== 1) fail("The EAS submit output does not name exactly one submission of this project.");
+  return [...ids][0];
 }
 
-/** Checks the downloaded archive and logs against the build, and returns the build's safe summary. */
-async function verifyArchive({ archive, logsDir, build, oauth, workDir }) {
-  const logs = [];
-  for (const name of (await readdir(logsDir)).sort()) logs.push(logText(await readFile(join(logsDir, name))));
-  checkXcodeLog(logs);
+/** The EAS GraphQL request for one submission, sent by curl in a step with the Expo token. */
+export function submissionQuery(submissionId) {
+  if (!isUuid(submissionId)) fail("Pass the EAS submission ID.");
+  return {
+    query: "query Submission($id: ID!) { submissions { byId(submissionId: $id) { id status platform app { id } } } }",
+    variables: { id: submissionId },
+  };
+}
+
+/** The submission this run made, as safe values: its ID and status, for this project's iOS app. */
+export function submissionStatus(reply, submissionId, projectId) {
+  if (reply?.errors?.length) fail("EAS could not read the submission.");
+  const submission = reply?.data?.submissions?.byId;
+  if (submission?.id !== submissionId || submission.platform !== "IOS" || submission.app?.id !== projectId)
+    fail("EAS did not report this run's iOS submission.");
+  if (!submissionStatuses.has(submission.status)) fail("EAS reported a malformed submission.");
+  return { submissionId, status: submission.status };
+}
+
+/**
+ * Checks the archive the local build wrote against its log and the version
+ * and build number its job named, and returns the build's safe summary.
+ */
+async function verifyArchive({ archive, log, expected, oauth, workDir }) {
+  checkXcodeLog(await readFile(log, "utf8"));
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const artifact = await checkArchive(archive, workDir, oauth);
   if (!isBundleVersion(artifact.version) || !isBundleVersion(artifact.buildNumber))
     fail("The archive's version or build number is not in Apple's format.");
-  if (artifact.buildNumber !== build.buildNumber || artifact.version !== build.version)
-    fail("The archive's version does not match the EAS build.");
-  return summary({
-    status: "built",
-    buildId: build.buildId,
-    version: artifact.version,
-    buildNumber: artifact.buildNumber,
-  });
+  if (artifact.buildNumber !== expected.buildNumber || artifact.version !== expected.version)
+    fail("The archive's version or build number is not the one its build job named.");
+  return summary({ status: "built", version: artifact.version, buildNumber: artifact.buildNumber });
 }
 
-/** The step summary: status, commit, build, version and build number. */
+/** The step summary: status, commit, version and build number. */
 export function summaryMarkdown(result, sha) {
-  const { status, buildId, version, buildNumber } = summary(result);
+  const { status, version, buildNumber } = summary(result);
   return [
     "## bent Fitness iOS release",
     "",
-    "| Status | Commit | Build | Version | Build number |",
-    "| --- | --- | --- | --- | --- |",
-    `| ${status} | \`${sha}\` | \`${buildId}\` | ${version} | ${buildNumber} |`,
+    "| Status | Commit | Version | Build number |",
+    "| --- | --- | --- | --- |",
+    `| ${status} | \`${sha}\` | ${version} | ${buildNumber} |`,
     "",
   ].join("\n");
 }
@@ -885,12 +1028,12 @@ const writeJson = (path, value) => writeFile(path, `${JSON.stringify(value)}\n`,
 const requireSha = (sha) => (SHA.test(sha ?? "") ? sha : fail("Pass the full 40-character commit SHA."));
 const required = (found, name) => found[name] ?? fail(`Pass ${name}.`);
 
-/** The builds to check: every listed production build of the commit, or the one build this run made. */
+/** Every listed production build of the commit. */
 async function buildIdsFrom(found) {
-  if (found["--build-list"])
-    return commitBuildIds(await readResponse(found["--build-list"], "The EAS build list"), requireSha(found["--sha"]));
-  if (isUuid(found["--build-id"])) return [found["--build-id"]];
-  return fail("Pass --build-list and --sha, or --build-id.");
+  return commitBuildIds(
+    await readResponse(required(found, "--build-list"), "The EAS build list"),
+    requireSha(found["--sha"]),
+  );
 }
 
 /** Exactly one match of `pattern` in `source`, or a failure naming `what`. */
@@ -964,9 +1107,13 @@ const commands = {
     console.log(JSON.stringify(config));
   },
   async "check-profile"(argv) {
-    const found = options(argv, { values: ["--eas-package"] });
-    checkIosBuild(await pinnedIosProfile(resolve(required(found, "--eas-package")), app));
-    console.log("The production iOS profile is a Release store build of the production variant.");
+    const found = options(argv, { values: ["--eas-package", "--plugin-package"] });
+    const easPackage = resolve(required(found, "--eas-package"));
+    checkIosBuild(await pinnedIosProfile(easPackage, app));
+    checkLocalBuildPlugin(easPackage, resolve(required(found, "--plugin-package")));
+    console.log(
+      "The production iOS profile is a Release store build of the production variant, and the local build plugin matches the EAS CLI.",
+    );
   },
   async "oauth-env"(argv) {
     const found = options(argv, { values: ["--env-file", "--out"] });
@@ -995,23 +1142,8 @@ const commands = {
     );
     console.log("The Quality run is unchanged.");
   },
-  async "check-build"(argv) {
-    const found = options(argv, { values: ["--sha", "--build-file", "--downloads-dir", "--out"] });
-    const directory = resolve(required(found, "--downloads-dir"));
-    const downloads = buildDownloads(await readResponse(required(found, "--build-file"), "The EAS build response"), {
-      sha: requireSha(found["--sha"]),
-      projectId: (await configSummary()).projectId,
-      directory,
-    });
-    await mkdir(join(directory, "logs"), { recursive: true, mode: 0o700 });
-    await writeFile(join(directory, "archive.curlrc"), downloads.archive, { mode: 0o600 });
-    for (const [index, config] of downloads.logs.entries())
-      await writeFile(join(directory, `log-${index + 1}.curlrc`), config, { mode: 0o600 });
-    await writeJson(required(found, "--out"), downloads.build);
-    console.log(`EAS build ${downloads.build.buildId} is the finished production build of this commit.`);
-  },
   async "submissions-query"(argv) {
-    const found = options(argv, { values: ["--build-list", "--sha", "--build-id", "--out"] });
+    const found = options(argv, { values: ["--build-list", "--sha", "--out"] });
     const ids = await buildIdsFrom(found);
     // No builds means nothing to ask: the lookup step sees an empty file and sends no request.
     await writeFile(required(found, "--out"), ids.length ? `${JSON.stringify(submissionsQuery(ids))}\n` : "", {
@@ -1019,43 +1151,65 @@ const commands = {
     });
   },
   async "check-no-submissions"(argv) {
-    const found = options(argv, { values: ["--build-list", "--sha", "--build-id", "--file"] });
+    const found = options(argv, { values: ["--build-list", "--sha", "--file"] });
     const ids = await buildIdsFrom(found);
     if (ids.length)
       checkNoSubmissions(await readResponse(required(found, "--file"), "The EAS submissions response"), ids);
     console.log(
-      ids.length ? `None of the ${ids.length} builds checked has a submission.` : "No earlier build to check.",
+      ids.length ? `None of the ${ids.length} EAS builds checked has a submission.` : "EAS lists no build to check.",
     );
   },
-  async "submission-status"(argv) {
-    const found = options(argv, { values: ["--build-id", "--file"] });
-    const buildId = isUuid(found["--build-id"]) ? found["--build-id"] : fail("Pass the EAS build ID.");
-    const { submissionId, status } = submissionStatus(
-      await readResponse(required(found, "--file"), "The EAS submissions response"),
-      buildId,
-    );
-    console.log(`EAS submission ${submissionId} of build ${buildId}: ${status}.`);
-    if (status !== "FINISHED") fail(`The submission is ${status}.`);
+  async "check-no-earlier-submit"(argv) {
+    const found = options(argv, { values: ["--sha"] });
+    const sha = requireSha(found["--sha"]);
+    const run = currentRun();
+    checkNoEarlierSubmit(await releaseJobs(sha), run);
+    console.log("No earlier release run of this commit reached the TestFlight submission.");
+  },
+  async "build-phase"(argv) {
+    const found = options(argv, { values: ["--log"] });
+    const phase = failedBuildPhase(await readFile(required(found, "--log"), "utf8"));
+    console.log(phase ? `The local build stopped in ${phase}.` : "The local build output names no build phase.");
+  },
+  async "record-build-job"(argv) {
+    const found = options(argv, { values: ["--sha", "--out"] });
+    const record = buildJobRecord(decodeBuildJob(process.env.EAS_LOCAL_BUILD_PLUGIN_INPUT), requireSha(found["--sha"]));
+    await writeFile(required(found, "--out"), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    console.log(`The local build job builds ${record.version} (${record.buildNumber}) of the qualified commit.`);
   },
   async "verify-archive"(argv) {
     const found = options(argv, {
-      values: ["--archive", "--logs-dir", "--build", "--oauth-file", "--work-dir", "--out"],
+      values: ["--archive", "--log", "--expected", "--oauth-file", "--work-dir", "--out"],
     });
+    const expected = buildJobRecordFromFile(await readResponse(required(found, "--expected"), "The build job record"));
     const result = await verifyArchive({
       archive: resolve(required(found, "--archive")),
-      logsDir: resolve(required(found, "--logs-dir")),
-      build: await readResponse(required(found, "--build"), "The build summary"),
+      log: resolve(required(found, "--log")),
+      expected,
       oauth: await readOAuthFile(found),
       workDir: resolve(required(found, "--work-dir")),
     });
     await writeJson(required(found, "--out"), result);
     console.log(JSON.stringify(result));
   },
-  async "build-id"(argv) {
-    const found = options(argv, { values: ["--file"] });
-    const { buildId } = await readResponse(required(found, "--file"), "The verified build summary");
-    if (!isUuid(buildId)) fail("The verified build summary has no EAS build ID.");
-    process.stdout.write(`${buildId}\n`);
+  async "submission-query"(argv) {
+    const found = options(argv, { values: ["--submit-output", "--out"] });
+    const { metadata } = await configSummary();
+    const id = submissionIdFrom(await readFile(required(found, "--submit-output"), "utf8"), metadata);
+    await writeFile(required(found, "--out"), `${JSON.stringify(submissionQuery(id))}\n`, { mode: 0o600 });
+  },
+  async "submission-status"(argv) {
+    const found = options(argv, { values: ["--query", "--file"] });
+    const { projectId } = await configSummary();
+    const query = await readResponse(required(found, "--query"), "The submission lookup");
+    const id = isUuid(query?.variables?.id) ? query.variables.id : fail("The submission lookup names no submission.");
+    const { submissionId, status } = submissionStatus(
+      await readResponse(required(found, "--file"), "The EAS submission response"),
+      id,
+      projectId,
+    );
+    console.log(`EAS submission ${submissionId}: ${status}.`);
+    if (status !== "FINISHED") fail(`The submission is ${status}.`);
   },
   async summary(argv) {
     const found = options(argv, { values: ["--file", "--sha", "--status"] });
