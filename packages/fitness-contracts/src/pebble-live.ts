@@ -89,16 +89,6 @@ function createProgram(gl: Graphics) {
 
 type Mesh = { vertices: WebGLBuffer; triangles: WebGLBuffer; count: number };
 
-function nativeProgramId(value: unknown) {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "id" in value &&
-    typeof value.id === "number"
-  )
-    return value.id;
-}
-
 function clamp(value: number) {
   return Math.max(-1, Math.min(1, value));
 }
@@ -136,8 +126,15 @@ function idleMotion(random: () => number, blinks: boolean) {
 export function createPebbleRenderer(
   gl: Graphics,
   expression: PebbleExpression,
-  geometry: PebbleGeometry = model,
-  random: () => number = Math.random,
+  {
+    geometry = model,
+    random = Math.random,
+    exclusiveContext = false,
+  }: {
+    geometry?: PebbleGeometry;
+    random?: () => number;
+    exclusiveContext?: boolean;
+  } = {},
 ) {
   const program = createProgram(gl);
   const locations = {
@@ -184,13 +181,9 @@ export function createPebbleRenderer(
     gl.drawElements(gl.TRIANGLES, surface.count, gl.UNSIGNED_SHORT, 0);
   }
   function dispose() {
-    const current: unknown = gl.getParameter(gl.CURRENT_PROGRAM);
-    // Expo GL returns a new wrapper for the same native program.
-    const nativeId = nativeProgramId(program);
-    if (
-      current === program ||
-      (nativeId !== undefined && nativeId === nativeProgramId(current))
-    ) {
+    // Expo GL can confuse a buffer and a program with the same numeric name.
+    // On iPhone, Pebble owns the whole GLView and can unbind directly.
+    if (exclusiveContext || gl.getParameter(gl.CURRENT_PROGRAM) === program) {
       gl.useProgram(null);
     }
     for (const item of buffers) gl.deleteBuffer(item);

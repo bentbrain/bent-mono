@@ -86,7 +86,7 @@ function LivePebble({
     const gl = context;
     let renderer: ReturnType<typeof createPebbleRenderer>;
     try {
-      renderer = createPebbleRenderer(gl, expression);
+      renderer = createPebbleRenderer(gl, expression, { exclusiveContext: true });
     } catch {
       setReady(false);
       return;

@@ -44,12 +44,10 @@ function benchmarkPebble(
       canvas.width = size;
       canvas.height = size;
       for (const expression of expressions) {
-        const renderer = createPebbleRenderer(
-          gl,
-          expression,
+        const renderer = createPebbleRenderer(gl, expression, {
           geometry,
-          seededRandom(),
-        );
+          random: seededRandom(),
+        });
         try {
           for (const { time, x, y } of samples) {
             const pixels = new Uint8Array(size * size * 4);
@@ -71,12 +69,10 @@ function benchmarkPebble(
 
   function frameTime(geometry: PebbleGeometry) {
     canvas.width = canvas.height = 296;
-    const renderer = createPebbleRenderer(
-      gl,
-      "default",
+    const renderer = createPebbleRenderer(gl, "default", {
       geometry,
-      seededRandom(),
-    );
+      random: seededRandom(),
+    });
     try {
       const pixel = new Uint8Array(4);
       function render(frame: number) {
