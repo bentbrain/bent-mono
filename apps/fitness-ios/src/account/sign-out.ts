@@ -34,3 +34,32 @@ export function signOutAndForget(
     if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows this account.");
   });
 }
+
+/** The choices a sign-out confirmation offers, in order. */
+export type SignOutChoice = { label: string; style?: "cancel" | "destructive"; run?: () => void };
+
+/**
+ * Signs out at once when nothing waits on this iPhone, and otherwise asks
+ * first with `message`, offering to export the waiting changes, as Settings
+ * does.
+ */
+export function confirmSignOut({
+  unsaved,
+  message,
+  ask,
+  exportPending,
+  signOut,
+}: {
+  unsaved: number;
+  message: string;
+  ask: (title: string, message: string, choices: SignOutChoice[]) => void;
+  exportPending: () => void;
+  signOut: () => void;
+}) {
+  if (unsaved === 0) return signOut();
+  ask("Sign out of bent Fitness?", message, [
+    { label: "Cancel", style: "cancel" },
+    { label: "Export pending changes", run: exportPending },
+    { label: "Sign out", style: "destructive", run: signOut },
+  ]);
+}
