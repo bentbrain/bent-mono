@@ -14,7 +14,12 @@ import type {
 const pendingSchema = z.object({ request: mutationSchema, at: z.number() });
 type Pending = z.infer<typeof pendingSchema>;
 export type Transport = {
-  load: () => Promise<{ owner: string; records: RecordEntry[] }>;
+  /** The owner's records and the records contract Fitness stores. */
+  load: () => Promise<{
+    owner: string;
+    records: RecordEntry[];
+    contract: number;
+  }>;
   save: (request: Mutation) => Promise<SaveResult>;
 };
 export function useSync(owner: string, transport: Transport) {
@@ -28,6 +33,8 @@ export function useSync(owner: string, transport: Transport) {
   const [editorReset, setEditorReset] = useState(0);
   const [saving, setSaving] = useState(false);
   const [online, setOnline] = useState(true);
+  // The newest records contract Fitness stores, from its last load.
+  const [storedContract, setStoredContract] = useState(1);
   const queue = useRef<Pending[]>([]),
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
@@ -83,6 +90,7 @@ export function useSync(owner: string, transport: Transport) {
       throw new Error("Your account changed. Reload to continue.");
     cloud.current = z.array(recordSchema).parse(result.records);
     setRecords(cloud.current);
+    setStoredContract(result.contract);
   }, [owner, transport]);
   useEffect(() => {
     let active = true;
@@ -308,6 +316,7 @@ export function useSync(owner: string, transport: Transport) {
     pending: pending.length,
     saving,
     online,
+    storedContract,
     put,
     latest,
     retry,

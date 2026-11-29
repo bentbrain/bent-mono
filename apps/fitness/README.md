@@ -61,3 +61,16 @@ bun run test:browser
 Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. `test`, `test:integration` and `fixtures:wire` stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change, and needs the same database variable.
 
 Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and invited accounts before runtime qualification, and apply `schema.sql` to that database through the reviewed release procedure first. It is additive and safe to run again. Exports and illustration reports read the `fitness_illustration_reports` table, so apply the schema before releasing a website that has them, and send a report and download an export from the staged website during qualification. Release that website before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
+
+### Records contract
+
+The database holds the records contract Fitness stores, in `fitness_records_contract`, and every deployment serves it as the oldest contract pages and iPhone builds must read. A deployment keeps it within the range its code handles: from 4 up to `appContract` in `packages/fitness-contracts/src/app.ts`. `GET /api/contract` reports `{"highest", "minimum"}`: the highest contract the deployment understands and the minimum it serves now. A staged deployment uses the production database, so it serves the same records as production. While the stored contract is 4, a deployment that understands 5 serves contract 4 pages and builds, refuses saves that use the exercises contract 5 added, and leaves them out of the routine editor, the switch from a written exercise and the assistant tools, as the iPhone app does.
+
+To raise it to 5:
+
+1. Release the iPhone build that declares 5 to TestFlight with Deploy Fitness iOS.
+2. Apply `schema.sql`, then release the website that understands 5. `https://fitness.bent.build/api/contract` then reports `"highest": 5` and `"minimum": 4`.
+3. Confirm testers can install that TestFlight build.
+4. Run `bun run contract:raise 5 --testflight-build <number>` from `apps/fitness` with the production `DATABASE_URL` and `gh` signed in.
+
+The raise never lowers the stored contract. It refuses unless production, with redirects refused, reports that it understands the target, and GitHub shows a successful Deploy Fitness iOS run of a main commit whose `appContract` is the target or newer. Once it commits, loads and saves that started earlier have finished, and older pages reload while older builds ask to update. Keep the stored contract when reverting a release: records saved under it may need it.

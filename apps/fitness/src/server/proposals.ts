@@ -4,16 +4,16 @@ import { planChanges, reviewPlan } from "@bent/fitness-contracts/proposal";
 import { requireOwner } from "./auth";
 import {
   PageOutdated,
+  forPage,
+  pageContract,
   pageDecision,
   pageLoad,
-  requireCurrentPage,
 } from "./contract";
 import {
   ProposalReviewStale,
   StoreRuleError,
   decideProposal,
-  loadRecords,
-  pendingProposal,
+  proposalServed,
 } from "./store";
 
 // The Plan proposal screen imports this module, so it holds only server
@@ -28,12 +28,12 @@ import {
 export const planProposal = createServerFn({ method: "GET" })
   .validator(pageLoad)
   .handler(async ({ data }) => {
-    // An older page could leave out exercises it doesn't know.
-    requireCurrentPage(data?.contract);
     const owner = await requireOwner();
-    const proposal = await pendingProposal(owner);
+    // An older page could leave out exercises it doesn't know.
+    const { proposal, records } = await forPage(() =>
+      proposalServed(owner, pageContract(data?.contract)),
+    );
     if (!proposal) return { proposal: null, review: null };
-    const records = await loadRecords(owner);
     const record = records.find((r) => r.id === settingsId);
     if (record?.data.kind !== "settings") return { proposal, review: null };
     const settings = record.data;
@@ -65,13 +65,15 @@ export const decidePlanProposal = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const owner = await requireOwner();
     try {
-      requireCurrentPage(data.contract);
-      const decided = await decideProposal(
-        owner,
-        data.id,
-        data.decision === "accepted"
-          ? { status: "accepted", reviewedRevision: data.reviewedRevision }
-          : { status: "dismissed" },
+      const decided = await forPage(() =>
+        decideProposal(
+          owner,
+          data.id,
+          data.decision === "accepted"
+            ? { status: "accepted", reviewedRevision: data.reviewedRevision }
+            : { status: "dismissed" },
+          pageContract(data.contract),
+        ),
       );
       return { status: decided.status, error: null, stale: false };
     } catch (error) {

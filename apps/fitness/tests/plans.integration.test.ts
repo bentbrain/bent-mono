@@ -24,6 +24,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
+import { storedExercises } from "@bent/fitness-contracts";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -250,21 +251,30 @@ test.skipIf(!configured)(
   "the catalogue and current plan are available to plan from",
   async () => {
     const { call } = await connect(planner);
-    const listed = await call(
-      "fitness_list_exercises",
-      {},
-      z.object({
-        exercises: z.array(
-          z.object({
-            id: z.string(),
-            aliases: z.array(z.string()),
-            illustrated: z.boolean(),
-            equipment: z.array(z.string()),
-          }),
-        ),
-        equipment: z.array(z.object({ id: z.string(), name: z.string() })),
-      }),
+    const list = () =>
+      call(
+        "fitness_list_exercises",
+        {},
+        z.object({
+          exercises: z.array(
+            z.object({
+              id: z.string(),
+              aliases: z.array(z.string()),
+              illustrated: z.boolean(),
+              equipment: z.array(z.string()),
+            }),
+          ),
+          equipment: z.array(z.object({ id: z.string(), name: z.string() })),
+        }),
+      );
+    // While Fitness stores contract 4, it lists only exercises it can save.
+    const four = await list();
+    expect(four.exercises.map((e) => e.id)).toEqual(
+      storedExercises(catalogue, 4).map((e) => e.id),
     );
+    expect(four.exercises.map((e) => e.id)).not.toContain("leg-press");
+    setMinimumAppContractForTests(5);
+    const listed = await list();
     expect(listed.exercises.map((e) => e.id)).toEqual(
       catalogue.map((e) => e.id),
     );

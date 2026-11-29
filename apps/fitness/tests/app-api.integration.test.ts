@@ -34,6 +34,7 @@ const { saveRecord } = await import("../src/server/store");
 const { bearerOnlyPath } = await import("../src/start");
 const { setMinimumAppContractForTests } =
   await import("../src/server/contract");
+const { storeContractForTests } = await import("./stored-contract");
 
 /** An app request that names this build's records contract unless it names one. */
 function bearer(token: string, init: RequestInit = {}, path = "/") {
@@ -136,15 +137,24 @@ test("app routes ask builds older than the minimum contract to update", async ()
   } finally {
     setMinimumAppContractForTests();
   }
-  // Fitness serves contract 5 and newer, so contract 4 builds update too.
-  const four = await api.handleRecordsLoad(
-    fakeBearer(
-      token(),
-      { headers: { "X-Fitness-Contract": "4" } },
-      "/api/app/records",
-    ),
-  );
-  expect(four.status).toBe(426);
+  if (!configured) return;
+  const four = () =>
+    api.handleRecordsLoad(
+      fakeBearer(
+        token(),
+        { headers: { "X-Fitness-Contract": "4" } },
+        "/api/app/records",
+      ),
+    );
+  // While Fitness stores contract 4, contract 4 builds sync.
+  expect((await four()).status).toBe(200);
+  // Once it stores contract 5, they update too.
+  await storeContractForTests(5);
+  try {
+    expect((await four()).status).toBe(426);
+  } finally {
+    await storeContractForTests(4);
+  }
 });
 
 describe.skipIf(!configured)("app API", () => {
@@ -171,8 +181,19 @@ describe.skipIf(!configured)("app API", () => {
     // The app offers nutrient fields once Fitness says it stores contract 2,
     // Fitness stores the planning profile and load types from 3, and
     // custom exercises from 4 and the catalogue exercises contract 5 added
-    // from 5.
-    expect(loaded.contract).toBe(5);
+    // from 5. The database holds the contract Fitness stores.
+    expect(loaded.contract).toBe(4);
+    await storeContractForTests(5);
+    try {
+      const raised = AppRecords.parse(
+        await (
+          await api.handleRecordsLoad(bearer(token(), {}, "/api/app/records"))
+        ).json(),
+      );
+      expect(raised.contract).toBe(5);
+    } finally {
+      await storeContractForTests(4);
+    }
   });
 
   test("saves a mutation once, and reports a conflict with the current record", async () => {

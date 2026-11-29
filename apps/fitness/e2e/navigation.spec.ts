@@ -8,6 +8,7 @@ import {
 import { mkdir } from "node:fs/promises";
 import postgres from "postgres";
 import { z } from "zod";
+import { appContract } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import {
   addDays,
@@ -37,6 +38,20 @@ test.afterEach(async ({ context }) => {
 });
 test.beforeAll(async () => {
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
+  // These checks save exercises from the newest records contract, so the
+  // development database stores it.
+  const url = process.env.DATABASE_URL;
+  if (!url) return;
+  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  try {
+    const [{ ready }] =
+      await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
+    if (!ready)
+      throw Error("Run bun run db:migrate on the development database first");
+    await sql`UPDATE fitness_records_contract SET contract=${appContract} WHERE singleton AND contract < ${appContract}`;
+  } finally {
+    await sql.end();
+  }
 });
 /**
  * Removes the synthetic account's illustration reports, so a run that ends

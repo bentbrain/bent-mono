@@ -8,7 +8,7 @@ Send an OAuth access token as `Authorization: Bearer <token>`. The token must na
 
 ## Contract version
 
-Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5, and Fitness serves 5 and up.
+Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5. Fitness serves the records version its database stores and up, 4 until the contract raise in the [release steps](../README.md#records-contract) stores 5. `GET /api/contract`, which needs no token, reports the highest version the deployment understands and the minimum it serves as `{"highest", "minimum"}`.
 
 | Version | Adds                                                                                                                               |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ Each request sends `X-Fitness-Contract` with the highest records version the bui
 | 4       | Exercises an assistant wrote for the account (`customExercises`) and those switched to the catalogue (`exerciseLinks`) in settings |
 | 5       | Routines, dated plans, links and workouts that use the 20 barbell, machine, cable and bodyweight exercises in the catalogue        |
 
-A request without the header counts as version 1. An older build gets `426` asking to update the app, and keeps its queued changes. Fitness refuses any save, from any client, that would need a version newer than the minimum it serves, so every stored record stays readable.
+A request without the header counts as version 1. An older build gets `426` asking to update the app, and keeps its queued changes. Fitness refuses any save, from any client, that would need a version newer than the minimum it serves, so every stored record stays readable. Each load and save reads the minimum in the same transaction as the records, so a raise applies between requests, never part way through one.
 
 ## Routes
 

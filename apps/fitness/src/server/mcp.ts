@@ -407,7 +407,7 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
         inputSchema: {},
         annotations: read,
       },
-      () => run(async () => listExercises()),
+      () => run(() => listExercises()),
     );
 
     server.registerTool(

@@ -1,43 +1,79 @@
 import { z } from "zod";
+import type { Sql, TransactionSql } from "postgres";
+import { appContract } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
+import { database } from "./db";
 /**
- * The oldest records contract (`X-Fitness-Contract`) Fitness serves. Raise
- * it when stored data starts using a shape that older iPhone builds refuse,
- * once a build that reads it is available. Until then, saves that need a
- * newer contract are refused, so every stored record stays readable by the
- * builds Fitness serves. Never lower it, including when reverting a release:
- * records saved under the higher minimum may need it.
+ * The oldest records contract (`X-Fitness-Contract`) Fitness serves. It is
+ * held in the database (`fitness_records_contract`), so every deployment
+ * that shares it serves the same records. Raise it when stored data starts
+ * using a shape that older iPhone builds refuse, once a build that reads it
+ * is available. Until then, saves that need a newer contract are refused,
+ * so every stored record stays readable by the builds Fitness serves. It
+ * never goes down: records saved under a higher minimum may need it.
  *
  * Contract 2 stores carbs, fat and fibre and the nutrients settings track.
- * Release the iPhone build that declares 2 to TestFlight before the
- * website release that raises the minimum to 2.
- *
  * Contract 3 stores load types on exercises outside the catalogue and the
- * planning profile. Both apps label weights by load type, leave weight
- * entry out of band exercises and show the planning profile. Release the
- * iPhone build that declares 3 to TestFlight before the website release
- * that raises the minimum to 3.
- *
- * Contract 4 stores exercises an assistant writes for the account. Both
- * apps show them with their written guide and a demonstration search, and
- * offer to switch to a catalogue entry once one covers them. Release the
- * iPhone build that declares 4 to TestFlight before the website release
- * that raises the minimum to 4.
+ * planning profile. Contract 4 stores exercises an assistant writes for the
+ * account and the links from those switched to a catalogue entry.
  *
  * Contract 5 stores routines, dated plans, links and workouts that use the
  * catalogue exercises contract 5 added. Both apps record their barbell,
  * machine, cable and bodyweight loads and show their guides, including
- * guides without an illustration. Release the iPhone build that declares 5
- * to TestFlight before the website release that raises the minimum to 5.
- * That iPhone release requires production to serve the new guide sheets
- * already, so a website release that adds only the sheets, and refuses
- * saves that use the new exercises, goes first. Against it, the build
- * keeps the new exercises out of the routine editor.
+ * guides without an illustration. While Fitness stores contract 4, both
+ * apps keep those exercises out of the routine editor and out of the
+ * switch from a written exercise, and assistants aren't offered them.
+ *
+ * To raise the contract to 5:
+ *
+ * 1. Release the iPhone build that declares 5 to TestFlight.
+ * 2. Release the website that understands 5. It keeps serving 4.
+ * 3. Confirm testers can install that build.
+ * 4. Run `bun run contract:raise 5 --testflight-build <number>` with the
+ *    production `DATABASE_URL`.
  */
-const defaultMinimum = 5;
-let minimum = defaultMinimum;
-export function minimumAppContract() {
-  return minimum;
+/** The highest records contract this deployment understands. */
+export const highestAppContract = appContract;
+/**
+ * The lowest minimum this deployment serves. Its pages and every app build
+ * it serves read at least this contract.
+ */
+const lowestAppContract = 4;
+let override: number | undefined;
+/** The stored contract, kept within the range this deployment handles. */
+export function servedContract(stored: number | undefined) {
+  return Math.min(
+    highestAppContract,
+    Math.max(lowestAppContract, stored ?? lowestAppContract),
+  );
+}
+const storedRow = z.object({ contract: z.number().int().positive() });
+/**
+ * The oldest records contract Fitness serves now. In a transaction it holds
+ * a shared lock on the stored value until the transaction ends, so a raise
+ * waits for every load and save that read the value before it, and none of
+ * them sees a raise part way through.
+ */
+export async function minimumAppContract(
+  sql: Sql | TransactionSql = database(),
+) {
+  const [row] =
+    await sql`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE`;
+  if (override !== undefined) return override;
+  return servedContract(row ? storedRow.parse(row).contract : undefined);
+}
+/**
+ * The lowest minimum Fitness serves, without reading the database: every
+ * page and build it serves reads at least this contract.
+ */
+export function leastAppContract() {
+  return override ?? lowestAppContract;
+}
+/** Thrown inside a load or save for a reader older than the minimum contract. */
+export class ReaderOutdated extends Error {}
+/** Throws `ReaderOutdated` unless `reader` is at least `minimum`. */
+export function requireReader(reader: number | undefined, minimum: number) {
+  if (reader !== undefined && reader < minimum) throw new ReaderOutdated();
 }
 const contract = z.number().int().positive();
 /** Pages from releases before the records contract was sent call with nothing. */
@@ -48,13 +84,13 @@ export const pageSave = z.union([
   z.object({ request: mutationSchema, contract }).strict(),
 ]);
 /**
- * Whether a website page can load and save records. Each page sends the
- * records contract it was built with; pages from releases that sent none
- * read contract 4. An older page would show records that use newer fields
- * the wrong way, so it reloads first.
+ * The records contract a website page reads. Each page sends the contract
+ * it was built with; pages from releases that sent none read contract 4.
+ * An older page would show records that use newer fields the wrong way, so
+ * it reloads first.
  */
-export function pageCurrent(contract: number | undefined) {
-  return (contract ?? 4) >= minimum;
+export function pageContract(contract: number | undefined) {
+  return contract ?? 4;
 }
 /** Thrown for a page older than the minimum contract. */
 export class PageOutdated extends Error {
@@ -64,9 +100,14 @@ export class PageOutdated extends Error {
     );
   }
 }
-/** Throws `PageOutdated` unless the page can load and save records. */
-export function requireCurrentPage(contract: number | undefined) {
-  if (!pageCurrent(contract)) throw new PageOutdated();
+/** Runs `work`, replacing `ReaderOutdated` with `PageOutdated`. */
+export async function forPage<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof ReaderOutdated) throw new PageOutdated();
+    throw error;
+  }
 }
 /** A decision on a plan proposal, with the page's contract when it sends one. */
 export const pageDecision = z.discriminatedUnion("decision", [
@@ -86,7 +127,29 @@ export const pageDecision = z.discriminatedUnion("decision", [
     })
     .strict(),
 ]);
-/** Sets the minimum contract, or restores the default, for tests. */
-export function setMinimumAppContractForTests(value = defaultMinimum) {
-  minimum = value;
+/**
+ * Serves `value` as the minimum contract in place of the stored one, or
+ * with nothing, serves the stored one again, for tests.
+ */
+export function setMinimumAppContractForTests(value?: number) {
+  override = value;
+}
+/**
+ * `GET /api/contract`: the highest records contract this deployment
+ * understands and the minimum it serves now. Anyone can read it; the
+ * contract raise checks it before it changes the stored value.
+ */
+export async function handleContractStatus() {
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    return Response.json(
+      { highest: highestAppContract, minimum: await minimumAppContract() },
+      { headers },
+    );
+  } catch {
+    return Response.json(
+      { error: "Fitness can't read its records contract. Try again shortly." },
+      { status: 503, headers },
+    );
+  }
 }

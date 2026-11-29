@@ -188,3 +188,17 @@ CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
+-- The records contract (X-Fitness-Contract) Fitness stores records up to,
+-- which is also the oldest contract it serves. It has one row. Each
+-- deployment serves this value, kept within the range its code handles, and
+-- reads it in the same transaction as each load and save. Only
+-- scripts/contract-raise.ts changes it, and only upward, once production
+-- serves a deployment that understands the new contract and a TestFlight
+-- build that declares it installs. testflight_build is that build's number.
+CREATE TABLE IF NOT EXISTS fitness_records_contract (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  contract integer NOT NULL CHECK (contract > 0),
+  testflight_build integer CHECK (testflight_build > 0),
+  raised_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;

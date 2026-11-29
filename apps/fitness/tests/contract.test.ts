@@ -1,11 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
+import { appContract } from "@bent/fitness-contracts";
 import {
   PageOutdated,
-  pageCurrent,
+  ReaderOutdated,
+  forPage,
+  highestAppContract,
+  leastAppContract,
+  pageContract,
   pageDecision,
   pageLoad,
   pageSave,
-  requireCurrentPage,
+  requireReader,
+  servedContract,
   setMinimumAppContractForTests,
 } from "../src/server/contract";
 
@@ -22,14 +28,29 @@ const request = {
   },
 };
 
+test("the stored contract is served within the range this deployment handles", () => {
+  expect(highestAppContract).toBe(appContract);
+  expect(highestAppContract).toBe(5);
+  // A database without the stored value serves the lowest.
+  expect(servedContract(undefined)).toBe(4);
+  expect(servedContract(1)).toBe(4);
+  expect(servedContract(4)).toBe(4);
+  expect(servedContract(5)).toBe(5);
+  // A value a later release stored is served as the highest this one knows.
+  expect(servedContract(6)).toBe(5);
+  expect(leastAppContract()).toBe(4);
+  setMinimumAppContractForTests(2);
+  expect(leastAppContract()).toBe(2);
+});
+
 test("pages that send no records contract read contract 4", () => {
   expect(pageLoad.parse(undefined)).toBeUndefined();
   expect(pageSave.parse(request)).toEqual({ request, contract: undefined });
-  setMinimumAppContractForTests(4);
-  expect(pageCurrent(undefined)).toBe(true);
-  setMinimumAppContractForTests(5);
-  expect(pageCurrent(undefined)).toBe(false);
-  expect(pageCurrent(4)).toBe(false);
+  expect(pageContract(undefined)).toBe(4);
+  expect(() => requireReader(pageContract(undefined), 4)).not.toThrow();
+  expect(() => requireReader(pageContract(undefined), 5)).toThrow(
+    ReaderOutdated,
+  );
 });
 
 test("pages built for the minimum contract or newer load and save", () => {
@@ -39,12 +60,13 @@ test("pages built for the minimum contract or newer load and save", () => {
     contract: 5,
   });
   expect(() => pageSave.parse({ request, contract: 0 })).toThrow();
-  setMinimumAppContractForTests(5);
-  expect(pageCurrent(5)).toBe(true);
-  expect(pageCurrent(6)).toBe(true);
+  expect(() => requireReader(5, 5)).not.toThrow();
+  expect(() => requireReader(6, 5)).not.toThrow();
+  // Work without a reader, such as an assistant's, has no page to refuse.
+  expect(() => requireReader(undefined, 5)).not.toThrow();
 });
 
-test("older pages can't load or decide plan proposals", () => {
+test("older pages are asked to reload", async () => {
   const id = "00000000-0000-4000-8000-0000000000a3";
   // Pages from releases that sent no contract decide without one.
   const earlier = pageDecision.parse({ id, decision: "dismissed" });
@@ -59,10 +81,16 @@ test("older pages can't load or decide plan proposals", () => {
   expect(() =>
     pageDecision.parse({ id, decision: "dismissed", extra: true }),
   ).toThrow();
-  setMinimumAppContractForTests(5);
-  expect(() => requireCurrentPage(earlier.contract)).toThrow(PageOutdated);
-  expect(() => requireCurrentPage(4)).toThrow(
+  const outdated = forPage(() => {
+    requireReader(pageContract(earlier.contract), 5);
+    return Promise.resolve();
+  });
+  await expect(outdated).rejects.toThrow(PageOutdated);
+  await expect(outdated).rejects.toThrow(
     "Fitness has been updated. Reload this page to keep syncing.",
   );
-  expect(() => requireCurrentPage(current.contract)).not.toThrow();
+  expect(await forPage(() => Promise.resolve("loaded"))).toBe("loaded");
+  await expect(
+    forPage(() => Promise.reject(new Error("other"))),
+  ).rejects.toThrow("other");
 });

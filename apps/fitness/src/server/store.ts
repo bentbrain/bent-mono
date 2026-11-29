@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { requiredContract } from "@bent/fitness-contracts";
-import { minimumAppContract } from "./contract";
+import { minimumAppContract, requireReader } from "./contract";
 import { database } from "./db";
 import {
   mutationSchema,
@@ -48,14 +48,31 @@ export async function loadRecords(
     await sql`SELECT id, revision, data, updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at DESC`;
   return rows.map(entry);
 }
+/**
+ * The records and the minimum contract Fitness serves, read in one
+ * transaction for a reader built for contract `reader`. Throws
+ * `ReaderOutdated` when the reader is older than the minimum.
+ */
+export async function loadServed(owner: string, reader: number) {
+  return database().begin(async (sql) => {
+    const contract = await minimumAppContract(sql);
+    requireReader(reader, contract);
+    return { records: await loadRecords(owner, sql), contract };
+  });
+}
+/**
+ * Saves one change. With `reader`, the contract the client was built with,
+ * a client older than the minimum gets `ReaderOutdated` and nothing saves.
+ */
 export async function saveRecord(
   owner: string,
   input: Mutation,
+  reader?: number,
 ): Promise<SaveResult> {
   const request = mutationSchema.parse(input);
   return database().begin(async (sql) => {
     await lockAccount(sql, owner);
-    return saveWithin(sql, owner, request);
+    return saveWithin(sql, owner, request, reader);
   });
 }
 /** A record rule rejected the change. The message is safe to show. */
@@ -69,6 +86,8 @@ export type AccountChange = {
   records(): Promise<RecordEntry[]>;
   /** Saves a change, or throws BatchConflict to roll back the request. */
   save(input: Mutation): Promise<RecordEntry | null>;
+  /** The minimum contract Fitness serves, held until the request commits. */
+  contract(): Promise<number>;
   proposals: PlanProposals;
 };
 /** The account's plan proposals within an open transaction. */
@@ -111,9 +130,25 @@ function planProposals(sql: TransactionSql, owner: string): PlanProposals {
     },
   };
 }
+/**
+ * The account's pending plan proposal and its records, read in one
+ * transaction for a reader built for contract `reader`, like `loadServed`.
+ */
+export async function proposalServed(owner: string, reader: number) {
+  return database().begin(async (sql) => {
+    requireReader(reader, await minimumAppContract(sql));
+    const proposal = await pendingProposal(owner, sql);
+    return {
+      proposal,
+      records: proposal ? await loadRecords(owner, sql) : [],
+    };
+  });
+}
 /** The account's pending plan proposal, if any. */
-export async function pendingProposal(owner: string) {
-  const sql = database();
+export async function pendingProposal(
+  owner: string,
+  sql: Sql | TransactionSql = database(),
+) {
   const [row] =
     await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND status='pending'`;
   return row ? proposalOf(row) : null;
@@ -149,9 +184,11 @@ export async function decideProposal(
   id: string,
   decision:
     { status: "accepted"; reviewedRevision: number } | { status: "dismissed" },
+  reader?: number,
 ): Promise<PlanProposalRecord> {
   return database().begin(async (sql) => {
     await lockAccount(sql, owner);
+    requireReader(reader, await minimumAppContract(sql));
     const proposal = await planProposals(sql, owner).get(id);
     if (!proposal)
       throw new StoreRuleError("This plan proposal is no longer available.");
@@ -272,6 +309,7 @@ function accountChange(sql: TransactionSql, owner: string): AccountChange {
   return {
     proposals: planProposals(sql, owner),
     records: () => loadRecords(owner, sql),
+    contract: () => minimumAppContract(sql),
     async save(input) {
       const outcome = await saveWithin(sql, owner, mutationSchema.parse(input));
       if (outcome.status === "conflict")
@@ -1016,7 +1054,11 @@ async function saveWithin(
   sql: TransactionSql,
   owner: string,
   request: Mutation,
+  reader?: number,
 ): Promise<SaveResult> {
+  // The shared lock holds the minimum until this transaction commits.
+  const minimum = await minimumAppContract(sql);
+  requireReader(reader, minimum);
   const fingerprint = createHash("sha256")
     .update(JSON.stringify(request))
     .digest("hex");
@@ -1029,7 +1071,7 @@ async function saveWithin(
       );
     return resultSchema.parse(receipt.result);
   }
-  if (request.data && requiredContract(request.data) > minimumAppContract())
+  if (request.data && requiredContract(request.data) > minimum)
     throw new StoreRuleError(
       "This change uses fields the bent Fitness app can't read yet. Remove them and try again.",
     );

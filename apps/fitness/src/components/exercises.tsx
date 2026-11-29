@@ -29,6 +29,8 @@ import {
   guideThumbPath,
 } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
+import { storedExercises } from "@bent/fitness-contracts";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
 import {
@@ -188,13 +190,15 @@ function GuideText({
 function CatalogueLinkOffer({ id }: { id: string }) {
   const { settings, sync } = useAccount();
   const navigate = useNavigate();
-  const link = catalogueLinkFor(settings, id);
+  // Switch only to entries Fitness can store, so the save isn't refused.
+  const entries = storedExercises(catalogue, sync.storedContract);
+  const link = catalogueLinkFor(settings, id, entries);
   if (!link) return null;
   const pictured = guideIllustrated(link.entry.id);
   function relink() {
     const latest = sync.latest(settingsId);
     if (latest.data?.kind !== "settings") return;
-    const current = catalogueLinkFor(latest.data, id);
+    const current = catalogueLinkFor(latest.data, id, entries);
     if (!current) return;
     if (
       sync.put(

@@ -31,7 +31,7 @@ import type {
   RecordEntry,
   Settings,
 } from "../src/domain";
-import { requiredContract } from "../src/app";
+import { requiredContract, storedExercises } from "../src/app";
 import { checkPlan } from "../src/plan";
 import { reviewPlan, storePlan } from "../src/proposal";
 import type { PlanProposal } from "../src/proposal";
@@ -515,6 +515,35 @@ describe("proposals with custom exercises", () => {
     expect(catalogueLinkFor(stored.settings, facePull.id)?.entry.id).toBe(
       "face-pull",
     );
+  });
+  test("a custom exercise may repeat a catalogue entry Fitness can't save yet", () => {
+    // While Fitness stores contract 4, the catalogue's face pull can't be
+    // saved, so an assistant can write one.
+    const facePull = { ...highRow, id: "custom-face-pull", name: "Face pull" };
+    const plan = storePlan(
+      {
+        ...proposal,
+        customExercises: [facePull],
+        routines: [
+          {
+            name: "Upper",
+            exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+          },
+        ],
+      },
+      ids,
+    );
+    const settings = defaultSettings("2026-11-02", "UTC");
+    const four = reviewPlan(settings, plan, today, [], {
+      entries: storedExercises(catalogue, 4),
+    });
+    if (!four.ok) throw new Error(JSON.stringify(four.errors));
+    expect(four.settings.customExercises).toEqual([facePull]);
+    expect(
+      reviewPlan(settings, plan, today, [], {
+        entries: storedExercises(catalogue, 5),
+      }).ok,
+    ).toBe(false);
   });
   test("an unknown custom id is an error", () => {
     const check = reviewPlan(

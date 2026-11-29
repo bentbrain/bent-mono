@@ -41,14 +41,14 @@ import {
   equipmentTypes,
 } from "@bent/fitness-contracts/catalogue";
 import { guideIllustrated } from "@bent/fitness-contracts/guides";
-import { requiredContract } from "@bent/fitness-contracts";
+import { requiredContract, storedExercises } from "@bent/fitness-contracts";
 import { reviewPlan, storePlan } from "@bent/fitness-contracts/proposal";
 import type {
   PlanProfile,
   PlanProposal,
   PlanProposalRecord,
 } from "@bent/fitness-contracts/proposal";
-import { minimumAppContract } from "./contract";
+import { leastAppContract, minimumAppContract } from "./contract";
 import { mcpResource } from "./config";
 import {
   BatchConflict,
@@ -759,7 +759,7 @@ export function updateFoodTargets(
  * every app build it serves reads it (records contract 3).
  */
 export function planningProfileSaved() {
-  return minimumAppContract() >= 3;
+  return leastAppContract() >= 3;
 }
 
 /**
@@ -767,7 +767,7 @@ export function planningProfileSaved() {
  * every app build it serves shows them (records contract 4).
  */
 export function customExercisesSaved() {
-  return minimumAppContract() >= 4;
+  return leastAppContract() >= 4;
 }
 
 const profileKeys = [
@@ -779,10 +779,14 @@ const profileKeys = [
   "incrementsKg",
 ] as const satisfies readonly (keyof PlanProfile)[];
 
-/** The exercise catalogue and the equipment an account can list. */
-export function listExercises() {
+/**
+ * The catalogue exercises Fitness can save under the contract it serves,
+ * and the equipment an account can list.
+ */
+export async function listExercises() {
+  const contract = await minimumAppContract();
   return {
-    exercises: catalogue.map((e) => ({
+    exercises: storedExercises(catalogue, contract).map((e) => ({
       id: e.id,
       name: e.name,
       aliases: e.aliases ?? [],
@@ -890,14 +894,19 @@ export function proposePlan(
           "Fitness can't save custom exercises yet. Propose the plan with catalogue exercises only.",
         );
       const plan = storePlan(proposal);
-      const check = reviewPlan(a.settings, plan, a.today, a.records);
+      const contract = await change.contract();
+      // A custom exercise is refused only when the catalogue has an entry
+      // Fitness can save in its place.
+      const check = reviewPlan(a.settings, plan, a.today, a.records, {
+        entries: storedExercises(catalogue, contract),
+      });
       if (!check.ok)
         throw new AgentError(
           check.errors
             .map((e) => (e.path ? `${e.path}: ${e.message}` : e.message))
             .join("\n"),
         );
-      if (requiredContract(check.settings) > minimumAppContract())
+      if (requiredContract(check.settings) > contract)
         throw new AgentError(
           "This plan uses fields Fitness can't save yet. Remove them and try again.",
         );

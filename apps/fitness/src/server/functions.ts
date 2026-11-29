@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireOwner } from "./auth";
-import { pageLoad, pageSave, requireCurrentPage } from "./contract";
-import { loadRecords, saveRecord } from "./store";
+import { forPage, pageContract, pageLoad, pageSave } from "./contract";
+import { loadServed, saveRecord } from "./store";
 import {
   assistantEndpoint,
   configurationReady,
@@ -22,16 +22,24 @@ export const readiness = createServerFn({ method: "GET" }).handler(() => {
       planScopeEnabled() && endpoint !== null && publicEndpoint(endpoint),
   };
 });
+/**
+ * The owner's records and the records contract Fitness stores, which the
+ * page uses to offer only exercises Fitness can save.
+ */
 export const load = createServerFn({ method: "GET" })
   .validator(pageLoad)
   .handler(async ({ data }) => {
-    requireCurrentPage(data?.contract);
     const owner = await requireOwner();
-    return { owner, records: await loadRecords(owner) };
+    const served = await forPage(() =>
+      loadServed(owner, pageContract(data?.contract)),
+    );
+    return { owner, ...served };
   });
 export const save = createServerFn({ method: "POST" })
   .validator(pageSave)
   .handler(async ({ data }) => {
-    requireCurrentPage(data.contract);
-    return saveRecord(await requireOwner(), data.request);
+    const owner = await requireOwner();
+    return forPage(() =>
+      saveRecord(owner, data.request, pageContract(data.contract)),
+    );
   });
