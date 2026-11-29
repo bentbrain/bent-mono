@@ -29,15 +29,15 @@ export type ContractSample =
 
 /**
  * The range a reply reports, or null unless it is `{highest, minimum,
- * deployment}` with whole numbers `1 <= minimum <= highest` and a
- * deployment ID or null, as scripts/release-vercel.mjs requires of a
- * staged deployment's reply.
+ * deployment}` with whole numbers `1 <= minimum <= highest` and
+ * `deployment` present as a deployment ID or null, as
+ * scripts/release-vercel.mjs requires of a staged deployment's reply.
  */
 export function contractRange(body: unknown): ContractRange | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const highest: unknown = Reflect.get(body, "highest");
   const minimum: unknown = Reflect.get(body, "minimum");
-  const deployment: unknown = Reflect.get(body, "deployment") ?? null;
+  const deployment: unknown = Reflect.get(body, "deployment");
   if (
     typeof highest !== "number" ||
     typeof minimum !== "number" ||
@@ -45,6 +45,7 @@ export function contractRange(body: unknown): ContractRange | null {
     !Number.isSafeInteger(minimum) ||
     minimum < 1 ||
     minimum > highest ||
+    !Reflect.has(body, "deployment") ||
     (deployment !== null && typeof deployment !== "string")
   )
     return null;

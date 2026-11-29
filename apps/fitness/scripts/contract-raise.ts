@@ -8,9 +8,9 @@
  * it observed, in order, and ends with a pointer to that README section,
  * which says what to do next from those facts and the exit code.
  *
- * The whole run holds a session-level advisory lock, so no other raise can
- * change the stored contract during it. It never lowers the stored
- * contract. Before raising it, it samples production's /api/contract and
+ * It never lowers the stored contract: the raise transaction takes the
+ * stored contract with FOR UPDATE NOWAIT and decides from the value it
+ * reads under that lock, so concurrent runs rename the tables once. Before raising it, it samples production's /api/contract and
  * checks that GitHub has a successful Deploy Fitness iOS run of a main
  * commit whose app declares the contract and that submitted
  * `--testflight-build`. It samples production again after that and as the
@@ -24,9 +24,9 @@
  * or build, then fails with "Fitness has been updated…" instead of reading
  * or saving records.
  *
- * It exits 0 only when, at the end, the stored contract is the target and
- * a fresh sample of production, taken after all database work, shows that
- * minimum. Running it again with the stored contract as the target changes
+ * It exits 0 only when, at the end, a fresh read of the stored contract is
+ * the target and a fresh sample of production, taken after all database
+ * work, shows that minimum. Running it again with the stored contract as the target changes
  * nothing and takes that sample.
  */
 import { z } from "zod";
@@ -329,8 +329,6 @@ export async function raiseStored(
 /** The line every run ends with. */
 export const nextSteps =
   "See apps/fitness/README.md, Raising the records contract, for what to do next.";
-/** The session-level advisory lock every raise holds for its whole run. */
-const raiseLock = "fitness:records-contract-raise";
 
 /** What a sample of production showed, as a fact. */
 function sampled(sample: ContractSample) {
@@ -344,11 +342,11 @@ const understands = (sample: ContractSample, target: number) =>
 type Checks = { get?: Fetch; gh?: Gh; retry?: RaiseRetry };
 
 /**
- * The raise itself, under the advisory lock: checks production and
- * TestFlight, then raises the stored contract, saying each fact. Throws
- * `RaiseRefused` when a check refuses.
+ * The raise itself: checks production and TestFlight, then raises the
+ * stored contract, saying each fact. Throws `RaiseRefused` when a check
+ * refuses.
  */
-async function raiseUnderLock(
+async function raiseChecked(
   sql: Sql,
   target: number,
   testflightBuild: number,
@@ -390,9 +388,11 @@ async function raiseUnderLock(
 
 /**
  * Runs the raise, saying each fact it observes in order, then `nextSteps`.
- * Returns the exit code: 0 only when, at the end, the stored contract is
- * the target and a fresh sample of production, taken after all database
- * work while the advisory lock is held, shows that minimum.
+ * Returns the exit code: 0 only when, at the end, a fresh read of the
+ * stored contract is the target and a fresh sample of production, taken
+ * after all database work, shows that minimum. Every statement outside a
+ * transaction stands alone, and `SET LOCAL` runs only inside one, so the
+ * raise works through a transaction-mode connection pooler.
  */
 export async function runRaise(
   sql: Sql,
@@ -427,46 +427,24 @@ async function raiseRun(
     say(error.message);
     return 1;
   }
-  let session: Awaited<ReturnType<Sql["reserve"]>>;
   try {
-    session = await sql.reserve();
+    await raiseChecked(sql, target, testflightBuild, checks, say);
+  } catch (error) {
+    if (!(error instanceof RaiseRefused)) throw error;
+    say(error.message);
+  }
+  // Every database step is done; this read and sample alone decide the
+  // exit code.
+  let stored: number | undefined;
+  try {
+    stored = await storedContract(sql, checks.retry);
+    say(`Fitness stores records contract ${stored}.`);
   } catch {
-    say("The database didn't answer.");
-    return 1;
+    say("The stored records contract couldn't be read.");
   }
-  try {
-    const [lock] =
-      await session`SELECT pg_try_advisory_lock(hashtext(${raiseLock})) AS held`;
-    if (lock?.held !== true) {
-      say("Another contract raise holds the raise lock. Nothing changed.");
-      return 1;
-    }
-    try {
-      try {
-        await raiseUnderLock(sql, target, testflightBuild, checks, say);
-      } catch (error) {
-        if (!(error instanceof RaiseRefused)) throw error;
-        say(error.message);
-      }
-      // Every database step is done; this sample alone decides the exit code.
-      let stored: number | undefined;
-      try {
-        stored = await storedContract(sql, checks.retry);
-        say(`Fitness stores records contract ${stored}.`);
-      } catch {
-        say("The stored records contract couldn't be read.");
-      }
-      const last = await sampleContract(production, checks.get);
-      say(sampled(last));
-      return stored === target && last.ok && last.range.minimum === target
-        ? 0
-        : 1;
-    } finally {
-      await session`SELECT pg_advisory_unlock(hashtext(${raiseLock}))`;
-    }
-  } finally {
-    session.release();
-  }
+  const last = await sampleContract(production, checks.get);
+  say(sampled(last));
+  return stored === target && last.ok && last.range.minimum === target ? 0 : 1;
 }
 
 if (import.meta.main) {

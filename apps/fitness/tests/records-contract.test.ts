@@ -29,14 +29,24 @@ test("production must serve the records contract the build declares", async () =
   const check = (
     fetcher: Parameters<typeof recordsContractProblem>[0]["fetcher"],
   ) => recordsContractProblem({ origin, declared: 5, fetcher });
-  expect(await check(answer(200, { highest: 5, minimum: 4 }))).toBeNull();
-  expect(await check(answer(200, { highest: 6, minimum: 5 }))).toBeNull();
-  expect(await check(answer(200, { highest: 5, minimum: 5 }))).toBeNull();
+  expect(
+    await check(answer(200, { highest: 5, minimum: 4, deployment: null })),
+  ).toBeNull();
+  expect(
+    await check(answer(200, { highest: 6, minimum: 5, deployment: null })),
+  ).toBeNull();
+  expect(
+    await check(answer(200, { highest: 5, minimum: 5, deployment: null })),
+  ).toBeNull();
   // After a later raise, Fitness refuses this build's loads and saves.
-  expect(await check(answer(200, { highest: 6, minimum: 6 }))).toBe(
+  expect(
+    await check(answer(200, { highest: 6, minimum: 6, deployment: null })),
+  ).toBe(
     "https://fitness.bent.build/api/contract serves records contract 6 and later, and this build declares 5. Build from a commit that declares 6 or later.",
   );
-  expect(await check(answer(200, { highest: 4, minimum: 4 }))).toBe(
+  expect(
+    await check(answer(200, { highest: 4, minimum: 4, deployment: null })),
+  ).toBe(
     "https://fitness.bent.build/api/contract understands records contract 4, and this build declares 5. Release the website that understands it first.",
   );
   // Releases before the endpoint answer "not found".
@@ -52,9 +62,10 @@ test("production must serve the records contract the build declares", async () =
     { highest: "5", minimum: 4 },
     { highest: 5 },
     { highest: 5, minimum: 4.5 },
-    { highest: 4, minimum: 5 },
-    { highest: 5, minimum: 0 },
+    { highest: 4, minimum: 5, deployment: null },
+    { highest: 5, minimum: 0, deployment: null },
     { highest: 5, minimum: 4, deployment: 7 },
+    { highest: 5, minimum: 4 },
     [5, 4],
   ])
     expect(await check(answer(200, body))).toBe(
@@ -79,7 +90,7 @@ test("a sample is one 200 reply with a valid range, answered in time", async () 
     range: { highest: 5, minimum: 4, deployment: "dpl_a" },
   });
   // Outside Vercel the deployment is null; a reply without one reads as null.
-  expect(contractRange({ highest: 5, minimum: 5 })).toEqual({
+  expect(contractRange({ highest: 5, minimum: 5, deployment: null })).toEqual({
     highest: 5,
     minimum: 5,
     deployment: null,

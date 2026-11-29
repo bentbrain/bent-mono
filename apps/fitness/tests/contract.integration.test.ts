@@ -876,7 +876,9 @@ test.skipIf(!configured)(
     // A reply whose minimum is above its highest isn't a valid sample.
     expect(
       await raiseWith(frozen(), (call) =>
-        call === 1 ? answered(200, { highest: 4, minimum: 5 }) : real(),
+        call === 1
+          ? answered(200, { highest: 4, minimum: 5, deployment: null })
+          : real(),
       ),
     ).toEqual({
       code: 1,
@@ -894,7 +896,7 @@ test.skipIf(!configured)(
     expect(
       (
         await raiseWith(frozen(), () =>
-          answered(200, { highest: 4, minimum: 4 }),
+          answered(200, { highest: 4, minimum: 4, deployment: null }),
         )
       ).lines,
     ).toEqual([
@@ -935,8 +937,8 @@ test.skipIf(!configured)(
     expect(await minimumAppContract()).toBe(5);
     // Production answering with a lower minimum or highest afterwards.
     for (const body of [
-      { highest: 5, minimum: 4 },
-      { highest: 4, minimum: 4 },
+      { highest: 5, minimum: 4, deployment: null },
+      { highest: 4, minimum: 4, deployment: null },
     ]) {
       const result = await raiseWith(frozen(), () => answered(200, body));
       expect(result.code).toBe(1);
@@ -956,35 +958,111 @@ test.skipIf(!configured)(
       connect_timeout: 1,
       onnotice: () => undefined,
     });
-    expect(await raiseWith(frozen(), real, { sql: unreachable })).toEqual({
-      code: 1,
-      calls: 0,
-      lines: ["The database didn't answer.", nextSteps],
-    });
+    const offline = await raiseWith(frozen(), real, { sql: unreachable });
+    expect(offline.code).toBe(1);
+    expect(offline.calls).toBe(0);
+    expect(offline.lines).toHaveLength(2);
+    expect(offline.lines[0]).toStartWith("The raise stopped with an error:");
+    expect(offline.lines[1]).toBe(nextSteps);
     await unreachable.end();
   },
 );
 
-test.skipIf(!configured)("only one raise runs at a time", async () => {
-  const checking = gate();
-  const first = raiseWith(frozen(), real, {
-    gh: async (path: string, raw?: boolean) => {
-      checking.reached();
-      await checking.held;
-      return ghFor5()(path, raw);
-    },
-  });
-  await checking.at;
-  expect(await raiseWith(frozen(), real)).toEqual({
-    code: 1,
-    calls: 0,
-    lines: [
-      "Another contract raise holds the raise lock. Nothing changed.",
-      nextSteps,
-    ],
-  });
-  checking.release();
-  expect((await first).code).toBe(0);
-  // The lock ends with the run.
-  expect((await raiseWith(frozen(), real)).code).toBe(0);
-});
+test.skipIf(!configured)(
+  "two raises at once, each on its own connections, rename the tables once and both end at contract 5",
+  async () => {
+    const pools = [0, 1].map(() =>
+      postgres(isolated.url, {
+        max: 3,
+        prepare: false,
+        onnotice: () => undefined,
+      }),
+    );
+    // Both pass their checks before either raises.
+    const checked = [gate(), gate()];
+    let started = 0;
+    const both = Promise.all(
+      pools.map((sql, index) => {
+        const lines: string[] = [];
+        return runRaise(
+          sql,
+          frozen(),
+          {
+            get: real,
+            gh: async (path: string, raw?: boolean) => {
+              if (path.includes("/runs?")) {
+                started += 1;
+                checked[index]?.reached();
+                await checked[index]?.held;
+              }
+              return ghFor5()(path, raw);
+            },
+            retry: { lockTimeoutMs: 200, wait: () => Promise.resolve() },
+          },
+          (line) => void lines.push(line),
+        ).then((code) => ({ code, lines }));
+      }),
+    );
+    await Promise.all(checked.map((each) => each.at));
+    expect(started).toBe(2);
+    for (const each of checked) each.release();
+    const results = await both;
+    await Promise.all(pools.map((sql) => sql.end()));
+    expect(results.map((result) => result.code)).toEqual([0, 0]);
+    const all = results.flatMap((result) => result.lines);
+    expect(
+      all.filter(
+        (line) => line === "Raised the stored records contract from 4 to 5.",
+      ),
+    ).toHaveLength(1);
+    expect(all).toContain(
+      "Fitness already stored records contract 5. Nothing changed.",
+    );
+    for (const { lines } of results)
+      expect(lines.slice(-3)).toEqual([
+        "Fitness stores records contract 5.",
+        reports(5),
+        nextSteps,
+      ]);
+    expect(await relkind("fitness_records")).toBe("v");
+    expect(await relkind("fitness_records_c5")).toBe("r");
+    expect(await minimumAppContract()).toBe(5);
+  },
+);
+
+test.skipIf(!configured)(
+  "a raise keeps no session state outside its transactions, so it works through a transaction-mode pooler",
+  async () => {
+    const statements: { connection: number; query: string }[] = [];
+    const sql = postgres(isolated.url, {
+      max: 3,
+      prepare: false,
+      onnotice: () => undefined,
+      debug: (connection, query) =>
+        void statements.push({ connection, query: query.trim() }),
+    });
+    const { code } = await raiseWith(frozen(), real, { sql });
+    await sql.end();
+    expect(code).toBe(0);
+    expect(statements.length).toBeGreaterThan(0);
+    const open = new Map<number, boolean>();
+    for (const { connection, query } of statements) {
+      const lower = query.toLowerCase();
+      if (lower === "begin") open.set(connection, true);
+      // No session-level settings, locks, listeners or prepared statements.
+      expect(lower).not.toMatch(
+        /^(set (?!local)|reset|listen|prepare|discard)|pg_advisory/,
+      );
+      // SET LOCAL only inside a transaction on the same connection.
+      if (lower.startsWith("set local"))
+        expect(open.get(connection)).toBe(true);
+      if (lower === "commit" || lower === "rollback")
+        open.set(connection, false);
+    }
+    expect(
+      statements.some(({ query }) =>
+        query.toLowerCase().startsWith("set local"),
+      ),
+    ).toBe(true);
+  },
+);
