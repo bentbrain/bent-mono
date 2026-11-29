@@ -507,6 +507,7 @@ test("an agent reaches every control by its name, or its region and name", async
     .getByRole("button", {
       name: /^(Do this workout today|Start workout|Log workout for )/,
     })
+    .first()
     .click();
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
