@@ -1215,6 +1215,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     const noSubmittedBuild = index(/check-no-submissions --build-list/);
     const setup = index(/\.github\/actions\/setup/);
     const clean = index(/Require a clean checkout/);
+    const guidePictures = index(/check-guide-assets\.ts https:\/\/fitness\.bent\.build/);
     const requalifyBuild = index(/quality-build\.json/);
     const easBuild = index(/ build --profile production/);
     const verify = index(/verify-archive/);
@@ -1235,6 +1236,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       noSubmittedBuild,
       setup,
       clean,
+      guidePictures,
       requalifyBuild,
       easBuild,
       verify,
