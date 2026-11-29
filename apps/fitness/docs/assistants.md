@@ -74,7 +74,7 @@ Nothing changes until the owner opens `/proposal` and accepts. That page shows t
 
 ## Browser agents
 
-While you're signed in, the Week, Exercises, Food, Progress and Settings screens register `snapshot`, `query` and `act` tools through WebMCP (`document.modelContext`), using the [UI SDK](https://ui-sdk.dev) agent bridge. An agent built into the browser finds controls by their accessible names and uses the same buttons, links and fields you do.
+While you're signed in, the Week, Exercises, Food, Progress and Settings screens register `snapshot`, `query` and `act` tools through WebMCP (`document.modelContext`), using the [UI SDK](https://ui-sdk.dev) agent bridge. An agent built into the browser finds controls by their accessible names and uses the same buttons, links and fields you do. When a name matches more than one control, the step fails and lists each control's ref, and the agent can send the step again with one of them.
 
 On the workout screen, the agent can enter set values, tick Controlled, mark sets Done or Skip, write session notes and choose a rest length once Rest controls is open. Its set values and notes save straight away and must be written the way the field shows them, such as `12.5`. Values you've typed stay on this device until you leave the set or field. The agent is told when a value it asks for is one you typed and haven't saved, and it can't clear a set value or the rest length.
 

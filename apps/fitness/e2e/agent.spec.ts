@@ -858,8 +858,13 @@ test("an agent records a set and notes on the workout screen", async ({
     { ref: rest ?? "", action: "setValue", args: ["30"] },
   ]);
   expect(one.ok, one.error?.message).toBe(true);
-  const none = await act(page, [{ ref: rest ?? "", action: "clear" }]);
-  expect(none.error?.message).toContain("can't be cleared");
+  for (const step of [
+    { action: "clear" },
+    { action: "setValue", args: [""] },
+  ]) {
+    const none = await act(page, [{ ref: rest ?? "", ...step }]);
+    expect(none.error?.message).toContain("needs a choice");
+  }
   await expect(status).toHaveText("Unsaved input on device");
   await expect(repsField).toHaveValue("10");
   await page.locator("h1").click();

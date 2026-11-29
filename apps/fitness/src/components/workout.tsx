@@ -109,13 +109,16 @@ export function WorkoutEditor({
       ...workout.exercises.map((exercise) => exercise.prescription.rest),
     ]),
   ].sort((a, b) => a - b);
-  function setRest(restUntil: number | null) {
+  function setRest(restUntil: number | null, source?: string) {
     setNow(Date.now());
-    inputs.commit({
+    const saved = inputs.commit({
       keys: [],
       change: (current) => ({ ...current, restUntil }),
       place: "timer",
     });
+    // A person sees why on the page; an agent's press fails.
+    if (!saved && source === "agent")
+      throw new Error(`The rest timer didn't change. ${inputs.failure()}`);
   }
   const history = sync.records.filter((record) => record.id !== entry.id);
   return (
@@ -146,7 +149,10 @@ export function WorkoutEditor({
             </strong>
           </div>
           {rest > 0 && (
-            <Button appearance="ghost" onClick={() => setRest(null)}>
+            <Button
+              appearance="ghost"
+              onClick={(_event, details) => setRest(null, details.source)}
+            >
               Skip rest
             </Button>
           )}
@@ -181,12 +187,17 @@ export function WorkoutEditor({
             }))}
             value={String(restDuration)}
             onValueChange={(value) => {
-              if (value !== null) setRestDuration(Number(value));
+              const seconds = Number(value);
+              // Only an offered length; a blank one would make a 0:00 rest.
+              if (value && restChoices.includes(seconds))
+                setRestDuration(seconds);
             }}
           />
           <Button
             appearance="ghost"
-            onClick={() => setRest(Date.now() + restDuration * 1000)}
+            onClick={(_event, details) =>
+              setRest(Date.now() + restDuration * 1000, details.source)
+            }
           >
             Start new {formatDuration(restDuration)} rest
           </Button>

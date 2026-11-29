@@ -133,10 +133,12 @@ export function SelectField({
   label,
   ...props
 }: Omit<ComponentProps<typeof Select>, "contentProps"> & { label: string }) {
-  // UI SDK lets an agent clear a select even when it needs a choice.
-  useAgentCheck(label, (action) =>
-    action === "clear" && props.required
-      ? `${label} needs a choice, so it can't be cleared.`
+  // UI SDK lets an agent clear or blank a select even when it needs a choice.
+  useAgentCheck(label, (action, args) =>
+    props.required &&
+    (action === "clear" ||
+      (action === "setValue" && (args[0] === "" || args[0] === null)))
+      ? `${label} needs a choice, so it can't be cleared or left blank.`
       : undefined,
   );
   return (
