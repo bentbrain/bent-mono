@@ -27,7 +27,7 @@ async function openBodyweight(page: Page) {
     .getByRole("link", { name: "Progress", exact: true })
     .click();
   await page
-    .getByRole("navigation", { name: "Progress sections" })
+    .getByRole("navigation", { name: "Page sections" })
     .getByRole("link", { name: "Bodyweight", exact: true })
     .click();
 }
@@ -223,7 +223,25 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   await page.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Upload equipment photo").setInputFiles({
+  const upload = page.getByRole("button", { name: "Upload equipment photo" });
+  // A file Fitness doesn't store is turned away before it uploads.
+  const refused = page.waitForEvent("filechooser");
+  await upload.click();
+  await (
+    await refused
+  ).setFiles({
+    name: "synthetic-notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("not a photo"),
+  });
+  await expect(
+    page.getByText("Choose a JPEG, PNG or WebP photo."),
+  ).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await upload.click();
+  await (
+    await chooser
+  ).setFiles({
     name: "synthetic-equipment.png",
     mimeType: "image/png",
     buffer: Buffer.from(
@@ -288,9 +306,9 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   ).toBeVisible();
   await pageA2.getByLabel("Choose date").fill("2026-01-05");
   await expect(pageA2).toHaveURL(/date=2026-01-05/);
-  await expect(pageA2.getByLabel("Date", { exact: true })).toHaveValue(
-    "2026-01-05",
-  );
+  await expect(
+    pageA2.getByLabel("Date (weigh-in)", { exact: true }),
+  ).toHaveValue("2026-01-05");
   await pageA2.getByLabel("Weight · kg", { exact: true }).fill("71");
   await pageA2.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(pageA2.getByRole("status").first()).toHaveText("Saved");

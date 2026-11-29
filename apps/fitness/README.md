@@ -29,7 +29,7 @@ bun run dev
 
 [`.env.example`](.env.example) lists every setting. `FITNESS_ALLOWED_EMAILS` holds the invited addresses, each matching the account's verified primary email, and an empty list lets nobody in. Keep development and production databases and Clerk applications separate.
 
-Shared schemas, domain rules and exercise guides live in `@bent/fitness-contracts`, which the iPhone app also uses. Controls come from `@bent/ui`. Any user-visible change needs the matching change in the iPhone app; see `.agents/skills/fitness-platform-parity`.
+Shared schemas, domain rules and exercise guides live in `@bent/fitness-contracts`, which the iPhone app also uses. Every control is a [UI SDK](https://ui-sdk.dev) part, from the `@bent/ui/sdk/*` entries or `@ui-sdk/react`, so browser agents can see and use it. `bun run lint` refuses raw `button`, `input`, `select`, `textarea`, `details`, `summary`, `dialog`, `progress` and `meter` elements and Base UI imports under `src`, and names the part to use instead. `e2e/agent.spec.ts` checks that every control on each screen is named and that an agent's step reaches it by its name, or by its region and name, such as `Main navigation > Week`. Give a new control a name whose words don't appear in another control's name on the same screen, or put it in a named `PageRegion`. Any user-visible change needs the matching change in the iPhone app; see `.agents/skills/fitness-platform-parity`.
 
 ## Connect an assistant
 

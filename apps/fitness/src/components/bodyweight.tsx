@@ -196,6 +196,8 @@ export function Bodyweight({
       >
         <TextField
           label="Date"
+          // Apart from the date bar's "Choose date".
+          context="weigh-in"
           name="date"
           type="date"
           defaultValue={date}

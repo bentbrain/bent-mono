@@ -22,6 +22,7 @@ import { Onboarding, SettingsEditor } from "./settings";
 import { History } from "./history";
 import { Icon } from "./icons";
 import { Pebble } from "./pebble";
+import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 const transport = {
@@ -148,7 +149,12 @@ function Account({ owner }: { owner: string }) {
     <div className="app-shell">
       <AgentBridge />
       <ConfirmDialog />
-      <header className="app-header">
+      <PageRegion
+        kind="banner"
+        render={<header />}
+        className="app-header"
+        aria-label="App header"
+      >
         <Button
           className="wordmark pebble-brand"
           render={
@@ -208,8 +214,8 @@ function Account({ owner }: { owner: string }) {
           </Button>
           <UserButton userProfileMode="navigation" userProfileUrl="/account" />
         </div>
-      </header>
-      <nav className="navigation" aria-label="Main navigation">
+      </PageRegion>
+      <PageRegion className="navigation" aria-label="Main navigation">
         {navigation.map((item) => (
           <Button
             key={item.to}
@@ -224,7 +230,7 @@ function Account({ owner }: { owner: string }) {
             {item.name}
           </Button>
         ))}
-      </nav>
+      </PageRegion>
       <main className="content">
         {sync.error && (
           <div className="error" role="alert">

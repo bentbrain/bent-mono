@@ -44,6 +44,9 @@ test("the guide follows the configured endpoint, or says it isn't configured", (
   const missing = assistantGuide({ resource: null, planning: true });
   expect(missing).toContain("assistant connection isn't configured");
   expect(missing).not.toContain("/api/mcp");
+  // Both say how a browser agent names a control in a region.
+  for (const guide of [local, missing])
+    expect(guide).toContain("`Main navigation > Week`");
 });
 
 const configKeys = [

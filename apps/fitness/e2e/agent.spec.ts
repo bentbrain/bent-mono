@@ -147,6 +147,10 @@ test("an agent finds every control by name on each screen", async ({
     ["/", ["Week", "Exercises", "Food", "Progress", "Settings"]],
     ["/guides", ["Goblet squat"]],
     [
+      "/guides?exercise=squat",
+      ["All exercises", "Report a problem with this illustration"],
+    ],
+    [
       "/food",
       [
         "Add food",
@@ -158,6 +162,7 @@ test("an agent finds every control by name on each screen", async ({
     ["/progress", ["Sessions", "Bodyweight"]],
     ["/history", ["Overview"]],
     ["/body", ["Save weigh-in"]],
+    ["/run", ["Save run"]],
     [
       "/settings",
       [
@@ -165,6 +170,7 @@ test("an agent finds every control by name on each screen", async ({
         "Export account data and photos",
         "Goal",
         "Display units",
+        "Upload equipment photo",
       ],
     ],
     ["/schedule", ["Save settings"]],
@@ -196,7 +202,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
     ["2026-01-05", "70.25"],
     ["2026-01-06", "71.2"],
   ]) {
-    await page.getByLabel("Date", { exact: true }).fill(date);
+    await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
     await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
     await page.getByRole("button", { name: "Save weigh-in" }).click();
     await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -269,7 +275,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await setupClerkTestingToken({ page: other });
   await other.goto("/body");
   await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await other.getByLabel("Date", { exact: true }).fill("2026-01-04");
+  await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-04");
   await other.getByLabel("Weight · kg", { exact: true }).fill("70");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
@@ -277,7 +283,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(slider).toHaveAttribute("aria-valuenow", "3");
   await expect(card).toContainText("Tue 6 Jan 2026");
   // Saving a new weight for that date updates what the slider reads.
-  await other.getByLabel("Date", { exact: true }).fill("2026-01-06");
+  await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-06");
   await other.getByLabel("Weight · kg", { exact: true }).fill("72");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
@@ -319,6 +325,84 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(
     page.getByRole("meter", { name: "Calories toward the daily target" }),
   ).toHaveAttribute("aria-valuetext", "0 of 2400 kcal");
+});
+
+test("an agent reaches every control by its name, or its region and name", async ({
+  page,
+}) => {
+  // Records on the account, so lists and rows have controls of their own.
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByLabel("Save as a regular meal").check();
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.goto("/body");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // The control a step's name finds, from what an expect step reports.
+  const finds = async (ref: string) => {
+    const { error } = await act(page, [
+      { ref, action: "expect", args: ["not this value"] },
+    ]);
+    return /\((c\d+)\) is /.exec(error?.message ?? "")?.[1];
+  };
+  for (const path of [
+    "/",
+    "/guides",
+    "/guides?exercise=squat",
+    "/food",
+    "/progress",
+    "/history",
+    "/body",
+    "/run",
+    "/settings",
+    "/schedule",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    const entries = await snapshot(page);
+    const regions = entries.filter(
+      (entry) => entry.component === "page-region",
+    );
+    for (const entry of entries) {
+      if (entry.component === "page-region" || !entry.label) continue;
+      if ((await finds(entry.label)) === entry.ref) continue;
+      let reached = false;
+      for (const region of regions)
+        if ((await finds(`${region.label} > ${entry.label}`)) === entry.ref) {
+          reached = true;
+          break;
+        }
+      expect(
+        reached,
+        `${path}: no step name reaches ${entry.component} ${entry.ref} "${entry.label}"`,
+      ).toBe(true);
+    }
+  }
+  // The examples the assistant guide gives.
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const moved = await act(page, [
+    { ref: "Main navigation > Week", action: "press" },
+  ]);
+  expect(moved.ok, moved.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/(\?|$)/);
+  await page.goto("/progress");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const sessions = await act(page, [
+    { ref: "Page sections > Sessions", action: "press" },
+  ]);
+  expect(sessions.ok, sessions.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/history/);
+  const settings = await act(page, [
+    { ref: "App header > Settings", action: "press" },
+  ]);
+  expect(settings.ok, settings.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/settings/);
 });
 
 test("an agent moves between sections by pressing links", async ({ page }) => {

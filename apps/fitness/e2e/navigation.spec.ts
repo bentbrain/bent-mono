@@ -597,7 +597,7 @@ async function openBodyweight(page: Page) {
     .getByRole("link", { name: "Progress", exact: true })
     .click();
   await page
-    .getByRole("navigation", { name: "Progress sections" })
+    .getByRole("navigation", { name: "Page sections" })
     .getByRole("link", { name: "Bodyweight", exact: true })
     .click();
 }
@@ -1197,7 +1197,7 @@ test("food entries can be edited and removed, and the body chart labels recorded
     ["2026-01-05", "70.25"],
     ["2026-01-06", "71.2"],
   ]) {
-    await page.getByLabel("Date", { exact: true }).fill(date);
+    await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
     await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
     await page.getByRole("button", { name: "Save weigh-in" }).click();
     await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -1361,8 +1361,8 @@ test("sections open offline on their first visit and typed workout values save a
   ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
   const sections = [
     { nav: "Main navigation", name: "Progress", heading: "Progress" },
-    { nav: "Progress sections", name: "Sessions", heading: "History" },
-    { nav: "Progress sections", name: "Bodyweight", heading: "Bodyweight" },
+    { nav: "Page sections", name: "Sessions", heading: "History" },
+    { nav: "Page sections", name: "Bodyweight", heading: "Bodyweight" },
     { nav: "Main navigation", name: "Exercises", heading: "Exercises" },
     { nav: "Main navigation", name: "Food", heading: "Food" },
     { nav: "Main navigation", name: "Week", heading: "Your week" },
@@ -2213,12 +2213,12 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   ).toContainText("each side");
   // Bodyweight compares averages only with enough weigh-ins.
   await openBodyweight(page);
-  await page.getByLabel("Date", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
   await page.getByLabel("Weight · kg", { exact: true }).fill("70");
   await page.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await page
-    .getByRole("navigation", { name: "Progress sections" })
+    .getByRole("navigation", { name: "Page sections" })
     .getByRole("link", { name: "Overview", exact: true })
     .click();
   await expect(page.locator(".weight-summary")).toContainText("70.0 kg");
@@ -2226,7 +2226,7 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
     "Record more than 7 weigh-ins to compare averages.",
   );
   await page
-    .getByRole("navigation", { name: "Progress sections" })
+    .getByRole("navigation", { name: "Page sections" })
     .getByRole("link", { name: "Sessions", exact: true })
     .click();
   await expect(page).toHaveURL(/\/history$/);

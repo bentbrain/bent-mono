@@ -21,7 +21,7 @@ Each app uses its platform's controls and conventions for the shared design.
 
 | iPhone app | Website |
 | --- | --- |
-| SwiftUI lists, sheets and native date pickers | Semantic HTML, `<dialog class="sheet">`, `<input type="date">` |
+| SwiftUI lists, sheets and native date pickers | Semantic HTML with UI SDK parts: a `Dialog` sheet, an `Input` of type `date` |
 | SF Symbols | Line icons in `src/components/icons.tsx` |
 | Haptics and VoiceOver hints | Focus handling, `aria-live` announcements and visually hidden text |
 | Drag in edit mode | Pointer drag for mouse and touch, plus arrow keys on a focused handle |
