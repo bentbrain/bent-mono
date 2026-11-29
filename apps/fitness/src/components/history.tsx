@@ -613,14 +613,18 @@ export function withPlaces(labels: string[]) {
  * the name, shortened, so a long name can't hide which session it is.
  */
 export function approvalNames(sessions: { date: string; name: string }[]) {
-  const keys = sessions.map(({ date, name }) => `${date}:${name}`);
-  return sessions.map(({ date, name }, index) => {
+  // Sessions are told apart by the words the person reads.
+  const shown = sessions.map(({ date, name }) => ({
+    day: formatDate(date),
+    short: name.length > 60 ? `${name.slice(0, 59)}…` : name,
+  }));
+  const keys = shown.map(({ day, short }) => `${day}:${short}`);
+  return shown.map(({ day, short }, index) => {
     const same = keys.flatMap((key, at) => (key === keys[index] ? [at] : []));
     const place =
       same.length > 1
         ? `, session ${same.indexOf(index) + 1} of ${same.length}`
         : "";
-    const short = name.length > 60 ? `${name.slice(0, 59)}…` : name;
-    return `${formatDate(date)}${place}: ${short}`;
+    return `${day}${place}: ${short}`;
   });
 }

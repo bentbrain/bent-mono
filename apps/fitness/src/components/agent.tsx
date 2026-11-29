@@ -116,13 +116,15 @@ const changedMessage = (words: string) =>
   `What "${words}" acts on changed or left the page while the person was deciding, so nothing was done. Send the step again to ask about the current version.`;
 
 /** Whether a control on the page still carries this approval, as UI SDK reads it. */
-function approvedControlPresent(confirm: string) {
-  return Array.from(document.querySelectorAll("[data-agent-confirm]")).some(
-    (element) =>
-      element.isConnected &&
-      (element.getAttribute("data-agent-confirm") ?? "")
-        .trim()
-        .slice(0, 200) === confirm,
+function approvalOf(element: Element) {
+  return (element.getAttribute("data-agent-confirm") ?? "")
+    .trim()
+    .slice(0, 200);
+}
+
+function approvedControl(confirm: string) {
+  return Array.from(document.querySelectorAll("[data-agent-confirm]")).find(
+    (element) => element.isConnected && approvalOf(element) === confirm,
   );
 }
 
@@ -196,11 +198,14 @@ function createBridge(): Bridge {
         throw new Error(
           "The person is answering a question in the app. Try again after they answer.",
         );
+      // UI SDK presses the control it found, even after it has left the page,
+      // as when another tab removed its record or the section redrew it.
+      // Then nothing runs, so the person approves that control alone.
+      const control = approvedControl(step.confirm);
+      if (!control) throw new Error(changedMessage(words));
       signal.addEventListener("abort", closeLater, { once: true });
       if (!(await question(words)) || !live()) return false;
-      // UI SDK presses the control it found, even if it has since left the
-      // page, as when another tab removed its record. Then nothing runs.
-      if (!approvedControlPresent(step.confirm))
+      if (!control.isConnected || approvalOf(control) !== step.confirm)
         throw new Error(changedMessage(words));
       return true;
     },

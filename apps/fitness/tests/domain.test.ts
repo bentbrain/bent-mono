@@ -1231,6 +1231,17 @@ describe("history labels", () => {
     expect(names[1]).toMatch(/^Sun 29 Nov 2026, session 2 of 2: Strength/);
     for (const name of names) expect(name.length).toBeLessThan(120);
   });
+  test("long names that shorten to the same words show their place", () => {
+    const start = "Strength ".repeat(8);
+    const names = approvalNames([
+      { date: "2026-11-29", name: `${start}Upper body` },
+      { date: "2026-11-29", name: `${start}Lower body` },
+      { date: "2026-11-29", name: "Easy run" },
+    ]);
+    expect(names[0]).toMatch(/^Sun 29 Nov 2026, session 1 of 2: Strength/);
+    expect(names[1]).toMatch(/^Sun 29 Nov 2026, session 2 of 2: Strength/);
+    expect(names[2]).toBe("Sun 29 Nov 2026: Easy run");
+  });
 });
 
 describe("workout control names", () => {
