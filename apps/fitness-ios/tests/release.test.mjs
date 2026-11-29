@@ -14,7 +14,6 @@ import {
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { brotliCompressSync, gzipSync } from "node:zlib";
 import {
   appGroup,
   checkAppContents,
@@ -40,9 +39,7 @@ import {
   appConfigMetadata,
   staticEasFiles,
   writeStaticEasDir,
-  buildDownloads,
   checkNoSubmissions,
-  curlConfig,
   submissionsQuery,
   oauthFromEnvironment,
   oauthFromFile,
@@ -54,12 +51,23 @@ import {
   configSummary,
   options,
   summaryMarkdown,
-  checkBuild,
+  buildJobRecord,
+  buildJobRecordFromFile,
+  decodeBuildJob,
+  checkLocalBuildPlugin,
+  checkNoEarlierSubmit,
+  checkPluginVersion,
+  currentRun,
+  failedBuildPhase,
+  releaseJobs,
+  submissionIdFrom,
+  submissionQuery,
+  submissionStatus,
+  submitStep,
   carriesParameters,
   checkClientAtIssuer,
   checkIosBuild,
   commitBuildIds,
-  submissionStatus,
   checkEasJson,
   checkEmbeddedConfig,
   checkOAuthSettings,
@@ -69,7 +77,6 @@ import {
   checkSignedEntitlements,
   checkSignedExtensionEntitlements,
   checkXcodeLog,
-  logText,
   effectiveIosProfile,
   parseEnvList,
   projectIdFrom,
@@ -195,25 +202,113 @@ describe("committed release settings", () => {
     expect(() => projectIdFrom("export default {}")).toThrow("EAS project ID");
   });
 
-  test("the EAS build hook checks the image's Xcode", () => {
+  test("the EAS build hook checks the runner's Xcode", () => {
     const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
     expect(scripts["eas-build-post-install"]).toBe("node scripts/native.mjs xcode 26.6");
-    expect(() => checkXcodeLog(["Verified Xcode 26.5."])).toThrow("Xcode 26.6");
-    expect(() => checkXcodeLog(["...", "Verified Xcode 26.6.\n"])).not.toThrow();
+    expect(() => checkXcodeLog("[POST_INSTALL_HOOK] Verified Xcode 26.5.\n")).toThrow("Xcode 26.6");
+    expect(() => checkXcodeLog("...\n[POST_INSTALL_HOOK] Verified Xcode 26.6.\n")).not.toThrow();
+    expect(() => checkXcodeLog(undefined)).toThrow("Xcode 26.6");
   });
 
-  test("reads build logs that EAS serves compressed", () => {
-    const log = "[INSTALL_DEPENDENCIES] Verified Xcode 26.6.\n";
-    expect(logText(brotliCompressSync(Buffer.from(log)))).toBe(log);
-    expect(logText(gzipSync(Buffer.from(log)))).toBe(log);
-    expect(logText(Buffer.from(log))).toBe(log);
-    const banner = "===== Starting build =====\nVerified Xcode 26.6.\n";
-    expect(logText(Buffer.from(banner))).toBe(banner);
-    expect(logText(Buffer.from([0xff, 0xfe, 0x00, 0x80]))).toBe("");
-    const truncated = gzipSync(Buffer.from(log.repeat(100))).subarray(0, 40);
-    expect(logText(truncated)).toBe("");
-    expect(() => checkXcodeLog([logText(truncated), logText(brotliCompressSync(Buffer.from(log)))])).not.toThrow();
-    expect(() => checkXcodeLog([logText(brotliCompressSync(Buffer.from(log)))])).not.toThrow();
+  test("a failed build names only the phase it stopped in, in capitals", () => {
+    const lines = (...rows) => `${rows.join("\n")}\n`;
+    const start = [
+      "[SETUP_WORKINGDIR] Preparing workingdir /runner/temp/eas-local",
+      "\u001b[33m[INSTALL_DEPENDENCIES]\u001b[39m bun install --frozen-lockfile",
+      "[INSTALL_DEPENDENCIES] Error: a dependency printed this and the phase still passed",
+      "[PREPARE_CREDENTIALS] Using distribution certificate",
+      "[INSTALL_PODS] Installing pods",
+      "    at owner@example.invalid https://storage.example.invalid/?X-Amz-Signature=x",
+    ];
+    const cleanup = ["[CLEAN_UP_CREDENTIALS] Removing keychain", "[ON_BUILD_COMPLETE_HOOK] Running hook"];
+    // The failed phase reports its error, then the cleanup phases log after it.
+    expect(
+      failedBuildPhase(
+        lines(...start, "[INSTALL_PODS] Error: Compatible versions of some pods could not be resolved.", ...cleanup),
+      ),
+    ).toBe("INSTALL_PODS");
+    // An unknown error is an empty message before the stack.
+    expect(
+      failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "Error: spawn fastlane ENOENT", "    at spawn", ...cleanup)),
+    ).toBe("RUN_FASTLANE");
+    // Cleanup that fails after the build passed names the cleanup phase.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[RUN_FASTLANE] Archive succeeded",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("CLEAN_UP_CREDENTIALS");
+    // A phase that failed while cleanup failed too still names the phase that failed first.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[INSTALL_PODS] Error: pods",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("INSTALL_PODS");
+    // A blank line Fastlane prints during a successful export is no error report.
+    expect(
+      failedBuildPhase(
+        lines(
+          ...start,
+          "[RUN_FASTLANE] ** EXPORT SUCCEEDED **",
+          "[RUN_FASTLANE] ",
+          "[RUN_FASTLANE] Successfully exported and signed the ipa file",
+          "[CLEAN_UP_CREDENTIALS] Error: The keychain could not be removed.",
+        ),
+      ),
+    ).toBe("CLEAN_UP_CREDENTIALS");
+    expect(failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "[RUN_FASTLANE] done", ...cleanup))).toBe(
+      "RUN_FASTLANE",
+    );
+    expect(failedBuildPhase(lines(...start, "[RUN_FASTLANE] ", "    at Object.<anonymous> (fastlane.js:1:1)"))).toBe(
+      "RUN_FASTLANE",
+    );
+    // Without a report, the last phase before cleanup.
+    expect(failedBuildPhase(lines(...start, ...cleanup))).toBe("INSTALL_PODS");
+    expect(failedBuildPhase(lines("[CLEAN_UP_CREDENTIALS] Removing keychain"))).toBe("CLEAN_UP_CREDENTIALS");
+    expect(failedBuildPhase("plain output\n[Run fastlane] custom step\n[lowercase] x\n")).toBeNull();
+    expect(failedBuildPhase(`[${"A".repeat(65)}] too long`)).toBeNull();
+  });
+
+  test("the local build plugin is the one this EAS CLI would fetch", () => {
+    const plugin = { name: "eas-cli-local-build-plugin", version: "27.11.0" };
+    expect(() => checkPluginVersion(plugin, "27.11.0")).not.toThrow();
+    for (const [found, version] of [
+      [{ ...plugin, version: "27.10.0" }, "27.11.0"],
+      [{ ...plugin, name: "eas-cli-local-build-plugin-fork" }, "27.11.0"],
+      [plugin, undefined],
+      [null, "27.11.0"],
+    ])
+      expect(() => checkPluginVersion(found, version)).toThrow(
+        "eas-cli-local-build-plugin at the EAS CLI's build job version",
+      );
+    // The job version comes from the EAS CLI's own @expo/eas-build-job, as `eas build --local` reads it.
+    const root = mkdtempSync(join(tmpdir(), "release-plugin-"));
+    try {
+      const pluginPackage = join(root, "plugin.json");
+      writeFileSync(pluginPackage, JSON.stringify(plugin));
+      /** An EAS CLI install whose @expo/eas-build-job reports `version`; returns its package.json. */
+      const cliWithJob = (name, version) => {
+        const cli = join(root, name, "node_modules/eas-cli");
+        const job = join(root, name, "node_modules/@expo/eas-build-job");
+        mkdirSync(cli, { recursive: true });
+        mkdirSync(job, { recursive: true });
+        writeFileSync(join(cli, "package.json"), JSON.stringify({ name: "eas-cli", version: "27.11.0" }));
+        writeFileSync(join(job, "package.json"), JSON.stringify({ name: "@expo/eas-build-job", main: "index.js" }));
+        writeFileSync(join(job, "index.js"), `exports.version = ${JSON.stringify(version)};`);
+        return join(cli, "package.json");
+      };
+      expect(() => checkLocalBuildPlugin(cliWithJob("same", "27.11.0"), pluginPackage)).not.toThrow();
+      expect(() => checkLocalBuildPlugin(cliWithJob("newer", "27.12.0"), pluginPackage)).toThrow("build job version");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -573,7 +668,7 @@ describe("release admission", () => {
     });
   });
 
-  test("the release prints only its status, build, version and build number", () => {
+  test("the release prints only its status, version and build number", () => {
     expect(
       summary({
         sha,
@@ -584,7 +679,7 @@ describe("release admission", () => {
         oauthClientId: "c",
         quality: {},
       }),
-    ).toEqual({ status: "submitted", buildId: build.id, version: "1.0.0", buildNumber: "7" });
+    ).toEqual({ status: "submitted", version: "1.0.0", buildNumber: "7" });
   });
 
   test("the production EAS environment carries the OAuth issuer and client", () => {
@@ -621,21 +716,52 @@ describe("release admission", () => {
 });
 
 describe("the built app", () => {
-  test("the EAS build must be the finished production build of the exact commit", () => {
-    expect(checkBuild([build], { sha, projectId })).toBe(build);
+  test("the archive must carry the version and build number its build job names", () => {
+    const input = {
+      job: { platform: "ios", version: { buildNumber: "14" }, secrets: { buildCredentials: {} } },
+      metadata: {
+        buildProfile: "production",
+        distribution: "store",
+        gitCommitHash: sha,
+        appVersion: "1.0.0",
+        appBuildVersion: "14",
+      },
+    };
+    expect(buildJobRecord(input, sha)).toEqual({ sha, version: "1.0.0", buildNumber: "14" });
     for (const change of [
-      { status: "ERRORED" },
-      { gitCommitHash: "b".repeat(40) },
-      { buildProfile: "development" },
-      { appIdentifier: "build.bent.fitness.dev" },
-      { isForIosSimulator: true },
-      { app: { id: "00000000-0000-4000-8000-000000000000" } },
-      { artifacts: {} },
+      { job: { ...input.job, platform: "android" } },
+      { job: { ...input.job, secrets: {} } },
+      { metadata: { ...input.metadata, buildProfile: "development" } },
+      { metadata: { ...input.metadata, distribution: "internal" } },
+      { metadata: { ...input.metadata, gitCommitHash: "b".repeat(40) } },
     ])
-      expect(() => checkBuild([{ ...build, ...change }], { sha, projectId })).toThrow(
-        "not the finished production build",
+      expect(() => buildJobRecord({ ...input, ...change }, sha)).toThrow(
+        "not a production store build of the qualified commit",
       );
-    expect(() => checkBuild([build, build], { sha, projectId })).toThrow("exactly one build");
+    for (const change of [
+      { job: { ...input.job, version: { buildNumber: 14 } } },
+      { job: { ...input.job, version: {} } },
+      { metadata: { ...input.metadata, appBuildVersion: "13" } },
+      { metadata: { ...input.metadata, appVersion: "1.0.0 | x" } },
+    ])
+      expect(() => buildJobRecord({ ...input, ...change }, sha)).toThrow("malformed version or build number");
+    expect(() => buildJobRecord(undefined, sha)).toThrow("not a production store build");
+    // The EAS CLI hands the job over as base64 JSON.
+    expect(decodeBuildJob(Buffer.from(JSON.stringify(input)).toString("base64"))).toEqual(input);
+    expect(() => decodeBuildJob("not base64 json")).toThrow("not valid base64 JSON");
+    expect(() => decodeBuildJob(undefined)).toThrow("not valid base64 JSON");
+    // Read back from its file, the record is checked again.
+    expect(buildJobRecordFromFile({ sha, version: "1.0.0", buildNumber: "14", extra: "x" })).toEqual({
+      sha,
+      version: "1.0.0",
+      buildNumber: "14",
+    });
+    for (const record of [
+      { sha: "abc", version: "1.0.0", buildNumber: "14" },
+      { sha, version: "<b>", buildNumber: "14" },
+      null,
+    ])
+      expect(() => buildJobRecordFromFile(record)).toThrow("not a commit or an app version");
   });
 
   test("the build embeds the production app config with the checked OAuth issuer and client", () => {
@@ -922,9 +1048,12 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(job.environment).toEqual({ name: "fitness-ios-production" });
     expect(job["runs-on"]).toBe("macos-26");
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(240);
-    // Every run builds from the checkout; no step runs only sometimes.
-    for (const step of steps.slice(0, -1)) expect(step.if).toBeUndefined();
-    expect(source).not.toMatch(/build_id ==|build_id !=|build:view|inputs\.build_id/);
+    // Every run builds from the checkout. Only the failed build's phase report and the cleanup run conditionally.
+    const report = steps[index(/build-phase --log/)];
+    expect(report.if).toBe("failure() && steps.build.outcome == 'failure'");
+    expect(steps[index(/ build --local --profile production/)].id).toBe("build");
+    for (const step of steps.slice(0, -1)) if (step !== report) expect(step.if).toBeUndefined();
+    expect(source).not.toMatch(/build_id|BUILD_ID|build:view|inputs\.build_id|--id "/);
   });
 
   test("grants read permissions only", () => {
@@ -936,7 +1065,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(workflow.env).toBeUndefined();
     expect(job.env).toEqual({ RELEASE_SHA: "${{ github.sha }}" });
     const withToken = steps.filter((step) => step.env?.EXPO_TOKEN !== undefined);
-    expect(withToken).toHaveLength(8);
+    expect(withToken).toHaveLength(7);
     for (const step of steps) {
       expect(Boolean(step.env?.EXPO_TOKEN)).toBe(runsEas(step) || callsExpo(step));
       if (step.env?.EXPO_TOKEN) {
@@ -948,7 +1077,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     }
     // The GraphQL lookups read the token from stdin as a header line, never as curl config or an argument.
     const lookups = steps.filter(callsExpo);
-    expect(lookups).toHaveLength(3);
+    expect(lookups).toHaveLength(2);
     for (const lookup of lookups) {
       expect(lookup.run).toContain(`printf 'Authorization: Bearer %s\\n' "$EXPO_TOKEN" | curl -q --fail`);
       expect(lookup.run).toContain("--header @-");
@@ -960,10 +1089,13 @@ describe("the Deploy Fitness iOS workflow", () => {
       /\.github\/actions\/setup/,
       /npm install/,
       /check-no-submissions --build-list/,
-      /check-no-submissions --build-id/,
+      /check-no-earlier-submit/,
+      /xcode-select/,
+      /build-phase/,
       /verify-archive/,
       /oauth-env/,
       /node "\$checks" admit$/m,
+      /submission-query --submit-output/,
       /submission-status/,
     ])
       expect(steps[index(pattern)].env?.EXPO_TOKEN).toBeUndefined();
@@ -975,19 +1107,22 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(eas.map((step) => step.name)).toEqual([
       "Read the production EAS environment",
       "List EAS builds of the commit",
-      "Build on EAS",
+      "Build on the runner",
       "Read the production EAS environment again",
       "Submit the build to TestFlight",
     ]);
     for (const step of eas) {
       expect(step.run).toContain("umask 077");
+      // The build keeps its output and errors in one log, in order, so a failure names the phase it stopped in.
       expect(step.run).toMatch(
-        /> "\$RUNNER_TEMP\/eas-[a-z-]+\.(json|txt|out)" 2> "\$RUNNER_TEMP\/eas-[a-z-]+\.err" \|\| status=\$\?/,
+        step.name === "Build on the runner"
+          ? /> "\$RUNNER_TEMP\/eas-build\.log" 2>&1 \|\| status=\$\?/
+          : /> "\$RUNNER_TEMP\/eas-[a-z-]+\.(json|txt|out)" 2> "\$RUNNER_TEMP\/eas-[a-z-]+\.err" \|\| status=\$\?/,
       );
       expect(step.run).toMatch(/echo "eas [a-z:]+ failed \(exit \$status\)\." >&2/);
     }
     const cleanup = steps.at(-1).run;
-    for (const file of source.matchAll(/"\$RUNNER_TEMP\/(eas-[a-z-]+\.(?:err|out|txt|json))"/g))
+    for (const file of source.matchAll(/"\$RUNNER_TEMP\/(eas-[a-z-]+\.(?:err|out|txt|json|log))"/g))
       expect(cleanup).toContain(`"$RUNNER_TEMP/${file[1]}"`);
   });
 
@@ -1029,10 +1164,12 @@ describe("the Deploy Fitness iOS workflow", () => {
         }
       }
       // The captures hold the output, privately, for the steps that parse it.
-      const capture = join(root, "eas-build.json");
+      const capture = join(root, "eas-build.log");
       expect(readFileSync(capture, "utf8")).toContain("X-Amz-Signature");
+      expect(readFileSync(capture, "utf8")).toContain(email);
       expect(statSync(capture).mode & 0o777).toBe(0o600);
-      expect(statSync(join(root, "eas-build.err")).mode & 0o777).toBe(0o600);
+      expect(statSync(join(root, "eas-submit.err")).mode & 0o777).toBe(0o600);
+      expect(statSync(join(root, "ipa")).mode & 0o777).toBe(0o700);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1060,9 +1197,14 @@ describe("the Deploy Fitness iOS workflow", () => {
           encoding: "utf8",
           timeout: 60_000,
         });
+      writeFileSync(join(root, "oauth.json"), JSON.stringify({ issuer: "https://clerk.example.com", clientId: "c" }));
       for (const [capture, parse, message] of [
         [/ build:list --platform ios/, /submissions-query --build-list/, "The EAS build list was not valid JSON."],
-        [/ build --profile production/, /verify-archive/, "The EAS build response was not valid JSON."],
+        [
+          / submit --profile production/,
+          /submission-query --submit-output/,
+          "The EAS submit output does not name exactly one submission of this project.",
+        ],
       ]) {
         const captured = runStep(steps[index(capture)], join(root, "eas-static"));
         expect(captured.status).toBe(0);
@@ -1096,19 +1238,26 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(source).not.toMatch(/upload-artifact|actions\/cache/);
     const cleanup = steps.at(-1);
     expect(cleanup.if).toBe("always()");
-    for (const path of ["ipa", "eas-build.json", "eas-existing.json", "eas-submitted.json", "eas-cli", "eas-static"])
+    for (const path of [
+      "ipa",
+      "eas-local",
+      "eas-build.log",
+      "build-job.json",
+      "eas-existing.json",
+      "eas-submission-query.json",
+      "eas-submitted.json",
+      "eas-cli",
+      "eas-plugin",
+      "eas-static",
+    ])
       expect(cleanup.run).toContain(`"$RUNNER_TEMP/${path}"`);
-    // Only the build ID leaves a step as an output; nothing is written to the job's environment.
-    expect(source.match(/GITHUB_OUTPUT/g)).toHaveLength(1);
-    // The build ID is checked as a UUID before it is written.
-    const verify = steps[index(/verify-archive/)].run;
-    expect(verify).toContain('build_id="$(node "$checks" build-id --file "$RUNNER_TEMP/verified.json")"');
-    expect(verify).toContain('echo "build_id=$build_id" >> "$GITHUB_OUTPUT"');
-    expect(verify).not.toContain("node -p");
+    // No step passes data to another through outputs or the job's environment.
+    expect(source).not.toContain("GITHUB_OUTPUT");
     expect(source).not.toContain("GITHUB_ENV");
     // The OAuth settings reach later steps as a private file, passed by path and removed at the end.
     expect(steps[index(/oauth-env/)].run).toContain('--out "$RUNNER_TEMP/oauth.json"');
     expect(steps[index(/verify-archive/)].run).toContain('--oauth-file "$RUNNER_TEMP/oauth.json"');
+    expect(steps[index(/verify-archive/)].run).toContain('--archive "$RUNNER_TEMP/ipa/app.ipa"');
     expect(cleanup.run).toContain('"$RUNNER_TEMP/oauth.json"');
     // Each admission reads them from the file into its own shell, never a step's env block.
     const admissions = steps.filter((step) => /node "\$checks" admit\b/.test(step.run ?? ""));
@@ -1128,40 +1277,102 @@ describe("the Deploy Fitness iOS workflow", () => {
     for (const step of steps) expect(JSON.stringify(step.env ?? {})).not.toContain("OAUTH");
   });
 
-  test("downloads through curl configs, following HTTPS redirects only, and shows only curl's exit code", () => {
-    const verify = steps[index(/verify-archive/)];
-    expect(verify.run).toContain("check-build");
-    const curl = verify.run.split("\n").find((line) => /\bcurl -/.test(line));
-    expect(curl.trim().startsWith("curl -q ")).toBe(true);
-    for (const flag of [
-      "--fail",
-      "--silent",
-      "--location",
-      "--max-redirs 5",
-      "--proto '=https'",
-      "--proto-redir '=https'",
-      "--globoff",
-    ])
-      expect(curl).toContain(flag);
-    expect(verify.run).toContain('--max-time "$2" --config "$1" 2>/dev/null');
-    expect(verify.run).toContain('download "$downloads/archive.curlrc" 1200');
-    expect(verify.run).toContain('for config in "$downloads"/log-*.curlrc; do');
-    expect(verify.run).not.toMatch(/archive-url|log-urls|\$\(cat|set -x|echo "?\$url/);
-    expect(verify.run).toContain('echo "The build archive could not be downloaded (curl exit $status)." >&2');
+  test("builds on the runner with the pinned plugin, which never receives the Expo token", () => {
+    const build = steps[index(/ build --local --profile production/)];
+    expect(build.name).toBe("Build on the runner");
+    expect(build.run).toContain('--output "$RUNNER_TEMP/ipa/app.ipa"');
+    expect(build.run).not.toMatch(/--json|--wait|--auto-submit/);
+    expect(build.env).toMatchObject({
+      EAS_LOCAL_BUILD_PLUGIN_PATH: "${{ github.workspace }}/apps/fitness-ios/scripts/local-build-plugin.sh",
+      EAS_LOCAL_BUILD_WORKINGDIR: "${{ runner.temp }}/eas-local",
+    });
+    // The plugin is installed at the EAS CLI's version without install scripts, and checked against the CLI.
+    const install = steps[index(/check-config/)].run;
+    expect(install).toContain('--ignore-scripts \\\n  "eas-cli-local-build-plugin@$version"');
+    expect(install).toContain(
+      '--plugin-package "$RUNNER_TEMP/eas-plugin/node_modules/eas-cli-local-build-plugin/package.json"',
+    );
+    // Xcode 26.6 is selected and checked after the workspace install, before the build.
+    const xcode = index(/xcode-select/);
+    expect(steps[xcode].run).toContain("sudo xcode-select -s /Applications/Xcode_26.6.app");
+    expect(steps[xcode].run).toContain("node apps/fitness-ios/scripts/native.mjs xcode 26.6");
+    expect(xcode).toBeGreaterThan(index(/\.github\/actions\/setup/));
+    expect(xcode).toBeLessThan(index(/ build --local --profile production/));
+    // The verified archive is the one submitted.
+    expect(steps[index(/ submit --profile production/)].run).toContain('--path "$RUNNER_TEMP/ipa/app.ipa"');
+  });
+
+  test("the plugin wrapper records the build job, then starts the pinned plugin without the Expo token", () => {
+    const wrapper = new URL("../scripts/local-build-plugin.sh", import.meta.url).pathname;
+    expect(statSync(wrapper).mode & 0o111).toBe(0o111);
+    const root = mkdtempSync(join(tmpdir(), "release-plugin-wrapper-"));
+    try {
+      const bin = join(root, "eas-plugin/node_modules/eas-cli-local-build-plugin/bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(
+        join(bin, "run"),
+        "process.stdout.write(JSON.stringify({ token: process.env.EXPO_TOKEN ?? null, input: Boolean(process.env.EAS_LOCAL_BUILD_PLUGIN_INPUT) }));",
+      );
+      const input = {
+        job: { platform: "ios", version: { buildNumber: "14" }, secrets: { buildCredentials: { p12: "synthetic" } } },
+        metadata: {
+          buildProfile: "production",
+          distribution: "store",
+          gitCommitHash: sha,
+          appVersion: "1.0.0",
+          appBuildVersion: "14",
+        },
+      };
+      const runWrapper = (job) =>
+        spawnSync(wrapper, [], {
+          encoding: "utf8",
+          timeout: 30_000,
+          env: {
+            PATH: process.env.PATH,
+            RUNNER_TEMP: root,
+            RELEASE_SHA: sha,
+            EXPO_TOKEN: "expo_synthetic_token",
+            EAS_LOCAL_BUILD_PLUGIN_INPUT: Buffer.from(JSON.stringify(job)).toString("base64"),
+          },
+        });
+      const result = runWrapper(input);
+      expect(result.status).toBe(0);
+      const [recorded, plugin] = result.stdout.trim().split("\n");
+      expect(recorded).toBe("The local build job builds 1.0.0 (14) of the qualified commit.");
+      expect(JSON.parse(plugin)).toEqual({ token: null, input: true });
+      const record = join(root, "build-job.json");
+      const recordText = readFileSync(record, "utf8");
+      expect(JSON.parse(recordText)).toEqual({ sha, version: "1.0.0", buildNumber: "14" });
+      expect(recordText).not.toContain("synthetic");
+      expect(statSync(record).mode & 0o777).toBe(0o600);
+      // A job for another commit stops before the plugin starts.
+      rmSync(record);
+      const other = runWrapper({ ...input, metadata: { ...input.metadata, gitCommitHash: "b".repeat(40) } });
+      expect(other.status).not.toBe(0);
+      expect(other.stdout).toBe("");
+      expect(other.stderr.trim()).toBe("The local build job is not a production store build of the qualified commit.");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("submits once without letting EAS set up TestFlight groups, then reports the submission's status", () => {
-    const submit = steps[index(/ submit --profile production/)];
-    expect(submit.run).toContain("--no-auto-testflight-setup");
-    expect(submit.run).toContain('--id "$BUILD_ID"');
-    expect(submit.env.BUILD_ID).toBe("${{ steps.verify.outputs.build_id }}");
-    const report = index(/submission-status --build-id/);
-    expect(report).toBeGreaterThan(index(/eas-submitted\.json" 2>\/dev\/null/));
-    expect(index(/eas-submitted\.json" 2>\/dev\/null/)).toBeGreaterThan(index(/ submit --profile production/));
+    const submit = index(/ submit --profile production/);
+    expect(steps[submit].run).toContain("--no-auto-testflight-setup");
+    expect(steps[submit].name).toBe(submitStep);
+    const query = index(/submission-query --submit-output/);
+    const lookup = index(/eas-submitted\.json" 2>\/dev\/null/);
+    const report = index(/submission-status --query/);
+    expect([submit, query, lookup, report]).toEqual([submit, submit + 1, submit + 2, submit + 3]);
+    expect(steps[query].run).toContain('--submit-output "$RUNNER_TEMP/eas-submit.out"');
+    expect(steps[lookup].run).toContain('--data "@$RUNNER_TEMP/eas-submission-query.json"');
+    expect(steps[report].run).toContain(
+      '--query "$RUNNER_TEMP/eas-submission-query.json" --file "$RUNNER_TEMP/eas-submitted.json"',
+    );
   });
 
   test("runs every EAS step that holds the token, except the build, from the static directory", () => {
-    const easBuild = steps[index(/ build --profile production/)];
+    const easBuild = steps[index(/ build --local --profile production/)];
     const others = steps.filter((step) => runsEas(step) && step !== easBuild);
     expect(others).toHaveLength(4);
     for (const step of others) {
@@ -1183,7 +1394,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(steps.filter((step) => step.uses === "./.github/actions/setup")).toHaveLength(1);
     expect(setup).toBeGreaterThan(index(/eas-env-pre\.err/));
     expect(setup).toBeGreaterThan(index(/ build:list --platform ios/));
-    expect(setup).toBeLessThan(index(/ build --profile production/));
+    expect(setup).toBeLessThan(index(/ build --local --profile production/));
     expect(steps[index(/check-config/)].run).toContain('--static-dir "$RUNNER_TEMP/eas-static"');
     expect(steps.at(-1).run).toContain('"$RUNNER_TEMP/eas-static"');
   });
@@ -1213,16 +1424,16 @@ describe("the Deploy Fitness iOS workflow", () => {
     const commitQuery = index(/submissions-query --build-list/);
     const commitLookup = index(/eas-existing-submissions\.json" 2>\/dev\/null/);
     const noSubmittedBuild = index(/check-no-submissions --build-list/);
+    const noEarlierRun = index(/check-no-earlier-submit/);
     const setup = index(/\.github\/actions\/setup/);
+    const xcode = index(/xcode-select/);
     const clean = index(/Require a clean checkout/);
     const guidePictures = index(/Require production to serve the build's guide pictures/);
     const requalifyBuild = index(/quality-build\.json/);
-    const easBuild = index(/ build --profile production/);
+    const easBuild = index(/ build --local --profile production/);
+    const phase = index(/build-phase --log/);
     const verify = index(/verify-archive/);
     const readmit = index(/--current-env-file/);
-    const buildQuery = index(/submissions-query --build-id/);
-    const buildLookup = index(/eas-build-submissions\.json" 2>\/dev\/null/);
-    const noSubmission = index(/check-no-submissions --build-id/);
     const guidePicturesSubmit = index(/Require production to still serve the build's guide pictures/);
     const requalifySubmit = index(/quality-submit\.json/);
     const submit = index(/ submit --profile production/);
@@ -1235,16 +1446,16 @@ describe("the Deploy Fitness iOS workflow", () => {
       commitQuery,
       commitLookup,
       noSubmittedBuild,
+      noEarlierRun,
       setup,
+      xcode,
       clean,
       guidePictures,
       requalifyBuild,
       easBuild,
+      phase,
       verify,
       readmit,
-      buildQuery,
-      buildLookup,
-      noSubmission,
       guidePicturesSubmit,
       requalifySubmit,
       submit,
@@ -1259,9 +1470,14 @@ describe("the Deploy Fitness iOS workflow", () => {
       expect(steps[position].run).toBe("node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build");
     expect(steps[readmit].run).toContain("--check-privacy");
     expect(steps[easBuild]["timeout-minutes"]).toBe(150);
-    // A commit with no earlier build sends no lookup.
+    // A commit with no earlier EAS build sends no lookup.
     expect(steps[commitLookup].run).toContain('if [[ ! -s "$RUNNER_TEMP/eas-existing-query.json" ]]; then');
     expect(steps[list].run).toContain("--limit 50");
+    // The earlier-run check reads GitHub with the workflow's read-only token.
+    expect(steps[noEarlierRun].env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    expect(steps[noEarlierRun].run).toBe(
+      'node apps/fitness-ios/scripts/release-ios.mjs check-no-earlier-submit --sha "$RELEASE_SHA"',
+    );
   });
 });
 
@@ -1280,7 +1496,7 @@ describe("the release subcommands", () => {
     const unknown = run("credentials");
     expect(unknown.status).not.toBe(0);
     expect(unknown.stderr).toContain(
-      "Run one of: check-config, check-profile, oauth-env, oauth-value, admit, same-quality, check-build, submissions-query",
+      "Run one of: check-config, check-profile, oauth-env, oauth-value, admit, same-quality, submissions-query, check-no-submissions, check-no-earlier-submit, build-phase, record-build-job, verify-archive, submission-query, submission-status, summary.",
     );
   });
 
@@ -1431,29 +1647,29 @@ process.stdout.write(JSON.stringify(result));`,
       };
       const cut = file("cut.json", `{"url": "${signed}", "email": "${email}", `);
       // Valid JSON whose values are hostile: no message may echo them.
-      const hostileBuild = file(
-        "hostile-build.json",
-        JSON.stringify([{ ...build, id: signed, gitCommitHash: email, artifacts: { applicationArchiveUrl: signed } }]),
-      );
       const hostileList = file("hostile-list.json", JSON.stringify([{ ...build, id: signed, platform: email }]));
       const hostileReply = file(
         "hostile-reply.json",
         JSON.stringify({ errors: [{ message: `${signed} ${email}` }], data: { b0: { byId: { id: signed } } } }),
       );
+      const submissionReply = (submission) => ({ data: { submissions: { byId: submission } } });
+      const submissionId = "33333333-3333-4333-8444-555555555555";
+      const lookup = file("lookup.json", JSON.stringify(submissionQuery(submissionId)));
       const hostileSubmission = file(
         "hostile-submission.json",
-        JSON.stringify({ data: { b0: { byId: { id: build.id, submissions: [{ id: email, status: signed }] } } } }),
+        JSON.stringify(submissionReply({ id: submissionId, platform: "IOS", app: { id: projectId }, status: signed })),
       );
+      const hostileSubmitOutput = file(
+        "hostile-submit.out",
+        `${signed} ${email} https://expo.dev/accounts/bentbuilds-team/projects/fitnessbentbuild/submissions/${email}\n`,
+      );
+      const hostileRecord = file(
+        "hostile-record.json",
+        JSON.stringify({ sha, version: `${signed} ${email}`, buildNumber: "7" }),
+      );
+      const oauth = file("oauth.json", JSON.stringify({ issuer: "https://clerk.example.com", clientId: "c" }));
       const out = join(directory, "out");
       const cases = [
-        [
-          ["check-build", "--sha", sha, "--build-file", cut, "--downloads-dir", out, "--out", out],
-          "The EAS build response was not valid JSON.",
-        ],
-        [
-          ["check-build", "--sha", sha, "--build-file", hostileBuild, "--downloads-dir", out, "--out", out],
-          "not the finished production build",
-        ],
         [
           ["submissions-query", "--build-list", cut, "--sha", sha, "--out", out],
           "The EAS build list was not valid JSON.",
@@ -1464,18 +1680,76 @@ process.stdout.write(JSON.stringify(result));`,
           "The EAS build list was not valid JSON.",
         ],
         [
-          ["check-no-submissions", "--build-id", build.id, "--file", cut],
+          [
+            "check-no-submissions",
+            "--build-list",
+            file("one.json", JSON.stringify([build])),
+            "--sha",
+            sha,
+            "--file",
+            cut,
+          ],
           "The EAS submissions response was not valid JSON.",
         ],
-        [["check-no-submissions", "--build-id", build.id, "--file", hostileReply], "could not list"],
         [
-          ["submission-status", "--build-id", build.id, "--file", cut],
-          "The EAS submissions response was not valid JSON.",
+          [
+            "check-no-submissions",
+            "--build-list",
+            file("one-more.json", JSON.stringify([build])),
+            "--sha",
+            sha,
+            "--file",
+            hostileReply,
+          ],
+          "could not list",
         ],
-        [["submission-status", "--build-id", build.id, "--file", hostileSubmission], "malformed submission"],
+        [
+          ["submission-query", "--submit-output", hostileSubmitOutput, "--out", out],
+          "does not name exactly one submission",
+        ],
+        [["submission-status", "--query", cut, "--file", cut], "The submission lookup was not valid JSON."],
+        [["submission-status", "--query", hostileReply, "--file", cut], "The submission lookup names no submission."],
+        [["submission-status", "--query", lookup, "--file", cut], "The EAS submission response was not valid JSON."],
+        [["submission-status", "--query", lookup, "--file", hostileSubmission], "malformed submission"],
+        [["submission-status", "--query", lookup, "--file", hostileReply], "could not read the submission"],
         [["oauth-env", "--env-file", cut, "--out", out], "FITNESS_OAUTH_ISSUER"],
-        [["build-id", "--file", cut], "The verified build summary was not valid JSON."],
-        [["build-id", "--file", hostileList], "has no EAS build ID"],
+        [
+          [
+            "verify-archive",
+            "--archive",
+            out,
+            "--log",
+            out,
+            "--expected",
+            cut,
+            "--oauth-file",
+            oauth,
+            "--work-dir",
+            out,
+            "--out",
+            out,
+          ],
+          "The build job record was not valid JSON.",
+        ],
+        [
+          [
+            "verify-archive",
+            "--archive",
+            out,
+            "--log",
+            out,
+            "--expected",
+            hostileRecord,
+            "--oauth-file",
+            oauth,
+            "--work-dir",
+            out,
+            "--out",
+            out,
+          ],
+          "not a commit or an app version",
+        ],
+        [["record-build-job", "--sha", sha, "--out", out], "The local build job was not valid base64 JSON."],
         [
           ["summary", "--file", join(directory, "missing.json"), "--sha", sha],
           "release-ios summary failed unexpectedly (ENOENT).",
@@ -1508,21 +1782,11 @@ process.stdout.write(JSON.stringify(result));`,
       undefined,
     ])
       expect(isUuid(value)).toBe(false);
-    expect(() => checkBuild([{ ...build, id: "-".repeat(36) }], { sha, projectId })).toThrow(
-      "not the finished production build",
-    );
-    expect(() => checkBuild([{ ...build, id: [build.id] }], { sha, projectId })).toThrow(
-      "not the finished production build",
-    );
-    expect(checkBuild([{ ...build, id: build.id.toUpperCase() }], { sha, projectId }).id).toBe(build.id.toUpperCase());
     expect(() => commitBuildIds([{ ...build, id: [build.id] }], sha)).toThrow("not a production iOS build");
+    expect(commitBuildIds([{ ...build, id: build.id.toUpperCase() }], sha)).toEqual([build.id.toUpperCase()]);
     expect(() => submissionsQuery(["-".repeat(36)])).toThrow("UUIDs");
-    const reply = (id) => ({ data: { b0: { byId: { id: build.id, submissions: [{ id, status: "FINISHED" }] } } } });
-    expect(() => submissionStatus(reply([build.id]), build.id)).toThrow("malformed");
-    expect(() => submissionStatus(reply("-".repeat(36)), build.id)).toThrow("malformed");
-    expect(run("submission-status", "--build-id", "-".repeat(36), "--file", "/nonexistent").stderr).toContain(
-      "Pass the EAS build ID.",
-    );
+    for (const id of [[build.id], "-".repeat(36), `${build.id}\n`])
+      expect(() => submissionQuery(id)).toThrow("Pass the EAS submission ID.");
   });
 
   test("provider error codes appear in messages only from each provider's known codes", () => {
@@ -1633,30 +1897,18 @@ process.stdout.write(JSON.stringify(result));`,
       null,
     ])
       expect(isBundleVersion(value)).toBe(false);
-    const good = { status: "submitted", buildId: build.id, version: "1.0.0", buildNumber: "7" };
+    const good = { status: "submitted", version: "1.0.0", buildNumber: "7" };
     expect(summary(good)).toEqual(good);
     for (const change of [
       { version: "<b>1</b>" },
       { buildNumber: "7 | owner@example.invalid" },
       { version: "1.0.0".repeat(5) },
       { status: "**done**" },
-      { buildId: "-".repeat(36) },
     ])
-      expect(() => summary({ ...good, ...change })).toThrow("not a release status, an EAS build ID or an app version");
-    expect(() =>
-      buildDownloads([{ ...build, appVersion: "<b>1</b>", appBuildVersion: "7" }], {
-        sha,
-        projectId,
-        directory: "/tmp/x",
-      }),
-    ).toThrow("malformed app version");
-    expect(() =>
-      buildDownloads([{ ...build, appVersion: "1.0.0", appBuildVersion: "7\n| x |" }], {
-        sha,
-        projectId,
-        directory: "/tmp/x",
-      }),
-    ).toThrow("malformed build number");
+      expect(() => summary({ ...good, ...change })).toThrow("not a release status or an app version");
+    expect(() => buildJobRecordFromFile({ sha, version: "1.0.0", buildNumber: "7\n| x |" })).toThrow(
+      "not a commit or an app version",
+    );
     // The summary refuses a summary file holding an injected value.
     const directory = mkdtempSync(join(tmpdir(), "release-summary-version-"));
     try {
@@ -1847,69 +2099,94 @@ process.stdout.write(JSON.stringify(result));`,
     }
   });
 
-  test("check-build writes curl configs holding the signed URLs, and prints none of them", () => {
-    const signed = "https://storage.example.invalid/app.ipa?X-Signature=secret";
-    const finished = {
-      ...build,
-      artifacts: { applicationArchiveUrl: signed },
-      logFiles: [`${signed}&log=1`],
-      appVersion: "1.0.0",
-      appBuildVersion: "7",
-    };
-    const options_ = { sha, projectId, directory: "/runner/temp/ipa" };
-    expect(buildDownloads([finished], options_)).toEqual({
-      archive: `url = "${signed}"\noutput = "/runner/temp/ipa/app.ipa"\n`,
-      logs: [`url = "${signed}&log=1"\noutput = "/runner/temp/ipa/logs/1.txt"\n`],
-      build: { buildId: build.id, version: "1.0.0", buildNumber: "7" },
+  test("refuses a commit that an earlier release run, or an earlier attempt of this one, began to submit", async () => {
+    const current = { runId: 300, runAttempt: 2 };
+    const job = (run_id, run_attempt, conclusion) => ({
+      run_id,
+      run_attempt,
+      steps:
+        conclusion === undefined
+          ? []
+          : [
+              { name: "Build on the runner", conclusion: "success" },
+              { name: submitStep, conclusion },
+            ],
     });
-    // eas build --json reports a list of one build.
-    expect(() => buildDownloads(finished, options_)).toThrow("exactly one build");
-    expect(() => buildDownloads([{ ...finished, gitCommitHash: "b".repeat(40) }], options_)).toThrow(
-      "not the finished production build",
+    const mine = job(300, 2, null);
+    expect(() => checkNoEarlierSubmit([mine, job(100, 1, "skipped"), job(200, 1, undefined)], current)).not.toThrow();
+    for (const conclusion of ["success", "failure", "cancelled", null])
+      expect(() => checkNoEarlierSubmit([mine, job(100, 1, conclusion)], current)).toThrow(
+        "Release run 100 (attempt 1) already reached the TestFlight submission of this commit.",
+      );
+    // An earlier attempt of this run counts too.
+    expect(() => checkNoEarlierSubmit([job(300, 1, "success"), mine], current)).toThrow("Release run 300 (attempt 1)");
+    // The list must hold this job, and every job must be well formed.
+    expect(() => checkNoEarlierSubmit([job(100, 1, "skipped")], current)).toThrow("did not list this release job");
+    expect(() => checkNoEarlierSubmit([mine, { run_id: "100", run_attempt: 1, steps: [] }], current)).toThrow(
+      "malformed release job",
     );
-    for (const url of [
-      "https://a.example/x y",
-      "https://a.example/$(id)",
-      'https://a"b',
-      "https://a.example/`id`",
-      "https://a.example/a\\b",
-    ])
-      expect(() => curlConfig(url, "/tmp/out")).toThrow("malformed download URL");
-    expect(() => curlConfig("https://a.example/log\nurl = https://other", "/tmp/out")).toThrow(
-      "malformed download URL",
+    expect(() => checkNoEarlierSubmit([mine, { run_id: 100, run_attempt: 1 }], current)).toThrow(
+      "malformed release job",
     );
-    for (const path of ["relative/out", "/tmp/a b", '/tmp/a"b', "/tmp/a\\b"])
-      expect(() => curlConfig(signed, path)).toThrow("Download paths");
-    const directory = mkdtempSync(join(tmpdir(), "release-check-build-"));
-    try {
-      const file = join(directory, "build.json");
-      writeFileSync(file, JSON.stringify([finished]));
-      const downloads = join(directory, "ipa");
-      const result = run(
-        "check-build",
-        "--sha",
+    expect(() => checkNoEarlierSubmit(null, current)).toThrow("did not list");
+
+    // releaseJobs reads every run of the commit, then every attempt's jobs, each from one whole page.
+    const requests = [];
+    const api = (replies) => async (path, label) => {
+      requests.push(path);
+      const reply = replies[path];
+      if (!reply) throw new Error(`unexpected ${label}`);
+      return reply;
+    };
+    const runsPath = `/repos/bentbrain/bent-mono/actions/workflows/deploy-fitness-ios.yml/runs?head_sha=${sha}&per_page=100`;
+    const jobsPath = (id) => `/repos/bentbrain/bent-mono/actions/runs/${id}/jobs?filter=all&per_page=100`;
+    const replies = {
+      [runsPath]: {
+        total_count: 2,
+        workflow_runs: [
+          { id: 100, head_sha: sha },
+          { id: 300, head_sha: sha },
+        ],
+      },
+      [jobsPath(100)]: { total_count: 1, jobs: [job(100, 1, "skipped")] },
+      [jobsPath(300)]: { total_count: 2, jobs: [job(300, 1, "skipped"), mine] },
+    };
+    expect(await releaseJobs(sha, api(replies))).toEqual([job(100, 1, "skipped"), job(300, 1, "skipped"), mine]);
+    expect(requests).toEqual([runsPath, jobsPath(100), jobsPath(300)]);
+    await expect(
+      releaseJobs(sha, api({ ...replies, [runsPath]: { total_count: 101, workflow_runs: [] } })),
+    ).rejects.toThrow("more release runs than one page holds");
+    await expect(
+      releaseJobs(sha, api({ ...replies, [jobsPath(100)]: { total_count: 101, jobs: [] } })),
+    ).rejects.toThrow("more release jobs than one page holds");
+    await expect(
+      releaseJobs(
         sha,
-        "--build-file",
-        file,
-        "--downloads-dir",
-        downloads,
-        "--out",
-        join(directory, "out.json"),
-      );
-      expect(result.status).toBe(0);
-      expect(result.stdout + result.stderr).not.toContain("storage.example.invalid");
-      expect(readFileSync(join(downloads, "archive.curlrc"), "utf8")).toBe(
-        `url = "${signed}"\noutput = "${join(downloads, "app.ipa")}"\n`,
-      );
-      expect(readFileSync(join(downloads, "log-1.curlrc"), "utf8")).toContain(`url = "${signed}&log=1"`);
-      expect(JSON.parse(readFileSync(join(directory, "out.json"), "utf8"))).toEqual({
-        buildId: build.id,
-        version: "1.0.0",
-        buildNumber: "7",
-      });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+        api({ ...replies, [runsPath]: { total_count: 1, workflow_runs: [{ id: 100, head_sha: "b".repeat(40) }] } }),
+      ),
+    ).rejects.toThrow("another commit");
+    await expect(releaseJobs(sha, api({ ...replies, [runsPath]: { workflow_runs: [] } }))).rejects.toThrow(
+      "malformed list of release runs",
+    );
+
+    // The run and attempt come from the runner, as whole positive numbers.
+    expect(currentRun({ GITHUB_RUN_ID: "300", GITHUB_RUN_ATTEMPT: "2" })).toEqual(current);
+    for (const environment of [
+      {},
+      { GITHUB_RUN_ID: "300" },
+      { GITHUB_RUN_ID: "300", GITHUB_RUN_ATTEMPT: "0" },
+      { GITHUB_RUN_ID: "3e2", GITHUB_RUN_ATTEMPT: "1" },
+      { GITHUB_RUN_ID: " 300", GITHUB_RUN_ATTEMPT: "1" },
+    ])
+      expect(() => currentRun(environment)).toThrow("GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT");
+    // Without the token the subcommand stops before any request.
+    const refused = spawnSync(process.execPath, [script, "check-no-earlier-submit", "--sha", sha], {
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { PATH: process.env.PATH, GITHUB_RUN_ID: "300", GITHUB_RUN_ATTEMPT: "2" },
+    });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr.trim()).toBe("Pass GH_TOKEN to read the commit's release runs.");
   });
 
   test("asks EAS for each build's submissions and refuses any submitted build", () => {
@@ -1936,43 +2213,89 @@ process.stdout.write(JSON.stringify(result));`,
     expect(() => checkNoSubmissions({}, [build.id])).toThrow("did not list");
   });
 
-  test("reports the build's one submission as a validated ID and status", () => {
+  test("reports the one submission this run made as a validated ID and status", () => {
     const submission = "33333333-3333-4333-8444-555555555555";
-    const reply = (submissions) => ({ data: { b0: { byId: { id: build.id, submissions } } } });
-    expect(submissionStatus(reply([{ id: submission, status: "FINISHED" }]), build.id)).toEqual({
+    const page = (id, account = "bentbuilds-team", project = "fitnessbentbuild") =>
+      `Submission details: https://expo.dev/accounts/${account}/projects/${project}/submissions/${id}`;
+    const project = { owner: "bentbuilds-team", slug: "fitnessbentbuild" };
+    // eas submit prints the submission's page; underlined when colour is on.
+    expect(submissionIdFrom(`Uploading\n${page(submission)}\nAll done!\n`, project)).toBe(submission);
+    expect(
+      submissionIdFrom(`\u001b[4m${page(submission.toUpperCase())}\u001b[24m\n${page(submission)}\n`, project),
+    ).toBe(submission);
+    for (const output of [
+      "All done!\n",
+      `${page(submission)}\n${page("44444444-4444-4444-8444-555555555555")}\n`,
+      page(submission, "other-team"),
+      page(submission, "bentbuilds-team", "other-project"),
+      page(`${submission}0`),
+      page(submission).replace("https://expo.dev", "https://expo.dev.example.invalid"),
+    ])
+      expect(() => submissionIdFrom(output, project)).toThrow("does not name exactly one submission of this project");
+    expect(submissionQuery(submission)).toEqual({
+      query: "query Submission($id: ID!) { submissions { byId(submissionId: $id) { id status platform app { id } } } }",
+      variables: { id: submission },
+    });
+    const reply = (fields) => ({
+      data: {
+        submissions: {
+          byId: { id: submission, platform: "IOS", app: { id: projectId }, status: "FINISHED", ...fields },
+        },
+      },
+    });
+    expect(submissionStatus(reply({}), submission, projectId)).toEqual({
       submissionId: submission,
       status: "FINISHED",
     });
-    expect(() => submissionStatus(reply([]), build.id)).toThrow("exactly one submission");
-    expect(() => submissionStatus(reply([{ id: "x", status: "FINISHED" }]), build.id)).toThrow("malformed");
+    for (const fields of [
+      { id: "44444444-4444-4444-8444-555555555555" },
+      { platform: "ANDROID" },
+      { app: { id: build.id } },
+    ])
+      expect(() => submissionStatus(reply(fields), submission, projectId)).toThrow(
+        "did not report this run's iOS submission",
+      );
     expect(() =>
-      submissionStatus(reply([{ id: submission, status: "FINISHED https://storage.example.invalid" }]), build.id),
+      submissionStatus(reply({ status: "FINISHED https://storage.example.invalid" }), submission, projectId),
     ).toThrow("malformed");
+    expect(() => submissionStatus({ errors: [{ message: "Unauthorized" }] }, submission, projectId)).toThrow(
+      "could not read the submission",
+    );
     const directory = mkdtempSync(join(tmpdir(), "release-submission-"));
     try {
+      const output = join(directory, "eas-submit.out");
+      const query = join(directory, "query.json");
+      writeFileSync(output, `${page(submission)}\n`);
+      expect(run("submission-query", "--submit-output", output, "--out", query).status).toBe(0);
+      expect(JSON.parse(readFileSync(query, "utf8"))).toEqual(submissionQuery(submission));
+      expect(statSync(query).mode & 0o777).toBe(0o600);
       const file = join(directory, "reply.json");
-      writeFileSync(file, JSON.stringify(reply([{ id: submission, status: "FINISHED" }])));
-      const done = run("submission-status", "--build-id", build.id, "--file", file);
+      writeFileSync(file, JSON.stringify(reply({})));
+      const done = run("submission-status", "--query", query, "--file", file);
       expect(done.status).toBe(0);
-      expect(done.stdout).toBe(`EAS submission ${submission} of build ${build.id}: FINISHED.\n`);
-      writeFileSync(file, JSON.stringify(reply([{ id: submission, status: "ERRORED" }])));
-      expect(run("submission-status", "--build-id", build.id, "--file", file).status).not.toBe(0);
+      expect(done.stdout).toBe(`EAS submission ${submission}: FINISHED.\n`);
+      writeFileSync(file, JSON.stringify(reply({ status: "ERRORED" })));
+      const failed = run("submission-status", "--query", query, "--file", file);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain("The submission is ERRORED.");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  test("the summary names the status, commit, build, version and build number, and nothing else", () => {
+  test("the summary names the status, commit, version and build number, and nothing else", () => {
     const markdown = summaryMarkdown(
       { status: "submitted", buildId: build.id, version: "1.0.0", buildNumber: "7", url: "https://example.invalid/x" },
       sha,
     );
-    expect(markdown).toContain(`| submitted | \`${sha}\` | \`${build.id}\` | 1.0.0 | 7 |`);
+    expect(markdown).toContain("| Status | Commit | Version | Build number |");
+    expect(markdown).toContain(`| submitted | \`${sha}\` | 1.0.0 | 7 |`);
+    expect(markdown).not.toContain(build.id);
     expect(markdown).not.toContain("https://");
     const directory = mkdtempSync(join(tmpdir(), "release-summary-"));
     try {
       const file = join(directory, "verified.json");
-      writeFileSync(file, JSON.stringify({ status: "built", buildId: build.id, version: "1.0.0", buildNumber: "7" }));
+      writeFileSync(file, JSON.stringify({ status: "built", version: "1.0.0", buildNumber: "7" }));
       const result = run("summary", "--file", file, "--sha", sha, "--status", "submitted");
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("| submitted |");
