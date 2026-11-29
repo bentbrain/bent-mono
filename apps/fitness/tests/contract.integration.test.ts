@@ -18,7 +18,7 @@ const {
 const { StoreRuleError, loadRecords, loadServed, saveRecord } =
   await import("../src/server/store");
 const { exportResponse } = await import("../src/server/export");
-const { raiseContract, raiseStored, runRaise, RaiseRefused, RaiseUnconfirmed } =
+const { nextSteps, raiseStored, runRaise } =
   await import("../scripts/contract-raise");
 const { lockBusy } = await import("../src/server/fence");
 const { defaultSettings, settingsId } =
@@ -308,7 +308,7 @@ test.skipIf(!configured)(
         wait: async (ms) => void pauses.push(ms),
       }),
     ).rejects.toThrow(
-      "The stored contract or the records tables stayed in use through 3 attempts, so nothing changed.",
+      "The stored contract or the records tables stayed in use through 3 attempts. Nothing changed.",
     );
     expect(pauses).toHaveLength(2);
     busy.release();
@@ -381,8 +381,9 @@ test.skipIf(!configured)(
       wait: async (ms: number) => void pauses.push(ms),
     };
     const started = performance.now();
-    await expect(
-      raiseContract(
+    const lines: string[] = [];
+    expect(
+      await runRaise(
         database(),
         ["5", "--testflight-build", "15", "--production-frozen"],
         {
@@ -393,13 +394,20 @@ test.skipIf(!configured)(
           gh: () => Promise.reject(new Error("Not checked")),
           retry,
         },
+        (line) => void lines.push(line),
       ),
-    ).rejects.toThrow("stayed in use through 2 attempts");
+    ).toBe(1);
+    expect(lines).toEqual([
+      "The stored contract or the records tables stayed in use through 2 attempts. Nothing changed.",
+      "The stored records contract couldn't be read.",
+      "https://fitness.bent.build/api/contract reports minimum 4 and highest 6.",
+      nextSteps,
+    ]);
     await expect(raiseStored(sql, 5, 15, retry)).rejects.toThrow(
       "stayed in use through 2 attempts",
     );
     expect(performance.now() - started).toBeLessThan(5000);
-    expect(pauses).toHaveLength(2);
+    expect(pauses).toHaveLength(3);
     holding.release();
     await hold;
     expect(await raiseStored(sql, 5, 15, { lockTimeoutMs: 100 })).toEqual({
@@ -713,18 +721,51 @@ test.skipIf(!configured)(
   },
 );
 
+const frozen = (target = "5", build = "15") => [
+  target,
+  "--testflight-build",
+  build,
+  "--production-frozen",
+];
+const ghFor5 = () =>
+  github([run(sha("a"), 1)], {
+    [sha("a")]: { contract: 5, build: "15", compare: "identical" },
+  }).gh;
+const contractUrl = "https://fitness.bent.build/api/contract";
+const reports = (minimum: number, highest = 5) =>
+  `${contractUrl} reports minimum ${minimum} and highest ${highest}.`;
+const testflightLine = `TestFlight build 15 comes from ${sha("a")} (https://github.com/bentbrain/bent-mono/actions/runs/1).`;
+/** Runs the raise with production answering `answer(call)`, recording its lines. */
+async function raiseWith(
+  args: string[],
+  answer: (call: number) => Promise<Response>,
+  options: {
+    gh?: (path: string, raw?: boolean) => Promise<string>;
+    sql?: ReturnType<typeof database>;
+  } = {},
+) {
+  const lines: string[] = [];
+  let calls = 0;
+  const code = await runRaise(
+    options.sql ?? database(),
+    args,
+    { get: () => answer(++calls), gh: options.gh ?? ghFor5() },
+    (line) => void lines.push(line),
+  );
+  return { code, lines, calls };
+}
+const real = () => handleContractStatus();
+const answered = (status: number, body: unknown = { error: "x" }) =>
+  Promise.resolve(Response.json(body, { status }));
+const relkind = async (table: string) =>
+  (
+    await database()`SELECT relkind FROM pg_class WHERE oid = to_regclass(${table})`
+  )[0]?.relkind;
+
 test.skipIf(!configured)(
-  "the raise checks production with every lock held, and a rollback in the meantime leaves everything as it was",
+  "a raise samples production with every lock held, says each fact in order, and exits 0 once production serves the new contract",
   async () => {
-    const args = ["5", "--testflight-build", "15", "--production-frozen"];
-    const gh = github([run(sha("a"), 1)], {
-      [sha("a")]: { contract: 5, build: "15", compare: "identical" },
-    }).gh;
-    const relkind = async (table: string) =>
-      (
-        await database()`SELECT relkind FROM pg_class WHERE oid = to_regclass(${table})`
-      )[0]?.relkind;
-    // The check before committing reaches the real handler while the
+    // The sample before committing reaches the real handler while the
     // raise holds the stored contract and the tables. It answers with the
     // contract from before the raise, without waiting for it.
     const other = postgres(isolated.url, {
@@ -733,257 +774,217 @@ test.skipIf(!configured)(
       onnotice: () => undefined,
     });
     let held = false;
-    let checks = 0;
-    const raised = await raiseContract(database(), args, {
-      gh,
-      get: async () => {
-        checks += 1;
-        if (checks === 3) {
-          const busy =
-            await other`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE NOWAIT`.catch(
-              (error: unknown) => error,
-            );
-          held = lockBusy(busy);
-          const reply = await handleContractStatus();
-          expect(await reply.clone().json()).toMatchObject({
-            highest: 5,
-            minimum: 4,
-          });
-          return reply;
-        }
-        return handleContractStatus();
-      },
+    const result = await raiseWith(frozen(), async (call) => {
+      if (call === 3) {
+        const busy =
+          await other`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE NOWAIT`.catch(
+            (error: unknown) => error,
+          );
+        held = lockBusy(busy);
+      }
+      return real();
     });
+    await other.end();
     expect(held).toBe(true);
-    expect(raised).toContain("now serves records contract 5 and up.");
+    expect(result).toEqual({
+      code: 0,
+      calls: 4,
+      lines: [
+        "Fitness stores records contract 4.",
+        reports(4),
+        testflightLine,
+        reports(4),
+        reports(4),
+        "Raised the stored records contract from 4 to 5.",
+        "Fitness stores records contract 5.",
+        reports(5),
+        nextSteps,
+      ],
+    });
     expect(await relkind("fitness_records")).toBe("v");
 
-    // Production rolled back to a deployment without /api/contract while
-    // GitHub was checked, or with the raise ready to commit.
-    for (const failing of [2, 3]) {
-      await storeContractForTests(4);
-      let call = 0;
-      await expect(
-        raiseContract(database(), args, {
-          gh,
-          get: () => {
-            call += 1;
-            return call === failing
-              ? Promise.resolve(new Response("Not found", { status: 404 }))
-              : handleContractStatus();
-          },
-        }),
-      ).rejects.toThrow(
-        failing === 3
-          ? "answered 404. Release a website that reports its records contract first. Checked with the raise ready to commit, so nothing changed."
-          : "answered 404",
-      );
-      expect(await minimumAppContract()).toBe(4);
-      expect(await relkind("fitness_records")).toBe("r");
-      expect(await relkind("fitness_records_c5")).toBeUndefined();
-    }
-    await other.end();
+    // Running it again with the stored contract changes nothing and takes
+    // one sample.
+    expect(await raiseWith(frozen(), real)).toEqual({
+      code: 0,
+      calls: 1,
+      lines: [
+        "Fitness stores records contract 5.",
+        "Nothing changed.",
+        "Fitness stores records contract 5.",
+        reports(5),
+        nextSteps,
+      ],
+    });
+    // A lower target changes nothing either, and the stored contract isn't it.
+    expect((await raiseWith(frozen("4"), real)).code).toBe(1);
   },
 );
 
 test.skipIf(!configured)(
-  "every raise run takes one production result for its exit code and freeze advice",
+  "a failed sample before the lock, after GitHub or before the commit leaves everything as it was and exits 1",
   async () => {
-    const lines: string[] = [];
-    const gh = github([run(sha("a"), 1)], {
-      [sha("a")]: { contract: 5, build: "15", compare: "identical" },
-    }).gh;
-    let calls = 0;
-    const run_ = (
-      args: string[],
-      answer: (call: number) => Promise<Response>,
-      sql = database(),
-    ) => {
-      lines.length = 0;
-      calls = 0;
-      return runRaise(
-        sql,
-        args,
-        { get: () => answer(++calls), gh },
-        (line) => void lines.push(line),
-        (line) => void lines.push(line),
-      );
-    };
-    const frozen = (target = "5") => [
-      target,
-      "--testflight-build",
-      "15",
-      "--production-frozen",
-    ];
-    const status = (code: number) => () =>
-      Promise.resolve(Response.json({ error: "x" }, { status: code }));
-    const body = (highest: number, minimum: number) => () =>
-      Promise.resolve(Response.json({ highest, minimum, deployment: null }));
-    const real = () => handleContractStatus();
-    const promote = "Promote a deployment built from current main";
-    const check =
-      "Keep the production freeze, and check fitness_records_contract in the production database, https://fitness.bent.build/api/contract and production's database access before promoting anything.";
-
-    // Without the freeze nothing changes; production serving the stored
-    // contract 4 lets it end, from one request.
-    expect(await run_(["5", "--testflight-build", "15"], real)).toBe(1);
-    expect(lines.at(-1)).toBe(
-      "https://fitness.bent.build serves records contract 4, the one Fitness stores, so the production freeze can end now.",
-    );
-    expect(calls).toBe(1);
-
-    // Production is rolled back just before the commit: the raise commits,
-    // the confirmation gets 404, and a later 200 can't change the advice,
-    // because the run reuses that one result.
-    expect(
-      await run_(frozen(), (call) =>
-        call <= 3 ? real() : call === 4 ? status(404)() : real(),
-      ),
-    ).toBe(1);
-    expect(calls).toBe(4);
-    expect(await minimumAppContract()).toBe(5);
-    expect(lines.at(-1)).toContain("answered 404.");
-    expect(lines.at(-1)).toContain(check);
-    expect(lines.join("\n")).not.toContain(promote);
-
-    // Production answers with code that doesn't serve contract 5.
-    for (const answer of [body(4, 4), body(5, 4)]) {
-      expect(await run_(frozen(), answer)).toBe(1);
-      expect(calls).toBe(1);
-      expect(lines.at(-1)).toContain("runs code that doesn't serve it");
-      expect(lines.at(-1)).toContain(
-        `${promote} through the guarded release route, which the freeze allows, then run bun run contract:raise 5 --testflight-build <number> --production-frozen to confirm.`,
-      );
-    }
-    // 503 from production on current main, and a mistyped target, an
-    // argument refusal and a preflight refusal while production answers
-    // 404, leave the contract unknown.
-    for (const [args, answer] of [
-      [frozen(), status(503)],
-      [frozen("6"), status(404)],
-      [["5", "--production-frozen"], status(404)],
-      [["5", "--testflight-build", "15"], status(404)],
+    for (const [failing, stopped] of [
+      [
+        1,
+        [
+          "Fitness stores records contract 4.",
+          `${contractUrl} answered 503.`,
+          "Nothing changed.",
+        ],
+      ],
+      [
+        2,
+        [
+          "Fitness stores records contract 4.",
+          reports(4),
+          testflightLine,
+          `${contractUrl} answered 503.`,
+          "Nothing changed.",
+        ],
+      ],
+      [
+        3,
+        [
+          "Fitness stores records contract 4.",
+          reports(4),
+          testflightLine,
+          reports(4),
+          `${contractUrl} answered 503.`,
+          "That sample was taken with the raise ready to commit. Nothing changed.",
+        ],
+      ],
     ] as const) {
-      expect(await run_([...args], answer)).toBe(1);
-      expect(lines.at(-1)).toContain(check);
-      expect(lines.join("\n")).not.toContain("can end");
-      expect(lines.join("\n")).not.toContain(promote);
+      await storeContractForTests(4);
+      const result = await raiseWith(frozen(), (call) =>
+        call === failing ? answered(503) : real(),
+      );
+      expect(result).toEqual({
+        code: 1,
+        calls: failing + 1,
+        lines: [
+          ...stopped,
+          "Fitness stores records contract 4.",
+          reports(4),
+          nextSteps,
+        ],
+      });
+      expect(await minimumAppContract()).toBe(4);
+      expect(await relkind("fitness_records")).toBe("r");
+      expect(await relkind("fitness_records_c5")).toBeUndefined();
     }
-    // Without the database, production isn't asked.
+    // A reply whose minimum is above its highest isn't a valid sample.
+    expect(
+      await raiseWith(frozen(), (call) =>
+        call === 1 ? answered(200, { highest: 4, minimum: 5 }) : real(),
+      ),
+    ).toEqual({
+      code: 1,
+      calls: 2,
+      lines: [
+        "Fitness stores records contract 4.",
+        `${contractUrl} didn't report a valid records contract range.`,
+        "Nothing changed.",
+        "Fitness stores records contract 4.",
+        reports(4),
+        nextSteps,
+      ],
+    });
+    // Production that doesn't understand the target, and no TestFlight run.
+    expect(
+      (
+        await raiseWith(frozen(), () =>
+          answered(200, { highest: 4, minimum: 4 }),
+        )
+      ).lines,
+    ).toEqual([
+      "Fitness stores records contract 4.",
+      reports(4, 4),
+      "Nothing changed.",
+      "Fitness stores records contract 4.",
+      reports(4, 4),
+      nextSteps,
+    ]);
+    const unreleased = await raiseWith(frozen(), real, {
+      gh: github([], {}).gh,
+    });
+    expect(unreleased.code).toBe(1);
+    expect(unreleased.lines.slice(0, 3)).toEqual([
+      "Fitness stores records contract 4.",
+      reports(4),
+      "GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract 5.",
+    ]);
+    expect(await minimumAppContract()).toBe(4);
+  },
+);
+
+test.skipIf(!configured)(
+  "a raise exits 1 when its final sample, or its arguments or database, fail",
+  async () => {
+    // Raised, but the final sample answers 503.
+    const raised = await raiseWith(frozen(), (call) =>
+      call === 4 ? answered(503) : real(),
+    );
+    expect(raised.code).toBe(1);
+    expect(raised.lines.slice(-4)).toEqual([
+      "Raised the stored records contract from 4 to 5.",
+      "Fitness stores records contract 5.",
+      `${contractUrl} answered 503.`,
+      nextSteps,
+    ]);
+    expect(await minimumAppContract()).toBe(5);
+    // Production answering with a lower minimum or highest afterwards.
+    for (const body of [
+      { highest: 5, minimum: 4 },
+      { highest: 4, minimum: 4 },
+    ]) {
+      const result = await raiseWith(frozen(), () => answered(200, body));
+      expect(result.code).toBe(1);
+      expect(result.lines.at(-2)).toBe(reports(body.minimum, body.highest));
+    }
+    // Arguments are checked before anything else.
+    expect(await raiseWith(["5", "--testflight-build", "15"], real)).toEqual({
+      code: 1,
+      calls: 0,
+      lines: [
+        "--production-frozen is missing.\nUsage: bun run contract:raise <contract> --testflight-build <number> --production-frozen",
+        nextSteps,
+      ],
+    });
     const unreachable = postgres("postgres://test@127.0.0.1:1/nowhere", {
       max: 1,
       connect_timeout: 1,
       onnotice: () => undefined,
     });
-    await expect(run_(frozen(), real, unreachable)).rejects.toThrow();
-    expect(lines.at(-1)).toBe(
-      `Couldn't read the stored records contract. ${check}`,
-    );
-    expect(calls).toBe(0);
+    expect(await raiseWith(frozen(), real, { sql: unreachable })).toEqual({
+      code: 1,
+      calls: 0,
+      lines: ["The database didn't answer.", nextSteps],
+    });
     await unreachable.end();
-    // Once a deployment from current main is promoted, running it again
-    // with the stored contract confirms it, changes nothing and ends the
-    // freeze.
-    expect(await run_(frozen(), real)).toBe(0);
-    expect(calls).toBe(1);
-    expect(lines).toEqual([
-      "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
-      "https://fitness.bent.build serves records contract 5, the one Fitness stores, so the production freeze can end now.",
-    ]);
-    expect(await minimumAppContract()).toBe(5);
   },
 );
 
-test.skipIf(!configured)(
-  "the raise command never lowers the contract, checks production and TestFlight, and fails unless production serves the raise afterwards",
-  async () => {
-    const refuse = () => Promise.reject(new Error("Not checked"));
-    const args = (target: string, build = "15") => [
-      target,
-      "--testflight-build",
-      build,
-      "--production-frozen",
-    ];
-    // Production answers the minimum the database it uses stores.
-    const production =
-      (highest: number, minimum = () => 4) =>
-      () =>
-        Promise.resolve(
-          Response.json({ highest, minimum: minimum(), deployment: null }),
-        );
-    const ready = (minimum = () => 4) => ({
-      get: production(6, minimum),
-      gh: github([run(sha("a"), 1)], {
-        [sha("a")]: { contract: 6, build: "15", compare: "identical" },
-      }).gh,
-    });
-    // Production that doesn't understand the target.
-    await expect(
-      raiseContract(database(), args("5"), { ...ready(), get: production(4) }),
-    ).rejects.toThrow(RaiseRefused);
-    // No TestFlight release that declares it.
-    await expect(
-      raiseContract(database(), args("5"), {
-        ...ready(),
-        gh: github([], {}).gh,
-      }),
-    ).rejects.toThrow("Release that build to TestFlight first.");
-    // A build number that release didn't submit.
-    await expect(
-      raiseContract(database(), args("5", "14"), ready()),
-    ).rejects.toThrow("TestFlight build 14 isn't one");
-    expect(await minimumAppContract()).toBe(4);
-
-    // When production still reports the earlier minimum afterwards, the
-    // raise has committed and fails with the recovery step.
-    const unconfirmed = raiseContract(database(), args("5"), ready());
-    await expect(unconfirmed).rejects.toThrow(RaiseUnconfirmed);
-    const message = await unconfirmed.catch((error: unknown) =>
-      error instanceof Error ? error.message : "",
-    );
-    expect(message).toStartWith("Raised the records contract from 4 to 5.");
-    expect(message).toContain(
-      "https://fitness.bent.build doesn't serve records contract 5; it reports 4. Until a deployment that does is promoted, deployments from before the raise fail every load and save",
-    );
-    expect(await minimumAppContract()).toBe(5);
-    // When production, here the real handler on the raised database,
-    // serves the new minimum, the raise says so.
-    await storeContractForTests(4);
-    const calls: string[] = [];
-    const confirmed = await raiseContract(database(), args("5"), {
-      ...ready(),
-      get: (url, init) => {
-        calls.push(url);
-        expect(init.signal).toBeInstanceOf(AbortSignal);
-        return handleContractStatus();
-      },
-    });
-    // Before the lock, after GitHub, before committing, and afterwards.
-    expect(calls).toHaveLength(4);
-    expect(confirmed).toContain(
-      "https://fitness.bent.build now serves records contract 5 and up.",
-    );
-    expect(confirmed).toContain("Release forward");
-    const [row] =
-      await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
-    expect(row).toEqual({ contract: 5, testflight_build: 15 });
-    // Asking for the same or a lower contract changes nothing, checks no
-    // TestFlight build, and confirms production serves the stored contract.
-    for (const target of ["5", "4", "2"])
-      expect(
-        await raiseContract(database(), args(target, "9"), {
-          get: () => handleContractStatus(),
-          gh: refuse,
-        }),
-      ).toBe(
-        "Fitness already stores records contract 5. Nothing changed.\nhttps://fitness.bent.build serves records contract 5 and up.",
-      );
-    expect(await raiseStored(database(), 4, 9)).toEqual({
-      before: 5,
-      after: 5,
-    });
-    const [after] =
-      await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
-    expect(after).toEqual({ contract: 5, testflight_build: 15 });
-  },
-);
+test.skipIf(!configured)("only one raise runs at a time", async () => {
+  const checking = gate();
+  const first = raiseWith(frozen(), real, {
+    gh: async (path: string, raw?: boolean) => {
+      checking.reached();
+      await checking.held;
+      return ghFor5()(path, raw);
+    },
+  });
+  await checking.at;
+  expect(await raiseWith(frozen(), real)).toEqual({
+    code: 1,
+    calls: 0,
+    lines: [
+      "Another contract raise holds the raise lock. Nothing changed.",
+      nextSteps,
+    ],
+  });
+  checking.release();
+  expect((await first).code).toBe(0);
+  // The lock ends with the run.
+  expect((await raiseWith(frozen(), real)).code).toBe(0);
+});

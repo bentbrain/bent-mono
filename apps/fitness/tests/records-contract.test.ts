@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { appContract } from "@bent/fitness-contracts";
 import {
+  contractRange,
   declaredContract,
   recordsContractProblem,
+  sampleContract,
 } from "../scripts/records-contract";
 
 const origin = "https://fitness.bent.build";
@@ -45,16 +47,51 @@ test("production must serve the records contract the build declares", async () =
     "answered 503",
   );
   expect(await check(answer(307))).toContain("redirected");
-  expect(await check(answer(200, { highest: "5" }))).toContain(
-    "didn't report the highest records contract",
+  // Only a valid range counts.
+  for (const body of [
+    { highest: "5", minimum: 4 },
+    { highest: 5 },
+    { highest: 5, minimum: 4.5 },
+    { highest: 4, minimum: 5 },
+    { highest: 5, minimum: 0 },
+    { highest: 5, minimum: 4, deployment: 7 },
+    [5, 4],
+  ])
+    expect(await check(answer(200, body))).toBe(
+      "https://fitness.bent.build/api/contract didn't report a valid records contract range.",
+    );
+  expect(
+    await check(() => Promise.resolve(new Response("<html>", { status: 200 }))),
+  ).toBe("https://fitness.bent.build/api/contract didn't answer with JSON.");
+  expect(await check(() => Promise.reject(new TypeError("offline")))).toBe(
+    "https://fitness.bent.build/api/contract didn't answer.",
   );
-  expect(await check(answer(200, { highest: 5 }))).toBe(
-    "https://fitness.bent.build/api/contract didn't report the records contract it serves.",
-  );
-  expect(await check(answer(200, { highest: 5, minimum: 4.5 }))).toContain(
-    "didn't report the records contract it serves",
-  );
-  expect(await check(() => Promise.reject(new TypeError("offline")))).toContain(
-    "couldn't be reached",
-  );
+});
+
+test("a sample is one 200 reply with a valid range, answered in time", async () => {
+  expect(
+    await sampleContract(
+      origin,
+      answer(200, { highest: 5, minimum: 4, deployment: "dpl_a" }),
+    ),
+  ).toEqual({
+    ok: true,
+    range: { highest: 5, minimum: 4, deployment: "dpl_a" },
+  });
+  // Outside Vercel the deployment is null; a reply without one reads as null.
+  expect(contractRange({ highest: 5, minimum: 5 })).toEqual({
+    highest: 5,
+    minimum: 5,
+    deployment: null,
+  });
+  const silent = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) =>
+      init.signal?.addEventListener("abort", () =>
+        reject(new Error("timed out")),
+      ),
+    );
+  expect(await sampleContract(origin, silent, 20)).toEqual({
+    ok: false,
+    fact: "https://fitness.bent.build/api/contract didn't answer.",
+  });
 });

@@ -3,48 +3,45 @@
  *
  *   bun run contract:raise <contract> --testflight-build <number> --production-frozen
  *
- * Run it with the production DATABASE_URL and `gh` signed in, while every
- * production promotion, rollback and alias change for the Fitness project
- * is held; `--production-frozen` says they are. Every run ends by checking
- * production against the stored contract, and says the freeze can end only
- * when production serves it. It never
- * lowers the stored contract. Before raising it, it checks that production
- * (https://fitness.bent.build) serves a deployment that understands the
- * contract, and that GitHub has a successful Deploy Fitness iOS run of a
- * main commit whose app declares it and that submitted `--testflight-build`.
- * Confirm testers can install that build first.
+ * Run it with the production DATABASE_URL and `gh` signed in, during the
+ * production freeze apps/fitness/README.md describes. It prints only what
+ * it observed, in order, and ends with a pointer to that README section,
+ * which says what to do next from those facts and the exit code.
  *
- * In one transaction, under the lock on the stored contract, it then moves
- * the records, receipts and plan proposals to the names for the new
- * contract, leaves tombstones under the earlier names, and stores the new
- * contract. Code written for an earlier contract, in any deployment,
- * preview or build, then fails with "Fitness has been updated…" instead
- * of reading or saving records. A promotion or rollback during the raise
- * is not allowed. Afterwards, a deployment whose code doesn't support the
- * stored contract fails every load and save on the tombstones, with
- * nothing lost; deployments that support it keep serving. The command
- * samples production again after the TestFlight check and as the last
- * step before it commits, and rolls back when a sample shows a deployment
- * that doesn't support the target. A switch between deployments that
- * support it is harmless and passes those samples; a switch just before
- * the commit, or a switch and its reversal between samples, goes unseen.
- * Running it again with the stored contract as the target only confirms
- * production serves it.
+ * The whole run holds a session-level advisory lock, so no other raise can
+ * change the stored contract during it. It never lowers the stored
+ * contract. Before raising it, it samples production's /api/contract and
+ * checks that GitHub has a successful Deploy Fitness iOS run of a main
+ * commit whose app declares the contract and that submitted
+ * `--testflight-build`. It samples production again after that and as the
+ * last step before it commits, with every lock held, and rolls back when a
+ * sample shows production doesn't understand the target.
+ *
+ * In one transaction, under the lock on the stored contract, it moves the
+ * records, receipts and plan proposals to the names for the new contract,
+ * leaves tombstones under the earlier names, and stores the new contract.
+ * Code that doesn't support the new contract, in any deployment, preview
+ * or build, then fails with "Fitness has been updated…" instead of reading
+ * or saving records.
+ *
+ * It exits 0 only when, at the end, the stored contract is the target and
+ * a fresh sample of production, taken after all database work, shows that
+ * minimum. Running it again with the stored contract as the target changes
+ * nothing and takes that sample.
  */
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
 import { fenceTables, lockBusy } from "../src/server/fence";
-import { declaredContract } from "./records-contract";
+import { declaredContract, sampleContract } from "./records-contract";
+import type { ContractSample } from "./records-contract";
 
 const production = "https://fitness.bent.build";
 const repository = "bentbrain/bent-mono";
 const workflow = "deploy-fitness-ios.yml";
 const contractSource = "packages/fitness-contracts/src/app.ts";
 
-/** A refusal with the reason to show. Nothing changed. */
+/** A refusal, with the fact that caused it. Nothing changed. */
 export class RaiseRefused extends Error {}
-/** The raise committed, but production doesn't serve the new minimum. */
-export class RaiseUnconfirmed extends Error {}
 
 const positive = (value: string | undefined) => {
   const number = Number(value);
@@ -73,97 +70,14 @@ export function raiseArguments(args: readonly string[]) {
   const testflightBuild = positive(build);
   if (!testflightBuild)
     throw new RaiseRefused(
-      `Name the TestFlight build that declares contract ${target} with --testflight-build, once you've confirmed testers can install it.\n${usage}`,
+      `--testflight-build is missing or isn't a whole number.\n${usage}`,
     );
   if (frozen === -1)
-    throw new RaiseRefused(
-      `Hold every production promotion, rollback and alias change for the Fitness project on Vercel until this command exits, then run it again with --production-frozen.\n${usage}`,
-    );
+    throw new RaiseRefused(`--production-frozen is missing.\n${usage}`);
   return { target, testflightBuild };
 }
 
-const status = z.object({
-  highest: z.number().int().positive(),
-  minimum: z.number().int().positive(),
-  deployment: z.string().nullable().optional(),
-});
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-
-/**
- * One sample of production's `/api/contract`, answered within `timeoutMs`
- * with redirects refused: its valid reply, or why there is none.
- */
-export type ProductionReading =
-  | { ok: true; body: z.infer<typeof status> }
-  | {
-      ok: false;
-      kind: "unreachable" | "redirect" | "status" | "body";
-      problem: string;
-    };
-
-/**
- * Samples production's `/api/contract`. It reads the stored contract
- * without a lock, so it answers while a raise holds it.
- */
-export async function readProduction(
-  get: Fetch = fetch,
-  timeoutMs = 5000,
-): Promise<ProductionReading> {
-  const url = `${production}/api/contract`;
-  let response: Response;
-  try {
-    response = await get(url, {
-      redirect: "manual",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch {
-    return {
-      ok: false,
-      kind: "unreachable",
-      problem: `Couldn't reach ${url}.`,
-    };
-  }
-  if (response.status >= 300 && response.status < 400)
-    return { ok: false, kind: "redirect", problem: `${url} redirected.` };
-  if (response.status !== 200)
-    return {
-      ok: false,
-      kind: "status",
-      problem: `${url} answered ${response.status}.`,
-    };
-  const parsed = status.safeParse(await response.json().catch(() => null));
-  return parsed.success
-    ? { ok: true, body: parsed.data }
-    : {
-        ok: false,
-        kind: "body",
-        problem: `${url} didn't report its records contract.`,
-      };
-}
-
-/** Refuses unless production serves a deployment that understands `target`. */
-export async function checkProduction(
-  target: number,
-  get: Fetch = fetch,
-  timeoutMs = 5000,
-) {
-  const reading = await readProduction(get, timeoutMs);
-  if (!reading.ok)
-    throw new RaiseRefused(
-      {
-        unreachable: `${reading.problem} Try again shortly.`,
-        redirect: `${reading.problem} Check the production domain before raising the contract.`,
-        status: `${reading.problem} Release a website that reports its records contract first.`,
-        body: reading.problem,
-      }[reading.kind],
-    );
-  if (reading.body.highest < target)
-    throw new RaiseRefused(
-      `Production understands records contract ${reading.body.highest}. Release a website that understands ${target} first.`,
-    );
-  return reading.body;
-}
 
 type Gh = (path: string, raw?: boolean) => Promise<string>;
 const runs = z.object({
@@ -291,7 +205,7 @@ export async function checkTestFlight(
   throw new RaiseRefused(
     submitted.length
       ? `TestFlight build ${buildNumber} isn't one a successful Deploy Fitness iOS run submitted for records contract ${target}. Those runs submitted ${submitted.join(", ")}.`
-      : `GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract ${target}. Release that build to TestFlight first.`,
+      : `GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract ${target}.`,
   );
 }
 
@@ -351,7 +265,7 @@ async function withLockRetry<T>(
       if (!lockBusy(error)) throw error;
       if (attempt >= attempts)
         throw new RaiseRefused(
-          `The stored contract or the records tables stayed in use through ${attempts} attempts, so nothing changed. Run it again when Fitness is quieter.`,
+          `The stored contract or the records tables stayed in use through ${attempts} attempts. Nothing changed.`,
         );
       await wait(Math.min(2000, 25 * 2 ** attempt) * (0.5 + Math.random() / 2));
     }
@@ -366,9 +280,7 @@ export async function storedContract(sql: Sql, retry: RaiseRetry = {}) {
       const [row] =
         await tx`SELECT contract FROM fitness_records_contract WHERE singleton`;
       if (!row)
-        throw new RaiseRefused(
-          "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
-        );
+        throw new RaiseRefused("The database has no stored records contract.");
       return storedRow.parse(row).contract;
     },
     retry,
@@ -402,9 +314,7 @@ export async function raiseStored(
         // makes this attempt roll back and the next one try again.
         await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE NOWAIT`;
       if (!row)
-        throw new RaiseRefused(
-          "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
-        );
+        throw new RaiseRefused("The database has no stored records contract.");
       const before = storedRow.parse(row).contract;
       if (before >= target) return { before, after: before };
       await fenceTables(tx, before, target);
@@ -416,181 +326,147 @@ export async function raiseStored(
   );
 }
 
-/**
- * Throws `RaiseUnconfirmed`, after `lines`, unless production serves
- * `contract` as its minimum. Passes the one sample it takes to `seen`.
- */
-async function confirmServed(
-  contract: number,
-  lines: string[],
-  get: Fetch | undefined,
-  seen: (reading: ProductionReading) => void = () => undefined,
-) {
-  const reading = await readProduction(get);
-  seen(reading);
-  const served = reading.ok ? reading.body : undefined;
-  if (served?.minimum === contract) return;
-  throw new RaiseUnconfirmed(
-    [
-      ...lines,
-      `https://fitness.bent.build doesn't serve records contract ${contract}${served ? `; it reports ${served.minimum}` : ""}. Until a deployment that does is promoted, deployments from before the raise fail every load and save with "Fitness has been updated…", and nothing is lost.`,
-    ].join("\n"),
-  );
-}
+/** The line every run ends with. */
+export const nextSteps =
+  "See apps/fitness/README.md, Raising the records contract, for what to do next.";
+/** The session-level advisory lock every raise holds for its whole run. */
+const raiseLock = "fitness:records-contract-raise";
 
-/** Checks production and TestFlight, then raises the stored contract. */
-export async function raiseContract(
+/** What a sample of production showed, as a fact. */
+function sampled(sample: ContractSample) {
+  return sample.ok
+    ? `${production}/api/contract reports minimum ${sample.range.minimum} and highest ${sample.range.highest}.`
+    : sample.fact;
+}
+const understands = (sample: ContractSample, target: number) =>
+  sample.ok && sample.range.highest >= target;
+
+type Checks = { get?: Fetch; gh?: Gh; retry?: RaiseRetry };
+
+/**
+ * The raise itself, under the advisory lock: checks production and
+ * TestFlight, then raises the stored contract, saying each fact. Throws
+ * `RaiseRefused` when a check refuses.
+ */
+async function raiseUnderLock(
   sql: Sql,
-  args: readonly string[],
-  checks: {
-    get?: Fetch;
-    gh?: Gh;
-    retry?: RaiseRetry;
-    /** Receives the sample production confirmed the stored contract with. */
-    confirmed?: (reading: ProductionReading) => void;
-  } = {},
+  target: number,
+  testflightBuild: number,
+  checks: Checks,
+  say: (line: string) => void,
 ) {
-  const { target, testflightBuild } = raiseArguments(args);
   const stored = await storedContract(sql, checks.retry);
-  if (stored >= target) {
-    const unchanged = `Fitness already stores records contract ${stored}. Nothing changed.`;
-    await confirmServed(stored, [unchanged], checks.get, checks.confirmed);
-    return `${unchanged}\nhttps://fitness.bent.build serves records contract ${stored} and up.`;
-  }
-  const served = await checkProduction(target, checks.get);
+  say(`Fitness stores records contract ${stored}.`);
+  if (stored >= target) return say("Nothing changed.");
+  const sample = async () => {
+    const result = await sampleContract(production, checks.get);
+    say(sampled(result));
+    return understands(result, target);
+  };
+  if (!(await sample())) return say("Nothing changed.");
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
-  // Production may have switched to a deployment that doesn't support the
-  // target while GitHub was checked, or may before the raise commits.
-  await checkProduction(target, checks.get);
+  say(
+    `TestFlight build ${testflightBuild} comes from ${build.sha} (${build.url}).`,
+  );
+  if (!(await sample())) return say("Nothing changed.");
   const raised = await raiseStored(
     sql,
     target,
     testflightBuild,
     checks.retry,
     async () => {
-      try {
-        await checkProduction(target, checks.get);
-      } catch (error) {
-        throw error instanceof RaiseRefused
-          ? new RaiseRefused(
-              `${error.message} Checked with the raise ready to commit, so nothing changed.`,
-            )
-          : error;
-      }
+      if (!(await sample()))
+        throw new RaiseRefused(
+          "That sample was taken with the raise ready to commit. Nothing changed.",
+        );
     },
   );
-  if (raised.after === raised.before) {
-    const unchanged = `Fitness already stores records contract ${raised.before}. Nothing changed.`;
-    await confirmServed(
-      raised.before,
-      [unchanged],
-      checks.get,
-      checks.confirmed,
-    );
-    return `${unchanged}\nhttps://fitness.bent.build serves records contract ${raised.before} and up.`;
-  }
-  const lines = [
-    `Raised the records contract from ${raised.before} to ${raised.after}.`,
-    `Production understands ${served.highest}. TestFlight build ${testflightBuild} comes from ${build.sha} (${build.url}).`,
-  ];
-  await confirmServed(raised.after, lines, checks.get, checks.confirmed);
-  lines.push(
-    `https://fitness.bent.build now serves records contract ${raised.after} and up.`,
-    'Deployments from before the raise now refuse records with "Fitness has been updated…". Release forward rather than rolling back to one.',
+  say(
+    raised.after === raised.before
+      ? `Fitness already stored records contract ${raised.before}. Nothing changed.`
+      : `Raised the stored records contract from ${raised.before} to ${raised.after}.`,
   );
-  return lines.join("\n");
 }
 
 /**
- * What to do about the production freeze, from the stored contract
- * (undefined when it couldn't be read) and one sample of production:
- * end it when production serves the stored contract; keep it and release
- * forward when production answers with code that doesn't; otherwise keep
- * it and check, since what production serves is unknown.
- */
-export function freezeAdvice(
-  stored: number | undefined,
-  reading: ProductionReading | undefined,
-) {
-  const check =
-    "Keep the production freeze, and check fitness_records_contract in the production database, https://fitness.bent.build/api/contract and production's database access before promoting anything.";
-  if (stored === undefined)
-    return {
-      ends: false,
-      text: `Couldn't read the stored records contract. ${check}`,
-    };
-  if (!reading?.ok)
-    return {
-      ends: false,
-      text: `Fitness stores records contract ${stored}, and what https://fitness.bent.build serves is unknown${reading ? `: ${reading.problem}` : "."} ${check}`,
-    };
-  const { minimum, highest } = reading.body;
-  if (minimum === stored && highest >= stored)
-    return {
-      ends: true,
-      text: `https://fitness.bent.build serves records contract ${stored}, the one Fitness stores, so the production freeze can end now.`,
-    };
-  if (minimum < stored || highest < stored)
-    return {
-      ends: false,
-      text: `Fitness stores records contract ${stored}, and https://fitness.bent.build runs code that doesn't serve it: it reports minimum ${minimum} and highest ${highest}. Keep the production freeze. Promote a deployment built from current main through the guarded release route, which the freeze allows, then run bun run contract:raise ${stored} --testflight-build <number> --production-frozen to confirm. End the freeze only once that run confirms it.`,
-    };
-  return {
-    ends: false,
-    text: `Fitness stores records contract ${stored}, and https://fitness.bent.build reports minimum ${minimum}, so it may read another database. ${check}`,
-  };
-}
-
-/**
- * Runs the raise and reports it through `out` and `err`. Every run ends
- * with `freezeAdvice` from the stored contract and one sample of
- * production: the one the run confirmed the stored contract with, or else
- * one taken at the end. Returns the exit code: 0 when the run succeeded
- * and the freeze can end, 1 otherwise.
+ * Runs the raise, saying each fact it observes in order, then `nextSteps`.
+ * Returns the exit code: 0 only when, at the end, the stored contract is
+ * the target and a fresh sample of production, taken after all database
+ * work while the advisory lock is held, shows that minimum.
  */
 export async function runRaise(
   sql: Sql,
   args: readonly string[],
-  checks: Omit<
-    NonNullable<Parameters<typeof raiseContract>[2]>,
-    "confirmed"
-  > = {},
-  out: (line: string) => void = console.log,
-  err: (line: string) => void = console.error,
+  checks: Checks = {},
+  say: (line: string) => void = console.log,
 ) {
-  let succeeded = false;
-  let unexpected: unknown;
-  let reading: ProductionReading | undefined;
+  let code = 1;
   try {
-    out(
-      await raiseContract(sql, args, {
-        ...checks,
-        confirmed: (sample) => void (reading = sample),
-      }),
-    );
-    succeeded = true;
+    code = await raiseRun(sql, args, checks, say);
   } catch (error) {
-    if (error instanceof RaiseRefused || error instanceof RaiseUnconfirmed)
-      err(error.message);
-    else {
-      err("The raise stopped unexpectedly.");
-      unexpected = error;
-    }
+    say(
+      `The raise stopped with an error: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  let stored: number | undefined;
+  say(nextSteps);
+  return code;
+}
+
+async function raiseRun(
+  sql: Sql,
+  args: readonly string[],
+  checks: Checks,
+  say: (line: string) => void,
+) {
+  let target: number;
+  let testflightBuild: number;
   try {
-    const [row] =
-      await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
-    stored = storedRow.parse(row).contract;
-  } catch {
-    stored = undefined;
+    ({ target, testflightBuild } = raiseArguments(args));
+  } catch (error) {
+    if (!(error instanceof RaiseRefused)) throw error;
+    say(error.message);
+    return 1;
   }
-  if (stored !== undefined && !reading)
-    reading = await readProduction(checks.get);
-  const advice = freezeAdvice(stored, reading);
-  (advice.ends ? out : err)(advice.text);
-  if (unexpected) throw unexpected;
-  return succeeded && advice.ends ? 0 : 1;
+  let session: Awaited<ReturnType<Sql["reserve"]>>;
+  try {
+    session = await sql.reserve();
+  } catch {
+    say("The database didn't answer.");
+    return 1;
+  }
+  try {
+    const [lock] =
+      await session`SELECT pg_try_advisory_lock(hashtext(${raiseLock})) AS held`;
+    if (lock?.held !== true) {
+      say("Another contract raise holds the raise lock. Nothing changed.");
+      return 1;
+    }
+    try {
+      try {
+        await raiseUnderLock(sql, target, testflightBuild, checks, say);
+      } catch (error) {
+        if (!(error instanceof RaiseRefused)) throw error;
+        say(error.message);
+      }
+      // Every database step is done; this sample alone decides the exit code.
+      let stored: number | undefined;
+      try {
+        stored = await storedContract(sql, checks.retry);
+        say(`Fitness stores records contract ${stored}.`);
+      } catch {
+        say("The stored records contract couldn't be read.");
+      }
+      const last = await sampleContract(production, checks.get);
+      say(sampled(last));
+      return stored === target && last.ok && last.range.minimum === target
+        ? 0
+        : 1;
+    } finally {
+      await session`SELECT pg_advisory_unlock(hashtext(${raiseLock}))`;
+    }
+  } finally {
+    session.release();
+  }
 }
 
 if (import.meta.main) {

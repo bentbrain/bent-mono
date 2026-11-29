@@ -1,9 +1,9 @@
 /**
- * Whether a Fitness deployment serves the records contract an iPhone build
- * declares, from its `/api/contract`. The iPhone release checks production
- * with it before building and again before submitting, since a build can
- * sync only while its contract is between the minimum the deployment
- * serves and the highest it understands.
+ * Reading a Fitness deployment's `/api/contract`. The iPhone release checks
+ * production with it before building and again before submitting, since a
+ * build can sync only while its contract is between the minimum the
+ * deployment serves and the highest it understands. The contract raise
+ * samples production with it too.
  */
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -13,10 +13,86 @@ export function declaredContract(source: string) {
   return match ? Number(match[1]) : undefined;
 }
 
+/** What `/api/contract` reports: the contracts a deployment serves. */
+export type ContractRange = {
+  highest: number;
+  minimum: number;
+  deployment: string | null;
+};
+
+/**
+ * One sample of a deployment's `/api/contract`: its range, or the fact
+ * that kept it from giving one.
+ */
+export type ContractSample =
+  { ok: true; range: ContractRange } | { ok: false; fact: string };
+
+/**
+ * The range a reply reports, or null unless it is `{highest, minimum,
+ * deployment}` with whole numbers `1 <= minimum <= highest` and a
+ * deployment ID or null, as scripts/release-vercel.mjs requires of a
+ * staged deployment's reply.
+ */
+export function contractRange(body: unknown): ContractRange | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const highest: unknown = Reflect.get(body, "highest");
+  const minimum: unknown = Reflect.get(body, "minimum");
+  const deployment: unknown = Reflect.get(body, "deployment") ?? null;
+  if (
+    typeof highest !== "number" ||
+    typeof minimum !== "number" ||
+    !Number.isSafeInteger(highest) ||
+    !Number.isSafeInteger(minimum) ||
+    minimum < 1 ||
+    minimum > highest ||
+    (deployment !== null && typeof deployment !== "string")
+  )
+    return null;
+  return { highest, minimum, deployment };
+}
+
+/**
+ * Samples `origin`'s `/api/contract` once, within `timeoutMs`. Only a 200
+ * reply whose body `contractRange` accepts counts; redirects are refused.
+ */
+export async function sampleContract(
+  origin: string,
+  fetcher: Fetch = fetch,
+  timeoutMs = 5000,
+): Promise<ContractSample> {
+  const url = `${origin}/api/contract`;
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      redirect: "manual",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return { ok: false, fact: `${url} didn't answer.` };
+  }
+  if (response.status >= 300 && response.status < 400)
+    return { ok: false, fact: `${url} redirected.` };
+  if (response.status !== 200)
+    return { ok: false, fact: `${url} answered ${response.status}.` };
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return { ok: false, fact: `${url} didn't answer with JSON.` };
+  }
+  const range = contractRange(body);
+  return range
+    ? { ok: true, range }
+    : {
+        ok: false,
+        fact: `${url} didn't report a valid records contract range.`,
+      };
+}
+
 /**
  * The problem with `origin`'s records contract for a build declaring
- * `declared`, or null when `minimum <= declared <= highest`. Redirects are
- * refused.
+ * `declared`, or null when `minimum <= declared <= highest`.
  */
 export async function recordsContractProblem({
   origin,
@@ -27,34 +103,10 @@ export async function recordsContractProblem({
   declared: number;
   fetcher?: Fetch;
 }) {
+  const sample = await sampleContract(origin, fetcher);
+  if (!sample.ok) return sample.fact;
+  const { highest, minimum } = sample.range;
   const url = `${origin}/api/contract`;
-  let response: Response;
-  try {
-    response = await fetcher(url, {
-      redirect: "manual",
-      headers: { Accept: "application/json" },
-    });
-  } catch {
-    return `${url} couldn't be reached.`;
-  }
-  if (response.status !== 200)
-    return response.status >= 300 && response.status < 400
-      ? `${url} redirected.`
-      : `${url} answered ${response.status}.`;
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return `${url} didn't answer with JSON.`;
-  }
-  const field = (name: string) =>
-    body && typeof body === "object" ? Reflect.get(body, name) : undefined;
-  const highest = field("highest");
-  const minimum = field("minimum");
-  if (typeof highest !== "number" || !Number.isSafeInteger(highest))
-    return `${url} didn't report the highest records contract it understands.`;
-  if (typeof minimum !== "number" || !Number.isSafeInteger(minimum))
-    return `${url} didn't report the records contract it serves.`;
   if (highest < declared)
     return `${url} understands records contract ${highest}, and this build declares ${declared}. Release the website that understands it first.`;
   if (minimum > declared)

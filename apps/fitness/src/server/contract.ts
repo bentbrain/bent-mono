@@ -28,34 +28,16 @@ import { pageOutdatedMessage } from "../page-outdated";
  * apps keep those exercises out of the routine editor and out of the
  * switch from a written exercise, and assistants aren't offered them.
  *
- * To raise the contract to 5:
- *
- * 1. Apply schema.sql and release the website that understands 5. It
- *    serves 4 until the raise, and marks each save's reply as a first
- *    save or a repeat.
- * 2. Release the iPhone build that declares 5 to TestFlight.
- * 3. Confirm testers can install that build.
- * 4. Hold every production promotion, rollback and alias change for the
- *    Fitness project, then run `bun run contract:raise 5
- *    --testflight-build <number> --production-frozen` with the production
- *    `DATABASE_URL`. It says when the freeze can end.
+ * To raise the contract to 5, follow "Raising the records contract" in
+ * apps/fitness/README.md: release the website that understands 5 and the
+ * iPhone build that declares it, freeze production, and run
+ * `bun run contract:raise 5 --testflight-build <number> --production-frozen`.
  *
  * The raise renames the tables whose rows a newer contract changes, as
  * src/server/fence.ts describes, and leaves tombstones under the earlier
- * names. Deployments from before it then fail every load and save with
- * "Fitness has been updated…", so release forward rather than rolling
- * back to one. A promotion or rollback during the raise is not allowed:
- * a deployment whose code doesn't support the stored contract fails on
- * the tombstones, with nothing lost, while deployments that support it,
- * including step 1's, keep serving. The raise samples production's
- * `/api/contract` before it locks, after the TestFlight check and as the
- * last step before it commits, and rolls back when a sample shows a
- * deployment that doesn't support the target. A switch between
- * deployments that support it passes those samples harmlessly; a switch
- * just before the commit, or a switch and its reversal between samples,
- * goes unseen. Every run ends with one sample of production, which says
- * whether the freeze can end, production needs a release forward, or what
- * it serves is unknown. Each transaction here names the tables for the
+ * names. A deployment whose code doesn't support the stored contract then
+ * fails every load and save on them, with nothing lost; deployments that
+ * support it keep serving. Each transaction here names the tables for the
  * contract it reads.
  */
 /** The highest records contract this deployment understands. */
