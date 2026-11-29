@@ -146,12 +146,35 @@ export function sourceChecksum(source: GuideSource) {
   );
 }
 
-export function illustrationChecksum(id: string) {
-  return sha256(readFileSync(new URL(`${id}.png`, guidesDirectory)));
+/** The served sheet and thumbnail for one revision of a guide. */
+export function illustrationFiles(id: string, revision: string) {
+  return {
+    sheet: new URL(`${id}-${revision}.png`, guidesDirectory),
+    thumbnail: new URL(`thumbs/${id}-${revision}.jpg`, guidesDirectory),
+  };
 }
 
-export function thumbnailChecksum(id: string) {
-  return sha256(readFileSync(new URL(`thumbs/${id}.jpg`, guidesDirectory)));
+export function illustrationChecksum(id: string, revision: string) {
+  return sha256(readFileSync(illustrationFiles(id, revision).sheet));
+}
+
+export function thumbnailChecksum(id: string, revision: string) {
+  return sha256(readFileSync(illustrationFiles(id, revision).thumbnail));
+}
+
+/**
+ * The snapshot a review covers: the candidate sheet, guide text and source.
+ * A verdict names it, and approval requires the same snapshot.
+ */
+export function snapshotChecksum(parts: {
+  sheet: string;
+  guide: string;
+  source: string;
+  video: string;
+}) {
+  return sha256(
+    JSON.stringify([parts.sheet, parts.guide, parts.source, parts.video]),
+  );
 }
 
 /** The revision image URLs carry: it changes whenever the sheet or thumbnail does. */

@@ -1,8 +1,9 @@
 export type Guide = {
   id: string;
   /**
-   * The illustration's revision. Image URLs carry it, so a changed sheet or
-   * thumbnail gets a new URL and no app shows a cached older picture.
+   * The illustration's revision. The sheet and thumbnail are served at paths
+   * that include it, so a changed picture gets a new URL and no app shows a
+   * cached older one.
    */
   revision: string;
   setup: string;
@@ -186,11 +187,17 @@ export const guides: Guide[] = [
 ];
 
 const revisions = new Map(guides.map((guide) => [guide.id, guide.revision]));
-/** The path of an exercise's illustration sheet, versioned by its revision. */
+/**
+ * The path of an exercise's illustration sheet. Each revision has its own
+ * file, so a changed sheet never reuses a cached URL, and the files at the
+ * plain `<id>.png` paths stay as earlier app builds expect them.
+ */
 export function guideImagePath(id: string) {
-  return `/exercise-guides/${id}.png?v=${revisions.get(id) ?? "0"}`;
+  const revision = revisions.get(id);
+  return `/exercise-guides/${revision ? `${id}-${revision}` : id}.png`;
 }
-/** The path of an exercise's thumbnail, versioned by its revision. */
+/** The path of an exercise's thumbnail, by revision like its sheet. */
 export function guideThumbPath(id: string) {
-  return `/exercise-guides/thumbs/${id}.jpg?v=${revisions.get(id) ?? "0"}`;
+  const revision = revisions.get(id);
+  return `/exercise-guides/thumbs/${revision ? `${id}-${revision}` : id}.jpg`;
 }

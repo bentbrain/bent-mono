@@ -354,7 +354,7 @@ test.skipIf(!configured)(
         // The exercise illustrations, as fitness.bent.build serves them.
         if (
           request.method === "GET" &&
-          /^\/exercise-guides\/(thumbs\/)?[a-z]+(-[a-z]+)*\.(png|jpg)$/.test(
+          /^\/exercise-guides\/(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*\.(png|jpg)$/.test(
             path,
           )
         ) {

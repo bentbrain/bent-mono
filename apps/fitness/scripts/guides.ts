@@ -8,6 +8,8 @@
  *   bun scripts/guides.ts compose <id> <round>        lay those frames out as a sheet
  *   bun scripts/guides.ts page <batch> <id>[:<round>]... [--drafts <folder>]
  *                                                    write a batch review page
+ *   bun scripts/guides.ts snapshot <id> <round> [--drafts <folder>]
+ *                                                    record what a review covers
  *   bun scripts/guides.ts approve <id> <round> [--accepted] [--reviewer <name>]
  *                                                    record the owner's approval
  *   bun scripts/guides.ts install <id>                install the approved round
@@ -19,10 +21,12 @@
  * stay there and are never committed.
  *
  * Each round is reviewed against the guide text, the variation and the key
- * frames. `approve` records the reviewed round with checksums of its sheet,
- * guide and source, and `install` copies only that sheet into
- * public/exercise-guides, crops the thumbnail, updates the guide's revision
- * and records the checksums that tests/guide-sources.test.ts checks.
+ * frames. `snapshot` records the round's sheet, guide and source before
+ * review, and the verdict names that snapshot. `approve` accepts only a
+ * verdict for the current files, and `install` copies that sheet into
+ * public/exercise-guides at a path named by its revision, crops the
+ * thumbnail, updates the guide's revision and records the checksums that
+ * tests/guide-sources.test.ts checks.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -44,15 +48,15 @@ import type { CatalogueExercise } from "@bent/fitness-contracts/catalogue";
 import {
   guideChecksum,
   guidesDirectory,
-  illustrationChecksum,
+  illustrationFiles,
   illustrationRevision,
   panelPrompt,
   readSource,
   sha256,
   slug,
   sourceChecksum,
+  snapshotChecksum,
   sourcesDirectory,
-  thumbnailChecksum,
 } from "./guide-source";
 import type { GuideSource } from "./guide-source";
 
@@ -370,13 +374,59 @@ function verdictFor(id: string, round: number | string) {
   return { text, passed: /VERDICT:\s*\**\s*PASS/.test(text) };
 }
 
-type Approval = {
-  id: string;
-  round: string;
+/**
+ * The guide a review covers: the catalogue guide, or a `{ guide }` draft
+ * from `--drafts` for an exercise not in the catalogue yet.
+ */
+function guideFor(id: string) {
+  const guide = guides.find((item) => item.id === id);
+  if (guide) return guide;
+  const drafts = option("--drafts");
+  const draft = drafts ? join(drafts, `${id}.json`) : undefined;
+  if (draft && existsSync(draft)) {
+    const value = (JSON.parse(readFileSync(draft, "utf8")) as { guide?: Guide })
+      .guide;
+    if (value?.id === id) return value;
+  }
+  throw new Error(`${id} has no guide in guides.ts or --drafts.`);
+}
+
+type Snapshot = {
   sheet: string;
   guide: string;
   source: string;
   video: string;
+  snapshot: string;
+};
+
+/** The current sheet, guide and source of one round, hashed together. */
+function snapshotOf(id: string, round: string, sheetBytes?: Buffer): Snapshot {
+  const sheet = join(work, id, `round-${round}.png`);
+  if (!sheetBytes && !existsSync(sheet))
+    throw new Error(`${sheet} doesn't exist.`);
+  const source = readSource(id);
+  const parts = {
+    sheet: sha256(sheetBytes ?? readFileSync(sheet)),
+    guide: guideChecksum(guideFor(id)),
+    source: sourceChecksum(source),
+    video: source.video.id,
+  };
+  return { ...parts, snapshot: snapshotChecksum(parts) };
+}
+
+/**
+ * Records what a review of one round covers. The reviewer's verdict starts
+ * with `SNAPSHOT: <hash>`, so a verdict only ever approves these exact files.
+ */
+function snapshot(id: string, round: string) {
+  const record = snapshotOf(id, round);
+  writeFileSync(join(work, id, `review-${round}.json`), json(record));
+  console.log(record.snapshot);
+}
+
+type Approval = Snapshot & {
+  id: string;
+  round: string;
   result: "passed" | "accepted";
   rounds: number;
   reviewer: string;
@@ -385,38 +435,40 @@ type Approval = {
 };
 
 /**
- * Records the owner's approval of one reviewed round: the sheet, the guide
- * text and the source it was reviewed against. The round must have passed
- * review unless `--accepted` records an owner-accepted round after the
- * review limit.
+ * Records the owner's approval of one reviewed round. The round's verdict
+ * must name the snapshot taken for its review, and the files must still
+ * match it. The verdict must pass unless `--accepted` records a round the
+ * owner accepted after the review limit.
  */
 function approve(id: string, round: string) {
-  const guide = guides.find((item) => item.id === id);
-  if (!guide) throw new Error(`Add the ${id} guide to guides.ts first.`);
-  const source = readSource(id);
-  const sheet = join(work, id, `round-${round}.png`);
-  if (!existsSync(sheet)) throw new Error(`${sheet} doesn't exist.`);
-  const accepted = rest.includes("--accepted");
-  const verdicts = readdirSync(join(work, id)).filter((name) =>
-    /^verdict-\d+\.md$/.test(name),
-  );
+  const recordPath = join(work, id, `review-${round}.json`);
+  if (!existsSync(recordPath))
+    throw new Error(`Round ${round} of ${id} has no review snapshot.`);
+  const recorded = JSON.parse(readFileSync(recordPath, "utf8")) as Snapshot;
+  const current = snapshotOf(id, round);
+  if (current.snapshot !== recorded.snapshot)
+    throw new Error(
+      `The sheet, guide or source of round ${round} of ${id} changed after its review snapshot.`,
+    );
   const verdict = verdictFor(id, round);
+  if (!verdict.text.includes(`SNAPSHOT: ${current.snapshot}`))
+    throw new Error(
+      `The review of round ${round} of ${id} doesn't name snapshot ${current.snapshot}.`,
+    );
+  const accepted = rest.includes("--accepted");
   if (!accepted && !verdict.passed)
     throw new Error(
-      `Round ${round} of ${id} has no passing review; approve a passing round or add --accepted.`,
+      `Round ${round} of ${id} didn't pass review; approve a passing round or add --accepted.`,
     );
-  if (accepted && verdicts.length === 0)
-    throw new Error(`${id} has no reviews to accept a round after.`);
   const today = new Date().toISOString().slice(0, 10);
   const approval: Approval = {
     id,
     round,
-    sheet: sha256(readFileSync(sheet)),
-    guide: guideChecksum(guide),
-    source: sourceChecksum(source),
-    video: source.video.id,
+    ...current,
     result: accepted ? "accepted" : "passed",
-    rounds: verdicts.length,
+    rounds: readdirSync(join(work, id)).filter((name) =>
+      /^verdict-\d+\.md$/.test(name),
+    ).length,
     reviewer: option("--reviewer") ?? "gpt-6.2-sol",
     reviewed: today,
     approved: today,
@@ -431,47 +483,49 @@ const contractGuides = new URL(
 );
 
 /**
- * Installs the approved round: checks it still matches its approval, builds
- * the thumbnail, then copies both into place, records the checksums and
- * updates the guide's revision in the contracts package.
+ * Installs the approved round. The sheet is read once into a staging
+ * folder; that copy must match the approval, and the thumbnail is cropped
+ * from it. Nothing in the repository changes until every check passes. The
+ * sheet and thumbnail are written at paths named by their revision; earlier
+ * files stay in place for app builds that use them.
  */
 function install(id: string) {
-  const guide = guides.find((item) => item.id === id);
-  if (!guide) throw new Error(`Add the ${id} guide to guides.ts first.`);
   const approvalPath = join(work, id, "approval.json");
   if (!existsSync(approvalPath))
     throw new Error(`Run approve for ${id} before installing it.`);
   const approval = JSON.parse(readFileSync(approvalPath, "utf8")) as Approval;
-  const source = readSource(id);
-  const sheet = join(
-    work,
-    id,
-    `round-${checked(approval.round, roundPattern, "round")}.png`,
-  );
-  const mismatch = [
-    approval.id !== id && "exercise",
-    sha256(readFileSync(sheet)) !== approval.sheet && "sheet",
-    guideChecksum(guide) !== approval.guide && "guide text",
-    sourceChecksum(source) !== approval.source && "source",
-    source.video.id !== approval.video && "video",
-  ].filter(Boolean);
-  if (mismatch.length)
-    throw new Error(
-      `The ${mismatch.join(", ")} changed since round ${approval.round} of ${id} was approved.`,
-    );
+  const round = checked(approval.round, roundPattern, "round");
+  if (approval.id !== id)
+    throw new Error(`${approvalPath} is for ${approval.id}.`);
+  if (!guides.some((item) => item.id === id))
+    throw new Error(`Add the ${id} guide to guides.ts first.`);
   const staging = mkdtempSync(join(tmpdir(), "guide-"));
+  const sheet = join(staging, `${id}.png`);
+  copyFileSync(join(work, id, `round-${round}.png`), sheet);
+  const bytes = readFileSync(sheet);
+  const current = snapshotOf(id, round, bytes);
+  if (current.snapshot !== approval.snapshot)
+    throw new Error(
+      `The sheet, guide or source changed since round ${round} of ${id} was approved.`,
+    );
+  const source = readSource(id);
   const thumb = join(staging, `${id}.jpg`);
   thumbnail(sheet, thumb, source.thumbTop, source.thumbHeight);
-  copyFileSync(sheet, fileURLToPath(new URL(`${id}.png`, guidesDirectory)));
-  copyFileSync(
-    thumb,
-    fileURLToPath(new URL(`thumbs/${id}.jpg`, guidesDirectory)),
-  );
+  const illustration = sha256(bytes);
+  const thumbBytes = readFileSync(thumb);
+  const revision = illustrationRevision(illustration, sha256(thumbBytes));
+  const contracts = readFileSync(contractGuides, "utf8");
+  const entry = new RegExp(`(\\n    id: "${id}",\\n    revision: ")[^"]*(")`);
+  if (!entry.test(contracts))
+    throw new Error(`Give the ${id} guide a revision field in guides.ts.`);
+  const files = illustrationFiles(id, revision);
+  writeFileSync(files.sheet, bytes);
+  writeFileSync(files.thumbnail, thumbBytes);
   source.checksums = {
     guide: approval.guide,
     source: approval.source,
-    illustration: illustrationChecksum(id),
-    thumbnail: thumbnailChecksum(id),
+    illustration,
+    thumbnail: sha256(thumbBytes),
   };
   source.review = {
     reviewer: approval.reviewer,
@@ -481,16 +535,8 @@ function install(id: string) {
     approved: approval.approved,
   };
   writeFileSync(new URL(`${id}.json`, sourcesDirectory), json(source));
-  const revision = illustrationRevision(
-    source.checksums.illustration,
-    source.checksums.thumbnail,
-  );
-  const contracts = readFileSync(contractGuides, "utf8");
-  const entry = new RegExp(`(\\n    id: "${id}",\\n    revision: ")[^"]*(")`);
-  if (!entry.test(contracts))
-    throw new Error(`Give the ${id} guide a revision field in guides.ts.`);
   writeFileSync(contractGuides, contracts.replace(entry, `$1${revision}$2`));
-  console.log(`Installed round ${approval.round} of ${id} as ${revision}.`);
+  console.log(`Installed round ${round} of ${id} as ${revision}.`);
 }
 
 /**
@@ -667,6 +713,7 @@ else {
   if (command === "frames") frames(exercise);
   else if (command === "panels") panels(exercise, round());
   else if (command === "compose") compose(exercise, round());
+  else if (command === "snapshot") snapshot(exercise, round());
   else if (command === "approve") approve(exercise, round());
   else if (command === "install") install(exercise);
   else throw new Error(`Unknown command ${command ?? "(none)"}.`);

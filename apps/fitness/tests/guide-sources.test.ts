@@ -37,8 +37,8 @@ for (const guide of guides)
     expect(source.checksums).toEqual({
       guide: guideChecksum(guide),
       source: sourceChecksum(source),
-      illustration: illustrationChecksum(guide.id),
-      thumbnail: thumbnailChecksum(guide.id),
+      illustration: illustrationChecksum(guide.id, guide.revision),
+      thumbnail: thumbnailChecksum(guide.id, guide.revision),
     });
     expect(guide.revision).toBe(
       illustrationRevision(
@@ -47,10 +47,10 @@ for (const guide of guides)
       ),
     );
     expect(guideImagePath(guide.id)).toBe(
-      `/exercise-guides/${guide.id}.png?v=${guide.revision}`,
+      `/exercise-guides/${guide.id}-${guide.revision}.png`,
     );
     expect(guideThumbPath(guide.id)).toBe(
-      `/exercise-guides/thumbs/${guide.id}.jpg?v=${guide.revision}`,
+      `/exercise-guides/thumbs/${guide.id}-${guide.revision}.jpg`,
     );
     expect(source.review.reviewed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(source.review.approved).toMatch(/^\d{4}-\d{2}-\d{2}$/);

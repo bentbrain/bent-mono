@@ -1,6 +1,6 @@
 # Exercise guide sources
 
-Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`), an illustration sheet (`public/exercise-guides/<id>.png` with a thumbnail in `thumbs/`) and a source record here. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
+Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`), an illustration sheet (`public/exercise-guides/<id>-<revision>.png` with a thumbnail in `thumbs/`) and a source record here. The files at the plain `<id>.png` paths stay as earlier app builds expect them. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
 
 A source record holds:
 
@@ -10,15 +10,15 @@ A source record holds:
 - `checksums`: the reviewed guide text, source inputs (video, demonstration window and variation), sheet and thumbnail.
 - `review`: the reviewer, the number of review rounds, whether the sheet `passed` review or the owner `accepted` the closest round after the review limit, and the dates of the last review and the owner's approval.
 
-`tests/guide-sources.test.ts` reads the committed records and fails when a guide, its source, its sheet or its thumbnail changes without a new reviewed record, when a guide's `revision` doesn't match its sheet and thumbnail, and when a catalogue exercise has no guide or record. Both apps load sheets and thumbnails at URLs that carry the revision, so a changed picture is never served from an old cache.
+`tests/guide-sources.test.ts` reads the committed records and fails when a guide, its source, its sheet or its thumbnail changes without a new reviewed record, when a guide's `revision` doesn't match its sheet and thumbnail, and when a catalogue exercise has no guide or record. Both apps load sheets and thumbnails from paths named by the revision, so a changed picture is never served from an old cache, and a website rollback can't put older pictures under a newer name.
 
 ## Adding or redrawing a guide
 
 1. Choose the video first, then watch its demonstration and write the `variation` from what the demonstrator does. Write the guide's setup, steps and cues from the same frames.
 2. `bun scripts/guides.ts frames <id>` downloads the video and cuts a key-frame grid of the demonstration.
 3. `bun scripts/guides.ts panels <id> 1` draws the sheet one frame at a time with OpenAI's image model through `codex exec`, which runs in its workspace-write sandbox limited to the round's folder. Each view's first frame is drawn, and its other frames are edits that move only what the exercise moves. `--pose v1-2=<still.png>` adds a still from the video as a pose reference for a frame. `bun scripts/guides.ts compose <id> 1` lays the frames out with typeset labels.
-4. An independent reviewer compares the sheet with the guide text, the variation and the key frames: anatomy, equipment, grip, stance, range of motion, the three phases and the labels. A failed round redraws only the frames the review names: `panels <id> <next round> --base <previous round> --only <frames> --fix-file <notes>`, where a note line starting `[v1-2]` applies to that frame only. After four reviewed rounds the exercise goes to the owner.
+4. `bun scripts/guides.ts snapshot <id> <round>` records a hash of the round's sheet, guide text and source. An independent reviewer compares the sheet with the guide text, the variation and the key frames: anatomy, equipment, grip, stance, range of motion, the three phases and the labels, and starts the verdict with `SNAPSHOT: <hash>`. A failed round redraws only the frames the review names: `panels <id> <next round> --base <previous round> --only <frames> --fix-file <notes>`, where a note line starting `[v1-2]` applies to that frame only. After four reviewed rounds the exercise goes to the owner.
 5. `bun scripts/guides.ts page <batch> <id>...` builds a review page that shows each sheet beside its video link, key frames and guide. The owner approves the batch.
-6. `bun scripts/guides.ts approve <id> <round>` records the owner's approval of a round that passed review, with checksums of its sheet, guide text and source. Add `--accepted` for a round the owner accepted after the review limit. `bun scripts/guides.ts install <id>` checks that nothing changed since the approval, then copies the sheet into place, crops the thumbnail, records the checksums and updates the guide's `revision`.
+6. `bun scripts/guides.ts approve <id> <round>` records the owner's approval. It requires the round's verdict to name the snapshot of the current files and to pass, unless `--accepted` records a round the owner accepted after the review limit. `bun scripts/guides.ts install <id>` copies the approved sheet into a staging folder, checks that copy against the approval, crops the thumbnail from it, and only then writes both at their revision paths, records the checksums and updates the guide's `revision`.
 
 Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent-fitness-guides`) and are never committed. `FITNESS_GUIDE_SOURCES` names a folder of draft source records for exercises not yet in the catalogue.
