@@ -100,6 +100,15 @@ const settled = (promise: Promise<unknown>, ms = 300) =>
     new Promise<false>((resolve) => setTimeout(() => resolve(false), ms)),
   ]);
 
+/** Resolves the first promise when called, and holds the second until released. */
+function gate() {
+  let reached = () => {};
+  let release = () => {};
+  const at = new Promise<void>((resolve) => (reached = resolve));
+  const held = new Promise<void>((resolve) => (release = resolve));
+  return { at, held, reached, release };
+}
+
 test.skipIf(!configured)(
   "each deployment serves the stored contract from the lowest it handles",
   async () => {
@@ -190,7 +199,7 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "a raise waits for loads that read the contract before it, and loads during it read the new names",
+  "a raise waits for loads that read the contract before it, and loads after it read the new names",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
     let release = () => {};
@@ -211,30 +220,147 @@ test.skipIf(!configured)(
     expect(await load).toBe(4);
     expect(await raise).toEqual({ before: 4, after: 5 });
 
-    // Earlier code mid-query holds the records table, so the raise waits
-    // after locking the contract. A load that starts meanwhile waits for
-    // the raise, then reads the records under their new name.
+    // Earlier code mid-query holds the records table. The raise doesn't
+    // wait holding the contract's lock: it rolls back and tries again, so
+    // this code's loads carry on meanwhile, and read the new names after.
     await storeContractForTests(4);
-    let finish = () => {};
-    const finishing = new Promise<void>((resolve) => (finish = resolve));
-    let reading2 = () => {};
-    const inside = new Promise<void>((resolve) => (reading2 = resolve));
-    const older = database().begin(async (sql) => {
+    const older = gate();
+    const query = database().begin(async (sql) => {
       await sql`SELECT 1 FROM fitness_records LIMIT 1`;
-      reading2();
-      await finishing;
+      older.reached();
+      await older.held;
     });
-    await inside;
+    await older.at;
     const raising = raiseStored(database(), 5, 15);
     expect(await settled(raising)).toBe(false);
-    const during = loadServed(owner, 5);
-    expect(await settled(during)).toBe(false);
-    finish();
-    await older;
+    expect(await loadServed(owner, 5)).toMatchObject({ contract: 4 });
+    older.release();
+    await query;
     expect(await raising).toEqual({ before: 4, after: 5 });
-    const served = await during;
+    const served = await loadServed(owner, 5);
     expect(served.contract).toBe(5);
     expect(served.records.map((r) => r.id)).toEqual([settingsId]);
+  },
+);
+
+test.skipIf(!configured)(
+  "a raise waits out earlier code's saves and proposal decisions in flight without a deadlock",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    const sql = database();
+    const missing = crypto.randomUUID();
+    // Main's save locks the account, reads its receipts, then its records.
+    const saving = gate();
+    const save = sql.begin(async (tx) => {
+      await tx`INSERT INTO fitness_accounts(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+      await tx`SELECT owner_id FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE`;
+      await tx`SELECT fingerprint, result FROM fitness_operations WHERE owner_id=${owner} AND id=${missing}`;
+      saving.reached();
+      await saving.held;
+      await tx`SELECT id,revision,data,updated_at,deleted FROM fitness_records WHERE owner_id=${owner} AND id=${missing}`;
+      return "saved";
+    });
+    await saving.at;
+    const first = raiseStored(sql, 5, 15);
+    expect(await settled(first, 500)).toBe(false);
+    saving.release();
+    expect(await save).toBe("saved");
+    expect(await first).toEqual({ before: 4, after: 5 });
+
+    // Main's proposal decision reads its proposals, then its settings.
+    await storeContractForTests(4);
+    const deciding = gate();
+    const decide = sql.begin(async (tx) => {
+      await tx`SELECT owner_id FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE`;
+      await tx`SELECT id FROM fitness_plan_proposals WHERE owner_id=${owner} AND id=${missing}`;
+      deciding.reached();
+      await deciding.held;
+      await tx`SELECT id FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId} AND deleted=false`;
+      return "decided";
+    });
+    await deciding.at;
+    const second = raiseStored(sql, 5, 15);
+    expect(await settled(second, 500)).toBe(false);
+    deciding.release();
+    expect(await decide).toBe("decided");
+    expect(await second).toEqual({ before: 4, after: 5 });
+
+    // While the tables stay busy, the raise gives up and changes nothing.
+    await storeContractForTests(4);
+    const busy = gate();
+    const holding = sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM fitness_plan_proposals LIMIT 1`;
+      busy.reached();
+      await busy.held;
+    });
+    await busy.at;
+    const pauses: number[] = [];
+    await expect(
+      raiseStored(sql, 5, 15, {
+        attempts: 3,
+        wait: async (ms) => void pauses.push(ms),
+      }),
+    ).rejects.toThrow(
+      "The records tables stayed in use through 3 attempts, so nothing changed.",
+    );
+    expect(pauses).toHaveLength(2);
+    busy.release();
+    await holding;
+    expect(await minimumAppContract()).toBe(4);
+    await expect(
+      sql`SELECT 1 FROM fitness_records LIMIT 1`,
+    ).resolves.toBeDefined();
+  },
+);
+
+test.skipIf(!configured)(
+  "main's saves running alongside a raise either finish first or meet the tombstone",
+  async () => {
+    await earlier.saveRecord(owner, {
+      ...change(0, defaultSettings("2026-11-01", timezone)),
+    });
+    let stop = false;
+    const outcomes: string[] = [];
+    const traffic = (async () => {
+      for (let i = 0; !stop && i < 200; i++) {
+        try {
+          await earlier.saveRecord(owner, {
+            operationId: crypto.randomUUID(),
+            id: crypto.randomUUID(),
+            revision: 0,
+            data: {
+              kind: "meal",
+              date: "2026-11-20",
+              name: `Meal ${i}`,
+              calories: 400,
+              protein: 20,
+            },
+          });
+          outcomes.push("saved");
+        } catch (error) {
+          outcomes.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await raiseStored(database(), 5, 15)).toEqual({
+      before: 4,
+      after: 5,
+    });
+    stop = true;
+    await traffic;
+    expect(outcomes.length).toBeGreaterThan(0);
+    for (const outcome of outcomes)
+      expect(outcome === "saved" || fenced.test(outcome)).toBe(true);
+    // None deadlocked, and once the raise commits they meet the tombstone.
+    await expect(
+      earlier.saveRecord(owner, {
+        operationId: crypto.randomUUID(),
+        id: crypto.randomUUID(),
+        revision: 0,
+        data: { kind: "weight", date: "2026-11-20", kg: 80 },
+      }),
+    ).rejects.toThrow(fenced);
   },
 );
 

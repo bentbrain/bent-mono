@@ -34,7 +34,8 @@ function fencedMessage(contract: number) {
 
 /**
  * Moves the fenced tables from their names for contract `from` to their
- * names for contract `to`, in the caller's transaction. Indexes,
+ * names for contract `to`, in the caller's transaction. It first locks all
+ * of them without waiting, failing with `lockBusy` while any is in use. Indexes,
  * constraints and keys move with each table. In each old name's place it
  * leaves a tombstone: a view with the same columns whose reads fail with
  * `fencedMessage`, and whose inserts, updates and deletes fail the same
@@ -47,6 +48,15 @@ export async function fenceTables(
 ) {
   if (to <= from) throw new Error("Fencing moves tables forward only.");
   const message = fencedMessage(to);
+  // Earlier code takes these tables in different orders without the lock
+  // on the stored contract. Taking all of them at once, without waiting,
+  // never holds one while waiting for another, so no deadlock can form;
+  // while any is busy this fails with lock_not_available.
+  const names = fencedTables
+    .map((table) => fencedName(table, from))
+    .map((name) => `"${name}"`)
+    .join(", ");
+  await tx.unsafe(`LOCK TABLE ${names} IN ACCESS EXCLUSIVE MODE NOWAIT`);
   for (const table of fencedTables) {
     const old = fencedName(table, from);
     const next = fencedName(table, to);
@@ -67,4 +77,11 @@ export async function fenceTables(
       `CREATE TRIGGER "${old}_fence" INSTEAD OF INSERT OR UPDATE OR DELETE ON "${old}" FOR EACH ROW EXECUTE FUNCTION "${old}_fence_write"()`,
     );
   }
+}
+
+/** Whether `error` is PostgreSQL's lock_not_available or deadlock_detected. */
+export function lockBusy(error: unknown) {
+  const code =
+    error && typeof error === "object" ? Reflect.get(error, "code") : null;
+  return code === "55P03" || code === "40P01";
 }

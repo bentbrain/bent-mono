@@ -20,7 +20,7 @@
  */
 import { z } from "zod";
 import type { Sql } from "postgres";
-import { fenceTables } from "../src/server/fence";
+import { fenceTables, lockBusy } from "../src/server/fence";
 
 const production = "https://fitness.bent.build";
 const repository = "bentbrain/bent-mono";
@@ -264,6 +264,13 @@ export async function storedContract(sql: Sql) {
   return storedRow.parse(row).contract;
 }
 
+type RaiseRetry = {
+  attempts?: number;
+  wait?: (ms: number) => Promise<void>;
+};
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * Stores `target` as the records contract unless the stored one is already
  * that or higher, in one transaction. It takes the lock on the stored
@@ -271,26 +278,42 @@ export async function storedContract(sql: Sql) {
  * holds new ones until it commits. It then moves the fenced tables to
  * their names for `target`, leaving tombstones under the earlier names,
  * and writes the new contract. Nothing outside the database is awaited
- * while the lock is held.
+ * while the lock is held. While earlier code is using the tables, the
+ * transaction rolls back and runs again after a growing pause, up to
+ * `attempts` times.
  */
 export async function raiseStored(
   sql: Sql,
   target: number,
   testflightBuild: number | null,
+  { attempts = 40, wait = sleep }: RaiseRetry = {},
 ) {
-  return sql.begin(async (tx) => {
-    const [row] =
-      await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
-    if (!row)
-      throw new RaiseRefused(
-        "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
-      );
-    const before = storedRow.parse(row).contract;
-    if (before >= target) return { before, after: before };
-    await fenceTables(tx, before, target);
-    await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
-    return { before, after: target };
-  });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await sql.begin(async (tx) => {
+        const [row] =
+          await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
+        if (!row)
+          throw new RaiseRefused(
+            "The database has no stored records contract. Apply schema.sql with bun run db:migrate first.",
+          );
+        const before = storedRow.parse(row).contract;
+        if (before >= target) return { before, after: before };
+        await fenceTables(tx, before, target);
+        await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
+        return { before, after: target };
+      });
+    } catch (error) {
+      // Earlier code was using the tables. The transaction rolled back, so
+      // try again shortly.
+      if (!lockBusy(error)) throw error;
+      if (attempt >= attempts)
+        throw new RaiseRefused(
+          `The records tables stayed in use through ${attempts} attempts, so nothing changed. Run it again when Fitness is quieter.`,
+        );
+      await wait(Math.min(2000, 25 * 2 ** attempt) * (0.5 + Math.random() / 2));
+    }
+  }
 }
 
 /** Checks production and TestFlight, then raises the stored contract. */
