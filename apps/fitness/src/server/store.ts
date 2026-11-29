@@ -40,10 +40,15 @@ function entry(row: unknown) {
   const r = rowSchema.parse(row);
   return recordSchema.parse({ ...r, updatedAt: r.updated_at.toISOString() });
 }
+/**
+ * The account's records. Refuses while the database holds no records
+ * contract, or a newer one than this deployment understands.
+ */
 export async function loadRecords(
   owner: string,
   sql: Sql | TransactionSql = database(),
 ): Promise<RecordEntry[]> {
+  await minimumAppContract(sql);
   const rows =
     await sql`SELECT id, revision, data, updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at DESC`;
   return rows.map(entry);

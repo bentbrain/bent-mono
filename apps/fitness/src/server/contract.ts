@@ -10,7 +10,9 @@ import { database } from "./db";
  * using a shape that older iPhone builds refuse, once a build that reads it
  * is available. Until then, saves that need a newer contract are refused,
  * so every stored record stays readable by the builds Fitness serves. It
- * never goes down: records saved under a higher minimum may need it.
+ * never goes down: records saved under a higher minimum may need it. A
+ * deployment refuses records while the stored contract is newer than it
+ * understands, or while the database holds none.
  *
  * Contract 2 stores carbs, fat and fibre and the nutrients settings track.
  * Contract 3 stores load types on exercises outside the catalogue and the
@@ -44,27 +46,49 @@ export const highestAppContract = appContract;
  */
 const lowestAppContract = 4;
 let override: number | undefined;
-/** The stored contract, kept within the range this deployment handles. */
-export function servedContract(stored: number | undefined) {
-  return Math.min(
-    highestAppContract,
-    Math.max(lowestAppContract, stored ?? lowestAppContract),
-  );
+/** Thrown inside a load or save for a reader older than the minimum contract. */
+export class ReaderOutdated extends Error {}
+/**
+ * Thrown inside a load or save when Fitness stores a newer records
+ * contract than this deployment understands. Its records may use fields
+ * this deployment would drop, so pages reload, iPhone builds update and
+ * assistants try again once a newer deployment serves them.
+ */
+export class ContractAhead extends ReaderOutdated {
+  constructor() {
+    super("Fitness is being updated. Try again shortly.");
+  }
+}
+/** Thrown when the database holds no records contract, before schema.sql. */
+export class ContractUnavailable extends Error {
+  constructor() {
+    super("Fitness can't read its records contract. Try again shortly.");
+  }
+}
+/**
+ * The minimum this deployment serves for a stored contract: at least the
+ * lowest it handles. Refuses a stored contract newer than it understands.
+ */
+export function servedContract(stored: number) {
+  if (stored > highestAppContract) throw new ContractAhead();
+  return Math.max(lowestAppContract, stored);
 }
 const storedRow = z.object({ contract: z.number().int().positive() });
 /**
  * The oldest records contract Fitness serves now. In a transaction it holds
  * a shared lock on the stored value until the transaction ends, so a raise
  * waits for every load and save that read the value before it, and none of
- * them sees a raise part way through.
+ * them sees a raise part way through. Refuses when the database holds no
+ * contract, or a newer one than this deployment understands.
  */
 export async function minimumAppContract(
   sql: Sql | TransactionSql = database(),
 ) {
   const [row] =
     await sql`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE`;
-  if (override !== undefined) return override;
-  return servedContract(row ? storedRow.parse(row).contract : undefined);
+  if (!row) throw new ContractUnavailable();
+  const served = servedContract(storedRow.parse(row).contract);
+  return override ?? served;
 }
 /**
  * The lowest minimum Fitness serves, without reading the database: every
@@ -73,8 +97,6 @@ export async function minimumAppContract(
 export function leastAppContract() {
   return override ?? lowestAppContract;
 }
-/** Thrown inside a load or save for a reader older than the minimum contract. */
-export class ReaderOutdated extends Error {}
 /** Throws `ReaderOutdated` unless `reader` is at least `minimum`. */
 export function requireReader(reader: number | undefined, minimum: number) {
   if (reader !== undefined && reader < minimum) throw new ReaderOutdated();
@@ -160,9 +182,14 @@ export async function handleContractStatus() {
       },
       { headers },
     );
-  } catch {
+  } catch (error) {
     return Response.json(
-      { error: "Fitness can't read its records contract. Try again shortly." },
+      {
+        error:
+          error instanceof ContractAhead
+            ? "This deployment doesn't understand the records contract Fitness stores."
+            : new ContractUnavailable().message,
+      },
       { status: 503, headers },
     );
   }

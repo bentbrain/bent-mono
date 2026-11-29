@@ -34,7 +34,8 @@ const { saveRecord } = await import("../src/server/store");
 const { bearerOnlyPath } = await import("../src/start");
 const { setMinimumAppContractForTests } =
   await import("../src/server/contract");
-const { storeContractForTests } = await import("./stored-contract");
+const { forgetContractForTests, storeContractForTests } =
+  await import("./stored-contract");
 
 /** An app request that names this build's records contract unless it names one. */
 function bearer(token: string, init: RequestInit = {}, path = "/") {
@@ -152,6 +153,37 @@ test("app routes ask builds older than the minimum contract to update", async ()
   await storeContractForTests(5);
   try {
     expect((await four()).status).toBe(426);
+    // A newer contract than this deployment understands asks every build
+    // to update, and saves are refused the same way.
+    await storeContractForTests(6);
+    const current = await api.handleRecordsLoad(
+      bearer(token(), {}, "/api/app/records"),
+    );
+    expect(current.status).toBe(426);
+    expect((await body(current)).error).toContain("Update bent Fitness");
+    const save = await api.handleRecordSave(
+      bearer(
+        token(),
+        json({
+          id: crypto.randomUUID(),
+          revision: 0,
+          operationId: crypto.randomUUID(),
+          data: { kind: "weight", date: "2026-11-20", kg: 80 },
+        }),
+        "/api/app/records",
+      ),
+    );
+    expect(save.status).toBe(426);
+    // Without a stored contract, Fitness is unavailable.
+    await forgetContractForTests();
+    const missing = await api.handleRecordsLoad(
+      bearer(token(), {}, "/api/app/records"),
+    );
+    expect(missing.status).toBe(503);
+    expect(await body(missing)).toEqual({
+      error: "Fitness can't read its records contract. Try again shortly.",
+      code: "server_error",
+    });
   } finally {
     await storeContractForTests(4);
   }

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appContract } from "@bent/fitness-contracts";
 import {
+  ContractAhead,
   PageOutdated,
   ReaderOutdated,
   forPage,
@@ -28,16 +29,15 @@ const request = {
   },
 };
 
-test("the stored contract is served within the range this deployment handles", () => {
+test("a stored contract is served from the lowest this deployment handles, and a newer one is refused", () => {
   expect(highestAppContract).toBe(appContract);
   expect(highestAppContract).toBe(5);
-  // A database without the stored value serves the lowest.
-  expect(servedContract(undefined)).toBe(4);
   expect(servedContract(1)).toBe(4);
   expect(servedContract(4)).toBe(4);
   expect(servedContract(5)).toBe(5);
-  // A value a later release stored is served as the highest this one knows.
-  expect(servedContract(6)).toBe(5);
+  // A contract a later release stored may use fields this one would drop.
+  expect(() => servedContract(6)).toThrow(ContractAhead);
+  expect(new ContractAhead()).toBeInstanceOf(ReaderOutdated);
   expect(leastAppContract()).toBe(4);
   setMinimumAppContractForTests(2);
   expect(leastAppContract()).toBe(2);

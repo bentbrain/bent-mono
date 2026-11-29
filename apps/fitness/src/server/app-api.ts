@@ -12,6 +12,7 @@ import { invitedEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
 import { deviceClientIds } from "./config";
 import {
+  ContractUnavailable,
   ReaderOutdated,
   leastAppContract,
   minimumAppContract,
@@ -177,7 +178,7 @@ async function authenticateApp(
   try {
     minimum = await minimumAppContract();
   } catch (error) {
-    return refuse(serverError(error));
+    return refuse(contractFailure(error) ?? serverError(error));
   }
   if (reader < minimum) return refuse(outdated());
   return { ok: true, owner: bearer.userId, reader };
@@ -222,7 +223,8 @@ async function guarded(work: () => Promise<Response>) {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof ReaderOutdated) return outdated();
+    const refused = contractFailure(error);
+    if (refused) return refused;
     if (
       error instanceof StoreRuleError ||
       error instanceof PhotoRuleError ||
@@ -231,6 +233,17 @@ async function guarded(work: () => Promise<Response>) {
       return failure(error.message, "invalid_request", 422);
     return serverError(error);
   }
+}
+/**
+ * The reply for a records contract this build or deployment can't serve:
+ * builds older than the minimum, or a deployment older than the stored
+ * contract, ask to update; a database without one is unavailable.
+ */
+function contractFailure(error: unknown) {
+  if (error instanceof ReaderOutdated) return outdated();
+  if (error instanceof ContractUnavailable)
+    return failure(error.message, "server_error", 503);
+  return undefined;
 }
 function serverError(error: unknown) {
   console.error("fitness.app.failed", {

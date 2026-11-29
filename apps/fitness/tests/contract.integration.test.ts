@@ -7,15 +7,21 @@ if (process.env.CI && !configured)
 // This suite changes the stored contract, so it runs in a schema of its own.
 const isolated = isolatedSchema("fitness_contract");
 const { database } = await import("../src/server/db");
-const { ReaderOutdated, handleContractStatus, minimumAppContract } =
-  await import("../src/server/contract");
-const { StoreRuleError, loadServed, saveRecord } =
+const {
+  ContractAhead,
+  ContractUnavailable,
+  ReaderOutdated,
+  handleContractStatus,
+  minimumAppContract,
+} = await import("../src/server/contract");
+const { StoreRuleError, loadRecords, loadServed, saveRecord } =
   await import("../src/server/store");
 const { raiseContract, raiseStored, RaiseRefused } =
   await import("../scripts/contract-raise");
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
-const { storeContractForTests } = await import("./stored-contract");
+const { forgetContractForTests, storeContractForTests } =
+  await import("./stored-contract");
 const { github, run, sha, vercelProject } = await import("./raise-fakes");
 
 const owner = "integration:" + crypto.randomUUID();
@@ -83,16 +89,12 @@ const settled = (promise: Promise<unknown>, ms = 300) =>
   ]);
 
 test.skipIf(!configured)(
-  "each deployment serves the stored contract within the range it handles",
+  "each deployment serves the stored contract from the lowest it handles",
   async () => {
     expect(await minimumAppContract()).toBe(4);
     await storeContractForTests(1);
     expect(await minimumAppContract()).toBe(4);
     await storeContractForTests(5);
-    expect(await minimumAppContract()).toBe(5);
-    // A contract a later release stored is served as the highest this one
-    // understands.
-    await storeContractForTests(9);
     expect(await minimumAppContract()).toBe(5);
     const reply = await handleContractStatus();
     expect(reply.headers.get("cache-control")).toBe("no-store");
@@ -100,6 +102,51 @@ test.skipIf(!configured)(
       highest: 5,
       minimum: 5,
       deployment: null,
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "a deployment refuses records when Fitness stores a newer contract than it understands",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    await storeContractForTests(6);
+    await expect(minimumAppContract()).rejects.toThrow(ContractAhead);
+    // Pages and builds of every contract are asked to reload or update.
+    for (const reader of [4, 5, 6])
+      await expect(loadServed(owner, reader)).rejects.toThrow(ReaderOutdated);
+    await expect(
+      saveRecord(owner, change(1, defaultSettings("2026-11-01", timezone)), 5),
+    ).rejects.toThrow(ContractAhead);
+    // Work without a reader, such as an assistant's, is refused too.
+    await expect(loadRecords(owner)).rejects.toThrow(ContractAhead);
+    await expect(
+      saveRecord(owner, change(1, defaultSettings("2026-11-01", timezone))),
+    ).rejects.toThrow(ContractAhead);
+    const reply = await handleContractStatus();
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({
+      error:
+        "This deployment doesn't understand the records contract Fitness stores.",
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "a database without the stored contract serves nothing",
+  async () => {
+    await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
+    await forgetContractForTests();
+    await expect(minimumAppContract()).rejects.toThrow(ContractUnavailable);
+    await expect(loadServed(owner, 5)).rejects.toThrow(ContractUnavailable);
+    await expect(loadRecords(owner)).rejects.toThrow(ContractUnavailable);
+    await expect(
+      saveRecord(owner, change(1, defaultSettings("2026-11-01", timezone)), 5),
+    ).rejects.toThrow(ContractUnavailable);
+    const reply = await handleContractStatus();
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({
+      error: "Fitness can't read its records contract. Try again shortly.",
     });
   },
 );

@@ -24,6 +24,7 @@ import {
 import { nutrientInfo } from "@bent/fitness-contracts/domain";
 import { planProposalSchema } from "@bent/fitness-contracts/proposal";
 import { StoreRuleError } from "./store";
+import { ContractAhead, ContractUnavailable } from "./contract";
 import type { AgentAccess } from "./auth";
 
 const date = z.iso
@@ -110,7 +111,11 @@ function reply(value: Record<string, unknown>): CallToolResult {
 
 /** Validation and record rule messages are safe to show; other errors are not. */
 function failure(error: unknown): CallToolResult {
-  const safe = error instanceof AgentError || error instanceof StoreRuleError;
+  const safe =
+    error instanceof AgentError ||
+    error instanceof StoreRuleError ||
+    error instanceof ContractAhead ||
+    error instanceof ContractUnavailable;
   if (!safe)
     console.error("fitness.mcp.tool_failed", {
       name: error instanceof Error ? error.name : typeof error,

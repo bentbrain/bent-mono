@@ -15,6 +15,7 @@ import {
   saveRecord,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
+import { storeContractForTests } from "./stored-contract";
 import { exportResponse } from "../src/server/export";
 import {
   addDays,
@@ -299,6 +300,26 @@ test.skipIf(!configured)(
         profile: {},
       },
     });
+  },
+);
+
+test.skipIf(!configured)(
+  "assistants are refused while Fitness stores a newer contract than this deployment understands",
+  async () => {
+    const { failure } = await connect(planner);
+    await storeContractForTests(6);
+    try {
+      for (const [name, args] of [
+        ["fitness_get_training_plan", {}],
+        ["fitness_list_exercises", {}],
+        ["fitness_propose_plan", { requestId: key(), ...proposal }],
+      ] as const)
+        expect(await failure(name, args)).toBe(
+          "Fitness is being updated. Try again shortly.",
+        );
+    } finally {
+      await storeContractForTests(4);
+    }
   },
 );
 
