@@ -4,14 +4,73 @@ import { AppLinks } from "./app-links";
 import { BrowserFrame, PhoneFrame } from "./device-frames";
 import { apps, type AppId, type ShowcaseApp } from "@/lib/apps";
 import { cn } from "@/lib/utils";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useState, type PointerEvent } from "react";
 
 const previewOffset = 40;
 const viewportMargin = 16;
+const previewMaxWidth = 192;
+const previewMinWidth = 96;
+const previewTilt = (3 * Math.PI) / 180;
+// PhoneFrame adds 8px padding on each side and a 28px status bar.
+const framePadding = 16;
+const frameChrome = framePadding + 28;
+
+type Preview = Readonly<{
+  app: ShowcaseApp;
+  left: number;
+  top: number;
+  width: number;
+}>;
 
 function appIdFromHash(hash: string): AppId | null {
-  const id = decodeURIComponent(hash.slice(1));
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    return null;
+  }
   return apps.find((app) => app.id === id)?.id ?? null;
+}
+
+/**
+ * Places the tilted phone preview beside the pointer, scaled and clamped so
+ * its rotated bounds stay inside the viewport.
+ */
+function placePreview(
+  app: ShowcaseApp,
+  pointerX: number,
+  pointerY: number,
+): Preview | null {
+  const ratio = app.mobile.image.height / app.mobile.image.width;
+  const cos = Math.cos(previewTilt);
+  const sin = Math.sin(previewTilt);
+  const frameHeight = (width: number) =>
+    frameChrome + (width - framePadding) * ratio;
+  // The rotated height is linear in the frame width: slope * width + base.
+  const slope = ratio * cos + sin;
+  const base = (frameChrome - framePadding * ratio) * cos;
+  const available = window.innerHeight - 2 * viewportMargin;
+  const width = Math.min(previewMaxWidth, (available - base) / slope);
+  if (width < previewMinWidth) return null;
+
+  const height = frameHeight(width);
+  const boundsWidth = width * cos + height * sin;
+  const boundsHeight = height * cos + width * sin;
+  const right = pointerX + previewOffset;
+  const boundsLeft =
+    right + boundsWidth + viewportMargin <= window.innerWidth
+      ? right
+      : pointerX - previewOffset - boundsWidth;
+  const boundsTop = Math.min(
+    Math.max(pointerY - boundsHeight / 2, viewportMargin),
+    window.innerHeight - boundsHeight - viewportMargin,
+  );
+  return {
+    app,
+    width,
+    left: Math.max(boundsLeft, viewportMargin) + (boundsWidth - width) / 2,
+    top: boundsTop + (boundsHeight - height) / 2,
+  };
 }
 
 export function AppIndex() {
@@ -19,9 +78,11 @@ export function AppIndex() {
   const [hoveredId, setHoveredId] = useState<AppId | null>(null);
   // Keeps the last preview mounted while it fades out. Nothing mounts until a
   // mouse first hovers a name, so touch visitors never load preview images.
-  const [previewApp, setPreviewApp] = useState<ShowcaseApp | null>(null);
-  const followerRef = useRef<HTMLDivElement>(null);
-  const previewVisible = hoveredId !== null && !openIds.has(hoveredId);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const previewVisible =
+    hoveredId !== null &&
+    preview?.app.id === hoveredId &&
+    !openIds.has(hoveredId);
 
   useEffect(() => {
     function openFromHash() {
@@ -38,8 +99,15 @@ export function AppIndex() {
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape") setHoveredId(null);
     }
+    function hide() {
+      setHoveredId(null);
+    }
     document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
+    window.addEventListener("scroll", hide, { passive: true });
+    return () => {
+      document.removeEventListener("keydown", dismiss);
+      window.removeEventListener("scroll", hide);
+    };
   }, [previewVisible]);
 
   function toggle(id: AppId) {
@@ -52,35 +120,16 @@ export function AppIndex() {
 
   function showPreview(event: PointerEvent, app: ShowcaseApp) {
     if (event.pointerType !== "mouse") return;
+    // Returning from the preview to its own name keeps it where it is.
+    if (hoveredId === app.id) return;
     setHoveredId(app.id);
-    setPreviewApp(app);
-    positionPreview(event);
-  }
-
-  function positionPreview(event: PointerEvent) {
-    const follower = followerRef.current;
-    if (event.pointerType !== "mouse" || !follower) return;
-    const rect = follower.getBoundingClientRect();
-    // Before the first preview mounts, assume the phone frame's rendered size.
-    const width = rect.width || 214;
-    const height = rect.height || 434;
-    const right = event.clientX + previewOffset;
-    const x =
-      right + width + viewportMargin <= window.innerWidth
-        ? right
-        : event.clientX - previewOffset - width;
-    const y = Math.min(
-      Math.max(event.clientY - height / 2, viewportMargin),
-      window.innerHeight - height - viewportMargin,
-    );
-    follower.style.transform = `translate3d(${Math.max(x, viewportMargin)}px, ${y}px, 0)`;
+    // An open row already shows its screenshots, so let the old preview fade.
+    if (openIds.has(app.id)) return;
+    setPreview(placePreview(app, event.clientX, event.clientY));
   }
 
   return (
-    <div
-      onPointerMove={positionPreview}
-      onPointerLeave={() => setHoveredId(null)}
-    >
+    <div onPointerLeave={() => setHoveredId(null)}>
       <ol id="apps" className="scroll-mt-16 border-t border-foreground">
         {apps.map((app) => {
           const open = openIds.has(app.id);
@@ -141,25 +190,27 @@ export function AppIndex() {
         })}
       </ol>
 
-      <div
-        ref={followerRef}
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none fixed left-0 top-0 z-30 hidden w-48 transition-opacity duration-200 lg:block",
-          previewVisible ? "opacity-100" : "opacity-0",
-        )}
-      >
-        {previewApp ? (
+      {preview ? (
+        <div
+          aria-hidden="true"
+          style={{ left: preview.left, top: preview.top, width: preview.width }}
+          className={cn(
+            "fixed z-30 hidden transition-opacity duration-200 lg:block",
+            previewVisible
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0",
+          )}
+        >
           <PhoneFrame
-            key={previewApp.id}
-            image={previewApp.mobile.image}
+            key={preview.app.id}
+            image={preview.app.mobile.image}
             alt=""
-            statusBar={previewApp.mobile.statusBar}
+            statusBar={preview.app.mobile.statusBar}
             sizes="12rem"
             className="w-full rotate-3"
           />
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
