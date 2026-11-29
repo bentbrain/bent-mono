@@ -3154,6 +3154,56 @@ test("a current page sends the changes an older page queued", async ({
   await other.close();
 });
 
+test("a replayed save keeps the newer version this page loaded", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const id = crypto.randomUUID();
+  const change = (revision: number, kg: number, at: number) => ({
+    request: {
+      id,
+      revision,
+      operationId: crypto.randomUUID(),
+      data: { kind: "weight", date: "2026-01-05", kg },
+    },
+    at,
+  });
+  const queue = (item: ReturnType<typeof change>) =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: prefix + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const revision = async () =>
+    (await records(page)).find((r) => r.id === id)?.revision;
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  await openBodyweight(page);
+  const first = change(0, 81.5, Date.now());
+  await queue(first);
+  await page.reload();
+  await expect.poll(revision).toBe(1);
+  await queue(change(1, 82.4, Date.now() + 1));
+  await page.reload();
+  await expect.poll(revision).toBe(2);
+  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+
+  // The first change again, as a page does when Fitness saved it but the
+  // reply was lost. Fitness answers with its original receipt, and the
+  // page keeps the newer weigh-in it loaded.
+  await queue(first);
+  await page.reload();
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+  expect(await revision()).toBe(2);
+});
+
 test("catalogue exercises without an illustration show their written guide and video", async ({
   page,
 }) => {
