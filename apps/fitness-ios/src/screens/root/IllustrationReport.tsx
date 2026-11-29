@@ -58,7 +58,7 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
     setError(null);
     setSending(true);
     try {
-      const reply = await api.reportIllustration({ exercise: id, revision, reason, note });
+      const reply = await api.reportIllustration({ exercise: id, revision, reason, note: note.trim() });
       haptic("success");
       setSent(reply.status);
     } catch (e) {
@@ -110,7 +110,7 @@ export function IllustrationReport({ route }: StaticScreenProps<{ id: string; re
         ))}
       </ListSection>
       <TextField
-        label={reportCopy.noteLabel}
+        label={reason === "other" ? reportCopy.noteRequiredLabel : reportCopy.noteLabel}
         hint={reportCopy.noteHint}
         value={note}
         onChangeText={(text) => {

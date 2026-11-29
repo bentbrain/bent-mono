@@ -33,6 +33,8 @@ export const reportCopy = {
     "Your report goes to the app owner with this exercise and the illustration you're viewing.",
   reasonLabel: "What looks wrong?",
   noteLabel: "Note (optional)",
+  /** The note's label once Other is chosen, which needs one. */
+  noteRequiredLabel: "Note",
   noteHint: `Up to ${illustrationNoteLimit} characters.`,
   send: "Send report",
   cancel: "Cancel",
@@ -59,7 +61,10 @@ export const reportConfirmation = {
   },
 } as const;
 
-/** The problem with a report's reason and note, or null when it can be sent. */
+/**
+ * The problem with a report's reason and note, or null when it can be sent.
+ * Apps send the note trimmed, as Fitness keeps it.
+ */
 export function reportProblem(
   reason: IllustrationReportReason | null,
   note: string,

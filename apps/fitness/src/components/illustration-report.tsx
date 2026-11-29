@@ -53,14 +53,23 @@ export function IllustrationReport({
   const [sent, setSent] = useState<IllustrationReportReply["status"] | null>(
     null,
   );
+  // Each opening of the sheet starts a new report. A reply to an earlier
+  // one never changes the form shown now.
+  const opened = useRef(0);
+  const done = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const element = dialog.current;
     return () => element?.close();
   }, []);
+  useEffect(() => {
+    if (sent) done.current?.focus();
+  }, [sent]);
   function open() {
+    opened.current += 1;
     setReason(null);
     setNote("");
     setError(null);
+    setSending(false);
     setSent(null);
     dialog.current?.showModal();
   }
@@ -75,16 +84,20 @@ export function IllustrationReport({
     }
     setError(null);
     setSending(true);
+    const sheet = opened.current;
+    const current = () => sheet === opened.current;
     try {
       const result = await reportIllustration({
-        data: { exercise, revision, reason, note },
+        data: { exercise, revision, reason, note: note.trim() },
       });
+      if (!current()) return;
       if (result.status) setSent(result.status);
       else setError(result.error);
     } catch {
-      setError(navigator.onLine ? reportCopy.failed : reportCopy.offline);
+      if (current())
+        setError(navigator.onLine ? reportCopy.failed : reportCopy.offline);
     } finally {
-      setSending(false);
+      if (current()) setSending(false);
     }
   }
   const confirmation = sent ? reportConfirmation[sent] : null;
@@ -122,7 +135,7 @@ export function IllustrationReport({
               <Icon name="check" size={28} />
               <h3>{confirmation.title}</h3>
               <p>{confirmation.body}</p>
-              <Button appearance="primary" onClick={close}>
+              <Button ref={done} appearance="primary" onClick={close}>
                 {reportCopy.done}
               </Button>
             </div>
@@ -147,7 +160,11 @@ export function IllustrationReport({
                 />
               </div>
               <Field>
-                <FieldLabel>{reportCopy.noteLabel}</FieldLabel>
+                <FieldLabel>
+                  {reason === "other"
+                    ? reportCopy.noteRequiredLabel
+                    : reportCopy.noteLabel}
+                </FieldLabel>
                 <Textarea
                   value={note}
                   rows={3}

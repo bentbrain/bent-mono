@@ -2922,14 +2922,16 @@ test("an illustration takes one problem report per sheet, from its page or a gui
     await expect(form.getByRole("alert")).toHaveText(
       "Add a note that says what looks wrong.",
     );
+    // Other needs a note, so its label drops "(optional)".
     await form
-      .getByRole("textbox", { name: "Note (optional)" })
-      .fill("The dumbbell has no handle");
+      .getByRole("textbox", { name: "Note", exact: true })
+      .fill("  The dumbbell has no handle  ");
     await page.screenshot({
       path: `private/screenshots/report-form-${info.project.name}.png`,
     });
     await form.getByRole("button", { name: "Send report" }).click();
     await expect(form.getByRole("status")).toContainText("Report sent");
+    await expect(form.getByRole("button", { name: "Done" })).toBeFocused();
     await page.screenshot({
       path: `private/screenshots/report-sent-${info.project.name}.png`,
     });
@@ -2974,6 +2976,39 @@ test("an illustration takes one problem report per sheet, from its page or a gui
         note,
       })),
     ).toEqual([{ reason: "labels", note: "" }]);
+
+    // A reply to a report sent before the sheet closed doesn't replace a
+    // report started after it opened again.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/_serverFn/**", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await form.getByRole("radio", { name: "Equipment looks wrong" }).click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    await form.getByRole("button", { name: "Close report" }).click();
+    await guide
+      .getByRole("button", { name: "Report a problem with this illustration" })
+      .click();
+    await form
+      .getByRole("radio", { name: "Body position looks wrong" })
+      .click();
+    const reply = page.waitForResponse("**/_serverFn/**");
+    release();
+    await reply;
+    await expect(form.getByRole("status")).toHaveCount(0);
+    await expect(
+      form.getByRole("radio", { name: "Body position looks wrong" }),
+    ).toBeChecked();
+    await page.unroute("**/_serverFn/**");
+    await form.getByRole("button", { name: "Cancel" }).click();
+    expect(
+      (await illustrationReports(page)).map(({ reason }) => reason),
+    ).toEqual(["equipment"]);
 
     // Cancel leaves the report as it was.
     await guide

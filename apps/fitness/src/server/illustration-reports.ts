@@ -123,6 +123,19 @@ export async function openIllustrationReports(): Promise<ReportedSheet[]> {
 }
 
 /**
+ * A note as one line of plain text: line breaks, terminal control codes and
+ * invisible formatting characters print as escapes, so a note can't look
+ * like a report header or change the terminal.
+ */
+export function printable(note: string) {
+  return note.replace(
+    /[\p{Cc}\p{Cf}\u2028\u2029]/gu,
+    (character) =>
+      `\\u{${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}}`,
+  );
+}
+
+/**
  * Resolves the open reports of an exercise's sheets: one revision, or every
  * revision when `revision` is null. Returns how many it resolved.
  */

@@ -16,6 +16,7 @@ import { illustrationReportReasons } from "@bent/fitness-contracts/reports";
 import { database } from "../src/server/db";
 import {
   openIllustrationReports,
+  printable,
   resolveIllustrationReports,
 } from "../src/server/illustration-reports";
 import type { ReportedSheet } from "../src/server/illustration-reports";
@@ -66,7 +67,7 @@ try {
           `${sheet.exercise} ${sheet.revision}${sheet.current ? " (current sheet)" : " (an earlier sheet)"}: ${sheet.reports} open report${sheet.reports === 1 ? "" : "s"}, ${sheet.firstReported.slice(0, 10)} to ${sheet.lastReported.slice(0, 10)}`,
         );
         console.log(`  ${reasonsText(sheet)}`);
-        for (const note of sheet.notes) console.log(`  - ${note}`);
+        for (const note of sheet.notes) console.log(`  - ${printable(note)}`);
       }
   }
 } finally {
