@@ -29,8 +29,12 @@ import { database } from "./db";
  * 1. Release the iPhone build that declares 5 to TestFlight.
  * 2. Release the website that understands 5. It keeps serving 4.
  * 3. Confirm testers can install that build.
- * 4. Run `bun run contract:raise 5 --testflight-build <number>` with the
- *    production `DATABASE_URL`.
+ * 4. Run `bun run contract:raise 5 --testflight-build <number>
+ *    --vercel-config <file>` with the production `DATABASE_URL`.
+ *
+ * Earlier deployments read records without checking the stored contract,
+ * so once it's raised, never roll production back to one: revert forward
+ * with a new release instead.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;
@@ -134,16 +138,26 @@ export const pageDecision = z.discriminatedUnion("decision", [
 export function setMinimumAppContractForTests(value?: number) {
   override = value;
 }
+/** The Vercel deployment serving this request, when Vercel says. */
+function deploymentId() {
+  const id = process.env.VERCEL_DEPLOYMENT_ID;
+  return id && /^dpl_[A-Za-z0-9]+$/.test(id) ? id : null;
+}
 /**
  * `GET /api/contract`: the highest records contract this deployment
- * understands and the minimum it serves now. Anyone can read it; the
- * contract raise checks it before it changes the stored value.
+ * understands, the minimum it serves now and the Vercel deployment that
+ * answered. Anyone can read it; the contract raise checks it before it
+ * changes the stored value.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
   try {
     return Response.json(
-      { highest: highestAppContract, minimum: await minimumAppContract() },
+      {
+        highest: highestAppContract,
+        minimum: await minimumAppContract(),
+        deployment: deploymentId(),
+      },
       { headers },
     );
   } catch {

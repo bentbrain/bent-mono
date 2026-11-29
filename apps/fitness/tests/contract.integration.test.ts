@@ -16,6 +16,7 @@ const { raiseContract, raiseStored, RaiseRefused } =
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { storeContractForTests } = await import("./stored-contract");
+const { github, run, sha, vercelProject } = await import("./raise-fakes");
 
 const owner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
@@ -95,7 +96,11 @@ test.skipIf(!configured)(
     expect(await minimumAppContract()).toBe(5);
     const reply = await handleContractStatus();
     expect(reply.headers.get("cache-control")).toBe("no-store");
-    expect(await reply.json()).toEqual({ highest: 5, minimum: 5 });
+    expect(await reply.json()).toEqual({
+      highest: 5,
+      minimum: 5,
+      deployment: null,
+    });
   },
 );
 
@@ -169,65 +174,70 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "the raise command never lowers the contract and checks production and TestFlight first",
+  "the raise command never lowers the contract and checks production, Vercel and TestFlight first",
   async () => {
     const refuse = () => Promise.reject(new Error("Not checked"));
+    const args = (target: string, build = "15") => [
+      target,
+      "--testflight-build",
+      build,
+      "--vercel-config",
+      "/private/release-config.json",
+    ];
+    const now = Date.parse("2026-12-01T12:00:00.000Z");
+    const production =
+      (highest: number, deployment = "dpl_production") =>
+      () =>
+        Promise.resolve(Response.json({ highest, minimum: 4, deployment }));
     const ready = {
-      get: () => Promise.resolve(Response.json({ highest: 6, minimum: 4 })),
-      gh: (path: string) =>
-        Promise.resolve(
-          path.includes("/runs?")
-            ? JSON.stringify({
-                workflow_runs: [
-                  {
-                    id: 1,
-                    head_sha: "a".repeat(40),
-                    head_branch: "main",
-                    event: "workflow_dispatch",
-                    status: "completed",
-                    conclusion: "success",
-                    html_url:
-                      "https://github.com/bentbrain/bent-mono/actions/runs/1",
-                  },
-                ],
-              })
-            : path.includes("/compare/")
-              ? JSON.stringify({ status: "identical" })
-              : "export const appContract = 6;\n",
-        ),
+      get: production(6),
+      gh: github([run(sha("a"), 1)], {
+        [sha("a")]: { contract: 6, build: "15", compare: "identical" },
+      }).gh,
+      vercel: vercelProject({ assigned: now - 13 * 60 * 60 * 1000 }),
+      readConfig: () =>
+        Promise.resolve({ teamId: "team_fixture", projectId: "prj_fixture" }),
+      now: () => now,
     };
-    // Production that doesn't understand the target leaves the contract as it was.
+    const refusals = [
+      // Production that doesn't understand the target.
+      { ...ready, get: production(4), gh: refuse },
+      // Production answering from a deployment Vercel doesn't name.
+      { ...ready, get: production(6, "dpl_earlier"), gh: refuse },
+      // Skew protection could still reach an earlier deployment.
+      { ...ready, now: () => now - 12 * 60 * 60 * 1000, gh: refuse },
+      // No TestFlight release that declares it.
+      {
+        ...ready,
+        gh: github([], {}).gh,
+      },
+    ];
+    for (const checks of refusals) {
+      await expect(
+        raiseContract(database(), args("5"), checks),
+      ).rejects.toThrow(RaiseRefused);
+      expect(await minimumAppContract()).toBe(4);
+    }
+    // A build number that release didn't submit.
     await expect(
-      raiseContract(database(), ["5", "--testflight-build", "15"], {
-        get: () => Promise.resolve(Response.json({ highest: 4, minimum: 4 })),
-        gh: refuse,
-      }),
-    ).rejects.toThrow(RaiseRefused);
-    expect(await minimumAppContract()).toBe(4);
-    // Without a TestFlight release that declares it, neither.
-    await expect(
-      raiseContract(database(), ["5", "--testflight-build", "15"], {
-        get: ready.get,
-        gh: (path) =>
-          path.includes("/runs?")
-            ? Promise.resolve(JSON.stringify({ workflow_runs: [] }))
-            : refuse(),
-      }),
-    ).rejects.toThrow("Release that build to TestFlight first.");
+      raiseContract(database(), args("5", "14"), ready),
+    ).rejects.toThrow("TestFlight build 14 isn't one");
     expect(await minimumAppContract()).toBe(4);
 
-    expect(
-      await raiseContract(database(), ["5", "--testflight-build", "15"], ready),
-    ).toStartWith("Raised the records contract from 4 to 5.");
+    expect(await raiseContract(database(), args("5"), ready)).toStartWith(
+      "Raised the records contract from 4 to 5.",
+    );
     const [row] =
       await database()`SELECT contract, testflight_build FROM fitness_records_contract`;
     expect(row).toEqual({ contract: 5, testflight_build: 15 });
     // Asking for the same or a lower contract changes nothing and checks nothing.
     for (const target of ["5", "4", "2"])
       expect(
-        await raiseContract(database(), [target, "--testflight-build", "9"], {
+        await raiseContract(database(), args(target, "9"), {
           get: refuse,
           gh: refuse,
+          vercel: refuse,
+          readConfig: refuse,
         }),
       ).toBe("Fitness already stores records contract 5. Nothing changed.");
     expect(await raiseStored(database(), 4, 9)).toEqual({

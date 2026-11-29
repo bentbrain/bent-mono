@@ -8,7 +8,7 @@ Send an OAuth access token as `Authorization: Bearer <token>`. The token must na
 
 ## Contract version
 
-Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5. Fitness serves the records version its database stores and up, 4 until the contract raise in the [release steps](../README.md#records-contract) stores 5. `GET /api/contract`, which needs no token, reports the highest version the deployment understands and the minimum it serves as `{"highest", "minimum"}`.
+Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5. Fitness serves the records version its database stores and up, 4 until the contract raise in the [release steps](../README.md#records-contract) stores 5. `GET /api/contract`, which needs no token, reports the highest version the deployment understands, the minimum it serves and the Vercel deployment that answered as `{"highest", "minimum", "deployment"}`.
 
 | Version | Adds                                                                                                                               |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |

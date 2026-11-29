@@ -1,32 +1,66 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   RaiseRefused,
   checkProduction,
   checkTestFlight,
+  checkVercel,
   declaredContract,
+  loggedBuild,
   raiseArguments,
+  readReleaseConfig,
 } from "../scripts/contract-raise";
+import { github, releaseLog, run, sha, vercelProject } from "./raise-fakes";
 
-test("a raise names its contract and the TestFlight build testers can install", () => {
-  expect(raiseArguments(["5", "--testflight-build", "15"])).toEqual({
+const config = "/private/release-config.json";
+test("a raise names its contract, the TestFlight build and the release configuration", () => {
+  const parsed = {
     target: 5,
     testflightBuild: 15,
-  });
-  expect(raiseArguments(["--testflight-build", "15", "5"])).toEqual({
-    target: 5,
-    testflightBuild: 15,
-  });
-  expect(() => raiseArguments(["5"])).toThrow("--testflight-build");
-  expect(() => raiseArguments(["5", "--testflight-build"])).toThrow(
+    vercelConfig: config,
+  };
+  expect(
+    raiseArguments([
+      "5",
+      "--testflight-build",
+      "15",
+      "--vercel-config",
+      config,
+    ]),
+  ).toEqual(parsed);
+  expect(
+    raiseArguments([
+      "--vercel-config",
+      config,
+      "--testflight-build",
+      "15",
+      "5",
+    ]),
+  ).toEqual(parsed);
+  expect(() => raiseArguments(["5", "--vercel-config", config])).toThrow(
     "--testflight-build",
   );
-  expect(() => raiseArguments(["5", "--testflight-build", "x"])).toThrow(
-    RaiseRefused,
+  expect(() =>
+    raiseArguments(["5", "--testflight-build", "--vercel-config", config]),
+  ).toThrow(RaiseRefused);
+  expect(() =>
+    raiseArguments(["5", "--testflight-build", "x", "--vercel-config", config]),
+  ).toThrow("--testflight-build");
+  expect(() => raiseArguments(["5", "--testflight-build", "15"])).toThrow(
+    "--vercel-config",
   );
   for (const args of [[], ["five"], ["1"], ["5", "6"], ["5.5"]])
-    expect(() => raiseArguments([...args, "--testflight-build", "15"])).toThrow(
-      "Usage: bun run contract:raise",
-    );
+    expect(() =>
+      raiseArguments([
+        ...args,
+        "--testflight-build",
+        "15",
+        "--vercel-config",
+        config,
+      ]),
+    ).toThrow("Usage: bun run contract:raise");
 });
 
 const answer =
@@ -37,25 +71,122 @@ const answer =
     expect(init.redirect).toBe("manual");
     return Promise.resolve(Response.json(body, { status }));
   };
+const deployment = "dpl_production";
 
 test("production must serve a deployment that understands the contract", async () => {
   expect(
-    await checkProduction(5, answer(200, { highest: 5, minimum: 4 })),
-  ).toEqual({ highest: 5, minimum: 4 });
+    await checkProduction(
+      5,
+      answer(200, { highest: 5, minimum: 4, deployment }),
+    ),
+  ).toEqual({ highest: 5, minimum: 4, deployment });
   await expect(
-    checkProduction(5, answer(200, { highest: 4, minimum: 4 })),
+    checkProduction(5, answer(200, { highest: 4, minimum: 4, deployment })),
   ).rejects.toThrow(
     "Production understands records contract 4. Release a website that understands 5 first.",
   );
   // Releases before the contract endpoint answer "not found".
   await expect(checkProduction(5, answer(404))).rejects.toThrow("answered 404");
   await expect(checkProduction(5, answer(307))).rejects.toThrow("redirected");
-  await expect(
-    checkProduction(5, answer(200, { highest: "5" })),
-  ).rejects.toThrow("didn't report its records contract");
+  for (const body of [
+    { highest: "5", minimum: 4, deployment },
+    // Outside Vercel the endpoint names no deployment.
+    { highest: 5, minimum: 4, deployment: null },
+  ])
+    await expect(checkProduction(5, answer(200, body))).rejects.toThrow(
+      "didn't report its records contract and deployment",
+    );
   await expect(
     checkProduction(5, () => Promise.reject(new TypeError("offline"))),
   ).rejects.toThrow("Couldn't reach");
+});
+
+const team = { teamId: "team_fixture", projectId: "prj_fixture" };
+const hour = 60 * 60 * 1000;
+const now = Date.parse("2026-12-01T12:00:00.000Z");
+
+test("Vercel must name the deployment that answered and protect earlier ones", async () => {
+  const assigned = now - 13 * hour;
+  expect(
+    await checkVercel(team, deployment, vercelProject({ assigned }), now),
+  ).toEqual({ production: deployment });
+  // Generated deployment URLs must need a Vercel sign-in or password.
+  for (const ssoProtection of [null, { deploymentType: "preview" }])
+    await expect(
+      checkVercel(
+        team,
+        deployment,
+        vercelProject({ assigned, ssoProtection }),
+        now,
+      ),
+    ).rejects.toThrow("Deployment protection doesn't cover");
+  expect(
+    await checkVercel(
+      team,
+      deployment,
+      vercelProject({
+        assigned,
+        ssoProtection: null,
+        passwordProtection: { deploymentType: "all" },
+      }),
+      now,
+    ),
+  ).toEqual({ production: deployment });
+  // Production answered from a deployment Vercel doesn't name.
+  await expect(
+    checkVercel(team, "dpl_earlier", vercelProject({ assigned }), now),
+  ).rejects.toThrow("answered from dpl_earlier");
+  // Skew protection could still route pages to an earlier deployment.
+  await expect(
+    checkVercel(team, deployment, vercelProject({ assigned: now - hour }), now),
+  ).rejects.toThrow("Skew protection can still send requests");
+  expect(
+    await checkVercel(
+      team,
+      deployment,
+      vercelProject({ assigned: now - hour, skew: 0 }),
+      now,
+    ),
+  ).toEqual({ production: deployment });
+  await expect(
+    checkVercel(
+      team,
+      deployment,
+      vercelProject({ assigned, readyState: "ERROR" }),
+      now,
+    ),
+  ).rejects.toThrow("isn't ready");
+  await expect(
+    checkVercel(
+      { ...team, teamId: "team_other" },
+      deployment,
+      vercelProject({ assigned }),
+      now,
+    ),
+  ).rejects.toThrow("doesn't name the Fitness project");
+});
+
+let directory: string | undefined;
+afterEach(async () => {
+  if (directory) await rm(directory, { recursive: true, force: true });
+  directory = undefined;
+});
+
+test("the release configuration is a private file the operator owns", async () => {
+  directory = await mkdtemp(join(tmpdir(), "fitness-raise-"));
+  const path = join(directory, "release-config.json");
+  await writeFile(path, JSON.stringify({ ...team, requiredCheckId: "chk_x" }), {
+    mode: 0o600,
+  });
+  expect(await readReleaseConfig(path)).toEqual(team);
+  await chmod(path, 0o644);
+  await expect(readReleaseConfig(path)).rejects.toThrow("private file");
+  await chmod(path, 0o600);
+  const link = join(directory, "link.json");
+  await symlink(path, link);
+  await expect(readReleaseConfig(link)).rejects.toThrow("Couldn't open");
+  await writeFile(path, JSON.stringify({ teamId: "x" }), { mode: 0o600 });
+  await expect(readReleaseConfig(path)).rejects.toThrow("teamId and projectId");
 });
 
 test("the declared contract is read from the app contract source", () => {
@@ -63,88 +194,83 @@ test("the declared contract is read from the app contract source", () => {
   expect(declaredContract("export const appContract = four;")).toBeUndefined();
 });
 
-const sha = (digit: string) => digit.repeat(40);
-function github(
-  runs: object[],
-  contracts: Record<string, number>,
-  compare: Record<string, string> = {},
-) {
-  const calls: string[] = [];
-  const gh = (path: string, raw = false) => {
-    calls.push(path);
-    if (path.includes("/actions/workflows/deploy-fitness-ios.yml/runs?"))
-      return Promise.resolve(JSON.stringify({ workflow_runs: runs }));
-    const source =
-      /contents\/packages\/fitness-contracts\/src\/app\.ts\?ref=([0-9a-f]{40})$/.exec(
-        path,
-      );
-    if (source?.[1] && raw)
-      return Promise.resolve(
-        `export const appContract = ${contracts[source[1]] ?? 4};\n`,
-      );
-    const compared = /compare\/([0-9a-f]{40})\.\.\.main$/.exec(path);
-    if (compared?.[1])
-      return Promise.resolve(
-        JSON.stringify({ status: compare[compared[1]] ?? "ahead" }),
-      );
-    return Promise.reject(new Error(`Unexpected call ${path}`));
-  };
-  return { gh, calls };
-}
-const run = (head: string, changes: object = {}) => ({
-  id: 1,
-  head_sha: head,
-  head_branch: "main",
-  event: "workflow_dispatch",
-  status: "completed",
-  conclusion: "success",
-  html_url: `https://github.com/bentbrain/bent-mono/actions/runs/${head.slice(0, 4)}`,
-  ...changes,
+test("the build number is the one the archive check logged", () => {
+  expect(loggedBuild(releaseLog("15"))).toBe("15");
+  // Earlier releases built on EAS and logged the build's ID too.
+  expect(
+    loggedBuild(
+      '2026-11-29T06:31:04.3525900Z {"status":"built","buildId":"84e456e8","version":"1.0.0","buildNumber":"14"}',
+    ),
+  ).toBe("14");
+  // Two different build numbers in one log read as none.
+  expect(
+    loggedBuild(
+      releaseLog("15") +
+        '\n2026-11-29T08:48:34.6Z {"status":"built","version":"1.0.0","buildNumber":"16"}',
+    ),
+  ).toBeUndefined();
+  expect(loggedBuild(releaseLog("15").replace('"built"', '"failed"'))).toBe(
+    undefined,
+  );
+  expect(loggedBuild("")).toBeUndefined();
 });
 
-test("TestFlight needs a successful iOS release of a main commit that declares the contract", async () => {
-  const { gh, calls } = github([run(sha("b")), run(sha("a"))], {
-    [sha("b")]: 5,
-    [sha("a")]: 4,
+test("TestFlight needs the build a successful iOS release of a main commit that declares the contract submitted", async () => {
+  const { gh, calls } = github([run(sha("b"), 2), run(sha("a"), 1)], {
+    [sha("b")]: { contract: 5, build: "15" },
+    [sha("a")]: { contract: 4, build: "14" },
   });
-  expect(await checkTestFlight(5, gh)).toEqual({
+  expect(await checkTestFlight(5, 15, gh)).toEqual({
     sha: sha("b"),
-    url: "https://github.com/bentbrain/bent-mono/actions/runs/bbbb",
+    url: "https://github.com/bentbrain/bent-mono/actions/runs/2",
   });
   expect(calls[0]).toBe(
     "repos/bentbrain/bent-mono/actions/workflows/deploy-fitness-ios.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=100",
   );
+  expect(calls).toContain("repos/bentbrain/bent-mono/actions/runs/2/jobs");
+  expect(calls).toContain("repos/bentbrain/bent-mono/actions/jobs/20/logs");
 
-  // Builds that declare an older contract don't count.
-  await expect(
-    checkTestFlight(5, github([run(sha("a"))], { [sha("a")]: 4 }).gh),
-  ).rejects.toThrow(
-    "GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract 5.",
+  // A build number that run didn't submit is refused, with the ones it did.
+  await expect(checkTestFlight(5, 14, gh)).rejects.toThrow(
+    "TestFlight build 14 isn't one a successful Deploy Fitness iOS run submitted for records contract 5. Those runs submitted 15.",
   );
-  // Neither do failed runs, runs from other branches, or commits not on main.
-  for (const changes of [
-    { conclusion: "failure" },
-    { head_branch: "t3/fitness" },
-    { event: "push" },
-  ])
-    await expect(
-      checkTestFlight(
-        5,
-        github([run(sha("c"), changes)], { [sha("c")]: 5 }).gh,
-      ),
-    ).rejects.toThrow(RaiseRefused);
+  // Builds that declare an older contract don't count.
   await expect(
     checkTestFlight(
       5,
-      github([run(sha("d"))], { [sha("d")]: 5 }, { [sha("d")]: "diverged" }).gh,
+      14,
+      github([run(sha("a"), 1)], { [sha("a")]: { contract: 4, build: "14" } })
+        .gh,
     ),
-  ).rejects.toThrow(RaiseRefused);
+  ).rejects.toThrow(
+    "GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract 5.",
+  );
+  // Neither do failed runs, runs from other branches, commits not on main,
+  // or runs whose submission didn't succeed.
+  for (const [changes, options] of [
+    [{ conclusion: "failure" }, {}],
+    [{ head_branch: "t3/fitness" }, {}],
+    [{ event: "push" }, {}],
+    [{}, { compare: "diverged" }],
+    [{}, { submitted: false }],
+  ] as const)
+    await expect(
+      checkTestFlight(
+        5,
+        15,
+        github([{ ...run(sha("c"), 3), ...changes }], {
+          [sha("c")]: { contract: 5, build: "15", ...options },
+        }).gh,
+      ),
+    ).rejects.toThrow(RaiseRefused);
   expect(
     (
       await checkTestFlight(
         5,
-        github([run(sha("e"))], { [sha("e")]: 6 }, { [sha("e")]: "identical" })
-          .gh,
+        16,
+        github([run(sha("e"), 4)], {
+          [sha("e")]: { contract: 6, build: "16", compare: "identical" },
+        }).gh,
       )
     ).sha,
   ).toBe(sha("e"));
