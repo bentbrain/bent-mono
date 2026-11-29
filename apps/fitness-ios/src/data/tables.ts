@@ -124,10 +124,8 @@ export function openTables(db: Database) {
   db.withTransactionSync(() => {
     if (present.has("pending")) {
       markMoved(db, "pending");
-      // An older build may have sent a change already without recording
-      // it, so a moved change counts as sent before any load.
       db.runSync(
-        "INSERT OR IGNORE INTO pending_v2 (operation_id, owner, at, item) SELECT operation_id, owner, at, json_set(item, '$.sentAt', coalesce(json_extract(item, '$.sentAt'), 0)) FROM pending",
+        "INSERT OR IGNORE INTO pending_v2 (operation_id, owner, at, item) SELECT operation_id, owner, at, item FROM pending",
       );
       db.runSync("DELETE FROM pending");
     }
@@ -174,8 +172,10 @@ export function tableStorage(db: () => Database): SyncStorage {
       const row = db().getFirstSync("SELECT records FROM snapshots_v2 WHERE owner = ?", owner);
       return row ? z.array(recordSchema).parse(JSON.parse(recordsRow.parse(row).records)) : null;
     },
-    writeSnapshot(owner, records, contract) {
+    writeSnapshot(owner, records, contract, settled = []) {
       db().withTransactionSync(() => {
+        for (const operationId of settled)
+          db().runSync("DELETE FROM pending_v2 WHERE owner = ? AND operation_id = ?", owner, operationId);
         writeRecords(owner, records);
         db().runSync(
           "INSERT INTO contracts (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
@@ -211,7 +211,7 @@ export function tableStorage(db: () => Database): SyncStorage {
         mark(db(), owner);
       });
     },
-    markSent(owner, item) {
+    updatePending(owner, item) {
       db().withTransactionSync(() => {
         db().runSync(
           "UPDATE pending_v2 SET item = ? WHERE owner = ? AND operation_id = ?",

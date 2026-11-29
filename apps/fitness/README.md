@@ -68,8 +68,8 @@ The database holds the records contract Fitness stores, in `fitness_records_cont
 
 To raise it to 5:
 
-1. Release the iPhone build that declares 5 to TestFlight with Deploy Fitness iOS.
-2. Apply `schema.sql`, then release the website that understands 5. Its runtime qualification records `/api/contract` from the staged deployment. `https://fitness.bent.build/api/contract` then reports `"highest": 5` and `"minimum": 4`.
+1. Apply `schema.sql`, then release the website that understands 5. It serves contract 4 until the raise. Its runtime qualification records `/api/contract` from the staged deployment, and `https://fitness.bent.build/api/contract` then reports `"highest": 5` and `"minimum": 4`.
+2. Release the iPhone build that declares 5 to TestFlight with Deploy Fitness iOS. That build then only meets a website that marks each save's reply as a first save or a repeat.
 3. Confirm testers can install that TestFlight build.
 4. From `apps/fitness`, with the production `DATABASE_URL` and `gh` signed in, run `bun run contract:raise 5 --testflight-build <number>`.
 

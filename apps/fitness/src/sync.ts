@@ -12,11 +12,16 @@ import type {
   RecordEntry,
   SaveResult,
 } from "@bent/fitness-contracts/domain";
-/** A queued change, when it was queued and, once sent, when it was first sent. */
+/**
+ * A queued change and when it was queued. `acknowledgedAt` is when Fitness
+ * answered it without saying whether the reply was a first save or a
+ * repeat; the change then waits, unsent and out of view, for a load that
+ * starts later to show how Fitness has it.
+ */
 const pendingSchema = z.object({
   request: mutationSchema,
   at: z.number(),
-  sentAt: z.number().optional(),
+  acknowledgedAt: z.number().optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
 export type Transport = {
@@ -45,9 +50,7 @@ export function useSync(owner: string, transport: Transport) {
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
-    needsRefresh = useRef(false),
-    // When the last load that completed started.
-    loadStartedAt = useRef<number | undefined>(undefined);
+    needsRefresh = useRef(false);
   // Pages from releases before records contract 5 queue under v1 and
   // can't read v2, so they never show a change that uses newer exercises.
   // Their own changes use only the exercises they know: Fitness refuses
@@ -71,13 +74,7 @@ export function useSync(owner: string, transport: Transport) {
       if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
         const raw = localStorage.getItem(key);
         if (raw) {
-          const parsed = pendingSchema.parse(JSON.parse(raw));
-          // An older page may have sent its change already without
-          // recording it, so it counts as sent before any load.
-          const item =
-            key.startsWith(legacyPrefix) && parsed.sentAt === undefined
-              ? { ...parsed, sentAt: 0 }
-              : parsed;
+          const item = pendingSchema.parse(JSON.parse(raw));
           items.set(item.request.operationId, item);
         }
       }
@@ -104,10 +101,18 @@ export function useSync(owner: string, transport: Transport) {
     if (result.owner !== owner)
       throw new Error("Your account changed. Reload to continue.");
     cloud.current = z.array(recordSchema).parse(result.records);
-    loadStartedAt.current = started;
     setRecords(cloud.current);
     setStoredContract(result.contract);
-  }, [owner, transport]);
+    // This load shows the changes Fitness answered before it started.
+    const settled = queue.current.filter(
+      (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
+    );
+    if (settled.length) {
+      for (const p of settled) forget(p.request.operationId);
+      queue.current = readPending();
+      setPending(queue.current);
+    }
+  }, [forget, owner, readPending, transport]);
   useEffect(() => {
     let active = true;
     function restore() {
@@ -156,26 +161,26 @@ export function useSync(owner: string, transport: Transport) {
     };
   }, [legacyPrefix, prefix, reload, restoreQueue]);
   /**
-   * The queued change with the time it was first sent, stored under its
-   * key. If the browser can't store it, the time still applies to this page.
+   * Marks a queued change Fitness answered without saying whether it was a
+   * first save, under its key. If the browser can't store it, the mark
+   * still applies to this page.
    */
-  const firstSend = useCallback(
-    (item: Pending): Pending => {
-      if (item.sentAt !== undefined) return item;
-      const sent = { ...item, sentAt: Date.now() };
+  const holdForLoad = useCallback(
+    (item: Pending) => {
+      const held = { ...item, acknowledgedAt: Date.now() };
       for (const key of [prefix, legacyPrefix].map(
         (start) => start + item.request.operationId,
       ))
         try {
           if (localStorage.getItem(key) !== null)
-            localStorage.setItem(key, JSON.stringify(sent));
+            localStorage.setItem(key, JSON.stringify(held));
         } catch {
           // Device storage is full or unavailable.
         }
       queue.current = queue.current.map((p) =>
-        p.request.operationId === sent.request.operationId ? sent : p,
+        p.request.operationId === held.request.operationId ? held : p,
       );
-      return sent;
+      setPending(queue.current);
     },
     [legacyPrefix, prefix],
   );
@@ -190,8 +195,12 @@ export function useSync(owner: string, transport: Transport) {
       // until none is due. Once the queue is sent, the account is loaded
       // again, so changes other devices made while it was sending show.
       for (;;) {
-        while (queue.current[0]) {
-          const item = firstSend(queue.current[0]);
+        for (;;) {
+          // Changes Fitness answered already wait for a load, not a resend.
+          const item = queue.current.find(
+            (p) => p.acknowledgedAt === undefined,
+          );
+          if (!item) break;
           const result = await transport.save(item.request);
           if (result.status === "conflict") {
             conflictId.current = item.request.id;
@@ -202,24 +211,25 @@ export function useSync(owner: string, transport: Transport) {
             conflicted = true;
             break;
           }
-          // A replayed reply holds the record as Fitness has it now, and a
-          // load since the change was first sent already shows it.
-          const next = acknowledgedRecords(
+          // A first save's reply holds the saved record, and a replayed one
+          // the record as Fitness has it now. Without either marker, the
+          // change waits for the next load.
+          const acknowledged = acknowledgedRecords(
             cloud.current,
             item.request,
             result,
-            {
-              sentAt: item.sentAt,
-              loadStartedAt: loadStartedAt.current,
-            },
           );
-          cloud.current = next;
-          setRecords(next);
           needsRefresh.current = true;
+          setError("");
+          if (!acknowledged.settled) {
+            holdForLoad(item);
+            continue;
+          }
+          cloud.current = acknowledged.records;
+          setRecords(acknowledged.records);
           forget(item.request.operationId);
           queue.current = readPending();
           setPending(queue.current);
-          setError("");
         }
         if (conflicted || !needsRefresh.current) {
           if (needsRefresh.current) {
@@ -243,8 +253,8 @@ export function useSync(owner: string, transport: Transport) {
     }
   }, [
     conflict,
-    firstSend,
     forget,
+    holdForLoad,
     online,
     readPending,
     ready,
@@ -254,7 +264,10 @@ export function useSync(owner: string, transport: Transport) {
   useEffect(() => {
     if (!error) void flush();
   }, [pending, flush, error]);
+  // Changes waiting for a load stay out of view: the load shows how
+  // Fitness has them.
   const visible = pending.reduce((list, p) => {
+    if (p.acknowledgedAt !== undefined) return list;
     const next = list.filter((r) => r.id !== p.request.id);
     if (p.request.data)
       next.push({

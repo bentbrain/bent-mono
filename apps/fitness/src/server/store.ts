@@ -1104,14 +1104,15 @@ async function saveWithin(
       throw new StoreRuleError(
         "This save request ID was already used. Reload before retrying.",
       );
-    const first = resultSchema.parse(receipt.result);
-    if (first.status !== "saved") return first;
+    const earlier = resultSchema.parse(receipt.result);
+    if (earlier.status !== "saved") return earlier;
     // The record may have changed or gone since, so the reply says how
     // Fitness has it now.
     const [now] =
       await sql`SELECT id,revision,data,updated_at,deleted FROM ${t.records} WHERE owner_id=${owner} AND id=${request.id}`;
     return {
-      ...first,
+      status: "saved",
+      record: earlier.record,
       replayed: { current: now && !now.deleted ? entry(now) : null },
     };
   }
@@ -1201,5 +1202,6 @@ async function saveWithin(
     record: data ? entry(saved) : null,
   };
   await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result) VALUES(${owner},${request.operationId},${fingerprint},${sql.json(result)})`;
-  return result;
+  // The stored receipt stays as it was; a repeat of it says it's replayed.
+  return { ...result, first: true };
 }

@@ -29,8 +29,10 @@ import { fencedName } from "./fence";
  *
  * To raise the contract to 5:
  *
- * 1. Release the iPhone build that declares 5 to TestFlight.
- * 2. Release the website that understands 5. It keeps serving 4.
+ * 1. Apply schema.sql and release the website that understands 5. It
+ *    serves 4 until the raise, and marks each save's reply as a first
+ *    save or a repeat.
+ * 2. Release the iPhone build that declares 5 to TestFlight.
  * 3. Confirm testers can install that build.
  * 4. Run `bun run contract:raise 5 --testflight-build <number>` with the
  *    production `DATABASE_URL`.

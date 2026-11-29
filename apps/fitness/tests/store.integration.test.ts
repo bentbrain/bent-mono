@@ -58,9 +58,11 @@ test.skipIf(!configured)(
         data: { kind: "weight", date: "2026-01-05", kg: 70 },
       }),
     ).toEqual({
-      ...first,
+      status: "saved",
+      record: first.record,
       replayed: { current: first.record },
     });
+    expect(first.first).toBe(true);
     expect(await loadRecords(ownerB)).toEqual([]);
     expect(
       (

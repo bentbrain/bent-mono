@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { acknowledgedRecords } from "../src/domain";
+import { acknowledgedRecords, resultSchema } from "../src/domain";
 import type { RecordEntry } from "../src/domain";
 
 const id = "00000000-0000-4000-8000-0000000000c1";
@@ -21,13 +21,30 @@ const request = {
 };
 
 describe("acknowledged saves", () => {
-  test("a first reply installs the saved record", () => {
+  test("a first save's reply installs the saved record and settles the change", () => {
     expect(
       acknowledgedRecords([other], request, {
         status: "saved",
         record: weighIn(1, 80),
+        first: true,
       }),
-    ).toEqual([other, weighIn(1, 80)]);
+    ).toEqual({ records: [other, weighIn(1, 80)], settled: true });
+    // A removal saves no record.
+    expect(
+      acknowledgedRecords(
+        [other, weighIn(1, 80)],
+        { ...request, revision: 1, data: null },
+        { status: "saved", record: null, first: true },
+      ),
+    ).toEqual({ records: [other], settled: true });
+    // A newer revision the client already holds stays.
+    expect(
+      acknowledgedRecords([other, weighIn(3, 83)], request, {
+        status: "saved",
+        record: weighIn(1, 80),
+        first: true,
+      }),
+    ).toEqual({ records: [other, weighIn(3, 83)], settled: true });
   });
 
   test("a replayed reply holds the record as Fitness has it now", () => {
@@ -38,7 +55,7 @@ describe("acknowledged saves", () => {
         record: weighIn(1, 80),
         replayed: { current: null },
       }),
-    ).toEqual([other]);
+    ).toEqual({ records: [other], settled: true });
     // Or changed it.
     expect(
       acknowledgedRecords([other, weighIn(1, 80)], request, {
@@ -46,62 +63,25 @@ describe("acknowledged saves", () => {
         record: weighIn(1, 80),
         replayed: { current: weighIn(2, 82) },
       }),
-    ).toEqual([other, weighIn(2, 82)]);
+    ).toEqual({ records: [other, weighIn(2, 82)], settled: true });
   });
 
-  test("a reply from a release without replays never replaces a newer record", () => {
-    expect(
-      acknowledgedRecords([other, weighIn(2, 82)], request, {
-        status: "saved",
-        record: weighIn(1, 80),
-      }),
-    ).toEqual([other, weighIn(2, 82)]);
-    // A removal saves no record.
-    expect(
-      acknowledgedRecords(
-        [other, weighIn(1, 80)],
-        { ...request, revision: 1, data: null },
-        {
+  test("a reply without either marker changes nothing and leaves the change for a load to settle", () => {
+    for (const held of [[other], [other, weighIn(2, 82)]])
+      expect(
+        acknowledgedRecords(held, request, {
           status: "saved",
-          record: null,
-        },
-      ),
-    ).toEqual([other]);
+          record: weighIn(1, 80),
+        }),
+      ).toEqual({ records: held, settled: false });
   });
 
-  test("a reply without replayed to a change a later load already covered keeps what the load showed", () => {
-    // First sent at 100; a load that started at 150 shows it removed.
-    const reply = { status: "saved" as const, record: weighIn(1, 80) };
+  test("replies from releases without the markers still parse", () => {
     expect(
-      acknowledgedRecords([other], request, reply, {
-        sentAt: 100,
-        loadStartedAt: 150,
-      }),
-    ).toEqual([other]);
+      resultSchema.parse({ status: "saved", record: weighIn(1, 80) }),
+    ).toEqual({ status: "saved", record: weighIn(1, 80) });
     expect(
-      acknowledgedRecords([other, weighIn(2, 82)], request, reply, {
-        sentAt: 100,
-        loadStartedAt: 150,
-      }),
-    ).toEqual([other, weighIn(2, 82)]);
-    // A load from before the first send can't have seen it.
-    expect(
-      acknowledgedRecords([other], request, reply, {
-        sentAt: 100,
-        loadStartedAt: 90,
-      }),
-    ).toEqual([other, weighIn(1, 80)]);
-    expect(
-      acknowledgedRecords([other], request, reply, { sentAt: 100 }),
-    ).toEqual([other, weighIn(1, 80)]);
-    // A replayed reply says how Fitness has it now, whatever loaded since.
-    expect(
-      acknowledgedRecords(
-        [other],
-        request,
-        { ...reply, replayed: { current: weighIn(3, 83) } },
-        { sentAt: 100, loadStartedAt: 150 },
-      ),
-    ).toEqual([other, weighIn(3, 83)]);
+      resultSchema.parse({ status: "saved", record: null, first: true }),
+    ).toEqual({ status: "saved", record: null, first: true });
   });
 });

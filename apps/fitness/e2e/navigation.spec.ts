@@ -3251,26 +3251,26 @@ test("a replayed save of a weigh-in removed elsewhere stays removed when the nex
 });
 
 /**
- * A serialized server function reply without the `replayed` field of any
- * object in it, as releases before replayed replies send it.
+ * A serialized server function reply without the `keys` fields of any
+ * object in it, as releases before the reply markers send it.
  */
-function withoutReplayed(text: string) {
+function withoutFields(text: string, fields: readonly string[]) {
   let removed = 0;
   const strip = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(strip);
     if (!node || typeof node !== "object") return;
     const keys: unknown = Reflect.get(node, "k");
     const values: unknown = Reflect.get(node, "v");
-    if (Array.isArray(keys) && Array.isArray(values)) {
-      const at = keys.indexOf("replayed");
-      if (at !== -1) {
+    if (Array.isArray(keys) && Array.isArray(values))
+      for (const field of fields) {
+        const at = keys.indexOf(field);
+        if (at === -1) continue;
         keys.splice(at, 1);
         values.splice(at, 1);
         if (typeof Reflect.get(node, "s") === "number")
           Reflect.set(node, "s", keys.length);
         removed += 1;
       }
-    }
     Object.values(node).forEach(strip);
   };
   let parsed: unknown;
@@ -3283,40 +3283,45 @@ function withoutReplayed(text: string) {
   return { text: JSON.stringify(parsed), removed };
 }
 
-test("a first reply repeated without replayed, as earlier releases send it, can't bring back a weigh-in removed elsewhere", async ({
-  page,
-}) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+type QueuedWeighIn = {
+  request: {
+    id: string;
+    revision: number;
+    operationId: string;
+    data: { kind: string; date: string; kg: number } | null;
+  };
+  at: number;
+  acknowledgedAt?: number;
+};
+/** Queues weigh-in changes on the page, as a page of this release or an older one does. */
+async function weighInQueue(page: Page) {
   const owner = await ownerId(page);
-  const prefix = `fitness:pending:v2:${owner}:`;
   const id = crypto.randomUUID();
-  const change = (
-    revision: number,
-    kg: number | null,
-    at: number,
-  ): {
-    request: {
-      id: string;
-      revision: number;
-      operationId: string;
-      data: { kind: string; date: string; kg: number } | null;
-    };
-    at: number;
-    sentAt?: number;
-  } => ({
-    request: {
-      id,
-      revision,
-      operationId: crypto.randomUUID(),
-      data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
-    },
-    at,
-  });
-  const queue = (item: ReturnType<typeof change>) =>
+  const change = (revision: number, kg: number | null, at = Date.now()) =>
+    ({
+      request: {
+        id,
+        revision,
+        operationId: crypto.randomUUID(),
+        data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
+      },
+      at,
+    }) satisfies QueuedWeighIn;
+  const key = (item: QueuedWeighIn, version: "v1" | "v2") =>
+    `fitness:pending:${version}:${owner}:${item.request.operationId}`;
+  const queue = (item: QueuedWeighIn, version: "v1" | "v2" = "v2") =>
     page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
-      key: prefix + item.request.operationId,
+      key: key(item, version),
       value: JSON.stringify(item),
     });
+  const stored = (item: QueuedWeighIn, version: "v1" | "v2") =>
+    page.evaluate(
+      (key) => {
+        const raw = localStorage.getItem(key);
+        return raw ? (JSON.parse(raw) as QueuedWeighIn) : null;
+      },
+      key(item, version),
+    );
   const saved = async () => (await records(page)).some((r) => r.id === id);
   const pendingKeys = () =>
     page.evaluate(() =>
@@ -3324,179 +3329,151 @@ test("a first reply repeated without replayed, as earlier releases send it, can'
         key.startsWith("fitness:pending:"),
       ),
     );
-  await openBodyweight(page);
-  const first = change(0, 81.5, Date.now());
-  await queue(first);
-  await page.reload();
-  await expect.poll(saved).toBe(true);
-  // Another device removes the weigh-in.
-  await queue(change(1, null, Date.now() + 1));
-  await page.reload();
-  await expect.poll(saved).toBe(false);
-  await expect.poll(pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
-
-  // The page sends the first change again, as when Fitness saved it but
-  // the reply was lost, then can't load the account afterwards.
+  return { change, queue, stored, saved, pendingKeys };
+}
+/**
+ * Routes server functions as an earlier Fitness release answers them,
+ * without `fields` in save replies, and drops every load after the first
+ * save. Returns how many replies lost a field and how many loads dropped.
+ */
+async function olderReplies(page: Page, fields: readonly string[]) {
+  const counts = { stripped: 0, refused: 0 };
   let sent = false;
-  let refused = 0;
-  let stripped = 0;
   await page.route("**/_serverFn/**", async (route) => {
     if (route.request().method() === "POST") {
       const response = await route.fetch();
       sent = true;
-      const reply = withoutReplayed(await response.text());
-      if (reply.removed) stripped += 1;
+      const reply = withoutFields(await response.text(), fields);
+      if (reply.removed) counts.stripped += 1;
       return route.fulfill({ response, body: reply.text });
     }
     if (!sent) return route.continue();
     const response = await route.fetch();
     const text = await response.text();
     if (text.includes('"records"') && text.includes('"owner"')) {
-      refused += 1;
+      counts.refused += 1;
       return route.abort();
     }
     return route.fulfill({ response, body: text });
   });
-  // The page stored when it first sent the change, before the reply was lost.
-  await queue({ ...first, sentAt: Date.now() });
+  return counts;
+}
+const markers = ["replayed", "first"] as const;
+
+test("a first reply repeated without markers, as earlier releases send it, can't bring back a weigh-in removed elsewhere", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
   await page.reload();
-  await expect.poll(pendingKeys).toEqual([]);
-  await expect.poll(() => refused).toBeGreaterThan(0);
-  expect(stripped).toBe(1);
+  await expect.poll(q.saved).toBe(true);
+  // Another device removes the weigh-in.
+  await q.queue(q.change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
   await expect(page.locator(".big-number")).toHaveText("— kg");
+
+  // The page sends the first change again, as when Fitness saved it but
+  // the reply was lost, then can't load the account afterwards.
+  const counts = await olderReplies(page, markers);
+  await q.queue(first);
+  await page.reload();
+  // The reply doesn't say whether it was a first save, so the change
+  // waits, out of view, for a load.
+  await expect
+    .poll(() => q.stored(first, "v2"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  expect(counts.stripped).toBe(1);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  // Once a load succeeds, it settles the change as Fitness has it.
   await page.unroute("**/_serverFn/**");
-  expect(await saved()).toBe(false);
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  expect(await q.saved()).toBe(false);
 });
 
 test("a change an older page queued can't bring back a weigh-in removed elsewhere", async ({
   page,
 }) => {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const owner = await ownerId(page);
-  const prefix = `fitness:pending:v2:${owner}:`;
-  const id = crypto.randomUUID();
-  const change = (
-    revision: number,
-    kg: number | null,
-    at: number,
-  ): {
-    request: {
-      id: string;
-      revision: number;
-      operationId: string;
-      data: { kind: string; date: string; kg: number } | null;
-    };
-    at: number;
-    sentAt?: number;
-  } => ({
-    request: {
-      id,
-      revision,
-      operationId: crypto.randomUUID(),
-      data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
-    },
-    at,
-  });
-  const queue = (item: ReturnType<typeof change>) =>
-    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
-      key: prefix + item.request.operationId,
-      value: JSON.stringify(item),
-    });
-  const saved = async () => (await records(page)).some((r) => r.id === id);
-  const pendingKeys = () =>
-    page.evaluate(() =>
-      Object.keys(localStorage).filter((key) =>
-        key.startsWith("fitness:pending:"),
-      ),
-    );
+  const q = await weighInQueue(page);
   await openBodyweight(page);
-  const first = change(0, 81.5, Date.now());
-  await queue(first);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
   await page.reload();
-  await expect.poll(saved).toBe(true);
-  // Another device removes the weigh-in.
-  await queue(change(1, null, Date.now() + 1));
+  await expect.poll(q.saved).toBe(true);
+  await q.queue(q.change(1, null, Date.now() + 1));
   await page.reload();
-  await expect.poll(saved).toBe(false);
-  await expect.poll(pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
 
-  // The page sends the first change again, as when Fitness saved it but
-  // the reply was lost, then can't load the account afterwards.
-  let sent = false;
-  let refused = 0;
-  let stripped = 0;
-  await page.route("**/_serverFn/**", async (route) => {
-    if (route.request().method() === "POST") {
-      const response = await route.fetch();
-      sent = true;
-      const reply = withoutReplayed(await response.text());
-      if (reply.removed) stripped += 1;
-      return route.fulfill({ response, body: reply.text });
-    }
-    if (!sent) return route.continue();
-    const response = await route.fetch();
-    const text = await response.text();
-    if (text.includes('"records"') && text.includes('"owner"')) {
-      refused += 1;
-      return route.abort();
-    }
-    return route.fulfill({ response, body: text });
-  });
   // An older page sent the change, lost the reply and kept it in its own
-  // queue, without the time it was first sent.
-  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
-    key: `fitness:pending:v1:${owner}:${first.request.operationId}`,
-    value: JSON.stringify(first),
-  });
+  // queue.
+  const counts = await olderReplies(page, markers);
+  await q.queue(first, "v1");
   await page.reload();
-  await expect.poll(pendingKeys).toEqual([]);
-  await expect.poll(() => refused).toBeGreaterThan(0);
-  expect(stripped).toBe(1);
+  await expect
+    .poll(() => q.stored(first, "v1"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
   await expect(page.locator(".big-number")).toHaveText("— kg");
   await page.unroute("**/_serverFn/**");
-  expect(await saved()).toBe(false);
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  expect(await q.saved()).toBe(false);
 });
 
-test("a page stores when it first sent a queued change, before the reply", async ({
+test("an unsent change an older page queued shows once Fitness marks its first save, even when the next load fails", async ({
   page,
 }) => {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const owner = await ownerId(page);
-  const key = `fitness:pending:v2:${owner}:${crypto.randomUUID()}`;
-  const item = {
-    request: {
-      id: crypto.randomUUID(),
-      revision: 0,
-      operationId: key.split(":").at(-1),
-      data: { kind: "weight", date: "2026-01-05", kg: 81.5 },
-    },
-    at: Date.now(),
-  };
-  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
-    key,
-    value: JSON.stringify(item),
-  });
-  // The reply never arrives.
-  await page.route("**/_serverFn/**", (route) =>
-    route.request().method() === "POST" ? route.abort() : route.continue(),
-  );
-  const before = Date.now();
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Drop the loads after the save, and keep the reply as Fitness sends it.
+  const counts = await olderReplies(page, []);
+  await q.queue(q.change(0, 81.5), "v1");
   await page.reload();
-  const sentAt = () =>
-    page.evaluate((key) => {
-      const raw = localStorage.getItem(key);
-      const value: unknown = raw ? JSON.parse(raw) : null;
-      const at: unknown =
-        value && typeof value === "object"
-          ? Reflect.get(value, "sentAt")
-          : null;
-      return typeof at === "number" ? at : null;
-    }, key);
-  await expect.poll(sentAt).not.toBeNull();
-  expect(await sentAt()).toBeGreaterThanOrEqual(before);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
   await page.unroute("**/_serverFn/**");
+  expect(await q.saved()).toBe(true);
+});
+
+test("an unsent change an older page queued is kept until a load shows it when Fitness doesn't mark its first save", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const counts = await olderReplies(page, markers);
+  const unsent = q.change(0, 81.5);
+  await q.queue(unsent, "v1");
+  await page.reload();
+  await expect
+    .poll(() => q.stored(unsent, "v1"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  expect(counts.stripped).toBe(1);
+  expect(await q.saved()).toBe(true);
+  // It isn't sent again; the next load that succeeds settles and shows it.
+  await page.unroute("**/_serverFn/**");
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
 });
 
 test("catalogue exercises without an illustration show their written guide and video", async ({

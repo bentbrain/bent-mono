@@ -12,8 +12,17 @@ import type { Entity, Mutation, RecordEntry, SaveResult, Settings } from "@bent/
  * The iPhone also keeps the last records it loaded, so the app opens with
  * them offline and edits wait in the queue until Fitness answers.
  */
-/** A queued change, when it was queued and, once sent, when it was first sent. */
-export const pendingSchema = z.object({ request: mutationSchema, at: z.number(), sentAt: z.number().optional() });
+/**
+ * A queued change and when it was queued. `acknowledgedAt` is when Fitness
+ * answered it without saying whether the reply was a first save or a
+ * repeat; the change then waits, unsent and out of view, for a load that
+ * starts later to show how Fitness has it.
+ */
+export const pendingSchema = z.object({
+  request: mutationSchema,
+  at: z.number(),
+  acknowledgedAt: z.number().optional(),
+});
 export type Pending = z.infer<typeof pendingSchema>;
 
 export type Transport = {
@@ -25,13 +34,16 @@ export type Transport = {
 /** Device storage for one account's snapshot and queue. */
 export type SyncStorage = {
   readSnapshot(owner: string): RecordEntry[] | null;
-  /** Stores loaded records and the records contract Fitness stores, together. */
-  writeSnapshot(owner: string, records: RecordEntry[], contract: number): void;
+  /**
+   * Stores loaded records and the records contract Fitness stores, and
+   * removes the `settled` queued changes the load shows, together.
+   */
+  writeSnapshot(owner: string, records: RecordEntry[], contract: number, settled?: readonly string[]): void;
   readPending(owner: string): Pending[];
   addPending(owner: string, item: Pending): void;
   removePending(owner: string, operationId: string): void;
-  /** Stores when a queued change was first sent, in place of the queued item. */
-  markSent(owner: string, item: Pending): void;
+  /** Stores a queued change in place of the one with its operation ID. */
+  updatePending(owner: string, item: Pending): void;
   /** Removes a saved change from the queue and stores the records it produced, together. */
   acknowledge(owner: string, operationId: string, records: RecordEntry[]): void;
   /** The records contract Fitness last said it stores, or null before it has. */
@@ -85,8 +97,6 @@ export class SyncEngine {
   private readonly uuid: () => string;
   private cloud: RecordEntry[] = [];
   private queue: Pending[] = [];
-  /** When the last load that completed started. */
-  private loadStartedAt: number | undefined;
   private flushing: Promise<void> | null = null;
   /**
    * Loads and saves run one at a time, in the order requested. A load then
@@ -133,7 +143,10 @@ export class SyncEngine {
   }
 
   private compute(): SyncState {
+    // Changes waiting for a load stay out of view: the load shows how
+    // Fitness has them.
     const records = this.queue.reduce((list, p) => {
+      if (p.acknowledgedAt !== undefined) return list;
       const next = list.filter((r) => r.id !== p.request.id);
       if (p.request.data)
         next.push({
@@ -223,9 +236,13 @@ export class SyncEngine {
       const records = z.array(recordSchema).parse(result.records);
       const contract = result.contract ?? 1;
       // The records and contract change together, on the iPhone and here.
-      this.storage.writeSnapshot(this.owner, records, contract);
+      // This load shows the changes Fitness answered before it started.
+      const settled = this.queue
+        .filter((p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started)
+        .map((p) => p.request.operationId);
+      this.storage.writeSnapshot(this.owner, records, contract, settled);
+      if (settled.length) this.readQueue();
       this.cloud = records;
-      this.loadStartedAt = started;
       this.base = { ...this.base, storedContract: contract };
     });
   }
@@ -241,9 +258,9 @@ export class SyncEngine {
     // Going offline keeps a conflict's or a refusal's message; it still applies.
     if (error instanceof OfflineError)
       this.emit({ online: false, error: this.base.conflict || this.base.rejected ? this.base.error : "" });
-    else if (error instanceof RejectedChange && this.queue[0])
+    else if (error instanceof RejectedChange && this.unsent()[0])
       this.emit({
-        rejected: { operationId: this.queue[0].request.operationId, message: error.message },
+        rejected: { operationId: this.unsent()[0]?.request.operationId ?? "", message: error.message },
         error: `Fitness refused a change: ${error.message} Export it if you want a copy, then discard it to keep saving.`,
       });
     else this.emit({ error: error instanceof Error ? error.message : fallback });
@@ -261,23 +278,20 @@ export class SyncEngine {
       // A change queued while the send finished goes out now, unless the
       // send stopped on an error, a conflict or a refused change.
       const { online, error, conflict, rejected } = this.base;
-      if (!this.stopped && this.queue.length && online && !error && !conflict && !rejected) void this.flush();
+      if (!this.stopped && this.unsent().length && online && !error && !conflict && !rejected) void this.flush();
     });
     return this.flushing;
   }
 
   private async send() {
-    this.emit({ saving: this.queue.length > 0 });
+    this.emit({ saving: this.unsent().length > 0 });
     // Once the queue is sent, the account is loaded again, so changes other
     // devices made while it was sending show on the iPhone.
     let saved = false;
     try {
-      while (this.queue[0]) {
-        let item = this.queue[0];
-        const result = await this.serial(() => {
-          item = this.firstSend(item);
-          return this.transport.save(item.request);
-        });
+      for (let item = this.unsent()[0]; item; item = this.unsent()[0]) {
+        const sending = item;
+        const result = await this.serial(() => this.transport.save(sending.request));
         if (this.stopped) return;
         if (result.status === "conflict") {
           this.conflictId = item.request.id;
@@ -287,16 +301,22 @@ export class SyncEngine {
           });
           break;
         }
-        // A replayed reply holds the record as Fitness has it now, and a
-        // load since the change was first sent already shows it.
-        const next = acknowledgedRecords(this.cloud, item.request, result, {
-          sentAt: item.sentAt,
-          loadStartedAt: this.loadStartedAt,
-        });
+        // A first save's reply holds the saved record, and a replayed one
+        // the record as Fitness has it now. Without either marker, the
+        // change waits for the next load.
+        const acknowledged = acknowledgedRecords(this.cloud, item.request, result);
+        saved = true;
+        if (!acknowledged.settled) {
+          const held = { ...item, acknowledgedAt: this.now() };
+          this.storage.updatePending(this.owner, held);
+          this.readQueue();
+          this.emit({ online: true, error: "" });
+          continue;
+        }
+        const next = acknowledged.records;
         this.storage.acknowledge(this.owner, item.request.operationId, next);
         this.cloud = next;
         this.readQueue();
-        saved = true;
         this.emit({ online: true, error: "" });
       }
     } catch (error) {
@@ -320,13 +340,9 @@ export class SyncEngine {
     }
   }
 
-  /** The queued change with the time it was first sent, stored on this iPhone. */
-  private firstSend(item: Pending): Pending {
-    if (item.sentAt !== undefined) return item;
-    const sent = { ...item, sentAt: this.now() };
-    this.storage.markSent(this.owner, sent);
-    this.queue = this.queue.map((p) => (p.request.operationId === sent.request.operationId ? sent : p));
-    return sent;
+  /** Queued changes still to send, in order. */
+  private unsent() {
+    return this.queue.filter((p) => p.acknowledgedAt === undefined);
   }
 
   /** The newest version of a record on this iPhone, queued changes included. */

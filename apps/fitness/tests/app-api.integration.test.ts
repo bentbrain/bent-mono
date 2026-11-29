@@ -247,11 +247,13 @@ describe.skipIf(!configured)("app API", () => {
         ),
       );
     const first = await body(await send(0));
-    expect(first.status).toBe("saved");
+    // A first save says so.
+    expect(first).toMatchObject({ status: "saved", first: true });
     // The same operation replays its stored result, with the record as
     // Fitness has it now.
     expect(await body(await send(0))).toEqual({
-      ...first,
+      status: "saved",
+      record: first.record,
       replayed: { current: first.record },
     });
     const stale = await body(await send(0, crypto.randomUUID()));
@@ -267,7 +269,8 @@ describe.skipIf(!configured)("app API", () => {
     );
     expect((await body(removed)).status).toBe("saved");
     expect(await body(await send(0))).toEqual({
-      ...first,
+      status: "saved",
+      record: first.record,
       replayed: { current: null },
     });
   });

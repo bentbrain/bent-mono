@@ -101,9 +101,6 @@ describe("device storage", () => {
     const storage = tableStorage(() => db);
     expect(storage.readSnapshot(owner)).toEqual(records);
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
-    // The older build may have sent them already, so they count as sent
-    // before any load.
-    expect(storage.readPending(owner).map((p) => p.sentAt)).toEqual([0, 0]);
     expect(rows("snapshots")).toEqual([]);
     expect(rows("pending")).toEqual([]);
     // Drafts and this iPhone's settings stay where every build reads them,
@@ -226,28 +223,36 @@ describe("device storage", () => {
     expect(Object.keys(exported.typed)).toEqual([recordsMarker, "typed"]);
     const marker = JSON.parse(exported.typed[recordsMarker] ?? "") as { note: string; pending: Pending[] };
     expect(marker.note).toBe("Changes a newer bent Fitness build had not saved yet.");
-    expect(marker.pending).toEqual([{ ...change(operation(1), 1), sentAt: 0 }, change(operation(3), 3)]);
+    expect(marker.pending).toEqual([change(operation(1), 1), change(operation(3), 3)]);
     expect(marker.pending).toEqual(storage.readPending(owner));
     // This build never counts or exports the marker as a typed value.
     expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
   });
 
-  test("a queued change keeps when it was first sent, in the queue and the marker", () => {
+  test("a change waiting for a load is kept in the queue and the marker, and the load removes it with its snapshot", () => {
     const { db } = device();
     openTables(db);
     const storage = tableStorage(() => db);
     storage.addPending(owner, change(operation(1), 1));
-    const sent = { ...change(operation(1), 1), sentAt: 50 };
-    storage.markSent(owner, sent);
-    expect(storage.readPending(owner)).toEqual([sent]);
-    const marker = JSON.parse(
+    storage.addPending(owner, change(operation(2), 2));
+    const held = { ...change(operation(1), 1), acknowledgedAt: 50 };
+    storage.updatePending(owner, held);
+    expect(storage.readPending(owner)).toEqual([held, change(operation(2), 2)]);
+    const marker = () =>
       (
-        db.getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, recordsMarker) as {
-          value: string;
-        }
-      ).value,
-    ) as { pending: Pending[] };
-    expect(marker.pending).toEqual([sent]);
+        JSON.parse(
+          (
+            db.getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, recordsMarker) as {
+              value: string;
+            }
+          ).value,
+        ) as { pending: Pending[] }
+      ).pending;
+    expect(marker()).toEqual([held, change(operation(2), 2)]);
+    storage.writeSnapshot(owner, records, 5, [operation(1)]);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readPending(owner)).toEqual([change(operation(2), 2)]);
+    expect(marker()).toEqual([change(operation(2), 2)]);
   });
 
   test("this build's drafts leave out the marker and can't remove it", () => {
