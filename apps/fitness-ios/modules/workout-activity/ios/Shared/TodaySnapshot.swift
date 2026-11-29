@@ -34,6 +34,7 @@ public struct TodaySnapshot: Codable, Equatable {
     /// "planned", "done", "inProgress", "rest" or "missed".
     public var state: String
     public var status: String
+    public var pebble: String?
   }
 
   public struct Food: Codable, Equatable {

@@ -143,7 +143,7 @@ struct TodaySmall: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     } else {
-      MessageView(content: content, palette: palette)
+      MessageView(content: content)
     }
   }
 }
@@ -176,7 +176,7 @@ struct TodayMedium: View {
         }
       }
     } else {
-      MessageView(content: content, palette: palette)
+      MessageView(content: content)
     }
   }
 
@@ -221,7 +221,7 @@ struct TodayRectangular: View {
         Label {
           Text(day.plan.title).font(.headline).lineLimit(1)
         } icon: {
-          Image(systemName: day.plan.symbol)
+          WidgetPebble(expression: PebbleExpression(plan: day.plan), size: 18)
         }
         .widgetAccentable()
         Text(day.plan.summary)
@@ -229,8 +229,12 @@ struct TodayRectangular: View {
         Text("\(day.food.calories.fraction) kcal · \(day.food.protein.fraction) g protein")
           .font(.caption).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
       } else {
-        Label("bent Fitness", systemImage: "figure.strengthtraining.traditional")
-          .font(.headline).lineLimit(1).widgetAccentable()
+        Label {
+          Text("bent Fitness").font(.headline).lineLimit(1)
+        } icon: {
+          WidgetPebble(expression: .neutral, size: 18)
+        }
+        .widgetAccentable()
         Text(content.message).font(.caption).lineLimit(2).minimumScaleFactor(0.8)
       }
     }
@@ -248,7 +252,10 @@ struct TodayCircular: View {
       Gauge(value: min(calories.value, target), in: 0...target) {
         Image(systemName: "flame.fill")
       } currentValueLabel: {
-        Text(calories.value.whole).monospacedDigit().minimumScaleFactor(0.5)
+        VStack(spacing: 0) {
+          WidgetPebble(expression: PebbleExpression(plan: day.plan), size: 14)
+          Text(calories.value.whole).monospacedDigit().minimumScaleFactor(0.5)
+        }
       }
       .gaugeStyle(.accessoryCircular)
       .widgetAccentable()
@@ -256,7 +263,7 @@ struct TodayCircular: View {
     } else {
       ZStack {
         AccessoryWidgetBackground()
-        Image(systemName: "figure.strengthtraining.traditional").font(.title3).widgetAccentable()
+        WidgetPebble(expression: .neutral, size: 24)
       }
       .accessibilityLabel(content.message)
     }
@@ -268,9 +275,20 @@ struct TodayInline: View {
 
   var body: some View {
     if case .day(let day) = content {
-      Label("\(day.plan.title) · \(day.food.calories.value.whole) kcal", systemImage: day.plan.symbol)
+      let prefix = day.plan.state == "done" ? "\(day.plan.status) · " : ""
+      Label {
+        Text("\(prefix)\(day.plan.title) · \(day.food.calories.value.whole) kcal")
+      } icon: {
+        PebbleExpression(plan: day.plan).artwork(monochrome: true)
+          .resizable().scaledToFit().frame(width: 13, height: 13).accessibilityHidden(true)
+      }
     } else {
-      Label(content.shortMessage, systemImage: "figure.strengthtraining.traditional")
+      Label {
+        Text(content.shortMessage)
+      } icon: {
+        PebbleExpression.neutral.artwork(monochrome: true)
+          .resizable().scaledToFit().frame(width: 13, height: 13).accessibilityHidden(true)
+      }
     }
   }
 }
@@ -284,14 +302,19 @@ struct PlanHeader: View {
 
   var body: some View {
     HStack(spacing: 4) {
-      Image(systemName: plan.symbol)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(palette.state(plan.state))
-        .widgetAccentable()
+      WidgetPebble(expression: PebbleExpression(plan: plan), size: 20)
       Text(plan.state == "rest" ? "Today" : "Today · \(plan.status)")
         .font(.caption2.weight(.semibold))
         .foregroundStyle(plan.state == "done" ? palette.done : Color.secondary)
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
+      if plan.state == "done" {
+        Image(systemName: "checkmark.circle.fill")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(palette.done)
+          .widgetAccentable()
+          .accessibilityHidden(true)
+      }
     }
   }
 }
@@ -340,12 +363,10 @@ struct ProgressBar: View {
 /// The widget without a day to show: signed out, not opened yet, or out of date.
 struct MessageView: View {
   let content: TodayEntry.Content
-  let palette: TodayPalette
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Image(systemName: "figure.strengthtraining.traditional")
-        .font(.title3.weight(.semibold)).foregroundStyle(palette.accent).widgetAccentable()
+      WidgetPebble(expression: .neutral, size: 24)
       Text("bent Fitness").font(.headline).lineLimit(1)
       Text(content.message).font(.caption).foregroundStyle(.secondary).lineLimit(4).minimumScaleFactor(0.8)
       Spacer(minLength: 0)
@@ -377,14 +398,6 @@ struct TodayPalette {
     switch tone {
     case "done": return done
     case "missed": return missed
-    default: return accent
-    }
-  }
-
-  func state(_ state: String) -> Color {
-    switch state {
-    case "done": return done
-    case "rest": return Color.secondary
     default: return accent
     }
   }
@@ -427,18 +440,6 @@ extension TodaySnapshot.Plan {
     }
   }
 
-  var symbol: String {
-    switch state {
-    case "done": return "checkmark.circle.fill"
-    case "inProgress": return "figure.strengthtraining.traditional"
-    default:
-      switch kind {
-      case "strength": return "dumbbell.fill"
-      case "run": return "figure.run"
-      default: return "bed.double.fill"
-      }
-    }
-  }
 }
 
 extension TodaySnapshot.Amount {

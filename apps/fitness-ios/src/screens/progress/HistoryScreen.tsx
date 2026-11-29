@@ -192,7 +192,12 @@ export function HistoryScreen() {
 
   const corrections = correctionsByWorkout(sync.records);
   const originals = finishedOriginals(sync.records);
-  const groups = groupByDate(historySessions(sync.records));
+  const sessions = historySessions(sync.records);
+  const groups = groupByDate(sessions);
+  const completedWorkout = notice?.workoutId;
+  const visibleNotice =
+    completedWorkout === undefined ||
+    sessions.some((session) => session.data.kind === "workout" && session.id === completedWorkout);
   const removed = removedWorkouts(sync.records);
   // A chosen day other than today, such as from "View results", scrolls into view.
   const target = date === today ? undefined : groupFor(groups, date);
@@ -237,9 +242,14 @@ export function HistoryScreen() {
 
   return (
     <Screen scrollRef={scroll} testID="screen-history" onRefresh={() => void refresh()} refreshing={refreshing}>
-      {notice ? (
-        <Notice tone="success" testID="history-notice">
-          {notice}
+      {notice && visibleNotice ? (
+        <Notice
+          key={completedWorkout}
+          tone="success"
+          testID="history-notice"
+          pebble={completedWorkout ? "celebrate" : undefined}
+        >
+          {notice.message}
         </Notice>
       ) : null}
       {!groups.length ? (

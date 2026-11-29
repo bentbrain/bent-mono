@@ -1,15 +1,14 @@
 /**
- * The status line History shows after the correction editor closes, such as
- * "Saved corrected results for ...". It lives in memory only.
+ * The in-memory status line after completing a workout or changing its results.
  */
 export function createNotice() {
-  let message = "";
+  let notice: { message: string; workoutId?: string } | null = null;
   const listeners = new Set<() => void>();
   return {
-    get: () => message,
-    set(next: string) {
-      if (next === message) return;
-      message = next;
+    get: () => notice,
+    set(message: string, workoutId?: string) {
+      if (message === (notice?.message ?? "") && workoutId === notice?.workoutId) return;
+      notice = message ? { message, workoutId } : null;
       for (const listener of listeners) listener();
     },
     subscribe(listener: () => void) {

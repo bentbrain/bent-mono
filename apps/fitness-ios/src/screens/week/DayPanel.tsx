@@ -1,3 +1,5 @@
+import { dayPebble } from "@bent/fitness-contracts/pebble";
+import { Pebble } from "../../ui/Pebble";
 import { View } from "react-native";
 import {
   completedActivity,
@@ -87,9 +89,12 @@ export function DayPanel({ day }: { day: string }) {
             </AppText>
             <Badge label={info.status} tone={stateTone[info.state]} />
           </View>
-          <AppText textRole="title" weight="bold" accessibilityRole="header">
-            {info.name}
-          </AppText>
+          <View className="flex-row items-center justify-between gap-2.5">
+            <AppText textRole="title" weight="bold" accessibilityRole="header" className="flex-1">
+              {info.name}
+            </AppText>
+            <Pebble expression={dayPebble(info.state)} motion size={84} />
+          </View>
           {recorded ? (
             <>
               <Body>{recordedText(info, day, today)}</Body>

@@ -1,3 +1,4 @@
+import { Pebble } from "../components/pebble";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/privacy")({
@@ -17,7 +18,8 @@ export const Route = createFileRoute("/privacy")({
 function Privacy() {
   return (
     <main className="privacy">
-      <div className="wordmark">
+      <div className="wordmark pebble-brand">
+        <Pebble size={28} />
         bent<span>/</span>fitness
       </div>
       <h1>bent Fitness privacy</h1>

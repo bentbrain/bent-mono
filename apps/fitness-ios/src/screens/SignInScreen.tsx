@@ -1,3 +1,4 @@
+import { Pebble } from "../ui/Pebble";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -45,6 +46,7 @@ export function SignInScreen({ message }: { message?: string }) {
     <SafeAreaView className="flex-1 bg-screen" testID="screen-sign-in">
       <ScrollView contentContainerClassName="grow gap-8 px-6 pb-6 pt-12">
         <View className="gap-2">
+          <Pebble motion size={148} />
           <AppText textRole="headline" weight="heavy" tone="primary">
             bent/fitness
           </AppText>

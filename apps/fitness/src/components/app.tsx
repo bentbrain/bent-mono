@@ -21,6 +21,7 @@ import { Bodyweight } from "./bodyweight";
 import { Onboarding, SettingsEditor } from "./settings";
 import { History } from "./history";
 import { Icon } from "./icons";
+import { Pebble } from "./pebble";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 const transport = {
@@ -30,13 +31,20 @@ const transport = {
 };
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
-  if (!isLoaded) return <p className="loading">Loading account…</p>;
+  if (!isLoaded)
+    return (
+      <p className="loading pebble-row">
+        <Pebble />
+        Loading account…
+      </p>
+    );
   return userId ? <Account key={userId} owner={userId} /> : <Welcome />;
 }
 function Welcome() {
   const { assistantPlans } = useLoaderData({ from: "__root__" });
   return (
     <main className="landing">
+      <Pebble motion size={148} />
       <div className="wordmark">
         bent<span>/</span>fitness
       </div>
@@ -142,7 +150,7 @@ function Account({ owner }: { owner: string }) {
       <ConfirmDialog />
       <header className="app-header">
         <Button
-          className="wordmark"
+          className="wordmark pebble-brand"
           render={
             <Link
               to="/"
@@ -151,6 +159,7 @@ function Account({ owner }: { owner: string }) {
             />
           }
         >
+          <Pebble />
           bent<span>/</span>fitness
         </Button>
         <div

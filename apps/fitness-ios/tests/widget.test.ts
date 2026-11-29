@@ -98,6 +98,7 @@ describe("the widget snapshot", () => {
       detail: `${routineA.exercises.length} exercises · about ${sessionMinutes(routineA, true)} min`,
       state: "planned",
       status: "Planned",
+      pebble: "nudge",
     });
     expect(easyRun?.plan).toEqual({
       kind: "run",
@@ -105,6 +106,7 @@ describe("the widget snapshot", () => {
       detail: null,
       state: "planned",
       status: "Planned",
+      pebble: "nudge",
     });
     expect(rest?.plan).toEqual({
       kind: "rest",
@@ -112,12 +114,13 @@ describe("the widget snapshot", () => {
       detail: "Next: Fri 27 Nov · Strength A",
       state: "rest",
       status: "Rest day",
+      pebble: "rest",
     });
   });
 
   test("shows a finished session as done and an unfinished one as in progress", () => {
     const done = first(widgetSnapshot(settings, [record(workout(monday, true))], at("2026-11-23T12:00:00Z"), scheme));
-    expect(done.plan).toMatchObject({ title: "Strength A", state: "done", status: "Done" });
+    expect(done.plan).toMatchObject({ title: "Strength A", state: "done", status: "Done", pebble: "celebrate" });
     const started = first(
       widgetSnapshot(settings, [record(workout(monday, false))], at("2026-11-23T12:00:00Z"), scheme),
     );
@@ -126,6 +129,7 @@ describe("the widget snapshot", () => {
       title: "Strength A",
       state: "inProgress",
       status: "In progress",
+      pebble: "focus",
     });
     expect(started.plan.detail).toMatch(/^0\/\d+ sets handled$/);
     // A run on a strength day is recorded activity, not the planned session.
