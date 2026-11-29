@@ -1927,8 +1927,11 @@ test("the week board selects days in place, keeps date context and starts today'
     .click();
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
   await expect(sheet).toContainText("Strength A · 3 × 8–12 reps · 2:00 rest");
-  // The sheet renders outside the screen and keeps its own privacy marks.
-  await expect(sheet).toHaveAttribute("data-feedback-redact");
+  // The sheet renders outside the screen. A catalogue guide's details,
+  // which include your last results, keep their own privacy marks.
+  await expect(sheet.locator(".exercise-detail")).toHaveAttribute(
+    "data-feedback-redact",
+  );
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(/\/\?date=2026-01-09$/);

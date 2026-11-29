@@ -100,7 +100,8 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         disabled={!canResetWeek(settings, days)}
         question={{
           title: "Reset this week?",
-          description: `Reset ${weekRange} to the repeating schedule? Recorded workouts and runs will stay unchanged.`,
+          description:
+            "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
           confirm: "Reset week",
         }}
         // Names the week, so an approval for one week can't reset another.

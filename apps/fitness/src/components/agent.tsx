@@ -6,6 +6,7 @@ import {
   onPersonAsked,
   personAsked,
   startAgentCall,
+  watchAgentClicks,
   agentStayed,
   forgetStayed,
 } from "./agent-hooks";
@@ -295,6 +296,7 @@ export function AgentBridge() {
   useEffect(() => {
     bridge?.dismiss();
   }, [bridge, href]);
+  useEffect(() => watchAgentClicks(), []);
   useEffect(() => {
     const next = createBridge();
     current.current = next;

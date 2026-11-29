@@ -60,9 +60,31 @@ export function personAsked() {
 
 let stayed = false;
 
-/** Notes that the person kept unsaved changes when a press during an agent's call would have left them. */
+let agentClick = false;
+
+/**
+ * Watches the page's clicks until the returned function runs. An agent's
+ * press clicks from script, which the browser marks untrusted; a person's
+ * click is trusted. The mark lasts until the click's work has run.
+ */
+export function watchAgentClicks() {
+  const watch = (event: MouseEvent) => {
+    if (event.isTrusted || calls === 0) return;
+    agentClick = true;
+    setTimeout(() => {
+      agentClick = false;
+    });
+  };
+  document.addEventListener("click", watch, true);
+  return () => document.removeEventListener("click", watch, true);
+}
+
+/**
+ * Notes that the person kept unsaved changes when an agent's press would
+ * have left them. The person's own clicks don't count against the agent.
+ */
 export function noteStayed() {
-  if (calls > 0) stayed = true;
+  if (calls > 0 && agentClick) stayed = true;
 }
 
 /** Whether the person kept unsaved changes during this agent call. */
