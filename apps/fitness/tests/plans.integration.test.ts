@@ -667,7 +667,7 @@ test.skipIf(!configured)(
     expect(after?.data.kind === "settings" && after.data.customExercises).toBe(
       undefined,
     );
-    // A name longer than a movement's isn't counted.
+    // A name with words outside the exercise vocabulary counts as other.
     const story: CustomExercise = {
       ...sledPush,
       id: "custom-towel-knee-extension",
@@ -698,6 +698,9 @@ test.skipIf(!configured)(
     expect(
       await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name LIKE 'towel knee%'`,
     ).toHaveLength(0);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='other' AND load='bodyweight' AND pattern='isolation'`,
+    ).toHaveLength(1);
     // The demand rows name no account.
     const columns =
       await sql`SELECT column_name FROM information_schema.columns WHERE table_name='fitness_custom_exercise_demand' AND table_schema=current_schema() ORDER BY ordinal_position`;

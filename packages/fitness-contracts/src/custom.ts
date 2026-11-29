@@ -5,10 +5,17 @@
  */
 import { catalogue, missingEquipment } from "./catalogue";
 import type { CatalogueExercise } from "./catalogue";
-import { customExercisePrefix, exercises, settingsSchema } from "./domain";
+import {
+  customExercisePrefix,
+  exercises,
+  maximumExerciseLinks,
+  settingsSchema,
+} from "./domain";
 import type { CustomExercise, Exercise, Routine, Settings } from "./domain";
 
 type WithCustom = Pick<Settings, "customExercises"> | null | undefined;
+type WithLinks =
+  Pick<Settings, "customExercises" | "exerciseLinks"> | null | undefined;
 
 /** Whether `id` names an exercise written for one account. */
 export function isCustomExerciseId(id: string) {
@@ -21,6 +28,17 @@ export function customExerciseFor(
   id: string,
 ): CustomExercise | undefined {
   return settings?.customExercises?.find((item) => item.id === id);
+}
+
+/**
+ * The exercise whose guide `id` opens: a custom exercise switched to the
+ * catalogue opens the catalogue entry, such as from a workout started
+ * before the switch.
+ */
+export function guideExerciseId(settings: WithLinks, id: string) {
+  return customExerciseFor(settings, id)
+    ? id
+    : (settings?.exerciseLinks?.[id] ?? id);
 }
 
 /** The prescription a routine starts from for a custom exercise. */
@@ -59,7 +77,8 @@ const singular = (word: string) =>
 
 /**
  * An exercise name in lowercase words of letters and numbers in any script,
- * without accents on Latin letters or punctuation, each in the singular: "Bicep Curls" and
+ * with the marks other scripts attach to letters, without accents on Latin
+ * letters or punctuation, each in the singular: "Bicep Curls" and
  * "biceps curl" both read "bicep curl".
  */
 export function normaliseExerciseName(name: string) {
@@ -72,11 +91,264 @@ export function normaliseExerciseName(name: string) {
       .normalize("NFC")
       .toLowerCase()
       .replace(/&/g, " and ")
-      .split(/[^\p{L}\p{N}]+/u)
+      .split(/[^\p{L}\p{M}\p{N}]+/u)
       .filter(Boolean)
       .map(singular)
       .join(" ")
   );
+}
+
+/**
+ * Words exercise names are made of. Demand counts a custom exercise by name
+ * only when every word is one of these, so names never carry a person's
+ * name or health details into the shared count.
+ */
+const exerciseWords = new Set(
+  [
+    "a",
+    "ab",
+    "abs",
+    "abductor",
+    "adductor",
+    "alternating",
+    "and",
+    "ankle",
+    "arm",
+    "around",
+    "assisted",
+    "back",
+    "ball",
+    "band",
+    "banded",
+    "bar",
+    "barbell",
+    "bear",
+    "bench",
+    "bent",
+    "bicep",
+    "bird",
+    "board",
+    "body",
+    "bodyweight",
+    "box",
+    "bridge",
+    "bug",
+    "bulgarian",
+    "burpee",
+    "butterfly",
+    "cable",
+    "calf",
+    "carry",
+    "chest",
+    "chin",
+    "chop",
+    "clam",
+    "clean",
+    "climber",
+    "close",
+    "concentration",
+    "copenhagen",
+    "core",
+    "crawl",
+    "cross",
+    "crunch",
+    "crusher",
+    "curl",
+    "dead",
+    "deadlift",
+    "decline",
+    "deficit",
+    "delt",
+    "dip",
+    "dog",
+    "donkey",
+    "double",
+    "down",
+    "drag",
+    "dumbbell",
+    "eccentric",
+    "elbow",
+    "elevated",
+    "extension",
+    "external",
+    "face",
+    "farmer",
+    "fire",
+    "flat",
+    "floor",
+    "fly",
+    "flye",
+    "foot",
+    "forearm",
+    "front",
+    "glute",
+    "goblet",
+    "good",
+    "grip",
+    "hack",
+    "half",
+    "ham",
+    "hammer",
+    "hamstring",
+    "hand",
+    "hang",
+    "hanging",
+    "heel",
+    "hex",
+    "high",
+    "hip",
+    "hold",
+    "hollow",
+    "hop",
+    "hydrant",
+    "in",
+    "incline",
+    "internal",
+    "isometric",
+    "jack",
+    "jerk",
+    "jump",
+    "kettlebell",
+    "kickback",
+    "knee",
+    "kneeling",
+    "landmine",
+    "lat",
+    "lateral",
+    "leg",
+    "lever",
+    "lift",
+    "low",
+    "lunge",
+    "lying",
+    "machine",
+    "march",
+    "medicine",
+    "military",
+    "morning",
+    "mountain",
+    "neutral",
+    "nordic",
+    "oblique",
+    "of",
+    "on",
+    "one",
+    "out",
+    "over",
+    "overhead",
+    "pallof",
+    "parallel",
+    "pause",
+    "paused",
+    "pec",
+    "pendlay",
+    "pike",
+    "pin",
+    "pistol",
+    "plank",
+    "plate",
+    "plyo",
+    "power",
+    "preacher",
+    "press",
+    "prone",
+    "pull",
+    "pulldown",
+    "pullover",
+    "pullup",
+    "push",
+    "pushdown",
+    "pushup",
+    "quad",
+    "rack",
+    "raise",
+    "rear",
+    "renegade",
+    "reverse",
+    "ring",
+    "romanian",
+    "rope",
+    "rotation",
+    "row",
+    "russian",
+    "seal",
+    "seated",
+    "shoulder",
+    "shrug",
+    "side",
+    "single",
+    "sissy",
+    "sit",
+    "situp",
+    "skater",
+    "skull",
+    "sled",
+    "slider",
+    "smith",
+    "snatch",
+    "split",
+    "squat",
+    "stability",
+    "staggered",
+    "stance",
+    "standing",
+    "star",
+    "step",
+    "stiff",
+    "straight",
+    "suitcase",
+    "sumo",
+    "superman",
+    "supine",
+    "suspension",
+    "swing",
+    "t",
+    "tall",
+    "tempo",
+    "the",
+    "thrust",
+    "thruster",
+    "tibialis",
+    "to",
+    "toe",
+    "trap",
+    "tricep",
+    "turkish",
+    "twist",
+    "two",
+    "under",
+    "up",
+    "upright",
+    "v",
+    "w",
+    "walk",
+    "walking",
+    "wall",
+    "weighted",
+    "wide",
+    "with",
+    "windmill",
+    "woodchop",
+    "wrist",
+    "y",
+    "z",
+    "zercher",
+  ].map(normaliseExerciseName),
+);
+
+/**
+ * How demand counts a custom exercise's name: normalised, when it has at
+ * most six words and every word is a common exercise word, and otherwise
+ * "other", so the count keeps only the equipment, load type and pattern.
+ */
+export function demandExerciseName(name: string) {
+  const normalised = normaliseExerciseName(name);
+  const words = normalised.split(" ");
+  return normalised &&
+    words.length <= 6 &&
+    words.every((word) => exerciseWords.has(word) || /^\d+$/.test(word))
+    ? normalised
+    : "other";
 }
 
 /** Names that differ only in spacing match: "push-ups" and "pushup". */
@@ -111,12 +383,17 @@ export function catalogueMatch(
   );
 }
 
-/** The account's custom exercise `id` and the catalogue entry that now covers it. */
+/**
+ * The account's custom exercise `id` and the catalogue entry that now
+ * covers it, while the account can record another link.
+ */
 export function catalogueLinkFor(
-  settings: WithCustom,
+  settings: WithLinks,
   id: string,
   entries: readonly CatalogueExercise[] = catalogue,
 ) {
+  if (Object.keys(settings?.exerciseLinks ?? {}).length >= maximumExerciseLinks)
+    return undefined;
   const custom = customExerciseFor(settings, id);
   const entry = custom ? catalogueMatch(custom, entries) : undefined;
   return custom && entry ? { custom, entry } : undefined;

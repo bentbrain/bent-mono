@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { Badge, Card, EmptyState, Screen } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
 import { cn } from "../../ui/typography";
+import { guideExerciseId } from "@bent/fitness-contracts/custom";
 import { useAccount } from "../../account/AccountProvider";
 import { titleFor } from "../shared/exercise";
 import type { DayState } from "./logic";
@@ -31,7 +32,7 @@ export function ExerciseHelp({ id, prescription }: { id: string; prescription?: 
       icon="info.circle"
       tone="tinted"
       size="compact"
-      accessibilityLabel={`How to do ${titleFor(id, settings, prescription)}`}
+      accessibilityLabel={`How to do ${titleFor(guideExerciseId(settings, id), settings, prescription)}`}
       onPress={() => navigation.navigate("ExerciseGuide", { id, prescription })}
       testID={`exercise-help-${id}`}
     />

@@ -154,8 +154,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON fitness_plan_
 -- catalogue can grow toward what people train. A row holds the exercise's
 -- normalised name, its equipment as sorted comma-separated types, its load
 -- type and movement pattern, how many accepted plans added it and the UTC
--- dates of the first and latest. Rows hold no account, and names longer
--- than six words or 60 characters aren't counted.
+-- dates of the first and latest. Rows hold no account. A name made of
+-- anything but common exercise words is stored as 'other'.
 CREATE TABLE IF NOT EXISTS fitness_custom_exercise_demand (
   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
   equipment text NOT NULL,

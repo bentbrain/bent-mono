@@ -5,6 +5,7 @@ import { Button, HeaderIconButton } from "../../ui/Button";
 import { Screen } from "../../ui/Layout";
 import type { Exercise } from "@bent/fitness-contracts/domain";
 import { GuideContent } from "../exercises/GuideContent";
+import { guideExerciseId } from "@bent/fitness-contracts/custom";
 import { useAccount } from "../../account/AccountProvider";
 import { isListed, titleFor } from "../shared/exercise";
 
@@ -13,9 +14,11 @@ import { isListed, titleFor } from "../shared/exercise";
  * the screen underneath as it was.
  */
 export function ExerciseGuide({ route }: StaticScreenProps<{ id: string; prescription?: Exercise }>) {
-  const { id, prescription } = route.params;
+  const { prescription } = route.params;
   const navigation = useNavigation();
   const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide.
+  const id = guideExerciseId(settings, route.params.id);
   const title = titleFor(id, settings, prescription);
   useLayoutEffect(() => {
     navigation.setOptions({

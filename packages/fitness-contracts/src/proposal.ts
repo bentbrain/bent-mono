@@ -20,7 +20,6 @@ import {
   defaultIncrementsKg,
   displayLoad,
   settingsSchema,
-  trainingRecords,
 } from "./domain";
 import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
 import { checkPlan } from "./plan";
@@ -212,13 +211,20 @@ export function reviewPlan(
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
   // Recorded workouts keep the custom exercises they used, so an id stays
-  // with its movement after a plan drops its definition.
+  // with its movement after a plan drops its definition. Hidden workouts
+  // count too, since History can restore them.
   const recorded = new Map<string, Exercise>();
-  for (const record of trainingRecords([...records]))
-    if (record.data.kind === "workout")
-      for (const { prescription } of record.data.exercises)
-        if (isCustomExerciseId(prescription.id))
-          recorded.set(prescription.id, prescription);
+  for (const { data } of records) {
+    const workout =
+      data.kind === "workout"
+        ? data
+        : data.kind === "workoutCorrection"
+          ? data.replacement
+          : null;
+    for (const { prescription } of workout?.exercises ?? [])
+      if (isCustomExerciseId(prescription.id))
+        recorded.set(prescription.id, prescription);
+  }
   const proposed = plan.customExercises ?? [];
   const ids = new Set<string>();
   proposed.forEach((custom, c) => {

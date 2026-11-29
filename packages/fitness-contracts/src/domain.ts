@@ -96,6 +96,8 @@ const unique = <T>(items: readonly T[]) => new Set(items).size === items.length;
  * ids never start with it, so the two never collide.
  */
 export const customExercisePrefix = "custom-";
+/** The most custom exercises an account can switch to the catalogue. */
+export const maximumExerciseLinks = 500;
 /**
  * An exercise an assistant wrote for one account when the catalogue had
  * nothing that fit. It carries the catalogue's planning details and
@@ -263,8 +265,8 @@ export const settingsSchema = z
     exerciseLinks: z
       .record(customExerciseId, label)
       .refine(
-        (links) => Object.keys(links).length <= 100,
-        "Keep up to 100 exercise links.",
+        (links) => Object.keys(links).length <= maximumExerciseLinks,
+        `Keep up to ${maximumExerciseLinks} exercise links.`,
       )
       .optional(),
   })

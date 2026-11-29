@@ -3,6 +3,8 @@ import { catalogue } from "../src/catalogue";
 import type { CatalogueExercise } from "../src/catalogue";
 import {
   catalogueLinkFor,
+  demandExerciseName,
+  guideExerciseId,
   catalogueMatch,
   customPrescription,
   demonstrationSearchUrl,
@@ -16,6 +18,7 @@ import {
   createWorkout,
   customExercisePrefix,
   lastExercise,
+  maximumExerciseLinks,
   customExerciseSchema,
   defaultSettings,
   loadTag,
@@ -204,6 +207,10 @@ describe("catalogue links", () => {
     );
     expect(normaliseExerciseName("バンドカール")).not.toBe(
       normaliseExerciseName("バンド・プルアパート"),
+    );
+    // Vowel signs in Devanagari stay with their letters.
+    expect(normaliseExerciseName("खींच")).not.toBe(
+      normaliseExerciseName("खांच"),
     );
     const pushUp = {
       name: "Push-ups",
@@ -543,6 +550,24 @@ describe("custom exercise ids", () => {
     expect(
       reviewPlan(without, storePlan(reuse(facePull), ids), today, records).ok,
     ).toBe(true);
+    // A hidden workout still reserves its ids, since History can restore it.
+    const hidden: RecordEntry[] = [
+      ...records,
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        updatedAt: "2026-11-24T10:00:00.000Z",
+        data: {
+          kind: "workoutCorrection",
+          workoutId: records[0]?.id ?? "",
+          replacement: null,
+          reason: "Logged twice",
+        },
+      },
+    ];
+    expect(
+      reviewPlan(without, storePlan(reuse(pushdown), ids), today, hidden).ok,
+    ).toBe(false);
   });
   test("a proposal can't reuse the id of an exercise switched to the catalogue", () => {
     const later: CatalogueExercise = {
@@ -653,3 +678,71 @@ function present<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Expected a value.");
   return value;
 }
+
+describe("demand names", () => {
+  test("count a name made of exercise words, and any other as other", () => {
+    expect(demandExerciseName("Cable Face Pulls")).toBe("cable face pull");
+    expect(demandExerciseName("Single-arm landmine press")).toBe(
+      "single arm landmine press",
+    );
+    expect(demandExerciseName("90 90 hip switch")).toBe("other");
+    expect(demandExerciseName("Taylor Reed ACL rehab")).toBe("other");
+    expect(demandExerciseName("Knee extension after surgery")).toBe("other");
+    expect(demandExerciseName("バンド・プルアパート")).toBe("other");
+    expect(demandExerciseName("one arm cable row with pause and hold")).toBe(
+      "other",
+    );
+  });
+});
+
+describe("guides after switching to the catalogue", () => {
+  test("open the catalogue guide for the switched id", () => {
+    const settings = withCustom();
+    const entry: CatalogueExercise = {
+      id: "face-pull",
+      name: "Rope face pull",
+      aliases: ["Cable face pull"],
+      equipment: ["cable-station"],
+      load: "cable",
+      pattern: "horizontal-pull",
+      muscles: ["shoulders"],
+      level: "beginner",
+      mode: "reps",
+      side: false,
+      sets: 3,
+      min: 12,
+      max: 15,
+      rest: 75,
+    };
+    expect(guideExerciseId(settings, facePull.id)).toBe(facePull.id);
+    const linked = linkToCatalogue(settings, facePull.id, entry);
+    expect(guideExerciseId(linked, facePull.id)).toBe("face-pull");
+    expect(guideExerciseId(linked, "squat")).toBe("squat");
+  });
+  test("stop offering a switch once the account holds the most links", () => {
+    const settings = withCustom();
+    const entry = { ...catalogue[0], name: "Cable face pull", aliases: [] };
+    const later = [
+      {
+        ...entry,
+        id: "face-pull",
+        load: "cable" as const,
+        equipment: ["cable-station" as const],
+        mode: "reps" as const,
+        side: false,
+      },
+    ];
+    expect(catalogueLinkFor(settings, facePull.id, later)).toBeDefined();
+    const full = {
+      ...settings,
+      exerciseLinks: Object.fromEntries(
+        Array.from({ length: maximumExerciseLinks }, (_, i) => [
+          `custom-old-${i}`,
+          "squat",
+        ]),
+      ),
+    };
+    expect(settingsSchema.safeParse(full).success).toBe(true);
+    expect(catalogueLinkFor(full, facePull.id, later)).toBeUndefined();
+  });
+});

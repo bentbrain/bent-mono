@@ -26,7 +26,7 @@ import type {
   PlanProposalRecord,
   StoredPlan,
 } from "@bent/fitness-contracts/proposal";
-import { normaliseExerciseName } from "@bent/fitness-contracts/custom";
+import { demandExerciseName } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
@@ -125,6 +125,12 @@ export async function proposalById(owner: string, id: string) {
     await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND id=${id}`;
   return row ? proposalOf(row) : null;
 }
+/** The account's workouts and corrections, including hidden ones. */
+async function workoutRecords(sql: TransactionSql, owner: string) {
+  const rows =
+    await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('workout','workoutCorrection')`;
+  return rows.map(entry);
+}
 const decisionNames = {
   accepted: "accepted",
   dismissed: "dismissed",
@@ -169,7 +175,10 @@ export async function decideProposal(
         settings,
         proposal.plan,
         localDate(settings.timezone),
-        await loadRecords(owner, sql),
+        // Recorded workouts reserve the custom ids they used.
+        proposal.plan.customExercises?.length
+          ? await workoutRecords(sql, owner)
+          : [],
       );
       if (!check.ok)
         throw new StoreRuleError(
@@ -198,14 +207,11 @@ export async function decideProposal(
     return proposalOf(row);
   });
 }
-/** The longest exercise name demand counts, in words and characters. */
-const demandName = { words: 6, characters: 60 };
 /**
- * Counts the custom exercises an accepted plan adds, by normalised name,
- * equipment, load type and movement pattern, so the catalogue can grow
- * toward what people train. Nothing about the account is recorded. Names
- * longer than a movement's name are left out, since they may describe
- * the person rather than the exercise.
+ * Counts the custom exercises an accepted plan adds, by name, equipment,
+ * load type and movement pattern, so the catalogue can grow toward what
+ * people train. Nothing about the account is recorded, and a name counts
+ * only when it is made of common exercise words; others count as "other".
  */
 async function recordCustomExerciseDemand(
   sql: TransactionSql,
@@ -217,17 +223,12 @@ async function recordCustomExerciseDemand(
   >();
   for (const exercise of added) {
     const row = {
-      name: normaliseExerciseName(exercise.name),
+      name: demandExerciseName(exercise.name),
       equipment: [...exercise.equipment].sort().join(","),
       load: exercise.load,
       pattern: exercise.pattern,
     };
-    if (
-      row.name &&
-      row.name.length <= demandName.characters &&
-      row.name.split(" ").length <= demandName.words
-    )
-      rows.set(JSON.stringify(row), row);
+    rows.set(JSON.stringify(row), row);
   }
   // Every acceptance updates rows in the same order, so two at once can't
   // each wait on a row the other holds.

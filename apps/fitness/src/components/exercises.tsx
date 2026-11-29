@@ -17,6 +17,7 @@ import {
   catalogueLinkFor,
   customExerciseFor,
   demonstrationSearchUrl,
+  guideExerciseId,
   exerciseNameFor,
   libraryExercises,
   linkToCatalogue,
@@ -361,7 +362,7 @@ function ExerciseDetail({
  * Closing it returns focus to the button and leaves the page state unchanged.
  */
 export function ExerciseHelp({
-  id,
+  id: requested,
   prescription,
 }: {
   id: string;
@@ -369,6 +370,8 @@ export function ExerciseHelp({
   prescription?: Exercise;
 }) {
   const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide.
+  const id = guideExerciseId(settings, requested);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const listed = Boolean(guideFor(id) ?? customExerciseFor(settings, id));
