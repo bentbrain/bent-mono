@@ -20,6 +20,7 @@ import type { StrengthSeries } from "@bent/fitness-contracts/progress";
 import { useAccount } from "./account-context";
 import { pointText, strengthDetail, weighInDetail } from "./chart-details";
 import { ChartPopover } from "./chart-popover";
+import { PageRegion } from "./page-region";
 import type { ChartDetail } from "./chart-popover";
 
 const sections = [
@@ -32,7 +33,8 @@ const sections = [
 export function ProgressTabs() {
   const location = useLocation();
   return (
-    <nav className="segmented" aria-label="Progress sections">
+    // Named without "Progress", so it doesn't share words with that link.
+    <PageRegion className="segmented" aria-label="Page sections">
       {sections.map((section) => (
         <Button
           key={section.to}
@@ -49,7 +51,7 @@ export function ProgressTabs() {
           {section.name}
         </Button>
       ))}
-    </nav>
+    </PageRegion>
   );
 }
 

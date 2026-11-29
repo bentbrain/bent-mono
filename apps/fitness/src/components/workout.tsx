@@ -686,7 +686,9 @@ export function ExerciseList({
                 {p.mode === "reps" && (
                   <label className="reserve">
                     <span>Reps left</span>
-                    {numberInput(si, "rir", `${name} reps in reserve`, {
+                    {/* Read as "Reps left, …" like its label, and apart from the
+                        set's reps field, whose name this would otherwise hold. */}
+                    {numberInput(si, "rir", `Reps left, ${name}`, {
                       inputMode: "numeric",
                       max: 10,
                       step: "1",

@@ -283,6 +283,8 @@ function DayPanel({ day }: { day: string }) {
       Next: {formatDate(following.date)} ·{" "}
       {following.plan.type === "strength" && following.plan.routine ? (
         <Button
+          // Apart from that day's own link, which also names the routine.
+          aria-label={`${following.plan.routine.name}, next on ${formatDate(following.date)}`}
           render={
             <Link
               to="/plan"
@@ -297,6 +299,7 @@ function DayPanel({ day }: { day: string }) {
         </Button>
       ) : (
         <Button
+          aria-label={`Easy run, next on ${formatDate(following.date)}`}
           render={<Link to="/run" search={dateSearch(following.date, today)} />}
         >
           Easy run

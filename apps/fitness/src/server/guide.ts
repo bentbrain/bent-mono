@@ -16,6 +16,13 @@ const claudeSetup =
  * someone sent the website to. Permissions appear as sign-in can grant
  * them, following FITNESS_PLAN_SCOPE and FITNESS_TARGETS_SCOPE.
  */
+/** How a browser agent uses the app's own controls, which needs no connection. */
+const inTheBrowser = `
+## In the browser
+
+While the person is signed in, Fitness registers \`snapshot\`, \`query\` and \`act\` tools through WebMCP for an agent built into their browser. A step names a control by its label. When a label's words also appear in another label, put the control's region first: \`Main navigation > Week\`, \`Page sections > Sessions\` or \`App header > Settings\`. Controls the app marks for approval, such as removing an entry, resetting a week or exporting the account's data, wait for the person to choose Allow in the app. The person chooses equipment photos to upload.
+`;
+
 export function assistantGuide({
   resource = assistantEndpoint(),
   planning = planScopeEnabled(),
@@ -34,7 +41,7 @@ export function assistantGuide({
 ## Connecting
 
 This Fitness server's assistant connection isn't configured, so assistants can't connect to it. Ask the person to contact the app owner.
-`;
+${inTheBrowser}`;
   const intro = `${title} ${
     planning
       ? "A person can set it up with their own AI assistant: the assistant connects to Fitness, asks about their goals, time, equipment and injuries, and proposes a training plan. The plan changes only when the person accepts it in Fitness."
@@ -89,5 +96,5 @@ The person approves what a connection can do, and the tools it lists follow that
 ${permissions.join("\n")}
 
 Strength workouts are recorded in the Fitness app.
-`;
+${inTheBrowser}`;
 }

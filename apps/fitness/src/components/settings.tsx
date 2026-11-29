@@ -26,12 +26,16 @@ import { z } from "zod";
 import type { Sync } from "../sync";
 import { Checkbox } from "@bent/ui/sdk/field";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
+import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { ChoiceField, download, Hidden, TextField } from "./fields";
 import { deletePhoto, listPhotos, uploadPhoto } from "../server/photos";
 import { useAccount } from "./account-context";
 import { ConfirmButton, confirmLeave } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 import { flushSync } from "react-dom";
+
+/** The photo types Fitness stores. */
+const photoTypes = ["image/jpeg", "image/png", "image/webp"];
 function formatDumbbells(values: number[], units: Settings["units"]) {
   return values.map((value) => displayLoad(value, units)).join(", ");
 }
@@ -154,6 +158,50 @@ export function SettingsEditor({
     [],
   );
   const [uploading, setUploading] = useState(false);
+
+  /** Uploads one chosen photo to the account's private photos. */
+  async function upload(file: File) {
+    setUploading(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", bytes),
+      );
+      digest[6] = ((digest[6] ?? 0) & 15) | 64;
+      digest[8] = ((digest[8] ?? 0) & 63) | 128;
+      const hex = Array.from(digest.slice(0, 16), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+      let binary = "";
+      for (const b of bytes) binary += String.fromCharCode(b);
+      const type = file.type;
+      if (
+        type !== "image/jpeg" &&
+        type !== "image/png" &&
+        type !== "image/webp"
+      )
+        throw new Error("Choose a JPEG, PNG or WebP photo.");
+      await uploadPhoto({
+        data: {
+          id,
+          name: file.name,
+          type,
+          base64: btoa(binary),
+        },
+      });
+      setPhotos(await listPhotos());
+      setError("");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Upload failed. Choose the photo again to retry.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
   const [originRevision, setOriginRevision] = useState(revision);
   const [savedDraft, setSavedDraft] = useState(settings);
   const [dumbbellText, setDumbbellText] = useState(() =>
@@ -903,64 +951,29 @@ export function SettingsEditor({
             JPEG, PNG or WebP, up to 2 MB each. Only your account can access
             these photos.
           </p>
-          <label className="bent-field">
-            Upload equipment photo
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={uploading}
-              onChange={async (e) => {
-                const input = e.currentTarget;
-                const file = input.files?.[0];
-                if (!file) return;
-                if (file.size > 2 * 1024 * 1024) {
-                  setError("Choose a photo under 2 MB.");
-                  return;
-                }
-                setUploading(true);
-                try {
-                  const bytes = new Uint8Array(await file.arrayBuffer());
-                  const digest = new Uint8Array(
-                    await crypto.subtle.digest("SHA-256", bytes),
-                  );
-                  digest[6] = ((digest[6] ?? 0) & 15) | 64;
-                  digest[8] = ((digest[8] ?? 0) & 63) | 128;
-                  const hex = Array.from(digest.slice(0, 16), (b) =>
-                    b.toString(16).padStart(2, "0"),
-                  ).join("");
-                  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-                  let binary = "";
-                  for (const b of bytes) binary += String.fromCharCode(b);
-                  const type = file.type;
-                  if (
-                    type !== "image/jpeg" &&
-                    type !== "image/png" &&
-                    type !== "image/webp"
-                  )
-                    throw new Error("Choose a JPEG, PNG or WebP photo.");
-                  await uploadPhoto({
-                    data: {
-                      id,
-                      name: file.name,
-                      type,
-                      base64: btoa(binary),
-                    },
-                  });
-                  setPhotos(await listPhotos());
-                  setError("");
-                } catch (err) {
-                  setError(
-                    err instanceof Error
-                      ? err.message
-                      : "Upload failed. Choose the photo again to retry.",
-                  );
-                } finally {
-                  input.value = "";
-                  setUploading(false);
-                }
-              }}
-            />
-          </label>
+          <FileInput
+            accept={photoTypes}
+            maxSize={2 * 1024 * 1024}
+            disabled={uploading}
+            // The input holds no files: each one uploads as soon as it's chosen.
+            value={[]}
+            onValueChange={(files) => {
+              const file = files[0];
+              if (file) void upload(file);
+            }}
+            onReject={([rejected]) => {
+              if (!rejected) return;
+              setError(
+                rejected.reasons.includes("file-too-large")
+                  ? "Choose a photo under 2 MB."
+                  : "Choose a JPEG, PNG or WebP photo.",
+              );
+            }}
+          >
+            <FileInputTrigger className="bent-button bent-button--outline">
+              Upload equipment photo
+            </FileInputTrigger>
+          </FileInput>
           {uploading && <p role="status">Uploading photo…</p>}
           <div className="photos">
             {photos.map((p) => {

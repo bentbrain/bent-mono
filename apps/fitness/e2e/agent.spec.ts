@@ -147,6 +147,10 @@ test("an agent finds every control by name on each screen", async ({
     ["/", ["Week", "Exercises", "Food", "Progress", "Settings"]],
     ["/guides", ["Goblet squat"]],
     [
+      "/guides?exercise=squat",
+      ["All exercises", "Report a problem with this illustration"],
+    ],
+    [
       "/food",
       [
         "Add food",
@@ -158,6 +162,7 @@ test("an agent finds every control by name on each screen", async ({
     ["/progress", ["Sessions", "Bodyweight"]],
     ["/history", ["Overview"]],
     ["/body", ["Save weigh-in"]],
+    ["/run", ["Save run"]],
     [
       "/settings",
       [
@@ -165,6 +170,7 @@ test("an agent finds every control by name on each screen", async ({
         "Export account data and photos",
         "Goal",
         "Display units",
+        "Upload equipment photo",
       ],
     ],
     ["/schedule", ["Save settings"]],
@@ -196,7 +202,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
     ["2026-01-05", "70.25"],
     ["2026-01-06", "71.2"],
   ]) {
-    await page.getByLabel("Date", { exact: true }).fill(date);
+    await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
     await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
     await page.getByRole("button", { name: "Save weigh-in" }).click();
     await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -269,7 +275,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await setupClerkTestingToken({ page: other });
   await other.goto("/body");
   await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await other.getByLabel("Date", { exact: true }).fill("2026-01-04");
+  await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-04");
   await other.getByLabel("Weight · kg", { exact: true }).fill("70");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
@@ -277,7 +283,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(slider).toHaveAttribute("aria-valuenow", "3");
   await expect(card).toContainText("Tue 6 Jan 2026");
   // Saving a new weight for that date updates what the slider reads.
-  await other.getByLabel("Date", { exact: true }).fill("2026-01-06");
+  await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-06");
   await other.getByLabel("Weight · kg", { exact: true }).fill("72");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
@@ -319,6 +325,246 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await expect(
     page.getByRole("meter", { name: "Calories toward the daily target" }),
   ).toHaveAttribute("aria-valuetext", "0 of 2400 kcal");
+});
+
+test("an agent reaches every control by its name, or its region and name", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  // Records on the account, so lists and rows have controls of their own.
+  await page.goto("/food");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Calories · kcal").fill("350");
+  await page.getByLabel("Protein · g", { exact: true }).fill("12");
+  await page.getByLabel("Save as a regular meal").check();
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.goto("/body");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+
+  // A name's words as the agent bridge compares them: folded, with
+  // punctuation as spaces.
+  const words = (text: string) =>
+    ` ${text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()} `.replace(
+      /[^\p{L}\p{N}]+/gu,
+      " ",
+    );
+  // The control a step's name finds, from what an expect step reports.
+  let said = "";
+  const finds = async (ref: string) => {
+    const { error } = await act(page, [
+      { ref, action: "expect", args: ["not this value"] },
+    ]);
+    said = error?.message ?? "";
+    return /\((c\d+)\) is [^]*, not "not this value"\.$/.exec(
+      error?.message ?? "",
+    )?.[1];
+  };
+  const inventory = z.array(
+    z.object({
+      ref: z.string(),
+      component: z.string(),
+      label: z.string().optional(),
+      disabled: z.boolean().optional(),
+      offPage: z.boolean().optional(),
+      actions: z.array(z.string()).optional(),
+    }),
+  );
+  const named = new Set<string>();
+  // Every control the page holds, closed sections included, is named, and
+  // each one a step can use now is reachable by its name, by its kind when
+  // it's the only one, or by its region's name and its name. Controls behind an open sheet are disabled
+  // for the agent, which can't use them until the sheet closes, and one
+  // that left the page with nothing to do isn't there to name.
+  const check = async (where: string) => {
+    const listed = (input: object) =>
+      tool(page, "query", { closed: true, ...input }).then((found) =>
+        inventory.parse(found),
+      );
+    let entries = await listed({});
+    // A long page lists 100 controls; each kind then lists its own.
+    if (entries.some((entry) => entry.component === "more")) {
+      const kinds = new Set([
+        ...entries.map((entry) => entry.component),
+        ...["button", "input", "number-input", "textarea", "checkbox"],
+        ...["toggle", "select", "segmented-control", "combobox"],
+        ...["collapsible", "dialog", "menu", "file-input", "meter"],
+        ...["chart-scrubber", "page-region"],
+      ]);
+      kinds.delete("more");
+      entries = [];
+      for (const kind of kinds) entries.push(...(await listed({ kind })));
+    }
+    expect(entries.length, `${where}: lists no controls`).toBeGreaterThan(0);
+    expect(
+      entries.some((entry) => entry.component === "more"),
+      `${where}: lists only some controls`,
+    ).toBe(false);
+    const regions = entries.filter(
+      (entry) => entry.component === "page-region",
+    );
+    for (const entry of entries) {
+      if (entry.component === "page-region") continue;
+      const label = entry.label ?? "";
+      expect(
+        label,
+        `${where}: ${entry.component} ${entry.ref} has no name`,
+      ).not.toBe("");
+      named.add(label);
+      // A region's name holds no control's whole name, so it never makes
+      // that control's own step ambiguous, as "Progress sections" would
+      // for the Progress link.
+      for (const region of regions)
+        expect
+          .soft(
+            words(region.label ?? "").includes(words(label)),
+            `${where}: region "${region.label}" holds the words of ${entry.component} "${label}"`,
+          )
+          .toBe(false);
+      if (entry.disabled || (entry.offPage && !entry.actions?.length)) continue;
+      if ((await finds(label)) === entry.ref) continue;
+      const byName = said;
+      // The page's only component of its kind, like "dialog" for an open
+      // sheet, is named by its kind.
+      let reached = (await finds(entry.component)) === entry.ref;
+      for (const region of reached ? [] : regions)
+        if ((await finds(`${region.label} > ${label}`)) === entry.ref) {
+          reached = true;
+          break;
+        }
+      expect
+        .soft(
+          reached,
+          `${where}: no step name reaches ${entry.component} ${entry.ref} "${label}". By its name: ${byName}`,
+        )
+        .toBe(true);
+    }
+  };
+  const settled = async (path: string) => {
+    await page.goto(path);
+    await expect(page.locator(".sync-state")).toHaveText("Saved");
+  };
+
+  // Each day of this week, so rest days show the next session's link.
+  await settled("/");
+  const days = await page
+    .getByRole("link", { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ \w+ \d{4}/ })
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect(days).toHaveLength(7);
+  // Where a strength session's plan is the next session's link.
+  const plans: string[] = [];
+  for (const day of days) {
+    await settled(day ?? "/");
+    await check(`week ${day}`);
+    plans.push(
+      ...(
+        await page
+          .getByRole("link", { name: /, next on / })
+          .evaluateAll((links) =>
+            links.map((link) => link.getAttribute("href")),
+          )
+      ).filter((href): href is string => !!href?.startsWith("/plan")),
+    );
+  }
+  expect(
+    [...named].some((label) => /, next on /.test(label)),
+    "a rest day shows the next session's link",
+  ).toBe(true);
+  expect(
+    plans.length,
+    "a rest day's next session is a strength plan",
+  ).toBeGreaterThan(0);
+  // Sheets and the plan and workout screens behind the next session. Next
+  // week always has days to move.
+  await settled("/");
+  await page.getByRole("link", { name: "Next week" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.getByRole("button", { name: "Reorganise week" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await check("reorganise week sheet");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await settled(plans[0] ?? "/plan");
+  await expect(page).toHaveURL(/\/plan\?/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.getByRole("button", { name: /^How to do / }).first(),
+  ).toBeVisible();
+  await expect(page.getByLabel("Choose date")).toHaveCount(0);
+  await check("plan");
+  await page
+    .getByRole("button", { name: /^How to do / })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await check("guide sheet");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page
+    .getByRole("button", {
+      name: /^(Do this workout today|Start workout|Log workout for )/,
+    })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/workout\?workoutId=/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.getByRole("button", { name: "Finish workout", exact: true }),
+  ).toBeVisible();
+  await check("workout");
+  for (const path of [
+    "/guides",
+    "/food",
+    "/progress",
+    "/history",
+    "/body",
+    "/run",
+    "/settings",
+    "/schedule",
+  ]) {
+    await settled(path);
+    await check(path);
+  }
+  await settled("/guides?exercise=squat");
+  await check("/guides?exercise=squat");
+  await page
+    .getByRole("button", { name: "Report a problem with this illustration" })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await check("report sheet");
+
+  // The examples the assistant guide gives.
+  await settled("/food");
+  const moved = await act(page, [
+    { ref: "Main navigation > Week", action: "press" },
+  ]);
+  expect(moved.ok, moved.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/(\?|$)/);
+  await settled("/progress");
+  const sessions = await act(page, [
+    { ref: "Page sections > Sessions", action: "press" },
+  ]);
+  expect(sessions.ok, sessions.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/history/);
+  const settings = await act(page, [
+    { ref: "App header > Settings", action: "press" },
+  ]);
+  expect(settings.ok, settings.error?.message).toBe(true);
+  await expect(page).toHaveURL(/\/settings/);
+  // The person chooses photos; an agent is told so.
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const photo = await act(page, [
+    {
+      ref: "Upload equipment photo",
+      action: "addFiles",
+      args: [{ name: "equipment.png", type: "image/png" }],
+    },
+  ]);
+  expect(photo.ok).toBe(false);
+  expect(photo.error?.message).toContain("Leave choosing a file to the person");
 });
 
 test("an agent moves between sections by pressing links", async ({ page }) => {
