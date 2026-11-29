@@ -442,7 +442,8 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "leg-press",
     name: "Seated leg press",
-    aliases: ["Leg press", "Machine leg press"],
+    // A plain "leg press" is often the 45-degree sled, a different machine.
+    aliases: ["Seated leg press machine"],
     equipment: ["leg-press"],
     load: "machine",
     pattern: "squat",

@@ -259,6 +259,29 @@ describe("catalogue links", () => {
     expect(catalogueMatch({ ...goblet, side: true })).toBeUndefined();
     expect(catalogueMatch(highRow)).toBeUndefined();
   });
+  test("a leg press by its general name doesn't match the seated machine", () => {
+    // A 45-degree sled leg press uses the same equipment type and load.
+    const sled = {
+      name: "Leg press",
+      equipment: ["leg-press" as const],
+      mode: "reps" as const,
+      side: false,
+      load: "machine" as const,
+    };
+    expect(catalogueMatch(sled)).toBeUndefined();
+    expect(
+      catalogueMatch({ ...sled, name: "Machine leg press" }),
+    ).toBeUndefined();
+    expect(
+      catalogueMatch({ ...sled, name: "45-degree leg press" }),
+    ).toBeUndefined();
+    expect(catalogueMatch({ ...sled, name: "Seated leg press" })?.id).toBe(
+      "leg-press",
+    );
+    expect(
+      catalogueMatch({ ...sled, name: "Seated leg press machine" })?.id,
+    ).toBe("leg-press");
+  });
   test("an entry that needs equipment the exercise doesn't use doesn't match", () => {
     // The seated press needs a bench; a press done standing doesn't.
     const press = {
