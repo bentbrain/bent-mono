@@ -2,26 +2,88 @@
 
 import { AppLinks } from "./app-links";
 import { BrowserFrame, PhoneFrame } from "./device-frames";
-import { apps, type AppId } from "@/lib/apps";
+import { apps, type AppId, type ShowcaseApp } from "@/lib/apps";
 import { cn } from "@/lib/utils";
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+
+const previewOffset = 40;
+const viewportMargin = 16;
+
+function appIdFromHash(hash: string): AppId | null {
+  const id = decodeURIComponent(hash.slice(1));
+  return apps.find((app) => app.id === id)?.id ?? null;
+}
 
 export function AppIndex() {
-  const [openId, setOpenId] = useState<AppId | null>(null);
+  const [openIds, setOpenIds] = useState<ReadonlySet<AppId>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<AppId | null>(null);
+  // Keeps the last preview mounted while it fades out. Nothing mounts until a
+  // mouse first hovers a name, so touch visitors never load preview images.
+  const [previewApp, setPreviewApp] = useState<ShowcaseApp | null>(null);
   const followerRef = useRef<HTMLDivElement>(null);
-  const previewId = hoveredId === openId ? null : hoveredId;
+  const previewVisible = hoveredId !== null && !openIds.has(hoveredId);
 
-  function trackPointer(event: PointerEvent) {
-    if (event.pointerType !== "mouse" || !followerRef.current) return;
-    followerRef.current.style.transform = `translate3d(${event.clientX + 40}px, ${event.clientY - 180}px, 0)`;
+  useEffect(() => {
+    function openFromHash() {
+      const id = appIdFromHash(window.location.hash);
+      if (id) setOpenIds((current) => new Set(current).add(id));
+    }
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
+
+  useEffect(() => {
+    if (!previewVisible) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") setHoveredId(null);
+    }
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [previewVisible]);
+
+  function toggle(id: AppId) {
+    setOpenIds((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  function showPreview(event: PointerEvent, app: ShowcaseApp) {
+    if (event.pointerType !== "mouse") return;
+    setHoveredId(app.id);
+    setPreviewApp(app);
+    positionPreview(event);
+  }
+
+  function positionPreview(event: PointerEvent) {
+    const follower = followerRef.current;
+    if (event.pointerType !== "mouse" || !follower) return;
+    const rect = follower.getBoundingClientRect();
+    // Before the first preview mounts, assume the phone frame's rendered size.
+    const width = rect.width || 214;
+    const height = rect.height || 434;
+    const right = event.clientX + previewOffset;
+    const x =
+      right + width + viewportMargin <= window.innerWidth
+        ? right
+        : event.clientX - previewOffset - width;
+    const y = Math.min(
+      Math.max(event.clientY - height / 2, viewportMargin),
+      window.innerHeight - height - viewportMargin,
+    );
+    follower.style.transform = `translate3d(${Math.max(x, viewportMargin)}px, ${y}px, 0)`;
   }
 
   return (
-    <div onPointerMove={trackPointer} onPointerLeave={() => setHoveredId(null)}>
-      <ol className="border-t border-foreground">
+    <div
+      onPointerMove={positionPreview}
+      onPointerLeave={() => setHoveredId(null)}
+    >
+      <ol id="apps" className="scroll-mt-16 border-t border-foreground">
         {apps.map((app) => {
-          const open = openId === app.id;
+          const open = openIds.has(app.id);
           const panelId = `${app.id}-details`;
           return (
             <li
@@ -35,10 +97,8 @@ export function AppIndex() {
                   id={`${app.id}-title`}
                   aria-expanded={open}
                   aria-controls={panelId}
-                  onClick={() => setOpenId(open ? null : app.id)}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType === "mouse") setHoveredId(app.id);
-                  }}
+                  onClick={() => toggle(app.id)}
+                  onPointerEnter={(event) => showPreview(event, app)}
                   className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cobalt md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)_2.5rem] md:gap-x-6 md:py-8"
                 >
                   <span
@@ -74,7 +134,7 @@ export function AppIndex() {
                 onPointerEnter={() => setHoveredId(null)}
                 className="pb-12"
               >
-                {open ? <IndexDetails appId={app.id} /> : null}
+                {open ? <IndexDetails app={app} /> : null}
               </div>
             </li>
           );
@@ -85,33 +145,26 @@ export function AppIndex() {
         ref={followerRef}
         aria-hidden="true"
         className={cn(
-          "pointer-events-none fixed left-0 top-0 z-30 hidden transition-opacity duration-200 lg:block",
-          previewId ? "opacity-100" : "opacity-0",
+          "pointer-events-none fixed left-0 top-0 z-30 hidden w-48 transition-opacity duration-200 lg:block",
+          previewVisible ? "opacity-100" : "opacity-0",
         )}
       >
-        <div className="relative w-48 rotate-3">
-          {apps.map((app) => (
-            <PhoneFrame
-              key={app.id}
-              image={app.mobile.image}
-              alt=""
-              statusBar={app.mobile.statusBar}
-              sizes="12rem"
-              className={cn(
-                "absolute inset-x-0 top-0 w-full transition-opacity duration-150",
-                previewId === app.id ? "opacity-100" : "opacity-0",
-              )}
-            />
-          ))}
-        </div>
+        {previewApp ? (
+          <PhoneFrame
+            key={previewApp.id}
+            image={previewApp.mobile.image}
+            alt=""
+            statusBar={previewApp.mobile.statusBar}
+            sizes="12rem"
+            className="w-full rotate-3"
+          />
+        ) : null}
       </div>
     </div>
   );
 }
 
-function IndexDetails({ appId }: Readonly<{ appId: AppId }>) {
-  const app = apps.find((candidate) => candidate.id === appId);
-  if (!app) return null;
+function IndexDetails({ app }: Readonly<{ app: ShowcaseApp }>) {
   return (
     <>
       <div
