@@ -812,8 +812,9 @@ export function createWorkout(
 }
 /**
  * The latest completed workout's results for exercise `id`. `links` maps
- * custom exercises the owner switched to a catalogue entry, so their
- * results count for that entry.
+ * custom exercises the owner switched to a catalogue entry, so results
+ * under either id count for both, including in a workout started before
+ * the switch.
  */
 export function lastExercise(
   history: RecordEntry[],
@@ -828,8 +829,8 @@ export function lastExercise(
     .flatMap((workout) => workout.exercises)
     .find(
       (e) =>
-        (links?.[e.prescription.id] ?? e.prescription.id) === id &&
-        e.sets.some((set) => set.done),
+        (links?.[e.prescription.id] ?? e.prescription.id) ===
+          (links?.[id] ?? id) && e.sets.some((set) => set.done),
     );
 }
 /** The weights an account can load, from its settings. */

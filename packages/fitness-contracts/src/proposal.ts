@@ -20,8 +20,9 @@ import {
   defaultIncrementsKg,
   displayLoad,
   settingsSchema,
+  trainingRecords,
 } from "./domain";
-import type { CustomExercise, Exercise, Settings } from "./domain";
+import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
 import { checkPlan } from "./plan";
 import type { PlanCheck } from "./plan";
 
@@ -198,16 +199,26 @@ export function proposedPrescription(
  * routines and week get the full plan checks, and the result must be valid
  * settings. Exercises take their name, mode and sides from the catalogue or
  * their custom exercise. A custom exercise the catalogue already covers, one
- * no routine uses, or one that reuses an id for a different movement or way
- * of recording is an error. The result keeps the custom exercises its routines and dated
+ * no routine uses, or one that reuses an id, from the account or its
+ * recorded workouts in `records`, for a different movement or way of
+ * recording is an error. The result keeps the custom exercises its routines and dated
  * plans use.
  */
 export function reviewPlan(
   current: Settings,
   plan: StoredPlan,
   today: string,
+  records: readonly RecordEntry[] = [],
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
+  // Recorded workouts keep the custom exercises they used, so an id stays
+  // with its movement after a plan drops its definition.
+  const recorded = new Map<string, Exercise>();
+  for (const record of trainingRecords([...records]))
+    if (record.data.kind === "workout")
+      for (const { prescription } of record.data.exercises)
+        if (isCustomExerciseId(prescription.id))
+          recorded.set(prescription.id, prescription);
   const proposed = plan.customExercises ?? [];
   const ids = new Set<string>();
   proposed.forEach((custom, c) => {
@@ -226,16 +237,16 @@ export function reviewPlan(
       });
     // An id names one movement, recorded one way, so dated plans and
     // recorded results that use it keep their meaning.
-    const existing = current.customExercises?.find(
-      (item) => item.id === custom.id,
-    );
+    const existing =
+      current.customExercises?.find((item) => item.id === custom.id) ??
+      recorded.get(custom.id);
     if (
       existing &&
       (normaliseExerciseName(existing.name) !==
         normaliseExerciseName(custom.name) ||
         existing.mode !== custom.mode ||
         existing.side !== custom.side ||
-        existing.load !== custom.load)
+        (existing.load ?? "dumbbell") !== custom.load)
     )
       errors.push({
         path: `${at}.id`,

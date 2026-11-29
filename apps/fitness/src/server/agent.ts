@@ -887,7 +887,7 @@ export function proposePlan(
           "Fitness can't save custom exercises yet. Propose the plan with catalogue exercises only.",
         );
       const plan = storePlan(proposal);
-      const check = reviewPlan(a.settings, plan, a.today);
+      const check = reviewPlan(a.settings, plan, a.today, a.records);
       if (!check.ok)
         throw new AgentError(
           check.errors

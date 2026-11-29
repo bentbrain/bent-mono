@@ -486,8 +486,8 @@ export function ExercisesScreen({ exercise }: { exercise?: string }) {
         <p className="eyebrow">Learn the movements</p>
         <h1>Exercises</h1>
         <p className="lede">
-          Read the setup, practise with a light weight, then watch the tutorial.
-          Each guide shows the movement from two angles.
+          Read the setup, practise with a light weight, then watch a
+          demonstration. Illustrated guides show the movement from two angles.
         </p>
       </header>
       <ul className="exercise-grid">

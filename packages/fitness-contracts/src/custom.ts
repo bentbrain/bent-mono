@@ -58,19 +58,25 @@ const singular = (word: string) =>
     : word;
 
 /**
- * An exercise name in lowercase words without accents or punctuation, each
- * in the singular: "Bicep Curls" and "biceps curl" both read "bicep curl".
+ * An exercise name in lowercase words of letters and numbers in any script,
+ * without accents on Latin letters or punctuation, each in the singular: "Bicep Curls" and
+ * "biceps curl" both read "bicep curl".
  */
 export function normaliseExerciseName(name: string) {
-  return name
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-    .map(singular)
-    .join(" ");
+  return (
+    name
+      .normalize("NFKD")
+      // Accents on Latin letters go; marks that change a letter in other
+      // scripts, such as Japanese voicing marks, stay.
+      .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean)
+      .map(singular)
+      .join(" ")
+  );
 }
 
 /** Names that differ only in spacing match: "push-ups" and "pushup". */

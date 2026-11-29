@@ -21,8 +21,8 @@ export function ExercisesScreen() {
   return (
     <Screen testID="exercises-screen">
       <AppText tone="secondary" className="px-1">
-        Read the setup, practise with a light weight, then watch the tutorial. Each guide shows the movement from two
-        angles.
+        Read the setup, practise with a light weight, then watch a demonstration. Illustrated guides show the movement
+        from two angles.
       </AppText>
       {planned.length ? (
         <ListSection title="In your routines" testID="exercises-planned">

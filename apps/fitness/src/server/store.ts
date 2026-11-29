@@ -169,6 +169,7 @@ export async function decideProposal(
         settings,
         proposal.plan,
         localDate(settings.timezone),
+        await loadRecords(owner, sql),
       );
       if (!check.ok)
         throw new StoreRuleError(

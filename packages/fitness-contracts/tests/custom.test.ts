@@ -198,6 +198,13 @@ describe("catalogue links", () => {
     expect(normaliseExerciseName("Café press & hold")).toBe(
       "cafe press and hold",
     );
+    // Letters in other scripts count, so different names stay different.
+    expect(normaliseExerciseName("バンド・プルアパート")).toBe(
+      "バンド プルアパート",
+    );
+    expect(normaliseExerciseName("バンドカール")).not.toBe(
+      normaliseExerciseName("バンド・プルアパート"),
+    );
     const pushUp = {
       name: "Push-ups",
       equipment: [],
@@ -502,6 +509,41 @@ describe("custom exercise ids", () => {
         );
     }
   });
+  test("a proposal can't reuse an id its recorded workouts used for another movement", () => {
+    const settings = withCustom();
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a routine.");
+    const workout = createWorkout(settings, routine, "2026-11-23", false, []);
+    const records: RecordEntry[] = [
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        updatedAt: "2026-11-23T10:00:00.000Z",
+        data: workout,
+      },
+    ];
+    // A later plan dropped the face pull, so the account no longer has it.
+    const without: Settings = { ...defaultSettings("2026-11-02", "UTC") };
+    const pushdown = {
+      ...facePull,
+      name: "Cable triceps pushdown",
+      muscles: ["triceps" as const],
+    };
+    const check = reviewPlan(
+      without,
+      storePlan(reuse(pushdown), ids),
+      today,
+      records,
+    );
+    expect(check.ok).toBe(false);
+    if (!check.ok)
+      expect(check.errors[0]?.message).toBe(
+        "custom-cable-face-pull is Cable face pull in this account. Keep its name and how it is recorded, or give a new exercise its own id.",
+      );
+    expect(
+      reviewPlan(without, storePlan(reuse(facePull), ids), today, records).ok,
+    ).toBe(true);
+  });
   test("a proposal can't reuse the id of an exercise switched to the catalogue", () => {
     const later: CatalogueExercise = {
       id: "face-pull",
@@ -581,6 +623,10 @@ describe("results after switching to the catalogue", () => {
           : r.data,
     }));
     expect(lastExercise(only, "squat")).toBeUndefined();
+    // A workout started before the switch still names the custom exercise.
+    expect(
+      lastExercise(only, squatLike.id, linked.exerciseLinks)?.prescription.id,
+    ).toBe(squatLike.id);
     expect(
       lastExercise(only, "squat", linked.exerciseLinks)?.prescription.id,
     ).toBe(squatLike.id);
