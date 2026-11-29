@@ -50,13 +50,17 @@ test.skipIf(!configured)(
       ...request,
       data: { kind: "weight", date: "2026-01-05", kg: 70 },
     });
-    expect(first.status).toBe("saved");
+    if (first.status !== "saved") throw new Error("The first save conflicted");
+    // A retry returns the first reply, with the record as it is now.
     expect(
       await saveRecord(ownerA, {
         ...request,
         data: { kind: "weight", date: "2026-01-05", kg: 70 },
       }),
-    ).toEqual(first);
+    ).toEqual({
+      ...first,
+      replayed: { current: first.record },
+    });
     expect(await loadRecords(ownerB)).toEqual([]);
     expect(
       (

@@ -1069,7 +1069,16 @@ async function saveWithin(
       throw new StoreRuleError(
         "This save request ID was already used. Reload before retrying.",
       );
-    return resultSchema.parse(receipt.result);
+    const first = resultSchema.parse(receipt.result);
+    if (first.status !== "saved") return first;
+    // The record may have changed or gone since, so the reply says how
+    // Fitness has it now.
+    const [now] =
+      await sql`SELECT id,revision,data,updated_at,deleted FROM fitness_records WHERE owner_id=${owner} AND id=${request.id}`;
+    return {
+      ...first,
+      replayed: { current: now && !now.deleted ? entry(now) : null },
+    };
   }
   if (request.data && requiredContract(request.data) > minimum)
     throw new StoreRuleError(

@@ -216,11 +216,28 @@ describe.skipIf(!configured)("app API", () => {
       );
     const first = await body(await send(0));
     expect(first.status).toBe("saved");
-    // The same operation replays its stored result.
-    expect(await body(await send(0))).toEqual(first);
+    // The same operation replays its stored result, with the record as
+    // Fitness has it now.
+    expect(await body(await send(0))).toEqual({
+      ...first,
+      replayed: { current: first.record },
+    });
     const stale = await body(await send(0, crypto.randomUUID()));
     expect(stale.status).toBe("conflict");
     expect((stale.current as { revision: number }).revision).toBe(1);
+    // Once another device removes it, a replay says so.
+    const removed = await api.handleRecordSave(
+      bearer(
+        token(),
+        json({ id, revision: 1, operationId: crypto.randomUUID(), data: null }),
+        "/api/app/records",
+      ),
+    );
+    expect((await body(removed)).status).toBe("saved");
+    expect(await body(await send(0))).toEqual({
+      ...first,
+      replayed: { current: null },
+    });
   });
 
   test("refuses saves that older app builds could not read until the minimum contract allows them", async () => {

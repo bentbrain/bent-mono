@@ -439,11 +439,41 @@ export const mutationSchema = z
   })
   .strict();
 export type Mutation = z.infer<typeof mutationSchema>;
+/**
+ * A save's reply. Repeating a saved change returns its first reply with
+ * `replayed`, which holds the record as Fitness has it now, or null once
+ * it's removed, since the record may have changed after that first save.
+ */
 export const resultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("saved"), record: recordSchema.nullable() }),
+  z.object({
+    status: z.literal("saved"),
+    record: recordSchema.nullable(),
+    replayed: z.object({ current: recordSchema.nullable() }).optional(),
+  }),
   z.object({ status: z.literal("conflict"), current: recordSchema.nullable() }),
 ]);
 export type SaveResult = z.infer<typeof resultSchema>;
+/**
+ * The records a client holds once Fitness saved `request`. A replayed reply
+ * puts the record as Fitness has it now in place of the earlier one, or
+ * leaves it out once it's removed. A reply without `replayed`, from a
+ * release before it, never replaces a record the client holds at a newer
+ * revision than the change produced.
+ */
+export function acknowledgedRecords(
+  records: readonly RecordEntry[],
+  request: Mutation,
+  result: SaveResult & { status: "saved" },
+): RecordEntry[] {
+  const others = records.filter((r) => r.id !== request.id);
+  if (result.replayed)
+    return result.replayed.current
+      ? [...others, result.replayed.current]
+      : others;
+  const held = records.find((r) => r.id === request.id);
+  if (held && held.revision > request.revision + 1) return [...records];
+  return result.record ? [...others, result.record] : others;
+}
 export const settingsId = "00000000-0000-4000-8000-000000000001";
 /** Catalogue prescriptions. Their load type comes from the catalogue entry. */
 export const exercises: Exercise[] = catalogue.map(

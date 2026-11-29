@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  acknowledgedRecords,
   mutationSchema,
   recordSchema,
   settingsId,
@@ -147,9 +148,8 @@ export function useSync(owner: string, transport: Transport) {
       let conflicted = false;
       // Another page can queue or send changes during a refresh. Its
       // storage event asks for another refresh, so send and refresh again
-      // until none is due. A save's reply can be a replayed receipt, older
-      // than the account, so the account is loaded again once the queue is
-      // sent, and a record removed elsewhere doesn't stay on the page.
+      // until none is due. Once the queue is sent, the account is loaded
+      // again, so changes other devices made while it was sending show.
       for (;;) {
         while (queue.current[0]) {
           const item = queue.current[0];
@@ -163,15 +163,10 @@ export function useSync(owner: string, transport: Transport) {
             conflicted = true;
             break;
           }
-          // A replayed receipt can be older than a load applied before it;
-          // the newer version stays.
-          const held = cloud.current.find((r) => r.id === item.request.id);
-          if (!held || held.revision <= item.request.revision + 1) {
-            const next = cloud.current.filter((r) => r.id !== item.request.id);
-            if (result.record) next.push(result.record);
-            cloud.current = next;
-            setRecords(next);
-          }
+          // A replayed reply holds the record as Fitness has it now.
+          const next = acknowledgedRecords(cloud.current, item.request, result);
+          cloud.current = next;
+          setRecords(next);
           needsRefresh.current = true;
           forget(item.request.operationId);
           queue.current = readPending();

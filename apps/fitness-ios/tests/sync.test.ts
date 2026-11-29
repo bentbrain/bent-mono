@@ -445,6 +445,55 @@ describe("sync engine", () => {
     expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
   });
 
+  test("a replayed save of a record removed elsewhere stays removed when the reconciling load fails", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await engine.start();
+    const id = "45454545-4545-4545-8545-454545454545";
+    // Fitness answers a repeated change with its first reply, marked as
+    // replayed, with the record as Fitness has it now.
+    const save = fitness.transport.save;
+    let lose = true;
+    const receipts = new Map<string, SaveResult>();
+    fitness.transport.save = async (request) => {
+      const stored = receipts.get(request.operationId);
+      if (stored?.status === "saved") return { ...stored, replayed: { current: fitness.records.get(id) ?? null } };
+      const result = await save(request);
+      receipts.set(request.operationId, result);
+      if (lose) {
+        lose = false;
+        throw new OfflineError();
+      }
+      return result;
+    };
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(1);
+    // Another device removes it. The iPhone loads, retries the save, and
+    // loses its connection before it loads again.
+    fitness.records.delete(id);
+    const load = fitness.transport.load;
+    let loads = 0;
+    fitness.transport.load = async () => {
+      if (++loads > 1) throw new OfflineError();
+      return load();
+    };
+    await engine.refresh();
+    expect(loads).toBe(2);
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+  });
+
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {
     const fitness = fakeFitness([settingsRecord]);
     const device = memoryStorage();

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mutationSchema, recordSchema, settingsId } from "@bent/fitness-contracts/domain";
+import { acknowledgedRecords, mutationSchema, recordSchema, settingsId } from "@bent/fitness-contracts/domain";
 import type { Entity, Mutation, RecordEntry, SaveResult, Settings } from "@bent/fitness-contracts/domain";
 
 /**
@@ -261,9 +261,8 @@ export class SyncEngine {
 
   private async send() {
     this.emit({ saving: this.queue.length > 0 });
-    // A save's reply can be a replayed receipt, older than the account. Once
-    // the queue is sent, the account is loaded again, so a record removed on
-    // another device doesn't stay on the iPhone.
+    // Once the queue is sent, the account is loaded again, so changes other
+    // devices made while it was sending show on the iPhone.
     let saved = false;
     try {
       while (this.queue[0]) {
@@ -278,14 +277,8 @@ export class SyncEngine {
           });
           break;
         }
-        // A replayed receipt can be older than a load applied before it;
-        // the newer version stays.
-        const held = this.cloud.find((r) => r.id === item.request.id);
-        const acknowledgedRevision = item.request.revision + 1;
-        const next =
-          held && held.revision > acknowledgedRevision
-            ? this.cloud
-            : [...this.cloud.filter((r) => r.id !== item.request.id), ...(result.record ? [result.record] : [])];
+        // A replayed reply holds the record as Fitness has it now.
+        const next = acknowledgedRecords(this.cloud, item.request, result);
         this.storage.acknowledge(this.owner, item.request.operationId, next);
         this.cloud = next;
         this.readQueue();
