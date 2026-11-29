@@ -49,7 +49,7 @@ export function GuideContent({
   const { settings } = useAccount();
   const guide = guideFor(id);
   const custom = guide ? undefined : customExerciseFor(settings, id);
-  if (custom) return <WrittenGuide custom={custom} compact={compact} />;
+  if (custom) return <WrittenGuide custom={custom} prescription={prescription} compact={compact} />;
   if (!guide)
     return (
       <Card testID="exercise-guide-fallback" className="gap-2">
@@ -75,7 +75,7 @@ export function GuideContent({
         failure="Couldn't open the tutorial"
         testID="exercise-tutorial"
       />
-      <Recording id={id} />
+      <Recording id={id} prescription={prescription} />
       <GuideSteps setup={guide.setup} steps={guide.steps} avoid={guide.avoid} />
     </View>
   );
@@ -86,7 +86,15 @@ export function GuideContent({
  * switch to a catalogue guide once one covers it, a demonstration search,
  * how to record it, and its written steps.
  */
-function WrittenGuide({ custom, compact }: { custom: CustomExercise; compact: boolean }) {
+function WrittenGuide({
+  custom,
+  prescription,
+  compact,
+}: {
+  custom: CustomExercise;
+  prescription?: Exercise;
+  compact: boolean;
+}) {
   return (
     <View className={compact ? "gap-5" : "gap-6"} testID={`exercise-guide-${custom.id}`}>
       <View className="flex-row items-center gap-2 px-1" testID="exercise-written">
@@ -104,7 +112,7 @@ function WrittenGuide({ custom, compact }: { custom: CustomExercise; compact: bo
         failure="Couldn't open the search"
         testID="exercise-demonstration"
       />
-      <Recording id={custom.id} />
+      <Recording id={custom.id} prescription={prescription} />
       <GuideSteps setup={custom.setup} steps={custom.steps} avoid={custom.avoid} />
     </View>
   );
@@ -302,14 +310,21 @@ function YouTubeLink({
 }
 
 /** How to record the exercise, each routine's prescription and the last result. */
-function Recording({ id }: { id: string }) {
+function Recording({ id, prescription }: { id: string; prescription?: Exercise }) {
   const { settings, sync } = useAccount();
   const navigation = useNavigation();
   const routines = settings?.routines ?? [];
-  const measured = measuredExercise(settings, id);
+  // A guide opened from a plan or workout shows that prescription's results.
+  const measured = prescription ?? measuredExercise(settings, id);
   if (!measured) return null;
   const plan = planEntries(routines, id);
-  const previous = lastResult(sync.records, id, settings?.units ?? "kg", settings?.exerciseLinks, measured);
+  const previous = lastResult(
+    sync.records,
+    prescription?.id ?? id,
+    settings?.units ?? "kg",
+    settings?.exerciseLinks,
+    measured,
+  );
   return (
     <ListSection title="How to record it" testID="exercise-recording">
       <ListRow icon="square.and.pencil" label={recordingNotes(measured)} />

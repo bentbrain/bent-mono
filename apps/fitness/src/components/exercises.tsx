@@ -84,10 +84,13 @@ export function ExerciseThumb({ id }: { id: string }) {
 function RecordingFacts({
   id,
   fallback,
+  prescription,
   headingLevel,
 }: {
   id: string;
   fallback: Exercise | undefined;
+  /** The prescription being planned or logged, when the guide opened from one. */
+  prescription?: Exercise;
   headingLevel: 2 | 3;
 }) {
   const { settings, sync } = useAccount();
@@ -97,10 +100,10 @@ function RecordingFacts({
       .filter((exercise) => exercise.id === id)
       .map((exercise) => ({ routine: routine.name, exercise })),
   );
-  const measured = inPlan[0]?.exercise ?? fallback;
+  const measured = prescription ?? inPlan[0]?.exercise ?? fallback;
   const previous = lastExercise(
     sync.records,
-    id,
+    prescription?.id ?? id,
     settings.exerciseLinks,
     measured,
   );
@@ -210,9 +213,11 @@ function CatalogueLinkOffer({ id }: { id: string }) {
 /** A written exercise's guide: demonstration search, records and steps. */
 function WrittenDetail({
   custom,
+  prescription,
   headingLevel,
 }: {
   custom: CustomExercise;
+  prescription?: Exercise;
   headingLevel: 2 | 3;
 }) {
   const { settings } = useAccount();
@@ -257,6 +262,7 @@ function WrittenDetail({
         <RecordingFacts
           id={custom.id}
           fallback={libraryExercises(settings).find((e) => e.id === custom.id)}
+          prescription={prescription}
           headingLevel={headingLevel}
         />
         <GuideText {...custom} headingLevel={headingLevel} />
@@ -280,7 +286,13 @@ function ExerciseDetail({
   const guide = guideFor(id);
   const custom = guide ? undefined : customExerciseFor(settings, id);
   if (custom)
-    return <WrittenDetail custom={custom} headingLevel={headingLevel} />;
+    return (
+      <WrittenDetail
+        custom={custom}
+        prescription={prescription}
+        headingLevel={headingLevel}
+      />
+    );
   if (!guide)
     return (
       <>
@@ -354,6 +366,7 @@ function ExerciseDetail({
         <RecordingFacts
           id={id}
           fallback={libraryExercises(settings).find((e) => e.id === id)}
+          prescription={prescription}
           headingLevel={headingLevel}
         />
         <GuideText {...guide} headingLevel={headingLevel} />

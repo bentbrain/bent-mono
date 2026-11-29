@@ -836,8 +836,9 @@ export function linkedExerciseId(
  * The latest completed workout's results for exercise `id`. `links` maps
  * custom exercises the owner switched to a catalogue entry, so their
  * results count for the entry, including in a workout started before the
- * switch. With `like`, only results recorded the same way count: the same
- * reps or seconds, sides and load type.
+ * switch. With `like`, the latest result recorded the same way wins: the
+ * same reps or seconds, sides and load type. Without one, the exercise's
+ * own latest result does, as before custom exercises.
  */
 export function lastExercise(
   history: RecordEntry[],
@@ -851,19 +852,21 @@ export function lastExercise(
     (p.mode === like.mode &&
       p.side === like.side &&
       loadTypeOf(p) === loadTypeOf(like));
-  return trainingRecords(history)
+  const results = trainingRecords(history)
     .flatMap((r) =>
       r.data.kind === "workout" && r.data.finishedAt ? [r.data] : [],
     )
     .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))
     .flatMap((workout) => workout.exercises)
-    .find(
+    .filter((e) => e.sets.some((set) => set.done));
+  return (
+    results.find(
       (e) =>
         (e.prescription.id === id ||
           linkedExerciseId(e.prescription, links) === wanted) &&
-        same(e.prescription) &&
-        e.sets.some((set) => set.done),
-    );
+        same(e.prescription),
+    ) ?? results.find((e) => e.prescription.id === id)
+  );
 }
 /** The weights an account can load, from its settings. */
 export type LoadOptions = Pick<Settings, "dumbbellsKg"> &

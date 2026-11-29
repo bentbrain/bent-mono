@@ -230,6 +230,19 @@ describe("progression by load type", () => {
     expect(progression(reps, previous, { dumbbellsKg: [12, 14] }).loadKg).toBe(
       12,
     );
+    // Starting the reps version carries the load over too: with no result
+    // recorded in reps, the plank's own latest result counts.
+    expect(
+      lastExercise(records, "plank", undefined, reps)?.prescription.mode,
+    ).toBe("seconds");
+    const next = createWorkout(
+      { ...settings, dumbbellsKg: [12, 14] },
+      { ...routine, exercises: [reps] },
+      "2026-12-01",
+      false,
+      records,
+    );
+    expect(next.exercises[0]?.sets[0]?.loadKg).toBe(12);
   });
   test("starts timed exercises at no weight, as the logger records none", () => {
     const hold: Exercise = {
