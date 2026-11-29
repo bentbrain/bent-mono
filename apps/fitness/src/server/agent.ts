@@ -761,6 +761,14 @@ export function planningProfileSaved() {
   return minimumAppContract() >= 3;
 }
 
+/**
+ * Whether proposals can include custom exercises. Fitness saves them once
+ * every app build it serves shows them (records contract 4).
+ */
+export function customExercisesSaved() {
+  return minimumAppContract() >= 4;
+}
+
 const profileKeys = [
   "experience",
   "sessionMinutes",
@@ -835,6 +843,7 @@ export async function getTrainingPlan(owner: string) {
             })),
           })),
           dumbbellsKg: settings.dumbbellsKg,
+          customExercises: settings.customExercises ?? [],
           profile: Object.fromEntries(
             profileKeys.flatMap((key) =>
               settings[key] === undefined ? [] : [[key, settings[key]]],
@@ -843,6 +852,7 @@ export async function getTrainingPlan(owner: string) {
         }
       : null,
     profileSaved: planningProfileSaved(),
+    customExercisesSaved: customExercisesSaved(),
     pendingProposal: pending ? proposalSummary(pending) : null,
   };
 }
@@ -872,8 +882,12 @@ export function proposePlan(
         throw new AgentError(
           "Fitness can't save the planning profile yet. Propose the plan without profile.",
         );
+      if (proposal.customExercises && !customExercisesSaved())
+        throw new AgentError(
+          "Fitness can't save custom exercises yet. Propose the plan with catalogue exercises only.",
+        );
       const plan = storePlan(proposal);
-      const check = reviewPlan(a.settings, plan, a.today);
+      const check = reviewPlan(a.settings, plan, a.today, a.records);
       if (!check.ok)
         throw new AgentError(
           check.errors

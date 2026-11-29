@@ -1,8 +1,9 @@
 import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { View } from "react-native";
-import { exercises, loadTag, loadWording } from "@bent/fitness-contracts/domain";
-import type { Exercise } from "@bent/fitness-contracts/domain";
+import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
+import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
+import { customExerciseFor, exerciseNameFor, guideExerciseId } from "@bent/fitness-contracts/custom";
 import { guides } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Symbol } from "../../ui/Symbol";
@@ -11,7 +12,21 @@ import { cn } from "../../ui/typography";
 const origin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(/\/$/, "");
 
 export const guideFor = (id: string) => guides.find((guide) => guide.id === id);
-export const nameFor = (id: string) => exercises.find((exercise) => exercise.id === id)?.name ?? "Exercise";
+type WithCustom = Pick<Settings, "customExercises"> | null | undefined;
+export const nameFor = (id: string, settings?: WithCustom) => exerciseNameFor(settings, id) ?? "Exercise";
+/** How exercises an assistant wrote for the account are labelled. */
+export const writtenLabel = "Written by your assistant";
+/** Whether an exercise has a page in Exercises: a catalogue guide or a written exercise. */
+export const isListed = (id: string, settings: WithCustom) => Boolean(guideFor(id) ?? customExerciseFor(settings, id));
+/** The exercise's name, or the prescription's name for an exercise outside the library. */
+export const titleFor = (id: string, settings: WithCustom, prescription?: Exercise) =>
+  isListed(id, settings) ? nameFor(id, settings) : (prescription?.name ?? nameFor(id, settings));
+/** The title of the guide How to opens for `id`, following a switch to the catalogue. */
+export const helpTitle = (
+  id: string,
+  settings: Pick<Settings, "customExercises" | "exerciseLinks"> | null | undefined,
+  prescription?: Exercise,
+) => titleFor(guideExerciseId(settings, id), settings, prescription);
 
 /** The full illustration for a guide, served by Fitness and cached on the iPhone. */
 export const guideImage = (id: string) => `${origin}/exercise-guides/${id}.png`;

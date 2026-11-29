@@ -110,8 +110,14 @@ export const levels = ["beginner", "intermediate", "advanced"] as const;
 export type Level = (typeof levels)[number];
 
 export type CatalogueExercise = {
+  /** Never starts with `custom-`, which exercises written for one account use. */
   id: string;
   name: string;
+  /**
+   * Other names the exercise goes by. An exercise written for one account
+   * under any of these names, or `name`, links to this entry.
+   */
+  aliases?: string[];
   /** Every item the exercise needs. An empty list needs only the floor. */
   equipment: EquipmentType[];
   load: LoadType;
@@ -141,6 +147,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "squat",
     name: "Goblet squat",
+    aliases: ["Dumbbell goblet squat"],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "squat",
@@ -153,6 +160,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "bench",
     name: "Flat dumbbell bench press",
+    aliases: ["Dumbbell bench press", "Flat dumbbell press"],
     equipment: ["dumbbells", "flat-bench"],
     load: "dumbbell",
     pattern: "horizontal-push",
@@ -165,6 +173,11 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "row",
     name: "Supported one-arm row",
+    aliases: [
+      "One-arm dumbbell row",
+      "Single-arm dumbbell row",
+      "Bench-supported dumbbell row",
+    ],
     equipment: ["dumbbells", "flat-bench"],
     load: "dumbbell",
     pattern: "horizontal-pull",
@@ -178,6 +191,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "rdl",
     name: "Dumbbell Romanian deadlift",
+    aliases: ["Romanian deadlift with dumbbells", "Dumbbell RDL"],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "hinge",
@@ -190,6 +204,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "raise",
     name: "Lateral raise",
+    aliases: ["Dumbbell lateral raise", "Side raise"],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "isolation",
@@ -203,6 +218,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "plank",
     name: "Forearm plank",
+    aliases: ["Plank", "Front plank"],
     equipment: [],
     load: "bodyweight",
     pattern: "core",
@@ -217,6 +233,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "split",
     name: "Stationary split squat",
+    aliases: ["Split squat", "Dumbbell split squat"],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "lunge",
@@ -230,6 +247,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "incline",
     name: "Low-incline dumbbell press",
+    aliases: ["Incline dumbbell press", "Incline dumbbell bench press"],
     equipment: ["dumbbells", "adjustable-bench"],
     load: "dumbbell",
     pattern: "horizontal-push",
@@ -242,6 +260,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "press",
     name: "Seated dumbbell shoulder press",
+    aliases: ["Seated dumbbell press"],
     equipment: ["dumbbells", "adjustable-bench"],
     load: "dumbbell",
     pattern: "vertical-push",
@@ -254,6 +273,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "curl",
     name: "Hammer curl",
+    aliases: ["Dumbbell hammer curl"],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "isolation",

@@ -5,18 +5,24 @@ import { Button, HeaderIconButton } from "../../ui/Button";
 import { Screen } from "../../ui/Layout";
 import type { Exercise } from "@bent/fitness-contracts/domain";
 import { GuideContent } from "../exercises/GuideContent";
-import { guideFor, nameFor } from "../shared/exercise";
+import { guideExerciseId } from "@bent/fitness-contracts/custom";
+import { useAccount } from "../../account/AccountProvider";
+import { isListed, titleFor } from "../shared/exercise";
 
 /**
  * Quick help for one exercise, over the current screen. Closing it leaves
  * the screen underneath as it was.
  */
 export function ExerciseGuide({ route }: StaticScreenProps<{ id: string; prescription?: Exercise }>) {
-  const { id, prescription } = route.params;
+  const { prescription } = route.params;
   const navigation = useNavigation();
+  const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide.
+  const id = guideExerciseId(settings, route.params.id);
+  const title = titleFor(id, settings, prescription);
   useLayoutEffect(() => {
     navigation.setOptions({
-      title: guideFor(id) ? nameFor(id) : (prescription?.name ?? nameFor(id)),
+      title,
       headerRight: () => (
         <HeaderIconButton
           icon="xmark"
@@ -26,12 +32,12 @@ export function ExerciseGuide({ route }: StaticScreenProps<{ id: string; prescri
         />
       ),
     });
-  }, [id, navigation, prescription?.name]);
+  }, [navigation, title]);
   return (
     <Screen testID="exercise-guide-sheet" className="gap-5">
       <GuideContent id={id} prescription={prescription} compact />
-      {/* Only catalogue exercises have a page in Exercises. */}
-      {guideFor(id) ? (
+      {/* Catalogue and written exercises have a page in Exercises. */}
+      {isListed(id, settings) ? (
         <Button
           label="Open in Exercises"
           tone="tinted"

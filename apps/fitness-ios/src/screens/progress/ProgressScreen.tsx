@@ -88,7 +88,7 @@ export function ProgressScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const units = settings.units;
   const weeks = shownWeeks(weeklySummary(settings, sync.records, today, 8), settings.startDate);
-  const series = strengthSeries(sync.records);
+  const series = strengthSeries(sync.records, settings.exerciseLinks);
   const daily = dailyWeights(sync.records);
   const trend = weightTrend(daily);
   const recent = recentSessions(sync.records, 5);

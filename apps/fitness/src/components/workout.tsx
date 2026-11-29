@@ -480,7 +480,9 @@ export function ExerciseList({
   const exerciseNames = setNames(workout);
   return workout.exercises.map((exercise, ei) => {
     const p = exercise.prescription;
-    const previous = history ? lastExercise(history, p.id) : undefined;
+    const previous = history
+      ? lastExercise(history, p.id, settings.exerciseLinks, p)
+      : undefined;
     const advice = history ? progression(p, previous, settings) : undefined;
     /**
      * Saves a change to a set. A person's change saves the set's typed values

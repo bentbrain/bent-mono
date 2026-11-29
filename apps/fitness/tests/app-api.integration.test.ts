@@ -136,6 +136,15 @@ test("app routes ask builds older than the minimum contract to update", async ()
   } finally {
     setMinimumAppContractForTests();
   }
+  // Fitness serves contract 4 and newer, so contract 3 builds update too.
+  const three = await api.handleRecordsLoad(
+    fakeBearer(
+      token(),
+      { headers: { "X-Fitness-Contract": "3" } },
+      "/api/app/records",
+    ),
+  );
+  expect(three.status).toBe(426);
 });
 
 describe.skipIf(!configured)("app API", () => {
@@ -143,7 +152,7 @@ describe.skipIf(!configured)("app API", () => {
     const response = await api.handleRecordsLoad(
       bearer(
         token(),
-        { headers: { "X-Fitness-Contract": "3" } },
+        { headers: { "X-Fitness-Contract": String(appContract) } },
         "/api/app/records",
       ),
     );
@@ -160,8 +169,9 @@ describe.skipIf(!configured)("app API", () => {
     expect(loaded.owner).toBe(owner);
     expect(loaded.records.map((r) => r.id)).toEqual([settingsId]);
     // The app offers nutrient fields once Fitness says it stores contract 2,
-    // and Fitness stores the planning profile and load types from 3.
-    expect(loaded.contract).toBe(3);
+    // Fitness stores the planning profile and load types from 3, and
+    // custom exercises from 4.
+    expect(loaded.contract).toBe(4);
   });
 
   test("saves a mutation once, and reports a conflict with the current record", async () => {
@@ -247,6 +257,34 @@ describe.skipIf(!configured)("app API", () => {
         await save({ ...nutrients, experience: "new" }, 2, "3"),
       );
       expect(later.status).toBe("saved");
+      const written = {
+        ...nutrients,
+        experience: "new",
+        customExercises: [
+          {
+            id: "custom-sled-push",
+            name: "Sled push",
+            equipment: [],
+            load: "machine",
+            pattern: "carry",
+            muscles: ["quads", "glutes"],
+            mode: "seconds",
+            side: false,
+            sets: 3,
+            min: 20,
+            max: 30,
+            rest: 120,
+            setup: "Load the sled lightly and hold the handles.",
+            steps: ["Drive forward with short steps."],
+            avoid: "Keep your back flat.",
+          },
+        ],
+      };
+      const custom = await save(written, 3, "4");
+      expect(custom.status).toBe(422);
+      expect((await body(custom)).error).toContain("can't read yet");
+      setMinimumAppContractForTests(4);
+      expect((await body(await save(written, 3, "4"))).status).toBe("saved");
     } finally {
       setMinimumAppContractForTests();
     }

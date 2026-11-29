@@ -17,6 +17,7 @@
     "knip": "bun scripts/routes.ts && knip",
     "test:browser": "playwright test",
     "db:migrate": "bun scripts/migrate.ts",
+    "demand:custom-exercises": "bun scripts/custom-exercise-demand.ts",
     "test:ios-roundtrip": "bun test tests/ios-roundtrip.test.ts"
   },
   "dependencies": {

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { defaultSettings, exercises } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry, Routine, Workout } from "@bent/fitness-contracts/domain";
+import { customPrescription } from "@bent/fitness-contracts/custom";
 import {
+  demonstrationUrl,
   exerciseTags,
   lastResult,
   libraryOrder,
@@ -55,7 +57,7 @@ const set = (loadKg: number, value: number, right: number | null = null, skipped
 
 describe("library order", () => {
   test("lists routine exercises first, each once, then the rest", () => {
-    expect(libraryOrder(routines).map((item) => item.id)).toEqual([
+    expect(libraryOrder({ routines }).map((item) => item.id)).toEqual([
       "squat",
       "bench",
       "row",
@@ -80,15 +82,43 @@ describe("library order", () => {
         ],
       },
     ];
-    const order = libraryOrder(custom).map((item) => item.id);
+    const order = libraryOrder({ routines: custom }).map((item) => item.id);
     expect(order[0]).toBe("curl");
     expect(order).not.toContain("custom-move");
     expect(order).toHaveLength(exercises.length);
-    expect(libraryOrder(custom)[0]?.sets).toBe(base("curl").sets);
+    expect(libraryOrder({ routines: custom })[0]?.sets).toBe(base("curl").sets);
   });
 
   test("shows every exercise when there are no routines", () => {
-    expect(libraryOrder([]).map((item) => item.id)).toEqual(exercises.map((item) => item.id));
+    expect(libraryOrder({ routines: [] }).map((item) => item.id)).toEqual(exercises.map((item) => item.id));
+    expect(libraryOrder(undefined)).toHaveLength(exercises.length);
+  });
+
+  test("adds the account's written exercises after the catalogue", () => {
+    const facePull = {
+      id: "custom-cable-face-pull",
+      name: "Cable face pull",
+      equipment: ["cable-station" as const],
+      load: "cable" as const,
+      pattern: "horizontal-pull" as const,
+      muscles: ["shoulders" as const],
+      mode: "reps" as const,
+      side: false,
+      sets: 3,
+      min: 12,
+      max: 15,
+      rest: 75,
+      setup: "Set the rope at chest height.",
+      steps: ["Pull toward your face."],
+      avoid: "Avoid shrugging.",
+    };
+    const order = libraryOrder({ routines, customExercises: [facePull] });
+    expect(order.at(-1)).toMatchObject({ id: facePull.id, load: "cable", sets: 3 });
+    expect(measuredExercise({ routines, customExercises: [facePull] }, facePull.id)?.rest).toBe(75);
+    expect(exerciseTags(customPrescription(facePull))).toEqual(["Reps", "Stack weight"]);
+    expect(demonstrationUrl("Cable face pull")).toBe(
+      "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+    );
   });
 });
 
@@ -117,9 +147,9 @@ describe("routines", () => {
       ["Heavy", 5],
       ["Light", 3],
     ]);
-    expect(measuredExercise(custom, "row")?.sets).toBe(5);
-    expect(measuredExercise([], "plank")).toEqual(base("plank"));
-    expect(measuredExercise(routines, "unknown")).toBeUndefined();
+    expect(measuredExercise({ routines: custom }, "row")?.sets).toBe(5);
+    expect(measuredExercise({ routines: [] }, "plank")).toEqual(base("plank"));
+    expect(measuredExercise({ routines }, "unknown")).toBeUndefined();
     expect(planEntries(routines, "curl")).toHaveLength(1);
   });
 });

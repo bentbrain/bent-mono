@@ -1,18 +1,21 @@
-import { exercises, lastExercise, loadWording, setResult } from "@bent/fitness-contracts/domain";
+import { lastExercise, loadWording, setResult } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry, Routine, Settings } from "@bent/fitness-contracts/domain";
+import { demonstrationSearchUrl, libraryExercises } from "@bent/fitness-contracts/custom";
 
 /**
  * The exercise library in display order: exercises in the user's routines
- * first, in routine order, then the rest of the included exercises.
+ * first, in routine order, then the rest of the catalogue and the account's
+ * written exercises.
  */
-export function libraryOrder(routines: Routine[]): Exercise[] {
+export function libraryOrder(settings: Pick<Settings, "routines" | "customExercises"> | undefined): Exercise[] {
+  const library = libraryExercises(settings);
   const ids = [
     ...new Set([
-      ...routines.flatMap((routine) => routine.exercises.map((item) => item.id)),
-      ...exercises.map((item) => item.id),
+      ...(settings?.routines ?? []).flatMap((routine) => routine.exercises.map((item) => item.id)),
+      ...library.map((item) => item.id),
     ]),
   ];
-  return ids.flatMap((id) => exercises.filter((item) => item.id === id));
+  return ids.flatMap((id) => library.filter((item) => item.id === id));
 }
 
 /** The names of the routines that include an exercise. */
@@ -34,14 +37,23 @@ export function planEntries(routines: Routine[], id: string) {
   );
 }
 
-/** The prescription that decides how to record an exercise: the first routine's, or the included default. */
-export function measuredExercise(routines: Routine[], id: string) {
-  return planEntries(routines, id)[0]?.exercise ?? exercises.find((exercise) => exercise.id === id);
+/** The prescription that decides how to record an exercise: the first routine's, or the library default. */
+export function measuredExercise(settings: Pick<Settings, "routines" | "customExercises"> | undefined, id: string) {
+  return (
+    planEntries(settings?.routines ?? [], id)[0]?.exercise ??
+    libraryExercises(settings).find((exercise) => exercise.id === id)
+  );
 }
 
 /** The last completed workout's results for an exercise, or null when it has none. */
-export function lastResult(records: RecordEntry[], id: string, units: Settings["units"]) {
-  const previous = lastExercise(records, id);
+export function lastResult(
+  records: RecordEntry[],
+  id: string,
+  units: Settings["units"],
+  links?: Settings["exerciseLinks"],
+  like?: Exercise,
+) {
+  const previous = lastExercise(records, id, links, like);
   if (!previous) return null;
   return previous.sets.map((set) => setResult(set, previous.prescription, units)).join(" · ");
 }
@@ -54,6 +66,9 @@ export function exerciseTags(exercise: Exercise) {
     ...(exercise.mode === "reps" ? [loadWording(exercise, "kg").tag] : []),
   ];
 }
+
+/** The YouTube search for a written exercise's demonstration. */
+export const demonstrationUrl = demonstrationSearchUrl;
 
 /** The YouTube page for a guide's tutorial. */
 export const tutorialUrl = (video: string) => `https://www.youtube.com/watch?v=${encodeURIComponent(video)}`;

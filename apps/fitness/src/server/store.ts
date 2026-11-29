@@ -26,6 +26,8 @@ import type {
   PlanProposalRecord,
   StoredPlan,
 } from "@bent/fitness-contracts/proposal";
+import { demandExerciseName } from "@bent/fitness-contracts/custom";
+import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
 const rowSchema = z.object({
@@ -123,6 +125,12 @@ export async function proposalById(owner: string, id: string) {
     await sql`SELECT ${proposalColumns(sql)} FROM fitness_plan_proposals WHERE owner_id=${owner} AND id=${id}`;
   return row ? proposalOf(row) : null;
 }
+/** The account's workouts and corrections, including hidden ones. */
+async function workoutRecords(sql: TransactionSql, owner: string) {
+  const rows =
+    await sql`SELECT id,revision,data,updated_at FROM fitness_records WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('workout','workoutCorrection')`;
+  return rows.map(entry);
+}
 const decisionNames = {
   accepted: "accepted",
   dismissed: "dismissed",
@@ -167,6 +175,10 @@ export async function decideProposal(
         settings,
         proposal.plan,
         localDate(settings.timezone),
+        // Recorded workouts reserve the custom ids they used.
+        proposal.plan.customExercises?.length
+          ? await workoutRecords(sql, owner)
+          : [],
       );
       if (!check.ok)
         throw new StoreRuleError(
@@ -180,11 +192,51 @@ export async function decideProposal(
       });
       if (saved.status === "conflict")
         throw new StoreRuleError("Your settings changed. Try again.");
+      const before = new Set(
+        (settings.customExercises ?? []).map((item) => item.id),
+      );
+      await recordCustomExerciseDemand(
+        sql,
+        (check.settings.customExercises ?? []).filter(
+          (item) => !before.has(item.id),
+        ),
+      );
     }
     const [row] =
       await sql`UPDATE fitness_plan_proposals SET status=${decision.status}, decided_at=now() WHERE owner_id=${owner} AND id=${id} RETURNING ${proposalColumns(sql)}`;
     return proposalOf(row);
   });
+}
+/**
+ * Counts the custom exercises an accepted plan adds, by name, equipment,
+ * load type and movement pattern, so the catalogue can grow toward what
+ * people train. Nothing about the account is recorded, and a name counts
+ * only when it is a known exercise name; others count as "other".
+ */
+async function recordCustomExerciseDemand(
+  sql: TransactionSql,
+  added: readonly CustomExercise[],
+) {
+  const rows = new Map<
+    string,
+    { name: string; equipment: string; load: string; pattern: string }
+  >();
+  for (const exercise of added) {
+    const row = {
+      name: demandExerciseName(exercise.name),
+      equipment: [...exercise.equipment].sort().join(","),
+      load: exercise.load,
+      pattern: exercise.pattern,
+    };
+    rows.set(JSON.stringify(row), row);
+  }
+  // Every acceptance updates rows in the same order, so two at once can't
+  // each wait on a row the other holds.
+  const ordered = [...rows.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, row]) => row);
+  for (const { name, equipment, load, pattern } of ordered)
+    await sql`INSERT INTO fitness_custom_exercise_demand(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=fitness_custom_exercise_demand.requests+1, last_requested=current_date`;
 }
 /**
  * An Apple Health sample and the record it became, or matched when one

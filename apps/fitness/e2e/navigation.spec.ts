@@ -14,7 +14,12 @@ import {
   localDate,
   scheduled,
   recordSchema,
+  settingsId,
+  settingsSchema,
 } from "@bent/fitness-contracts/domain";
+import { customPrescription } from "@bent/fitness-contracts/custom";
+import type { CustomExercise } from "@bent/fitness-contracts/domain";
+import { storePlan } from "@bent/fitness-contracts/proposal";
 import { settleWrites, trackWrites } from "./quiescence";
 const email = "fitness-a+clerk_test@example.com";
 const exportSchema = z.object({ records: z.array(recordSchema) });
@@ -2738,4 +2743,151 @@ test("reorganise rejects a stale plan when another tab saves settings", async ({
   expect(record.data.goal).toBe("Synthetic changed goal for conflict coverage");
   expect(record.data.dayPlans).toEqual({});
   await other.close();
+});
+
+const facePull: CustomExercise = {
+  id: "custom-cable-face-pull",
+  name: "Cable face pull",
+  equipment: ["cable-station"],
+  load: "cable",
+  pattern: "horizontal-pull",
+  muscles: ["shoulders", "back"],
+  mode: "reps",
+  side: false,
+  sets: 3,
+  min: 12,
+  max: 15,
+  rest: 75,
+  setup: "Set a rope at upper chest height and hold one end in each hand.",
+  steps: ["Pull the rope toward your face.", "Return slowly."],
+  avoid: "Avoid leaning back.",
+};
+/** Stores `custom` in the synthetic account's settings and first routine. */
+async function writeCustomExercises(page: Page, custom: CustomExercise[]) {
+  const owner = await ownerId(page);
+  await withDatabase(async (sql) => {
+    const [row] =
+      await sql`SELECT data FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId}`;
+    const settings = settingsSchema.parse(row?.data);
+    const [first, ...rest] = settings.routines;
+    if (!first) throw Error("Missing routine");
+    const next = settingsSchema.parse({
+      ...settings,
+      customExercises: custom,
+      routines: [
+        {
+          ...first,
+          exercises: [...first.exercises, ...custom.map(customPrescription)],
+        },
+        ...rest,
+      ],
+    });
+    await sql`UPDATE fitness_records SET data=${sql.json(next)}, revision=revision+1, updated_at=now() WHERE owner_id=${owner} AND id=${settingsId}`;
+  });
+}
+
+test("exercises an assistant wrote show their guide and switch to an illustrated one", async ({
+  page,
+}) => {
+  const sideRaise: CustomExercise = {
+    ...facePull,
+    id: "custom-side-raise",
+    name: "Side raise",
+    equipment: ["dumbbells"],
+    load: "dumbbell",
+    pattern: "isolation",
+  };
+  await writeCustomExercises(page, [facePull, sideRaise]);
+  await page.goto("/guides");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const tile = page.getByRole("link", { name: /^Cable face pull/ });
+  await expect(tile).toContainText("Written by your assistant");
+  await tile.click();
+  await expect(page).toHaveURL(/exercise=custom-cable-face-pull/);
+  await expect(
+    page.getByRole("heading", { name: "Cable face pull", level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Find a demonstration/ }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+  );
+  await expect(page.getByText("Pull the rope toward your face.")).toBeVisible();
+  await expect(page.getByText("3 × 12–15 reps · Stack weight")).toBeVisible();
+  await expect(
+    page.getByText("A guide with pictures is available"),
+  ).toHaveCount(0);
+
+  // The catalogue knows "Side raise" as the lateral raise.
+  await page.goto("/guides?exercise=custom-side-raise");
+  await expect(
+    page.getByRole("heading", { name: "A guide with pictures is available" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Use the illustrated guide" }).click();
+  await expect(page).toHaveURL(/exercise=raise$/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
+  if (saved?.kind !== "settings") throw Error("Missing settings");
+  expect(saved.customExercises?.map((e) => e.id)).toEqual([facePull.id]);
+  expect(saved.exerciseLinks).toEqual({ [sideRaise.id]: "raise" });
+  expect(saved.routines[0]?.exercises.map((e) => e.id)).toEqual([
+    "squat",
+    "bench",
+    "row",
+    "rdl",
+    "raise",
+    "plank",
+    facePull.id,
+  ]);
+});
+
+test("a proposal shows the exercises an assistant wrote and accepting saves them", async ({
+  page,
+}) => {
+  const owner = await ownerId(page);
+  const plan = storePlan({
+    summary: "Upper and lower sessions with a cable station.",
+    schedule: ["strength", "rest", "rest", "rest", "strength", "rest", "rest"],
+    customExercises: [facePull],
+    routines: [
+      {
+        name: "Upper",
+        exercises: [
+          { id: "bench", sets: 3, min: 8, max: 12 },
+          { id: facePull.id, sets: 3, min: 12, max: 15 },
+        ],
+      },
+      { name: "Lower", exercises: [{ id: "squat", sets: 3, min: 8, max: 12 }] },
+    ],
+  });
+  await withDatabase(
+    (sql) =>
+      sql`INSERT INTO fitness_plan_proposals(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
+  );
+  await page.goto("/proposal");
+  await expect(
+    page.getByRole("heading", { name: "New training plan" }),
+  ).toBeVisible();
+  const exercise = page.locator(".proposal-exercise", {
+    hasText: "Cable face pull",
+  });
+  await expect(exercise).toContainText("Written by your assistant");
+  await expect(exercise).toContainText("3 × 12–15 reps · Stack weight");
+  const written = page.locator(".proposal-written");
+  await expect(
+    written.getByRole("heading", { name: "Written by your assistant" }),
+  ).toBeVisible();
+  await written.getByText("Cable face pull").click();
+  await expect(
+    written.getByText("Pull the rope toward your face."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
+  if (saved?.kind !== "settings") throw Error("Missing settings");
+  expect(saved.customExercises).toEqual([facePull]);
+  await page.goto(`/guides?exercise=${facePull.id}`);
+  await expect(page.getByText("Written by your assistant")).toBeVisible();
 });

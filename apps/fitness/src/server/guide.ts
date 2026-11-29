@@ -53,7 +53,8 @@ This Fitness server's assistant connection isn't configured, so assistants can't
 2. Start the \`set_up_training\` prompt, or follow the same steps:
    - Call \`fitness_get_training_plan\`. If \`plan\` is \`null\`, the person hasn't set up Fitness yet: ask them to open ${origin}, choose **Set up my plan**, and tell you once it has saved. Then call it again.
    - Ask, one or two questions at a time, about their goal, training experience, the days a week and minutes a session they have, the equipment they can use, including dumbbell weights, and any injuries or movements to avoid.
-   - Call \`fitness_list_exercises\` and build a plan from catalogue exercises that suit their answers.
+   - Call \`fitness_list_exercises\` and build a plan from catalogue exercises that suit their answers. Catalogue exercises come with pictures and a video, so use them wherever one fits.
+   - When nothing in the catalogue fits and \`fitness_get_training_plan\` returns \`customExercisesSaved: true\`, write a custom exercise in the proposal's \`customExercises\`, with its equipment, load type, movement pattern, muscles, starting prescription, setup, steps and what to watch for. Fitness shows it as written by their assistant, with a link to search for a demonstration. Tell them which exercises you wrote.
    - Show them the plan. When they're happy with it, call \`fitness_propose_plan\` and give them the review link it returns, ${origin}/proposal, where they accept or dismiss it.
 `
     : "";

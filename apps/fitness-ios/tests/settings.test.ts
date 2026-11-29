@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defaultSettings, settingsId, settingsSchema } from "@bent/fitness-contracts/domain";
+import { defaultSettings, exercises, settingsId, settingsSchema } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import {
   addExercise,
@@ -174,6 +174,29 @@ describe("routines", () => {
       included: true,
     });
     expect(choices.find((c) => c.id === "bench")?.included).toBe(false);
+  });
+
+  test("a written exercise can be added from the library with its load type", () => {
+    const routine = newRoutine(uuid);
+    const written = {
+      id: "custom-sled-push",
+      name: "Sled push",
+      sets: 3,
+      min: 20,
+      max: 30,
+      mode: "seconds" as const,
+      side: false,
+      rest: 120,
+      load: "machine" as const,
+    };
+    const library = [...exercises, written];
+    expect(exerciseChoices(routine, library).at(-1)).toEqual({
+      id: written.id,
+      label: "Sled push",
+      included: false,
+    });
+    expect(addExercise(routine, written.id).exercises).toHaveLength(1);
+    expect(addExercise(routine, written.id, library).exercises.at(-1)).toEqual(written);
   });
 
   test("new equipment", () => {

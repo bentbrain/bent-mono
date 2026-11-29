@@ -267,6 +267,11 @@ small,
   color: var(--accent);
   margin-left: 8px;
 }
+.chip.is-written {
+  white-space: normal;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -1272,6 +1277,34 @@ small,
   font-weight: 700;
   color: var(--accent);
 }
+/* Exercises an assistant wrote: no illustration, so the text runs alone. */
+.exercise-detail.is-written {
+  max-width: 640px;
+}
+.written-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--accent);
+}
+.catalogue-link {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  max-width: 640px;
+  margin-bottom: 20px;
+}
+.catalogue-link h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.catalogue-link p {
+  margin: 0;
+  color: var(--ink-2);
+}
 .video-link {
   position: relative;
   display: flex;
@@ -1544,6 +1577,32 @@ small,
 .proposal-exercise p {
   margin: 0;
   font-size: 0.875rem;
+}
+.proposal-exercise .written-by {
+  margin-top: 4px;
+}
+.proposal-written {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 28px;
+}
+.proposal-written > * {
+  margin: 0;
+}
+.proposal-written > .subtitle {
+  font-size: 0.875rem;
+}
+.proposal-guide summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.proposal-guide h3 {
+  margin: 14px 0 6px;
+  font-size: 0.9375rem;
+}
+.proposal-guide p {
+  margin: 0;
+  color: var(--ink-2);
 }
 .proposal-changes h2,
 .proposal-warnings h2 {
@@ -3378,7 +3437,7 @@ legend {
   .now-actions .bent-button {
     flex: 0 0 auto;
   }
-  .exercise-page .exercise-detail {
+  .exercise-page .exercise-detail:not(.is-written) {
     grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
     align-items: start;
   }
@@ -3387,7 +3446,7 @@ legend {
     border-radius: 20px;
     box-shadow: 0 16px 48px rgb(20 23 31 / 0.22);
   }
-  .sheet .exercise-detail {
+  .sheet .exercise-detail:not(.is-written) {
     grid-template-columns: 240px minmax(0, 1fr);
     align-items: start;
   }

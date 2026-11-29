@@ -115,7 +115,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
       <ListSection title="Exercises" testID="plan-exercises">
         {routine.exercises.map((prescription, index) => {
           const exercise = effectivePrescription(prescription, intro);
-          const previous = lastExercise(sync.records, exercise.id);
+          const previous = lastExercise(sync.records, exercise.id, settings.exerciseLinks, exercise);
           const advice = progression(exercise, previous, settings);
           const last = previous
             ? previous.sets.map((set) => setResult(set, previous.prescription, settings.units)).join(" · ")

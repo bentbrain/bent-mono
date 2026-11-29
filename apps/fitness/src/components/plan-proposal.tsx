@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
-import { catalogueEntry } from "@bent/fitness-contracts/catalogue";
 import {
   formatDate,
   localDate,
   sessionMinutes,
 } from "@bent/fitness-contracts/domain";
-import type { Exercise } from "@bent/fitness-contracts/domain";
+import type { CustomExercise, Exercise } from "@bent/fitness-contracts/domain";
+import {
+  proposalCustomExercises,
+  proposedPrescription,
+} from "@bent/fitness-contracts/proposal";
 import type { StoredPlan } from "@bent/fitness-contracts/proposal";
 import { decidePlanProposal, planProposal } from "../server/proposals";
 import { useAccount } from "./account-context";
-import { ExerciseThumb, prescriptionText } from "./exercises";
+import { ExerciseThumb, prescriptionText, writtenLabel } from "./exercises";
 import { Icon } from "./icons";
 
 type Review = Awaited<ReturnType<typeof planProposal>>;
@@ -48,24 +51,17 @@ function usePendingProposal() {
   return { review, error, reload: () => setLoads((count) => count + 1) };
 }
 
-/** Exercises as the plan records them, with names and modes from the catalogue. */
-function routineExercises(routine: StoredPlan["routines"][number]) {
+/**
+ * Exercises as the plan records them, with names and modes from the
+ * catalogue or the written exercises in `library`.
+ */
+function routineExercises(
+  routine: StoredPlan["routines"][number],
+  library: ReadonlyMap<string, CustomExercise>,
+) {
   return routine.exercises.flatMap((proposed): Exercise[] => {
-    const entry = catalogueEntry(proposed.id);
-    return entry
-      ? [
-          {
-            id: entry.id,
-            name: entry.name,
-            mode: entry.mode,
-            side: entry.side,
-            sets: proposed.sets,
-            min: proposed.min,
-            max: proposed.max,
-            rest: proposed.rest ?? entry.rest,
-          },
-        ]
-      : [];
+    const exercise = proposedPrescription(proposed, library);
+    return exercise ? [exercise] : [];
   });
 }
 
@@ -158,6 +154,8 @@ export function ProposalScreen() {
       </section>
     );
   const { plan } = proposal;
+  const library = proposalCustomExercises(settings, plan);
+  const written = plan.customExercises ?? [];
   const blocked = !check?.ok;
   const unsaved = sync.pending > 0;
   const changes = check?.changes ?? [];
@@ -191,7 +189,7 @@ export function ProposalScreen() {
         ))}
       </ul>
       {plan.routines.map((routine) => {
-        const exercises = routineExercises(routine);
+        const exercises = routineExercises(routine, library);
         return (
           <section className="proposal-routine" key={routine.id}>
             <h2 className="section-label">{routine.name}</h2>
@@ -213,6 +211,9 @@ export function ProposalScreen() {
                   <div>
                     <h3>{exercise.name}</h3>
                     <p className="prescription">{prescriptionText(exercise)}</p>
+                    {library.has(exercise.id) && (
+                      <p className="written-by">{writtenLabel}</p>
+                    )}
                   </div>
                 </article>
               ))}
@@ -220,6 +221,33 @@ export function ProposalScreen() {
           </section>
         );
       })}
+      {written.length > 0 && (
+        <section className="proposal-written">
+          <h2 className="section-label">{writtenLabel}</h2>
+          <p className="subtitle">
+            The catalogue has no guide for{" "}
+            {written.length === 1 ? "this exercise" : "these exercises"}, so
+            your assistant wrote the steps. Accepting adds{" "}
+            {written.length === 1 ? "it" : "them"} to Exercises, without
+            pictures.
+          </p>
+          {written.map((exercise) => (
+            <details className="proposal-guide card" key={exercise.id}>
+              <summary>{exercise.name}</summary>
+              <h3>Set up</h3>
+              <p>{exercise.setup}</p>
+              <h3>Move</h3>
+              <ol className="steps">
+                {exercise.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <h3>Watch for</h3>
+              <p>{exercise.avoid}</p>
+            </details>
+          ))}
+        </section>
+      )}
       {changes.length > 0 && (
         <div className="proposal-changes card">
           <h2>Also changes</h2>

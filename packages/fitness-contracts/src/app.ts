@@ -15,12 +15,16 @@ import type { Entity, Exercise, Routine } from "./domain";
  *   settings track.
  * - 3: load types on exercises outside the catalogue and the planning profile
  *   in settings.
+ * - 4: exercises an assistant writes for the account (`customExercises` in
+ *   settings), with their written guides, and `exerciseLinks` from those
+ *   the owner switched to a catalogue entry.
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
- * declares it. A build declaring 3 declares everything 2 adds.
+ * declares it. A build declaring a contract declares everything earlier
+ * ones add.
  */
-export const appContract = 3;
+export const appContract = 4;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -45,6 +49,8 @@ const routineHasLoad = (routine: Routine | null | undefined) =>
 /** The oldest contract that can read `data`. */
 export function requiredContract(data: Entity): number {
   if (data.kind === "settings") {
+    if (data.customExercises !== undefined || data.exerciseLinks !== undefined)
+      return 4;
     const three =
       contractThreeSettings.some((key) => data[key] !== undefined) ||
       data.routines.some(routineHasLoad) ||

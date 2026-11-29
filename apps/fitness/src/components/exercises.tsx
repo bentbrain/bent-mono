@@ -1,22 +1,37 @@
 import { useEffect, useId, useRef } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
-  exercises,
   lastExercise,
   loadTag,
   loadWording,
   setResult,
+  settingsId,
 } from "@bent/fitness-contracts/domain";
-import type { Exercise } from "@bent/fitness-contracts/domain";
+import type {
+  CustomExercise,
+  Exercise,
+  Settings,
+} from "@bent/fitness-contracts/domain";
+import {
+  catalogueLinkFor,
+  customExerciseFor,
+  demonstrationSearchUrl,
+  guideExerciseId,
+  exerciseNameFor,
+  libraryExercises,
+  linkToCatalogue,
+} from "@bent/fitness-contracts/custom";
 import { guides } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
 
 const guideFor = (id: string) => guides.find((guide) => guide.id === id);
-const nameFor = (id: string) =>
-  exercises.find((exercise) => exercise.id === id)?.name ?? "Exercise";
+const nameFor = (settings: Settings, id: string) =>
+  exerciseNameFor(settings, id) ?? "Exercise";
+/** How exercises an assistant wrote for the account are labelled. */
+export const writtenLabel = "Written by your assistant";
 
 /** "3 × 8–12 reps each side · 2:00 rest" */
 export function prescriptionText(exercise: Exercise) {
@@ -65,6 +80,197 @@ export function ExerciseThumb({ id }: { id: string }) {
   );
 }
 
+/** How to record an exercise, each routine's prescription and the last result. */
+function RecordingFacts({
+  id,
+  fallback,
+  prescription,
+  headingLevel,
+}: {
+  id: string;
+  fallback: Exercise | undefined;
+  /** The prescription being planned or logged, when the guide opened from one. */
+  prescription?: Exercise;
+  headingLevel: 2 | 3;
+}) {
+  const { settings, sync } = useAccount();
+  const Heading = headingLevel === 2 ? "h2" : "h3";
+  const inPlan = settings.routines.flatMap((routine) =>
+    routine.exercises
+      .filter((exercise) => exercise.id === id)
+      .map((exercise) => ({ routine: routine.name, exercise })),
+  );
+  const measured = prescription ?? inPlan[0]?.exercise ?? fallback;
+  const previous = lastExercise(
+    sync.records,
+    prescription?.id ?? id,
+    settings.exerciseLinks,
+    measured,
+  );
+  if (!measured) return null;
+  return (
+    <div className="fact-list">
+      <Heading>How to record it</Heading>
+      <p>{recordingNotes(measured)}</p>
+      {inPlan.length ? (
+        <ul>
+          {inPlan.map(({ routine, exercise }) => (
+            <li key={routine}>
+              <strong>{routine}</strong> · {prescriptionText(exercise)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">
+          Not in your routines. Add it to a routine from Repeating week.
+        </p>
+      )}
+      <p className="previous">
+        Last time:{" "}
+        {previous
+          ? previous.sets
+              .map((set) =>
+                setResult(set, previous.prescription, settings.units),
+              )
+              .join(" · ")
+          : "Not recorded yet"}
+      </p>
+    </div>
+  );
+}
+
+/** Set up, Move and Watch for, from a guide or a written exercise. */
+function GuideText({
+  setup,
+  steps,
+  avoid,
+  headingLevel,
+}: {
+  setup: string;
+  steps: string[];
+  avoid: string;
+  headingLevel: 2 | 3;
+}) {
+  const Heading = headingLevel === 2 ? "h2" : "h3";
+  return (
+    <>
+      <Heading>Set up</Heading>
+      <p>{setup}</p>
+      <Heading>Move</Heading>
+      <ol className="steps">
+        {steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <Heading>Watch for</Heading>
+      <p>{avoid}</p>
+    </>
+  );
+}
+
+/**
+ * Offers to switch a written exercise to the catalogue entry that now
+ * covers it, then opens that entry's guide.
+ */
+function CatalogueLinkOffer({ id }: { id: string }) {
+  const { settings, sync } = useAccount();
+  const navigate = useNavigate();
+  const link = catalogueLinkFor(settings, id);
+  if (!link) return null;
+  function relink() {
+    const latest = sync.latest(settingsId);
+    if (latest.data?.kind !== "settings") return;
+    const current = catalogueLinkFor(latest.data, id);
+    if (!current) return;
+    if (
+      sync.put(
+        linkToCatalogue(latest.data, id, current.entry),
+        settingsId,
+        latest.revision,
+      )
+    )
+      void navigate({ to: "/guides", search: { exercise: current.entry.id } });
+  }
+  return (
+    <div className="catalogue-link card">
+      <h2>A guide with pictures is available</h2>
+      <p>
+        {link.entry.name} has an illustrated guide and a tutorial video. Use it
+        in your routines and planned sessions in place of this one. Workouts you
+        recorded keep their results.
+      </p>
+      <Button
+        appearance="primary"
+        data-agent-confirm={`Replaces ${link.custom.name} with ${link.entry.name} in your routines and planned sessions`}
+        onClick={relink}
+      >
+        Use the illustrated guide
+      </Button>
+    </div>
+  );
+}
+
+/** A written exercise's guide: demonstration search, records and steps. */
+function WrittenDetail({
+  custom,
+  prescription,
+  headingLevel,
+}: {
+  custom: CustomExercise;
+  prescription?: Exercise;
+  headingLevel: 2 | 3;
+}) {
+  const { settings } = useAccount();
+  return (
+    <div
+      className="exercise-detail is-written"
+      data-feedback-id="guide-written"
+      data-feedback-private
+      data-feedback-redact
+    >
+      <div className="exercise-copy">
+        {/* The Exercises page names it in the eyebrow; the sheet has none. */}
+        {headingLevel === 3 && (
+          <p className="written-by">
+            <Icon name="info" size={16} />
+            {writtenLabel}
+          </p>
+        )}
+        <Button
+          className="video-link"
+          render={
+            <a
+              href={demonstrationSearchUrl(custom.name)}
+              target="_blank"
+              rel="noreferrer"
+            />
+          }
+        >
+          <Icon name="play" size={16} />
+          <span className="video-link-label">
+            <span className="video-link-title">
+              Find a demonstration<span className="visually-hidden"> · </span>
+              <span aria-hidden>{"\u00a0↗"}</span>
+            </span>
+            <span className="video-link-credit">YouTube search</span>
+          </span>
+        </Button>
+        <p className="muted">
+          Search results open on YouTube. Start light and stop if a movement
+          hurts.
+        </p>
+        <RecordingFacts
+          id={custom.id}
+          fallback={libraryExercises(settings).find((e) => e.id === custom.id)}
+          prescription={prescription}
+          headingLevel={headingLevel}
+        />
+        <GuideText {...custom} headingLevel={headingLevel} />
+      </div>
+    </div>
+  );
+}
+
 /** Setup, steps, picture, video and plan details for one exercise. */
 function ExerciseDetail({
   id,
@@ -76,17 +282,17 @@ function ExerciseDetail({
   prescription?: Exercise;
   headingLevel?: 2 | 3;
 }) {
-  const { settings, sync } = useAccount();
+  const { settings } = useAccount();
   const guide = guideFor(id);
-  const Heading = headingLevel === 2 ? "h2" : "h3";
-  const fallback = exercises.find((exercise) => exercise.id === id);
-  const inPlan = settings.routines.flatMap((routine) =>
-    routine.exercises
-      .filter((exercise) => exercise.id === id)
-      .map((exercise) => ({ routine: routine.name, exercise })),
-  );
-  const measured = inPlan[0]?.exercise ?? fallback;
-  const previous = lastExercise(sync.records, id);
+  const custom = guide ? undefined : customExerciseFor(settings, id);
+  if (custom)
+    return (
+      <WrittenDetail
+        custom={custom}
+        prescription={prescription}
+        headingLevel={headingLevel}
+      />
+    );
   if (!guide)
     return (
       <>
@@ -157,45 +363,13 @@ function ExerciseDetail({
         <p className="muted">
           Tutorial opens on YouTube. Start light and stop if a movement hurts.
         </p>
-        {measured && (
-          <div className="fact-list">
-            <Heading>How to record it</Heading>
-            <p>{recordingNotes(measured)}</p>
-            {inPlan.length ? (
-              <ul>
-                {inPlan.map(({ routine, exercise }) => (
-                  <li key={routine}>
-                    <strong>{routine}</strong> · {prescriptionText(exercise)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">
-                Not in your routines. Add it to a routine from Repeating week.
-              </p>
-            )}
-            <p className="previous">
-              Last time:{" "}
-              {previous
-                ? previous.sets
-                    .map((set) =>
-                      setResult(set, previous.prescription, settings.units),
-                    )
-                    .join(" · ")
-                : "Not recorded yet"}
-            </p>
-          </div>
-        )}
-        <Heading>Set up</Heading>
-        <p>{guide.setup}</p>
-        <Heading>Move</Heading>
-        <ol className="steps">
-          {guide.steps.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-        <Heading>Watch for</Heading>
-        <p>{guide.avoid}</p>
+        <RecordingFacts
+          id={id}
+          fallback={libraryExercises(settings).find((e) => e.id === id)}
+          prescription={prescription}
+          headingLevel={headingLevel}
+        />
+        <GuideText {...guide} headingLevel={headingLevel} />
       </div>
     </div>
   );
@@ -206,16 +380,22 @@ function ExerciseDetail({
  * Closing it returns focus to the button and leaves the page state unchanged.
  */
 export function ExerciseHelp({
-  id,
+  id: requested,
   prescription,
 }: {
   id: string;
   /** The prescription being planned or logged, for exercises without a guide. */
   prescription?: Exercise;
 }) {
+  const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide.
+  const id = guideExerciseId(settings, requested);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const name = guideFor(id) ? nameFor(id) : (prescription?.name ?? nameFor(id));
+  const listed = Boolean(guideFor(id) ?? customExerciseFor(settings, id));
+  const name = listed
+    ? nameFor(settings, id)
+    : (prescription?.name ?? nameFor(settings, id));
   useEffect(() => {
     const element = dialog.current;
     return () => element?.close();
@@ -239,7 +419,12 @@ export function ExerciseHelp({
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
       >
-        <div className="sheet-body">
+        <div
+          className="sheet-body"
+          {...(guideFor(id)
+            ? {}
+            : { "data-feedback-private": true, "data-feedback-redact": true })}
+        >
           <div className="sheet-head">
             <h2 id={title}>{name}</h2>
             <Button
@@ -255,8 +440,8 @@ export function ExerciseHelp({
             prescription={prescription}
             headingLevel={3}
           />
-          {/* Only catalogue exercises have a page in Exercises. */}
-          {guideFor(id) && (
+          {/* Catalogue and written exercises have a page in Exercises. */}
+          {listed && (
             <Button
               className="text-link"
               render={
@@ -277,29 +462,50 @@ export function ExerciseHelp({
 }
 
 /** The exercise library, or one exercise when `exercise` is set. */
-export function ExercisesScreen({ exercise }: { exercise?: string }) {
+export function ExercisesScreen({
+  exercise: requested,
+}: {
+  exercise?: string;
+}) {
   const { settings } = useAccount();
+  // A custom exercise switched to the catalogue opens the catalogue guide,
+  // even on a page opened before the switch synced.
+  const exercise = requested && guideExerciseId(settings, requested);
   const selected = exercise ? guideFor(exercise) : undefined;
-  if (selected)
+  const custom =
+    exercise && !selected ? customExerciseFor(settings, exercise) : undefined;
+  if (selected ?? custom) {
+    const id = selected?.id ?? custom?.id ?? "";
+    // A written exercise's name and id belong to the account, so feedback
+    // captures leave the whole page out.
+    const own = custom
+      ? {
+          "data-feedback-private": true,
+          "data-feedback-redact": true,
+        }
+      : {};
     return (
-      <section className="exercise-page">
+      <section className="exercise-page" {...own}>
         <Button
           className="back-link"
           render={<Link to="/guides" search={{}} />}
         >
           <Icon name="back" size={16} /> All exercises
         </Button>
-        <p className="eyebrow">Exercise guide</p>
-        <h1>{nameFor(selected.id)}</h1>
-        <ExerciseDetail id={selected.id} />
+        <p className="eyebrow">{custom ? writtenLabel : "Exercise guide"}</p>
+        <h1>{nameFor(settings, id)}</h1>
+        {custom && <CatalogueLinkOffer id={id} />}
+        <ExerciseDetail id={id} />
       </section>
     );
+  }
+  const library = libraryExercises(settings);
   const order = [
     ...new Set([
       ...settings.routines.flatMap((routine) =>
         routine.exercises.map((item) => item.id),
       ),
-      ...exercises.map((item) => item.id),
+      ...library.map((item) => item.id),
     ]),
   ];
   return (
@@ -308,14 +514,15 @@ export function ExercisesScreen({ exercise }: { exercise?: string }) {
         <p className="eyebrow">Learn the movements</p>
         <h1>Exercises</h1>
         <p className="lede">
-          Read the setup, practise with a light weight, then watch the tutorial.
-          Each guide shows the movement from two angles.
+          Read the setup, practise with a light weight, then watch a
+          demonstration. Illustrated guides show the movement from two angles.
         </p>
       </header>
       <ul className="exercise-grid">
         {order.map((id) => {
-          const base = exercises.find((item) => item.id === id);
+          const base = library.find((item) => item.id === id);
           if (!base) return null;
+          const written = !guideFor(id) && customExerciseFor(settings, id);
           const routines = settings.routines
             .filter((routine) => routine.exercises.some((e) => e.id === id))
             .map((routine) => routine.name);
@@ -329,6 +536,9 @@ export function ExercisesScreen({ exercise }: { exercise?: string }) {
                 <span className="tile-text">
                   <strong>{base.name}</strong>
                   <span className="chips">
+                    {written && (
+                      <span className="chip is-written">{writtenLabel}</span>
+                    )}
                     <span className="chip">
                       {base.mode === "seconds" ? "Timed hold" : "Reps"}
                     </span>
