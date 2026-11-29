@@ -4,7 +4,12 @@ import { AppLinks } from "./app-links";
 import { BrowserFrame, PhoneFrame } from "./device-frames";
 import { apps, type AppId, type ShowcaseApp } from "@/lib/apps";
 import { cn } from "@/lib/utils";
-import { useEffect, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 const previewOffset = 40;
 const viewportMargin = 16;
@@ -79,6 +84,7 @@ export function AppIndex() {
   // Keeps the last preview mounted while it fades out. Nothing mounts until a
   // mouse first hovers a name, so touch visitors never load preview images.
   const [preview, setPreview] = useState<Preview | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const previewVisible =
     hoveredId !== null &&
     preview?.app.id === hoveredId &&
@@ -96,19 +102,51 @@ export function AppIndex() {
 
   useEffect(() => {
     if (!previewVisible) return;
-    function dismiss(event: KeyboardEvent) {
-      if (event.key === "Escape") setHoveredId(null);
-    }
     function hide() {
       setHoveredId(null);
     }
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") hide();
+    }
+    // The preview ignores pointer events so clicks reach the names under it.
+    // Its on-screen bounds still count as hovering, so the pointer can move
+    // onto it; outside them, the name under the pointer decides what shows.
+    function track(event: PointerEvent) {
+      if (event.pointerType !== "mouse") return;
+      const bounds =
+        previewRef.current?.firstElementChild?.getBoundingClientRect();
+      if (
+        bounds &&
+        event.clientX >= bounds.left &&
+        event.clientX <= bounds.right &&
+        event.clientY >= bounds.top &&
+        event.clientY <= bounds.bottom
+      )
+        return;
+      const row =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-app-id]")
+          : null;
+      const app = apps.find((candidate) => candidate.id === row?.dataset.appId);
+      if (!app) return hide();
+      if (app.id === hoveredId) return;
+      setHoveredId(app.id);
+      if (!openIds.has(app.id))
+        setPreview(placePreview(app, event.clientX, event.clientY));
+    }
     document.addEventListener("keydown", dismiss);
+    document.addEventListener("pointermove", track);
+    document.documentElement.addEventListener("pointerleave", hide);
     window.addEventListener("scroll", hide, { passive: true });
+    window.addEventListener("resize", hide);
     return () => {
       document.removeEventListener("keydown", dismiss);
+      document.removeEventListener("pointermove", track);
+      document.documentElement.removeEventListener("pointerleave", hide);
       window.removeEventListener("scroll", hide);
+      window.removeEventListener("resize", hide);
     };
-  }, [previewVisible]);
+  }, [previewVisible, hoveredId, openIds]);
 
   function toggle(id: AppId) {
     setOpenIds((current) => {
@@ -118,10 +156,9 @@ export function AppIndex() {
     });
   }
 
-  function showPreview(event: PointerEvent, app: ShowcaseApp) {
-    if (event.pointerType !== "mouse") return;
-    // Returning from the preview to its own name keeps it where it is.
-    if (hoveredId === app.id) return;
+  function showPreview(event: ReactPointerEvent, app: ShowcaseApp) {
+    // While a preview shows, the document pointer tracker handles changes.
+    if (event.pointerType !== "mouse" || previewVisible) return;
     setHoveredId(app.id);
     // An open row already shows its screenshots, so let the old preview fade.
     if (openIds.has(app.id)) return;
@@ -129,7 +166,7 @@ export function AppIndex() {
   }
 
   return (
-    <div onPointerLeave={() => setHoveredId(null)}>
+    <>
       <ol id="apps" className="scroll-mt-16 border-t border-foreground">
         {apps.map((app) => {
           const open = openIds.has(app.id);
@@ -144,6 +181,7 @@ export function AppIndex() {
                 <button
                   type="button"
                   id={`${app.id}-title`}
+                  data-app-id={app.id}
                   aria-expanded={open}
                   aria-controls={panelId}
                   onClick={() => toggle(app.id)}
@@ -180,7 +218,6 @@ export function AppIndex() {
                 role="region"
                 aria-labelledby={`${app.id}-title`}
                 hidden={!open}
-                onPointerEnter={() => setHoveredId(null)}
                 className="pb-12"
               >
                 {open ? <IndexDetails app={app} /> : null}
@@ -192,13 +229,12 @@ export function AppIndex() {
 
       {preview ? (
         <div
+          ref={previewRef}
           aria-hidden="true"
           style={{ left: preview.left, top: preview.top, width: preview.width }}
           className={cn(
-            "fixed z-30 hidden transition-opacity duration-200 lg:block",
-            previewVisible
-              ? "pointer-events-auto opacity-100"
-              : "pointer-events-none opacity-0",
+            "pointer-events-none fixed z-30 hidden transition-opacity duration-200 lg:block",
+            previewVisible ? "opacity-100" : "opacity-0",
           )}
         >
           <PhoneFrame
@@ -211,7 +247,7 @@ export function AppIndex() {
           />
         </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
