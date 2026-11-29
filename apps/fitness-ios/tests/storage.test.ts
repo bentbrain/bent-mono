@@ -70,6 +70,12 @@ function olderBuild(sqlite: SQLite, queued: Pending[], snapshot = records) {
   sqlite.query("INSERT OR REPLACE INTO device (key, value) VALUES (?, ?)").run("reminders", "on");
 }
 
+/** The snapshot an older build reads, with its own query. */
+function olderSnapshot(sqlite: SQLite) {
+  const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null;
+  return row ? (JSON.parse(row.records) as unknown) : null;
+}
+
 describe("device storage", () => {
   test("a fresh install keeps records, queued changes and the stored contract in its own tables", () => {
     const { db, rows } = device();
@@ -94,14 +100,15 @@ describe("device storage", () => {
     expect(tables).not.toContain("pending");
   });
 
-  test("opening moves an older build's snapshot and queue in, and leaves it nothing to read or send", () => {
+  test("opening copies an older build's snapshot and moves its queue in", () => {
     const { sqlite, db, rows } = device();
     olderBuild(sqlite, [change(operation(1), 1), change(operation(2), 2)]);
     openTables(db);
     const storage = tableStorage(() => db);
     expect(storage.readSnapshot(owner)).toEqual(records);
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
-    expect(rows("snapshots")).toEqual([]);
+    // The older build keeps a snapshot it can open with, and nothing to send.
+    expect(olderSnapshot(sqlite)).toEqual(records);
     expect(rows("pending")).toEqual([]);
     // Drafts and this iPhone's settings stay where every build reads them,
     // with the marker that this build keeps the account's records.
@@ -110,26 +117,47 @@ describe("device storage", () => {
     expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
   });
 
-  test("opening again moves only what an older build added since", () => {
+  test("opening again takes only what an older build changed since", () => {
     const { sqlite, db, rows } = device();
     olderBuild(sqlite, [change(operation(1), 1)]);
     openTables(db);
     const storage = tableStorage(() => db);
     storage.writeSnapshot(owner, [], 5);
     storage.acknowledge(owner, operation(1), []);
+    // The copy this build took stays behind and never replaces newer records.
     openTables(db);
     expect(storage.readSnapshot(owner)).toEqual([]);
     expect(storage.readPending(owner)).toEqual([]);
+    expect(olderSnapshot(sqlite)).toEqual(records);
 
-    // An older build installed over this one queues a change, then this
-    // build is installed again.
-    olderBuild(sqlite, [change(operation(3), 3)]);
+    // An older build installed over this one loads newer records and
+    // queues a change, then this build is installed again.
+    const newer = [{ ...records[0], revision: 4 }] as RecordEntry[];
+    olderBuild(sqlite, [change(operation(3), 3)], newer);
     openTables(db);
     expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(3)]);
-    // The older build's snapshot is the newer one, so it replaces this build's.
-    expect(storage.readSnapshot(owner)).toEqual(records);
-    expect(rows("snapshots")).toEqual([]);
+    // The older build's snapshot changed since the copy, so it's newer.
+    expect(storage.readSnapshot(owner)).toEqual(newer);
     expect(rows("pending")).toEqual([]);
+    // And once this build loads again, that copy stays behind.
+    storage.writeSnapshot(owner, records, 5);
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+  });
+
+  test("an older build installed after a raise opens with the snapshot it can read", () => {
+    const { sqlite, db } = device();
+    olderBuild(sqlite, []);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    // This build loads records that use contract 5.
+    const raised = [{ ...records[0], revision: 9 }] as RecordEntry[];
+    storage.writeSnapshot(owner, raised, 5);
+    // The older build reads its own table, as builds before contract 5 do,
+    // and finds its snapshot, so it opens and reaches Settings.
+    const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null;
+    expect(row ? JSON.parse(row.records) : null).toEqual(records);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
   });
 
   test("signing out deletes the account's snapshot, queue, drafts and contract", () => {
@@ -142,6 +170,8 @@ describe("device storage", () => {
     storage.addPending(other, change(operation(2), 2));
     forgetAccountIn(db, owner);
     expect(storage.readSnapshot(owner)).toBeNull();
+    // The older build's snapshot copy goes too.
+    expect(olderSnapshot(sqlite)).toBeNull();
     expect(storage.readPending(owner)).toEqual([]);
     expect(storage.readContract(owner)).toBeNull();
     expect(rows("drafts").map((row) => (row as { owner: string }).owner)).toEqual([other]);

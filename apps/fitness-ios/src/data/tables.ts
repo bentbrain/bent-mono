@@ -61,36 +61,74 @@ const legacyTables = ["snapshots", "pending"] as const;
 export const recordsMarker = "fitness:records:v2";
 const markerNote = "Changes a newer bent Fitness build had not saved yet.";
 
-/** The marker's value for `owner`: a note and the account's queue. */
-function markerValue(db: Database, owner: string) {
+/**
+ * A checksum of a snapshot's text, to tell an older build's snapshot this
+ * build already copied from one that build wrote since.
+ */
+function snapshotChecksum(text: string) {
+  // cyrb53: a fast 53-bit string hash.
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${text.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16)}`;
+}
+
+const markerRow = z.object({ value: z.string() });
+const markerFields = z.object({ snapshot: z.string().optional() });
+
+/** The checksum of the older build's snapshot the marker says this build copied. */
+function copiedSnapshot(db: Database, owner: string) {
+  const row = db.getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, recordsMarker);
+  if (!row) return undefined;
+  try {
+    const parsed = markerFields.safeParse(JSON.parse(markerRow.parse(row).value));
+    return parsed.success ? parsed.data.snapshot : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The marker's value for `owner`: a note, the account's queue and the
+ * checksum of the older build's snapshot this build last copied.
+ */
+function markerValue(db: Database, owner: string, snapshot: string | undefined) {
   const pending = db
     .getAllSync("SELECT item FROM pending_v2 WHERE owner = ? ORDER BY at, operation_id", owner)
     .map((row): unknown => JSON.parse(rowSchema.parse(row).item));
-  return JSON.stringify({ note: markerNote, pending });
+  return JSON.stringify({ note: markerNote, pending, ...(snapshot ? { snapshot } : {}) });
 }
 
 /**
  * Marks that this build keeps records for `owner`, with the account's
  * current queue. An update, never a delete, so the trigger doesn't fire.
  */
-function mark(db: Database, owner: string) {
+function mark(db: Database, owner: string, snapshot = copiedSnapshot(db, owner)) {
   db.runSync(
     "INSERT INTO drafts (owner, key, value) VALUES (?, ?, ?) ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value",
     owner,
     recordsMarker,
-    markerValue(db, owner),
+    markerValue(db, owner, snapshot),
   );
 }
 
 /**
- * Creates the tables, then moves any snapshots and queued changes an older
- * build left into this build's tables, in one transaction. Moving, not
- * copying, means an older build never sends a change this build sent. A
- * queued change keeps its place. A snapshot an older build left is newer
- * than this build's, since each move empties the older build's table, so
- * it replaces this build's. Running it again moves only what an older
- * build added since. Records kept for an account whose marker is gone,
- * because an older build signed it out, are deleted.
+ * Creates the tables, then takes in what an older build left, in one
+ * transaction. Queued changes move: an older build never sends a change
+ * this build sent, and each keeps its place. Snapshots are copied and
+ * stay, so an older build installed over this one still opens with the
+ * records it can read, and the marker keeps the copied snapshot's
+ * checksum. A snapshot that differs from it was written by an older build
+ * since, so it is newer and replaces this build's; one that matches is
+ * left alone. Running it again takes only what an older build added since.
+ * Records kept for an account whose marker is gone, because an older
+ * build signed it out, are deleted.
  */
 export function openTables(db: Database) {
   db.execSync(`
@@ -131,10 +169,17 @@ export function openTables(db: Database) {
     }
     if (present.has("snapshots")) {
       markMoved(db, "snapshots");
-      db.runSync(
-        "INSERT INTO snapshots_v2 (owner, records) SELECT owner, records FROM snapshots WHERE true ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
-      );
-      db.runSync("DELETE FROM snapshots");
+      for (const row of db.getAllSync("SELECT owner, records FROM snapshots")) {
+        const legacy = z.object({ owner: z.string(), records: z.string() }).parse(row);
+        const checksum = snapshotChecksum(legacy.records);
+        if (copiedSnapshot(db, legacy.owner) === checksum) continue;
+        db.runSync(
+          "INSERT INTO snapshots_v2 (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
+          legacy.owner,
+          legacy.records,
+        );
+        mark(db, legacy.owner, checksum);
+      }
     }
     // An account whose marker is gone was signed out by an older build.
     // Drafts left for it now were typed since, so they stay.
@@ -271,8 +316,15 @@ export function tableDrafts(db: () => Database) {
 
 /** Deletes everything `db` keeps for the account. */
 export function forgetAccountIn(db: Database, owner: string) {
+  const legacy = db
+    .getAllSync(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${legacyTables.map(() => "?").join(", ")})`,
+      ...legacyTables,
+    )
+    .map((row) => z.object({ name: z.string() }).parse(row).name);
   db.withTransactionSync(() => {
-    for (const table of ["snapshots_v2", "pending_v2", "drafts", "contracts"])
+    // An older build's snapshot copy goes too.
+    for (const table of ["snapshots_v2", "pending_v2", "drafts", "contracts", ...legacy])
       db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
   });
 }
