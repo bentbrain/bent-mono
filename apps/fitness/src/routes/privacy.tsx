@@ -49,7 +49,9 @@ function Privacy() {
         values that were still waiting are deleted too; the app warns you first
         and offers to export them. If your account doesn't open, Sign out on
         that screen ends the sign-in and leaves that copy on the iPhone; sign in
-        and sign out from Settings to remove it.
+        and sign out from Settings to remove it. When Fitness has been updated
+        and the app asks you to update it, install the current version first,
+        then sign in and sign out from Settings to remove the copy.
       </p>
 
       <h2>What Apple Health sync reads</h2>

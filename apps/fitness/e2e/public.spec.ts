@@ -191,6 +191,11 @@ test("serves the privacy policy without provider configuration", async ({
     ),
   ).toBeVisible();
   await expect(
+    page.getByText(
+      "When Fitness has been updated and the app asks you to update it, install the current version first, then sign in and sign out from Settings to remove the copy.",
+    ),
+  ).toBeVisible();
+  await expect(
     page.getByRole("heading", { name: "Account services need setup." }),
   ).toHaveCount(0);
 });
