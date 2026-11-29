@@ -27,14 +27,25 @@ export default ts.config(
   {
     // Browser agents only see UI SDK components, so the app builds every
     // control from them.
-    files: ["src/**/*.tsx"],
+    files: ["src/**/*.ts", "src/**/*.tsx"],
     rules: {
       "no-restricted-syntax": [
         "error",
-        ...Object.entries(rawControls).map(([element, instead]) => ({
-          selector: `JSXOpeningElement[name.name="${element}"]`,
-          message: `Browser agents can't see a raw <${element}>. Use ${instead}.`,
-        })),
+        ...Object.entries(rawControls).flatMap(([element, instead]) => [
+          {
+            selector: `JSXOpeningElement[name.name="${element}"]`,
+            message: `Browser agents can't see a raw <${element}>. Use ${instead}.`,
+          },
+          {
+            selector: `CallExpression[callee.property.name="createElement"][arguments.0.value="${element}"], CallExpression[callee.name="createElement"][arguments.0.value="${element}"]`,
+            message: `Browser agents can't see a raw <${element}>. Use ${instead}.`,
+          },
+        ]),
+        {
+          selector: "ImportExpression[source.value=/^@base-ui\\//]",
+          message:
+            "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
+        },
       ],
       "no-restricted-imports": [
         "error",

@@ -20,7 +20,7 @@ const claudeSetup =
 const inTheBrowser = `
 ## In the browser
 
-While the person is signed in, Fitness registers \`snapshot\`, \`query\` and \`act\` tools through WebMCP for an agent built into their browser. A step names a control by its label. When a label's words also appear in another label, put the control's region first: \`Main navigation > Week\`, \`Page sections > Sessions\` or \`App header > Settings\`. Removing, resetting, exporting and the other changes that are hard to undo wait for the person to choose Allow in the app.
+While the person is signed in, Fitness registers \`snapshot\`, \`query\` and \`act\` tools through WebMCP for an agent built into their browser. A step names a control by its label. When a label's words also appear in another label, put the control's region first: \`Main navigation > Week\`, \`Page sections > Sessions\` or \`App header > Settings\`. Controls the app marks for approval, such as removing an entry, resetting a week or exporting the account's data, wait for the person to choose Allow in the app. The person chooses equipment photos to upload.
 `;
 
 export function assistantGuide({
