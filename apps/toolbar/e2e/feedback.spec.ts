@@ -86,7 +86,7 @@ test('new user creates a project, customizes its theme, and gets the installatio
   await expect(email).toHaveValue(enteredEmail);
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCSS(
     'background-color',
-    'rgb(40, 112, 255)',
+    'rgb(250, 250, 250)',
   );
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCSS(
     'color',
@@ -96,6 +96,9 @@ test('new user creates a project, customizes its theme, and gets the installatio
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'light');
   await expect.poll(() => textContrast(email)).toBeGreaterThanOrEqual(4.5);
   await expect(email).toHaveValue(enteredEmail);
+  expect(
+    await page.evaluate(async () => (await document.fonts.load('12px "Geist Sans"')).length),
+  ).toBeGreaterThan(0);
   expect(
     await page.evaluate(async () => (await document.fonts.load('12px "Geist Mono"')).length),
   ).toBeGreaterThan(0);
@@ -149,7 +152,7 @@ test('new user creates a project, customizes its theme, and gets the installatio
     await expect.poll(() => textContrast(tab)).toBeGreaterThanOrEqual(4.5);
   await expect(page.getByRole('button', { name: 'Send to agent', exact: true })).toHaveCSS(
     'background-color',
-    'rgb(40, 112, 255)',
+    'rgb(250, 250, 250)',
   );
   await expect(page.getByRole('button', { name: 'Send to agent', exact: true })).toHaveCSS(
     'color',
@@ -183,13 +186,13 @@ test('new user creates a project, customizes its theme, and gets the installatio
   await expect.poll(() => textContrast(secondary)).toBeGreaterThanOrEqual(4.5);
   await page.getByRole('tab', { name: 'dark', exact: true }).click();
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.getByRole('button', { name: 'Use #72865d', exact: true }).click();
+  await page.getByRole('button', { name: 'Use #047857', exact: true }).click();
   await page.getByRole('button', { name: 'Save appearance', exact: true }).click();
   await expect(page.getByText('All changes saved')).toBeVisible();
   const state = await page.request.get('/api/projects');
   const result = z.object({ projects: z.array(projectSchema) }).parse(await state.json());
   expect(result.projects[0]?.theme.mode).toBe('dark');
-  expect(result.projects[0]?.theme.accent).toBe('#72865d');
+  expect(result.projects[0]?.theme.accent).toBe('#047857');
   const project = result.projects[0];
   if (!project) throw new Error('Project missing.');
   const createdThread = await page.request.post(`/api/projects/${project.id}/threads`, {
@@ -399,7 +402,7 @@ test('isolated toolbar shares the service session and completes the feedback-to-
   const font = await frame
     .getByText('Proposed spacing change is ready. Please review the diff.')
     .evaluate((element) => getComputedStyle(element).fontSize);
-  expect(font).toBe('12px');
+  expect(font).toBe('13px');
   const inaccessible = await page.evaluate(
     () => document.querySelector('[data-feedback-host]')?.shadowRoot === null,
   );

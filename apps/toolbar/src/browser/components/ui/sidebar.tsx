@@ -70,7 +70,7 @@ function SidebarProvider({ className, children, ...props }: React.ComponentProps
       <div
         data-slot="sidebar-wrapper"
         className={cn(
-          'group/sidebar-wrapper flex min-h-svh w-full [--sidebar-width:14rem]',
+          'group/sidebar-wrapper flex min-h-svh w-full [--sidebar-width:15rem]',
           className,
         )}
         {...props}
@@ -234,7 +234,7 @@ function SidebarMenuButton({
       {
         type: 'button',
         className: cn(
-          'peer/menu-button flex h-10 w-full min-w-0 items-center gap-3 overflow-hidden rounded-md p-2 text-left text-xs font-normal text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-active:bg-secondary/60 data-active:font-medium data-active:text-secondary-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
+          'peer/menu-button flex h-9 w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-left text-[13px] font-normal text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-active:bg-secondary data-active:font-medium data-active:text-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
           className,
         ),
       },

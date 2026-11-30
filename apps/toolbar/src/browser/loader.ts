@@ -129,7 +129,7 @@ export function mountFeedback(options: FeedbackOptions): { destroy(): void } {
   document.documentElement.append(host);
   const highlight = document.createElement('div');
   highlight.style.cssText =
-    'position:fixed;pointer-events:none;border:2px solid #e66b42;background:rgba(230,107,66,.08);border-radius:4px;display:none;box-sizing:border-box;';
+    'position:fixed;pointer-events:none;border:2px solid #171717;background:rgba(23,23,23,.08);border-radius:6px;display:none;box-sizing:border-box;';
   shadow.append(highlight);
   let selecting = false;
   let marked: Element | null = null;

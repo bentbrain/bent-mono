@@ -71,108 +71,114 @@ function Auth({
     }
   }
   return (
-    <div className="flex min-h-dvh items-center justify-center px-6 py-6 sm:py-12">
-      <section className="w-full max-w-[360px]">
-        <Brand />
-        <form onSubmit={(event) => void submit(event)} className="mt-6 grid gap-4 sm:mt-8 sm:gap-6">
-          <div>
-            <h2 className="text-[28px] font-medium tracking-[-.8px]">
-              {signup ? 'Create account' : 'Sign in'}
-            </h2>
-            <p className="mt-2 text-sm text-muted-foreground [@media(max-height:699px)]:hidden">
-              Manage feedback projects, install the toolbar and connect a local coding agent through
-              MCP.
-            </p>
-          </div>
-          {github ? (
-            <Button
-              type="button"
-              className="h-10"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void request('/api/auth/sign-in/social', {
-                  method: 'POST',
-                  body: { provider: 'github', callbackURL: window.location.href },
-                })
-                  .then((data) => {
-                    const response = z.object({ url: z.url() }).parse(data);
-                    const destination = new URL(response.url);
-                    if (destination.origin !== 'https://github.com')
-                      throw new Error('Invalid GitHub sign-in URL.');
-                    window.location.assign(destination.href);
+    <div className="flex min-h-dvh items-center justify-center bg-background px-5 py-4 sm:px-6 sm:py-12">
+      <section className="w-full max-w-[400px]">
+        <div className="sm:rounded-2xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-sm">
+          <Brand />
+          <form
+            onSubmit={(event) => void submit(event)}
+            className="mt-5 grid gap-4 sm:mt-7 sm:gap-5"
+          >
+            <div>
+              <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+                {signup ? 'Create account' : 'Sign in'}
+              </h2>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground [@media(max-height:699px)]:hidden">
+                Manage feedback projects, install the toolbar and connect a local coding agent
+                through MCP.
+              </p>
+            </div>
+            {github ? (
+              <Button
+                type="button"
+                className="h-10"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  void request('/api/auth/sign-in/social', {
+                    method: 'POST',
+                    body: { provider: 'github', callbackURL: window.location.href },
                   })
-                  .catch((failure: unknown) => {
-                    setError(messageOf(failure));
-                    setBusy(false);
-                  });
-              }}
-            >
-              Continue with GitHub <ArrowUpRight />
-            </Button>
-          ) : null}
-          {localPassword ? (
-            <div className="grid gap-5">
-              {signup ? (
-                <Field label="Name" id="name">
+                    .then((data) => {
+                      const response = z.object({ url: z.url() }).parse(data);
+                      const destination = new URL(response.url);
+                      if (destination.origin !== 'https://github.com')
+                        throw new Error('Invalid GitHub sign-in URL.');
+                      window.location.assign(destination.href);
+                    })
+                    .catch((failure: unknown) => {
+                      setError(messageOf(failure));
+                      setBusy(false);
+                    });
+                }}
+              >
+                Continue with GitHub <ArrowUpRight />
+              </Button>
+            ) : null}
+            {localPassword ? (
+              <div className="grid gap-4">
+                {signup ? (
+                  <Field label="Name" id="name">
+                    <Input
+                      id="name"
+                      name="name"
+                      placeholder="Alex Morgan"
+                      autoComplete="name"
+                      maxLength={60}
+                      required
+                      className="h-10 bg-background"
+                    />
+                  </Field>
+                ) : null}
+                <Field label="Email address" id="email">
                   <Input
-                    id="name"
-                    name="name"
-                    placeholder="Alex Morgan"
-                    autoComplete="name"
-                    maxLength={60}
+                    id="email"
+                    name="email"
+                    type="email"
+                    placeholder="you@example.com"
+                    autoComplete="email"
                     required
-                    className="h-10"
+                    className="h-10 bg-background"
                   />
                 </Field>
-              ) : null}
-              <Field label="Email address" id="email">
-                <Input
-                  id="email"
-                  name="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  required
-                  className="h-10"
-                />
-              </Field>
-              <Field label="Password" id="password" hint="At least 12 characters.">
-                <Input
-                  id="password"
-                  name="password"
-                  type="password"
-                  placeholder="Password"
-                  autoComplete={signup ? 'new-password' : 'current-password'}
-                  minLength={12}
-                  maxLength={200}
-                  required
-                  className="h-10"
-                />
-              </Field>
-              {error ? (
-                <p role="alert" className="text-xs leading-5 text-destructive">
-                  {error}
-                </p>
-              ) : null}
-              <Button type="submit" className="h-10" disabled={busy}>
-                {busy ? <Loader2 className="animate-spin" /> : null}
-                {signup ? 'Create account' : 'Sign in'}
-                <ArrowUpRight />
-              </Button>
-            </div>
-          ) : error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </form>
-        <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-2 sm:mt-6">
+                <Field label="Password" id="password" hint="At least 12 characters.">
+                  <Input
+                    id="password"
+                    name="password"
+                    type="password"
+                    placeholder="Password"
+                    autoComplete={signup ? 'new-password' : 'current-password'}
+                    minLength={12}
+                    maxLength={200}
+                    required
+                    className="h-10 bg-background"
+                  />
+                </Field>
+                {error ? (
+                  <p role="alert" className="text-xs leading-5 text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+                <Button type="submit" className="h-10" disabled={busy}>
+                  {busy ? <Loader2 className="animate-spin" /> : null}
+                  {signup ? 'Create account' : 'Sign in'}
+                  <ArrowUpRight />
+                </Button>
+              </div>
+            ) : error ? (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </form>
+        </div>
+        <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-2 sm:mt-5">
           {allowSignup ? (
             <Button
               variant="link"
               size="xs"
               type="button"
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => {
                 setSignup(!signup);
                 setError('');
@@ -187,7 +193,8 @@ function Auth({
             className={buttonVariants({
               variant: 'ghost',
               size: 'xs',
-              className: 'underline-offset-4 hover:underline',
+              className:
+                'text-muted-foreground underline-offset-4 hover:text-foreground hover:underline',
             })}
           >
             <svg
@@ -251,7 +258,7 @@ function Consent({
               {error}
             </p>
           ) : null}
-          <p className="text-xs leading-6 text-muted-foreground">
+          <p className="text-[13px] leading-6 text-muted-foreground">
             {info?.denied
               ? 'Close this window.'
               : info?.authorized
@@ -260,11 +267,13 @@ function Consent({
                   ? `${info.projectName} on ${info.parentOrigin}`
                   : 'Allow CLI and MCP tools to use your account permissions.'}
           </p>
-          <p className="text-xs font-medium">Approval code: {grant}</p>
+          <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs font-medium text-foreground">
+            Approval code: {grant}
+          </p>
           <p className="text-xs text-muted-foreground">
             Only approve this code if it matches the code in your toolbar or terminal.
           </p>
-          <div className="grid gap-3 rounded-lg border bg-muted/40 p-4 text-xs text-secondary-foreground">
+          <div className="grid gap-2.5 rounded-lg border border-border bg-muted/40 p-4 text-xs text-foreground">
             <span className="flex gap-2">
               <Check className="size-3.5" />
               {info?.kind === 'embed'
@@ -413,7 +422,7 @@ export function SessionBoundary() {
       .catch((failure: unknown) => toast.error(messageOf(failure)));
   return (
     <TooltipProvider>
-      <Toaster position="bottom-center" richColors />
+      <Toaster position="bottom-center" />
       {error ? (
         <Empty title="Couldn't open Feedback." description={error} />
       ) : !ready ? (

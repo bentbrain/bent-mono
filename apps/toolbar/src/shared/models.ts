@@ -32,8 +32,8 @@ const colorSchema = z.string().regex(/^#[\da-fA-F]{6}$/, 'Use a six-digit hex co
 export const themeSchema = z
   .object({
     mode: z.enum(['light', 'dark', 'system']).default('system'),
-    accent: colorSchema.default('#0647ff'),
-    radius: z.enum(['square', 'soft', 'round']).default('square'),
+    accent: colorSchema.default('#171717'),
+    radius: z.enum(['square', 'soft', 'round']).default('soft'),
     density: z.enum(['comfortable', 'compact']).default('comfortable'),
     placement: z.enum(['bottom-right', 'bottom-left']).default('bottom-right'),
   })

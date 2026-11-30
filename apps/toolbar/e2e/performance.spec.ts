@@ -247,16 +247,24 @@ for (const surface of ['toolbar', 'dashboard']) {
       await expect(notification).toBeVisible({ timeout: 1500 });
       for (const mode of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: mode === 'light' ? 'light' : 'dark' });
-        await expect(notification).toHaveCSS('border-radius', '0px');
+        await expect(notification).toHaveCSS('border-radius', '10px');
         await expect(notification).toHaveCSS(
           'background-color',
-          mode === 'light' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)',
+          mode === 'light' ? 'rgb(255, 255, 255)' : 'rgb(17, 17, 17)',
         );
-        const accent = mode === 'light' ? 'rgb(6, 71, 255)' : 'rgb(40, 112, 255)';
-        await expect(notification).toHaveCSS('color', accent);
-        await expect(notification).toHaveCSS('border-color', accent);
-        await expect(notification.locator('[data-icon]')).toHaveCSS('color', accent);
-        await expect(notification).toHaveCSS('font-family', /Geist Mono/);
+        await expect(notification).toHaveCSS(
+          'color',
+          mode === 'light' ? 'rgb(23, 23, 23)' : 'rgb(237, 237, 237)',
+        );
+        await expect(notification).toHaveCSS(
+          'border-color',
+          mode === 'light' ? 'rgb(229, 229, 229)' : 'rgb(38, 38, 38)',
+        );
+        await expect(notification.locator('[data-icon]')).toHaveCSS(
+          'color',
+          mode === 'light' ? 'rgb(23, 23, 23)' : 'rgb(250, 250, 250)',
+        );
+        await expect(notification).toHaveCSS('font-family', /Geist Sans/);
       }
     } finally {
       reads.release();

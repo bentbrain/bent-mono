@@ -29,21 +29,33 @@ import { MessageReactions } from './message-reactions.js';
 export type Work = z.infer<typeof publicJobSchema>;
 export function Brand({ small = false }: { small?: boolean }) {
   return (
-    <div
-      className={cn(
-        'flex min-w-0 items-center gap-2.5 text-xl font-semibold tracking-tight',
-        small && 'text-sm',
-      )}
-    >
+    <div className={cn('flex min-w-0 items-center gap-2.5', small ? 'gap-2.5' : 'gap-3')}>
       <span
         className={cn(
-          'grid size-8 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground',
-          small && 'size-7 rounded-lg',
+          'grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-xs',
+          small && 'size-8 rounded-lg',
         )}
       >
-        <MessageCircle className="size-4" />
+        <MessageCircle className={cn('size-4', !small && 'size-[18px]')} />
       </span>
-      <span className="truncate">toolbar.bent.build</span>
+      <span className="min-w-0">
+        <span
+          className={cn(
+            'block truncate font-semibold tracking-tight text-foreground',
+            small ? 'text-sm leading-tight' : 'text-lg leading-tight',
+          )}
+        >
+          Feedback
+        </span>
+        <span
+          className={cn(
+            'block truncate text-muted-foreground',
+            small ? 'text-[11px] leading-tight' : 'text-xs leading-tight',
+          )}
+        >
+          toolbar.bent.build
+        </span>
+      </span>
     </div>
   );
 }
@@ -57,11 +69,11 @@ export function Person({
   small?: boolean;
 }) {
   return (
-    <Avatar className={cn('size-8', small && 'size-7')}>
+    <Avatar className={cn('size-8 border border-border', small && 'size-7')}>
       <AvatarFallback
         className={cn(
-          'bg-secondary text-[10px] text-secondary-foreground',
-          agent && 'rounded-lg text-primary',
+          'bg-secondary text-[11px] font-medium text-secondary-foreground',
+          agent && 'rounded-lg bg-primary/10 text-foreground',
         )}
       >
         {agent ? <Bot className="size-3.5" /> : initials(name)}
@@ -79,11 +91,13 @@ export function PageHeading({
   children?: ReactNode;
 }) {
   return (
-    <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
       <div>
-        <h1 className="text-[28px] font-medium tracking-[-1px] sm:text-[30px]">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[26px]">
+          {title}
+        </h1>
         {description ? (
-          <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{description}</p>
         ) : null}
       </div>
       {children}
@@ -102,10 +116,12 @@ export function Section({
   className?: string;
 }) {
   return (
-    <Card className={cn('min-w-0 gap-0 rounded-xl py-0 shadow-none', className)}>
-      <CardHeader className="border-b px-6 py-5">
-        <CardTitle className="text-base font-medium">{title}</CardTitle>
-        {description ? <CardDescription className="text-xs">{description}</CardDescription> : null}
+    <Card className={cn('min-w-0 gap-0 rounded-xl py-0 shadow-2xs', className)}>
+      <CardHeader className="border-b border-border px-6 py-4">
+        <CardTitle className="text-[15px] font-semibold tracking-tight">{title}</CardTitle>
+        {description ? (
+          <CardDescription className="text-[13px]">{description}</CardDescription>
+        ) : null}
       </CardHeader>
       <CardContent className="p-6">{children}</CardContent>
     </Card>
@@ -127,13 +143,15 @@ export function Empty({
       <EmptyHeader className="gap-3">
         <EmptyMedia
           variant="icon"
-          className="mb-1 size-12 rounded-2xl border bg-muted/50 text-secondary-foreground"
+          className="mb-1 size-11 rounded-xl border border-border bg-muted/60 text-foreground shadow-2xs"
         >
           {symbol ?? <MessageCircle className="size-5" />}
         </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyTitle className="text-sm font-semibold">{title}</EmptyTitle>
         {description ? (
-          <EmptyDescription className="max-w-xs text-xs leading-6">{description}</EmptyDescription>
+          <EmptyDescription className="max-w-xs text-[13px] leading-relaxed">
+            {description}
+          </EmptyDescription>
         ) : null}
       </EmptyHeader>
       {children ? <EmptyContent>{children}</EmptyContent> : null}
@@ -145,8 +163,8 @@ export function Code({ children, copy = true }: { children: string; copy?: boole
     <div className="relative">
       <pre
         className={cn(
-          'overflow-x-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-4 font-mono text-[11px] leading-6 text-secondary-foreground',
-          copy && 'pr-12',
+          'overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg border border-border bg-muted/50 p-3.5 font-mono text-xs leading-6 text-foreground',
+          copy && 'pr-11',
         )}
       >
         {children}
@@ -155,7 +173,7 @@ export function Code({ children, copy = true }: { children: string; copy?: boole
         <Button
           variant="ghost"
           size="icon-xs"
-          className="absolute right-2 top-2 text-muted-foreground"
+          className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
           aria-label="Copy code"
           onClick={() =>
             void navigator.clipboard.writeText(children).then(
@@ -164,7 +182,7 @@ export function Code({ children, copy = true }: { children: string; copy?: boole
             )
           }
         >
-          <Copy className="size-3" />
+          <Copy className="size-3.5" />
         </Button>
       ) : null}
     </div>
@@ -185,7 +203,7 @@ export function Choice({
 }) {
   return (
     <Field>
-      <FieldLabel className="text-xs text-secondary-foreground">{label}</FieldLabel>
+      <FieldLabel className="text-xs font-medium text-foreground">{label}</FieldLabel>
       <Select
         value={value}
         onValueChange={(next) => {
@@ -194,7 +212,10 @@ export function Choice({
         items={options}
         disabled={disabled}
       >
-        <SelectTrigger className="w-full min-w-0 max-w-full bg-card" aria-label={label}>
+        <SelectTrigger
+          className="h-9 w-full min-w-0 max-w-full bg-card text-[13px]"
+          aria-label={label}
+        >
           <SelectValue data-feedback-content />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
@@ -220,7 +241,15 @@ export function IconAction({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} />}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={label}
+            onClick={onClick}
+          />
+        }
       >
         {children}
       </TooltipTrigger>
@@ -246,13 +275,13 @@ export function JobBadge({ job }: { job: Work }) {
     <Badge
       variant="secondary"
       className={cn(
-        'border-0 text-[10px]',
+        'h-5 border-0 px-2 text-[11px] font-medium capitalize',
         delivery?.stage === 'verified'
-          ? 'bg-green-50 text-green-800'
+          ? 'bg-emerald-500/12 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
           : job.attention
-            ? 'bg-orange-50 text-orange-700'
+            ? 'bg-amber-500/12 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300'
             : job.status === 'review'
-              ? 'bg-indigo-50 text-indigo-600'
+              ? 'bg-blue-500/12 text-blue-800 dark:bg-blue-500/15 dark:text-blue-300'
               : '',
       )}
     >
@@ -264,9 +293,7 @@ function DeliveryDetails({ job }: { job: Work }) {
   const delivery = job.delivery?.details;
   if (!delivery)
     return job.status === 'review' ? (
-      <p className="text-[11px] text-muted-foreground">
-        Production delivery has not been recorded.
-      </p>
+      <p className="text-xs text-muted-foreground">Production delivery has not been recorded.</p>
     ) : null;
   const links = [
     { label: 'Run', url: delivery.runUrl },
@@ -278,15 +305,17 @@ function DeliveryDetails({ job }: { job: Work }) {
   return (
     <section
       aria-label="Delivery"
-      className="space-y-2 rounded-none border p-3 text-[11px] leading-5"
+      className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs leading-5"
     >
-      <p>
+      <p className="font-medium text-foreground">
         {delivery.stage === 'verified' ? 'Verified in production' : `Delivery: ${delivery.stage}`}
       </p>
       <p data-feedback-content>{delivery.summary}</p>
       {delivery.remaining.length ? (
         <div role="status">
-          <p>{job.status === 'cancelled' ? 'Cancelled requirements' : 'Remaining work'}</p>
+          <p className="font-medium text-foreground">
+            {job.status === 'cancelled' ? 'Cancelled requirements' : 'Remaining work'}
+          </p>
           <ul className="list-disc space-y-1 pl-4">
             {delivery.remaining.map((item, index) => (
               <li data-feedback-content key={index}>
@@ -301,7 +330,7 @@ function DeliveryDetails({ job }: { job: Work }) {
           link.url ? (
             <a
               key={link.label}
-              className="text-primary underline underline-offset-2"
+              className="font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-3 hover:decoration-foreground"
               href={link.url}
               target="_blank"
               rel="noreferrer"
@@ -311,7 +340,11 @@ function DeliveryDetails({ job }: { job: Work }) {
           ) : null,
         )}
       </div>
-      {delivery.commit ? <p className="break-all font-mono">Commit {delivery.commit}</p> : null}
+      {delivery.commit ? (
+        <p className="break-all font-mono text-[11px] text-muted-foreground">
+          Commit {delivery.commit}
+        </p>
+      ) : null}
       {job.recovery ? (
         <p data-feedback-content>Resumed after inspection: {job.recovery.inspection}</p>
       ) : null}
@@ -321,7 +354,10 @@ function DeliveryDetails({ job }: { job: Work }) {
 export function UnsubmittedFeedback({ thread, job }: { thread: Thread; job?: Work | undefined }) {
   if (!thread.unsubmittedMessageCount) return null;
   return (
-    <Badge variant="secondary" className="border-0 bg-orange-50 text-[10px] text-orange-700">
+    <Badge
+      variant="secondary"
+      className="h-5 border-0 bg-amber-500/12 px-2 text-[11px] font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-300"
+    >
       {job ? 'New feedback not sent to agent' : 'Not sent to agent'}
     </Badge>
   );
@@ -382,14 +418,14 @@ export function Conversation({
         compact && 'text-xs',
       )}
     >
-      <div className="min-h-24 flex-1 overflow-y-auto px-5 py-4">
-        <div className="mb-5 rounded-lg border bg-muted/40 p-3">
-          <code className="block break-all text-[10px] text-primary">
+      <div className="min-h-24 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3">
+          <code className="block break-all font-mono text-[11px] font-medium text-foreground">
             {thread.context.anchor.selector}
           </code>
           <p
             data-feedback-content
-            className="mt-2 line-clamp-2 text-[11px] leading-5 text-muted-foreground"
+            className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground"
           >
             {thread.context.anchor.text || thread.context.anchor.tag}
           </p>
@@ -397,41 +433,41 @@ export function Conversation({
             <Button
               variant="ghost"
               size="xs"
-              className="mt-2 text-muted-foreground"
+              className="mt-2 -ml-1.5 text-muted-foreground hover:text-foreground"
               onClick={onHighlight}
             >
               <Target className="size-3" /> Show element
             </Button>
           ) : (
-            <p className="mt-2 break-all text-[10px] text-muted-foreground">
+            <p className="mt-1.5 break-all font-mono text-[11px] text-muted-foreground">
               {thread.context.url} · {thread.context.viewport.width} ×{' '}
               {thread.context.viewport.height}
             </p>
           )}
         </div>
         {thread.messages.map((message) => (
-          <div key={message.id} className="mb-5 flex gap-2.5">
+          <div key={message.id} className="mb-4 flex gap-2.5 last:mb-0">
             <Person name={message.author} agent={message.kind === 'agent'} small />
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <strong
                   data-feedback-content
-                  className="min-w-0 max-w-full break-words font-medium"
+                  className="min-w-0 max-w-full break-words font-medium text-foreground"
                 >
                   {message.author}
                 </strong>
                 {message.kind === 'agent' ? (
-                  <Badge variant="secondary" className="text-[9px]">
+                  <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
                     Agent
                   </Badge>
                 ) : null}
-                <time className="text-[10px] text-muted-foreground">
+                <time className="text-[11px] text-muted-foreground">
                   {relativeTime(message.createdAt)}
                 </time>
               </div>
               <p
                 data-feedback-content
-                className="mt-2 whitespace-pre-wrap break-words text-xs leading-6"
+                className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground"
               >
                 {message.body}
               </p>
@@ -445,7 +481,7 @@ export function Conversation({
           </div>
         ))}
         {job ? (
-          <div className="space-y-2">
+          <div className="mt-4 space-y-2">
             <JobBadge job={job} />
             <DeliveryDetails job={job} />
             {job.status === 'review' &&
@@ -453,11 +489,14 @@ export function Conversation({
             !thread.messages.some(
               (message) => message.id === job.id && message.body === job.result,
             ) ? (
-              <p data-feedback-content className="whitespace-pre-wrap text-xs leading-6">
+              <p
+                data-feedback-content
+                className="whitespace-pre-wrap text-[13px] leading-relaxed text-foreground"
+              >
                 {job.result}
               </p>
             ) : null}
-            <p className="text-[11px] leading-5 text-muted-foreground">
+            <p className="text-xs leading-5 text-muted-foreground">
               {job.delivery?.details.stage === 'verified'
                 ? 'Production verification is recorded for this request.'
                 : job.status === 'queued'
@@ -480,9 +519,12 @@ export function Conversation({
         ) : null}
       </div>
       {unsubmitted ? (
-        <div role="status" className="shrink-0 space-y-2 border-t bg-card px-5 py-3">
+        <div
+          role="status"
+          className="shrink-0 space-y-1.5 border-t border-border bg-muted/30 px-4 py-3 sm:px-5"
+        >
           <UnsubmittedFeedback thread={thread} job={job} />
-          <p className="text-[11px] leading-5 text-muted-foreground">
+          <p className="text-xs leading-5 text-muted-foreground">
             {activeWork
               ? 'This feedback is outside the current request. Send it after the current work finishes.'
               : role === 'owner'
@@ -493,7 +535,7 @@ export function Conversation({
       ) : null}
       {role !== 'viewer' ? (
         <form
-          className="grid shrink-0 gap-3 border-t bg-card px-5 py-4"
+          className="grid shrink-0 gap-3 border-t border-border bg-card px-4 py-3.5 sm:px-5"
           onSubmit={(event) => {
             event.preventDefault();
             if (draft.trim())
@@ -513,12 +555,12 @@ export function Conversation({
               setDraft(event.target.value);
             }}
             placeholder="Reply…"
-            className="max-h-32 min-h-16 resize-none overflow-y-auto text-xs"
+            className="max-h-32 min-h-16 resize-none overflow-y-auto text-[13px]"
             maxLength={8000}
             required
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {role === 'owner' ? (
                 <Button
                   type="button"

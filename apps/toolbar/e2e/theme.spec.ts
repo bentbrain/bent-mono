@@ -34,6 +34,7 @@ async function openToolbar(
   projectId: string,
   override?: Mode,
   waitVisible = true,
+  dataset: Record<string, string> = {},
 ): Promise<Frame> {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(website.href);
@@ -42,7 +43,7 @@ async function openToolbar(
       ':root{color-scheme:light dark}body{background:#fff}@media(prefers-color-scheme:dark){body{background:#000}}',
   });
   await page.evaluate(
-    ({ projectId, override, serviceOrigin, embedUrl }) => {
+    ({ projectId, override, serviceOrigin, embedUrl, dataset }) => {
       window.addEventListener('message', (event: MessageEvent<unknown>) => {
         if (
           event.origin !== serviceOrigin ||
@@ -60,9 +61,16 @@ async function openToolbar(
       script.src = embedUrl;
       script.dataset.project = projectId;
       if (override) script.dataset.mode = override;
+      for (const [key, value] of Object.entries(dataset)) script.dataset[key] = value;
       document.head.append(script);
     },
-    { projectId, override, serviceOrigin, embedUrl: new URL('/embed.js', serviceOrigin).href },
+    {
+      projectId,
+      override,
+      serviceOrigin,
+      embedUrl: new URL('/embed.js', serviceOrigin).href,
+      dataset,
+    },
   );
   await expect
     .poll(() => page.frames().some((frame) => frame.url().includes('/toolbar?')))
@@ -77,7 +85,7 @@ async function expectMode(frame: Frame, mode: 'light' | 'dark') {
   await expect(frame.locator('html')).toHaveAttribute('data-mode', mode);
   await expect(
     frame.getByRole('button', { name: 'Feedback', exact: false }).locator('..'),
-  ).toHaveCSS('background-color', mode === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)');
+  ).toHaveCSS('background-color', mode === 'dark' ? 'rgb(17, 17, 17)' : 'rgb(255, 255, 255)');
 }
 async function constrainFrameToLight(frame: Frame) {
   // Reproduce an embedding/browser color-scheme mismatch using real CSS and native media queries.
@@ -144,7 +152,7 @@ test('system toolbar follows the dark parent when the iframe preference is light
             .parse(JSON.parse(value))
         : null;
     })
-    .toEqual({ mode: 'dark', accent: '#2870ff', radius: 'square' });
+    .toEqual({ mode: 'dark', accent: '#fafafa', radius: 'soft' });
   // Neither a different origin nor another window at the registered origin can set the preference.
   await frame.evaluate((websiteOrigin) => {
     for (const message of [
@@ -350,3 +358,17 @@ for (const saved of ['system', 'light', 'dark'] satisfies Mode[]) {
     }
   });
 }
+
+test('embed script attributes customize radius, density, and accent overrides', async ({
+  page,
+}) => {
+  const project = await projectFixture(page, 'light');
+  const frame = await openToolbar(page, project.id, undefined, true, {
+    radius: 'round',
+    density: 'compact',
+    accent: '#0070f3',
+  });
+  await expect(frame.locator('html')).toHaveCSS('--radius', '16px');
+  await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
+  await expect(frame.locator('html')).toHaveCSS('--primary', '#0070f3');
+});

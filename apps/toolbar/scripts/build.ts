@@ -72,14 +72,27 @@ const compiler = await compile(await readFile('src/browser/styles.css', 'utf8'),
   },
 });
 const scanner = new Scanner({ sources: compiler.sources });
-const font = await readFile(
-  new URL(import.meta.resolve('@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2')),
-);
-const fontLicense = await readFile(
-  new URL(import.meta.resolve('@fontsource/geist-mono/LICENSE')),
-  'utf8',
-);
-const fontFace = `@font-face{font-family:'Geist Mono';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${font.toString('base64')}) format('woff2');}`;
+const [sansRegular, sansMedium, sansSemibold, monoRegular, fontLicense] = await Promise.all([
+  readFile(
+    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2')),
+  ),
+  readFile(
+    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2')),
+  ),
+  readFile(
+    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2')),
+  ),
+  readFile(
+    new URL(import.meta.resolve('@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2')),
+  ),
+  readFile(new URL(import.meta.resolve('@fontsource/geist-sans/LICENSE')), 'utf8'),
+]);
+const fontFace = [
+  `@font-face{font-family:'Geist Sans';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${sansRegular.toString('base64')}) format('woff2');}`,
+  `@font-face{font-family:'Geist Sans';font-style:normal;font-weight:500;font-display:swap;src:url(data:font/woff2;base64,${sansMedium.toString('base64')}) format('woff2');}`,
+  `@font-face{font-family:'Geist Sans';font-style:normal;font-weight:600;font-display:swap;src:url(data:font/woff2;base64,${sansSemibold.toString('base64')}) format('woff2');}`,
+  `@font-face{font-family:'Geist Mono';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${monoRegular.toString('base64')}) format('woff2');}`,
+].join('');
 await writeFile(
   'dist/styles.css',
   `/*! ${fontLicense} */\n${optimize(`${fontFace}${compiler.build(scanner.scan())}`, { minify: true }).code}`,

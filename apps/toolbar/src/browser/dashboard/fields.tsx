@@ -14,11 +14,11 @@ export function Field({
 }) {
   return (
     <FormField>
-      <FieldLabel htmlFor={id} className="text-xs text-secondary-foreground">
+      <FieldLabel htmlFor={id} className="text-[13px] font-medium text-foreground">
         {label}
       </FieldLabel>
       {children}
-      {hint ? <FieldDescription className="text-[11px] leading-5">{hint}</FieldDescription> : null}
+      {hint ? <FieldDescription className="text-xs leading-5">{hint}</FieldDescription> : null}
     </FormField>
   );
 }
@@ -33,11 +33,11 @@ export function Step({
   children: ReactNode;
 }) {
   return (
-    <div className="flex gap-3">
-      <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border bg-muted/40 text-[10px] text-secondary-foreground">
+    <div className="flex gap-3.5">
+      <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border border-border bg-secondary text-xs font-semibold tabular-nums text-foreground">
         {number}
       </span>
-      <div className="grid min-w-0 gap-3 text-xs text-muted-foreground [&>p]:leading-6">
+      <div className="grid min-w-0 flex-1 gap-2.5 text-[13px] text-muted-foreground [&>p]:leading-6">
         <h3 className="font-medium text-foreground">{title}</h3>
         {children}
       </div>

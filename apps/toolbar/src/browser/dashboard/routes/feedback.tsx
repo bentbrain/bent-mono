@@ -55,18 +55,23 @@ export default function FeedbackRoute() {
     : threads.filter((thread) => filter === 'all' || thread.status === filter);
   return (
     <>
-      <PageHeading title="Feedback">
+      <PageHeading
+        title="Feedback"
+        description="Review comments pinned across your site and send work to your coding agent."
+      >
         <Button className="h-9" onClick={tryDemo}>
           <Target /> Leave feedback <ArrowUpRight />
         </Button>
       </PageHeading>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-base font-medium">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
           Conversations{' '}
-          <span className="ml-1 text-sm font-normal text-muted-foreground">{threads.length}</span>
+          <span className="ml-1 text-sm font-normal tabular-nums text-muted-foreground">
+            {threads.length}
+          </span>
         </h2>
-        <div className="relative w-full sm:max-w-[220px]">
-          <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+        <div className="relative w-full sm:max-w-[260px]">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(event) => {
@@ -75,16 +80,16 @@ export default function FeedbackRoute() {
             }}
             placeholder="Search feedback…"
             aria-label="Search feedback"
-            className="h-9 bg-card pl-8 text-xs"
+            className="h-9 bg-card pl-8 text-[13px]"
           />
         </div>
       </div>
-      <div role="status" className="mb-2 min-h-4 text-[11px] text-muted-foreground">
+      <div role="status" className="mb-2 min-h-4 text-xs text-muted-foreground">
         {feedback.isFetching ? 'Updating feedback…' : null}
       </div>
       <Card
         aria-busy={feedback.isFetching}
-        className="gap-0 overflow-hidden rounded-xl py-0 shadow-none"
+        className="gap-0 overflow-hidden rounded-xl py-0 shadow-2xs"
       >
         <Tabs
           value={filter}
@@ -97,7 +102,7 @@ export default function FeedbackRoute() {
         >
           <TabsList
             variant="line"
-            className="h-14 w-full justify-start gap-4 border-b px-4 sm:gap-6 sm:px-6"
+            className="h-12 w-full justify-start gap-5 border-b border-border bg-muted/20 px-5 sm:gap-6 sm:px-6"
           >
             {[
               { id: 'all', label: 'All feedback' },
@@ -107,7 +112,7 @@ export default function FeedbackRoute() {
               <TabsTrigger
                 key={tab.id}
                 value={tab.id}
-                className="h-14 flex-none px-0 text-xs after:bottom-0"
+                className="h-12 flex-none px-0 text-[13px] after:bottom-0"
               >
                 {tab.label}
               </TabsTrigger>
@@ -115,50 +120,55 @@ export default function FeedbackRoute() {
           </TabsList>
         </Tabs>
         {visible.length ? (
-          visible.map((thread) => {
-            const first = thread.messages[0];
-            const job = jobs.filter((job) => job.threadId === thread.id).at(-1);
-            return (
-              <Button
-                key={thread.id}
-                variant="ghost"
-                className="h-auto w-full justify-start whitespace-normal rounded-none border-b px-6 py-5 text-left font-normal last:border-b-0"
-                onClick={() => {
-                  setActiveId(thread.id);
-                }}
-              >
-                <Person name={first?.author ?? ''} />
-                <div className="ml-1 min-w-0 flex-1">
-                  <p data-feedback-content className="line-clamp-2 break-words text-xs leading-6">
-                    {first?.body}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 break-all text-[10px] text-muted-foreground">
-                    <span data-feedback-content className="min-w-0">
-                      {first?.author}
-                    </span>
-                    <span>·</span>
-                    <span data-feedback-content className="min-w-0">
-                      {new URL(thread.context.url).pathname}
-                    </span>
-                    <span>·</span>
-                    <span>{thread.context.anchor.tag}</span>
-                    <Badge variant="secondary" className="text-[9px]">
-                      {thread.status}
-                    </Badge>
-                    {job ? <JobBadge job={job} /> : null}
-                    <UnsubmittedFeedback thread={thread} job={job} />
+          <div className="divide-y divide-border">
+            {visible.map((thread) => {
+              const first = thread.messages[0];
+              const job = jobs.filter((job) => job.threadId === thread.id).at(-1);
+              return (
+                <Button
+                  key={thread.id}
+                  variant="ghost"
+                  className="h-auto w-full justify-start gap-3 whitespace-normal rounded-none px-5 py-4 text-left font-normal hover:bg-muted/40 sm:px-6"
+                  onClick={() => {
+                    setActiveId(thread.id);
+                  }}
+                >
+                  <Person name={first?.author ?? ''} />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      data-feedback-content
+                      className="line-clamp-2 break-words text-[13px] leading-5 font-medium text-foreground"
+                    >
+                      {first?.body}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 break-all text-xs text-muted-foreground">
+                      <span data-feedback-content className="min-w-0">
+                        {first?.author}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span data-feedback-content className="min-w-0 font-mono text-[11px]">
+                        {new URL(thread.context.url).pathname}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[11px]">{thread.context.anchor.tag}</span>
+                      <Badge variant="secondary" className="h-5 px-2 text-[11px] capitalize">
+                        {thread.status}
+                      </Badge>
+                      {job ? <JobBadge job={job} /> : null}
+                      <UnsubmittedFeedback thread={thread} job={job} />
+                    </div>
                   </div>
-                </div>
-                <div className="ml-3 hidden items-center gap-3 text-[10px] text-muted-foreground sm:flex">
-                  <span>{relativeTime(thread.updatedAt)}</span>
-                  <span className="flex items-center gap-1">
-                    <MessageCircle className="size-3" />
-                    {thread.messageCount ?? thread.messages.length}
-                  </span>
-                </div>
-              </Button>
-            );
-          })
+                  <div className="ml-3 hidden shrink-0 items-center gap-3 text-xs text-muted-foreground sm:flex">
+                    <span>{relativeTime(thread.updatedAt)}</span>
+                    <span className="flex items-center gap-1 tabular-nums">
+                      <MessageCircle className="size-3.5" />
+                      {thread.messageCount ?? thread.messages.length}
+                    </span>
+                  </div>
+                </Button>
+              );
+            })}
+          </div>
         ) : feedback.isPending ? (
           <Empty title="Loading feedback…" symbol={<Loader2 className="size-5 animate-spin" />} />
         ) : feedback.isError ? (
