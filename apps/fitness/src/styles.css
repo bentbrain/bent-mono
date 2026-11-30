@@ -3264,7 +3264,7 @@ legend {
 .content form > .bent-button--outline {
   margin: 8px 0 20px;
 }
-.content section > label.bent-field {
+.settings-form > .bent-field {
   margin-bottom: 16px;
 }
 

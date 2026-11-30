@@ -317,6 +317,7 @@ export function SettingsEditor({
       )}
       <form
         ref={form}
+        className="settings-form"
         onSubmit={(e) => {
           e.preventDefault();
           save();
