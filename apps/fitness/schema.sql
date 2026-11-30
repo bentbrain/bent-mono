@@ -5,9 +5,9 @@ CREATE TABLE IF NOT EXISTS fitness_accounts (
 -- The records contract (X-Fitness-Contract) Fitness stores records up to,
 -- which is also the oldest contract it serves. It has one row. Each
 -- deployment reads it in the same transaction as each load and save, and
--- refuses records while it is newer than the deployment understands. Only
--- scripts/contract-raise.ts changes it, and only upward. testflight_build
--- is the number of the TestFlight build that declares it.
+-- refuses records while it is newer than the deployment understands. It
+-- only goes up. testflight_build is the number of the TestFlight build
+-- that declares it.
 CREATE TABLE IF NOT EXISTS fitness_records_contract (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   contract integer NOT NULL CHECK (contract > 0),
@@ -15,17 +15,14 @@ CREATE TABLE IF NOT EXISTS fitness_records_contract (
   raised_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;
--- The database's identity, generated once, so a contract raise can tell
--- whether production reads the database it raises. Nothing changes it.
+-- The database's identity, generated once, which /api/contract reports so
+-- a deployment's database can be told apart. Nothing changes it.
 ALTER TABLE fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid NOT NULL DEFAULT gen_random_uuid();
 -- Records, the save receipts that hold copies of them, and plan proposals,
 -- which name exercises, are named for the stored records contract: their
 -- own names up to contract 4, then <name>_c<contract>, as
--- src/server/fence.ts describes. A raise renames them and leaves a
--- tombstone view under each earlier name, whose reads and writes fail with
--- "Fitness has been updated…", so code written for an earlier contract
--- can't read or save them. This block creates them under the names for the
--- stored contract and never touches a tombstone.
+-- src/server/fence.ts describes. This block creates them under the names
+-- for the stored contract.
 --
 -- fitness_records holds each synced record. fitness_operations holds each
 -- save's result by its operation ID, so repeating a save returns it.

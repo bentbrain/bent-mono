@@ -13,6 +13,5 @@
     "e2e/**/*.ts",
     "scripts/*.ts"
   ],
-  "ignoreDependencies": ["@bent/design-tokens"],
-  "ignore": ["tests/fixtures/contract-4/**"]
+  "ignoreDependencies": ["@bent/design-tokens"]
 }

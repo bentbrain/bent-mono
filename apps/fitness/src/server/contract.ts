@@ -8,10 +8,9 @@ import { pageOutdatedMessage } from "../page-outdated";
 /**
  * The oldest records contract (`X-Fitness-Contract`) Fitness serves. It is
  * held in the database (`fitness_records_contract`), so every deployment
- * that shares it serves the same records. Raise it when stored data starts
- * using a shape that older iPhone builds refuse, once a build that reads it
- * is available. Until then, saves that need a newer contract are refused,
- * so every stored record stays readable by the builds Fitness serves. It
+ * that shares it serves the same records. Fitness stores contract 4.
+ * Saves that need a newer contract than the stored one are refused, so
+ * every stored record stays readable by the builds Fitness serves. It
  * never goes down: records saved under a higher minimum may need it. A
  * deployment refuses records while the stored contract is newer than it
  * understands, or while the database holds none.
@@ -28,17 +27,9 @@ import { pageOutdatedMessage } from "../page-outdated";
  * apps keep those exercises out of the routine editor and out of the
  * switch from a written exercise, and assistants aren't offered them.
  *
- * To raise the contract to 5, follow "Raising the records contract" in
- * apps/fitness/README.md: release the website that understands 5 and the
- * iPhone build that declares it, freeze production, and run
- * `bun run contract:raise 5 --testflight-build <number> --production-frozen`.
- *
- * The raise renames the tables whose rows a newer contract changes, as
- * src/server/fence.ts describes, and leaves tombstones under the earlier
- * names. A deployment whose code doesn't support the stored contract then
- * fails every load and save on them, with nothing lost; deployments that
- * support it keep serving. Each transaction here names the tables for the
- * contract it reads.
+ * Each transaction here names the tables for the contract it reads, as
+ * src/server/fence.ts describes, so a deployment of this code serves
+ * contract 4 and reads and saves records correctly at contract 5.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;
@@ -106,8 +97,8 @@ async function readStored(
 /**
  * The stored records contract, read once per transaction. In a transaction
  * it holds a shared lock on the stored value until the transaction ends,
- * so a raise waits for every load and save that read the value before it,
- * and none of them sees a raise part way through. The tables are named for
+ * so a change to it waits for every load and save that read the value
+ * before it, and none of them sees one part way through. The tables are named for
  * the stored contract, so queries use `tables` through identifiers. Refuses
  * when the database holds no contract, or a newer one than this deployment
  * understands.
@@ -122,8 +113,7 @@ export function storedContract(sql: TransactionSql): Promise<Stored> {
 }
 /**
  * The stored records contract in a read-only transaction, which can't take
- * the shared lock. A raise during it makes its later queries fail, since
- * the tables it names then hold tombstones.
+ * the shared lock.
  */
 export function storedContractReadOnly(sql: TransactionSql) {
   return readStored(sql, false);
@@ -131,10 +121,10 @@ export function storedContractReadOnly(sql: TransactionSql) {
 /**
  * The oldest records contract Fitness serves now. In a transaction it is
  * read as `storedContract` reads it. Outside one it is a plain read that
- * takes no lock, so it answers at once while a raise holds the stored
- * contract, with the value from before the raise until it commits. Callers
- * outside a transaction use it only to answer early: every load and save
- * reads the stored contract again under its lock.
+ * takes no lock, so it answers at once while a transaction holds the
+ * stored contract. Callers outside a transaction use it only to answer
+ * early: every load and save reads the stored contract again under its
+ * lock.
  */
 export async function minimumAppContract(
   sql: Sql | TransactionSql = database(),
@@ -227,10 +217,10 @@ function deploymentId() {
  * understands, the minimum it serves now, the Vercel deployment that
  * answered and the identity of the database it reads, `database_id`.
  * Only this reply reads that column, so loads and saves keep working on
- * a database whose schema.sql predates it. Anyone can read it. It reads the stored contract without a
- * lock, so the contract raise can check it while it holds the stored
- * contract, before it commits. It answers 503 when the database holds no
- * stored contract, or one newer than this deployment understands.
+ * a database whose schema.sql predates it. Anyone can read it. It reads
+ * the stored contract without a lock, so it answers while a transaction
+ * holds it. It answers 503 when the database holds no stored contract, or
+ * one newer than this deployment understands.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };

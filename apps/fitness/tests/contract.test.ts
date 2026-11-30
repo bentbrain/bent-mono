@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { appContract } from "@bent/fitness-contracts";
+import { fencedName } from "../src/server/fence";
 import {
   ContractAhead,
   PageOutdated,
@@ -93,4 +94,16 @@ test("older pages are asked to reload", async () => {
   await expect(
     forPage(() => Promise.reject(new Error("other"))),
   ).rejects.toThrow("other");
+});
+
+test("tables keep their own names up to contract 4 and take the contract's after", () => {
+  expect(fencedName("fitness_records", 4)).toBe("fitness_records");
+  expect(fencedName("fitness_operations", 1)).toBe("fitness_operations");
+  expect(fencedName("fitness_plan_proposals", 5)).toBe(
+    "fitness_plan_proposals_c5",
+  );
+  for (const contract of [0, -1, 4.5, Number.NaN])
+    expect(() => fencedName("fitness_records", contract)).toThrow(
+      "A records contract is a positive whole number.",
+    );
 });

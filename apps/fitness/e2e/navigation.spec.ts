@@ -6,8 +6,12 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import { testDatabase, testTables, withTestDatabase } from "./test-database";
-import { raiseStored } from "../scripts/contract-raise";
+import {
+  storeContractForChecks,
+  testDatabase,
+  testTables,
+  withTestDatabase,
+} from "./test-database";
 import { z } from "zod";
 import { appContract } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
@@ -46,9 +50,7 @@ test.beforeAll(async () => {
       await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
     if (!ready)
       throw Error("Run bun run db:migrate on the test database first");
-    // A raise, as the raise command makes it: the tables move to their
-    // names for the new contract, under the lock.
-    await raiseStored(sql, appContract, null);
+    await storeContractForChecks(sql, appContract);
   });
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });

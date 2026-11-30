@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { fencedName } from "../src/server/fence";
+import { fencedName, fencedTables } from "../src/server/fence";
 
 /**
  * The database comment that marks a database as one the provider checks
@@ -63,6 +63,25 @@ export async function testTables(sql: postgres.Sql) {
   };
 }
 export type TestTables = Awaited<ReturnType<typeof testTables>>;
+
+/**
+ * Stores records contract `contract` in the provider checks' database, with
+ * the tables under their names for it, unless it stores that or newer.
+ */
+export async function storeContractForChecks(
+  sql: postgres.Sql,
+  contract: number,
+) {
+  await sql.begin(async (tx) => {
+    const [row] =
+      await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
+    const stored = typeof row?.contract === "number" ? row.contract : 4;
+    if (stored >= contract) return;
+    for (const table of fencedTables)
+      await tx`ALTER TABLE ${tx(fencedName(table, stored))} RENAME TO ${tx(fencedName(table, contract))}`;
+    await tx`UPDATE fitness_records_contract SET contract=${contract} WHERE singleton`;
+  });
+}
 
 /**
  * Runs `work` against the provider checks' database, with its tables'

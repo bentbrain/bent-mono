@@ -1,7 +1,7 @@
 import type { TransactionSql } from "postgres";
 import { database } from "../src/server/db";
 import { highestAppContract } from "../src/server/contract";
-import { fenceTables, fencedName, fencedTables } from "../src/server/fence";
+import { fencedName, fencedTables } from "../src/server/fence";
 
 /** The contract the fenced tables are named for: the highest whose names are tables. */
 async function namedFor(tx: TransactionSql) {
@@ -13,32 +13,27 @@ async function namedFor(tx: TransactionSql) {
   return 4;
 }
 
-/** Moves the fenced tables back to their names for `to`, which only tests do. */
-async function unfence(tx: TransactionSql, from: number, to: number) {
+/** Renames the tables from their names for `from` to their names for `to`. */
+async function rename(tx: TransactionSql, from: number, to: number) {
   for (const table of fencedTables) {
     const current = fencedName(table, from);
-    const earlier = fencedName(table, to);
-    if (current === earlier) continue;
-    await tx`DROP VIEW ${tx(earlier)}`;
-    await tx`DROP FUNCTION ${tx(`${earlier}_fence`)}()`;
-    await tx`DROP FUNCTION ${tx(`${earlier}_fence_write`)}()`;
-    await tx`ALTER TABLE ${tx(current)} RENAME TO ${tx(earlier)}`;
+    const next = fencedName(table, to);
+    if (current !== next)
+      await tx`ALTER TABLE ${tx(current)} RENAME TO ${tx(next)}`;
   }
 }
 
 /**
  * Stores `contract` in the test database, in either direction, which only
- * tests do. Up to the highest contract this code understands, the fenced
- * tables move to the names for it, as a raise moves them. A newer contract
- * is stored alone, since this code refuses records before naming tables.
+ * tests do. Up to the highest contract this code understands, the tables
+ * take their names for it. A newer contract is stored alone, since this
+ * code refuses records before naming tables.
  */
 export async function storeContractForTests(contract: number) {
   await database().begin(async (tx) => {
     const named = await namedFor(tx);
-    const target = Math.min(contract, highestAppContract);
-    const names = Math.max(target, 4);
-    if (names > named) await fenceTables(tx, named, names);
-    if (names < named) await unfence(tx, named, names);
+    const names = Math.max(Math.min(contract, highestAppContract), 4);
+    await rename(tx, named, names);
     await tx`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, ${contract}) ON CONFLICT (singleton) DO UPDATE SET contract=EXCLUDED.contract`;
   });
 }
