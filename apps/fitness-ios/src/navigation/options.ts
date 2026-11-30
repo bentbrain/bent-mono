@@ -15,8 +15,8 @@ const headerBackground: NativeStackNavigationOptions = liquidGlass ? {} : { head
  */
 
 /**
- * A tab's root screen puts its title in the scrolling content and keeps
- * the sync status in the native bar.
+ * A tab's root screen starts with a scrolling title. TabScreen supplies
+ * the compact native title when the scrolling one passes under the bar.
  */
 export function rootRoute(title: string): NativeStackNavigationOptions {
   return {

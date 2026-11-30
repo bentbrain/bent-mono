@@ -10,7 +10,8 @@ import { useReminderSettings } from "../../data/reminders";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
 import { haptic } from "../../ui/haptics";
-import { Notice, PageTitle, Screen } from "../../ui/Layout";
+import { Notice } from "../../ui/Layout";
+import { TabScreen } from "../../ui/TabScreen";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { signOutMessage } from "./rules";
@@ -70,8 +71,7 @@ export function SettingsScreen() {
     .join(" ");
 
   return (
-    <Screen testID="screen-settings">
-      <PageTitle>Settings</PageTitle>
+    <TabScreen title="Settings" testID="screen-settings">
       <ListSection title="Plan">
         <ListRow
           label="Profile and targets"
@@ -209,6 +209,6 @@ export function SettingsScreen() {
       <AppText textRole="footnote" tone="muted" className="text-center" testID="app-version">
         bent Fitness{version ? ` ${version}` : ""}
       </AppText>
-    </Screen>
+    </TabScreen>
   );
 }

@@ -6,7 +6,8 @@ import type { Settings } from "@bent/fitness-contracts/domain";
 import { dailyWeights, strengthSeries, weeklySummary, weightTrend } from "@bent/fitness-contracts/progress";
 import type { StrengthSeries } from "@bent/fitness-contracts/progress";
 import { useConfiguredAccount } from "../../account/AccountProvider";
-import { Badge, Card, EmptyState, PageTitle, Screen, SectionTitle } from "../../ui/Layout";
+import { Badge, Card, EmptyState, SectionTitle } from "../../ui/Layout";
+import { TabScreen } from "../../ui/TabScreen";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { LegendSwatch, TrendChart, WeekBarsChart } from "./charts";
@@ -108,8 +109,7 @@ export function ProgressScreen() {
   }
 
   return (
-    <Screen testID="screen-progress" onRefresh={() => void refresh()} refreshing={refreshing}>
-      <PageTitle>Progress</PageTitle>
+    <TabScreen title="Progress" testID="screen-progress" onRefresh={() => void refresh()} refreshing={refreshing}>
       <ListSection>
         <ListRow
           label="Sessions"
@@ -302,6 +302,6 @@ export function ProgressScreen() {
           />
         </ListSection>
       </View>
-    </Screen>
+    </TabScreen>
   );
 }

@@ -52,8 +52,9 @@ final class ScreenTourTests: XCTestCase {
     return control
   }
 
-  private func assertTitleHasKet(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-    let row = element("page-title")
+  private func assertTitleHasKet(
+    _ title: String, in row: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+  ) {
     let heading = row.staticTexts[title]
     let art = row.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
@@ -379,16 +380,29 @@ final class ScreenTourTests: XCTestCase {
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
     assertHeaderHasNoKet(control: "sync-status")
-    assertTitleHasKet("Your week")
+    assertTitleHasKet("Your week", in: element("page-title"))
     let cardKet = element("day-panel").descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
     XCTAssertFalse(cardKet.exists, "Ket appears in the Today card.")
     capture("header-week")
+    let week = app.scrollViews["screen-week"]
+    let weekBar = app.navigationBars.containing(.any, identifier: "sync-status").firstMatch
+    let compactWeek = weekBar.descendants(matching: .any)["compact-page-title"].firstMatch
+    week.swipeUp()
+    assertTitleHasKet("Your week", in: compactWeek)
+    capture("header-week-scrolled")
+    week.swipeDown(velocity: .fast)
+    XCTAssertTrue(compactWeek.waitForNonExistence(timeout: 5), "The compact Week title should disappear at the top.")
 
     openTab("Food")
     let addFood = assertHeaderHasNoKet(control: "food-add")
-    assertTitleHasKet("Food")
+    assertTitleHasKet("Food", in: element("page-title"))
     capture("header-food")
+    app.scrollViews["screen-food"].swipeUp()
+    let foodBar = app.navigationBars.containing(.any, identifier: "food-add").firstMatch
+    let compactFood = foodBar.descendants(matching: .any)["compact-page-title"].firstMatch
+    assertTitleHasKet("Food", in: compactFood)
+    capture("header-food-scrolled")
     guard addFood.exists else { return }
     addFood.tap()
     assertHeaderHasNoKet(control: "meal-cancel")

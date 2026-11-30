@@ -6,7 +6,8 @@ import { useCSSVariable } from "uniwind";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button, IconButton } from "../../ui/Button";
 import { ListRow, ListSection } from "../../ui/List";
-import { Card, Notice, PageTitle, Screen, SectionTitle } from "../../ui/Layout";
+import { Card, Notice, SectionTitle } from "../../ui/Layout";
+import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { SelectableChart, useSelectionColors } from "../../ui/charts";
 import { haptic } from "../../ui/haptics";
@@ -91,7 +92,8 @@ export function FoodScreen(): JSX.Element {
   }
 
   return (
-    <Screen
+    <TabScreen
+      title="Food"
       testID="screen-food"
       refreshing={refreshing}
       onRefresh={() => {
@@ -99,7 +101,6 @@ export function FoodScreen(): JSX.Element {
         void sync.refresh().finally(() => setRefreshing(false));
       }}
     >
-      <PageTitle>Food</PageTitle>
       <DateBar step />
 
       <Card testID="food-totals">
@@ -279,7 +280,7 @@ export function FoodScreen(): JSX.Element {
         onPress={() => navigation.navigate("SettingsTab", { screen: "Profile" })}
         testID="food-change-targets"
       />
-    </Screen>
+    </TabScreen>
   );
 }
 
