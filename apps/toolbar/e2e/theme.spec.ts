@@ -412,3 +412,26 @@ test('appearance preview scopes radius and light controls inside a dark dashboar
   await page.getByRole('button', { name: 'Use #6d28d9', exact: true }).click();
   await expect(page.locator('[data-theme-scope]')).toHaveCSS('--ring', '#fafafa');
 });
+
+test('focused composer retains a high-contrast border across dark violet and light gray accents', async ({
+  page,
+}) => {
+  const project = await projectFixture(page, 'dark', { accent: '#6d28d9' });
+  const cases: { mode: 'dark' | 'light'; accent: string; expectedBorder: string }[] = [
+    { mode: 'dark', accent: '#6d28d9', expectedBorder: 'rgb(250, 250, 250)' },
+    { mode: 'light', accent: '#767676', expectedBorder: 'rgb(23, 23, 23)' },
+  ];
+  for (const { mode, accent, expectedBorder } of cases) {
+    const updated = await page.request.patch(`/api/projects/${project.id}`, {
+      data: { theme: { mode, accent } },
+    });
+    expect(updated.status()).toBe(200);
+    const frame = await openToolbar(page, project.id);
+    await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+    await frame.getByRole('button', { name: 'New feedback', exact: true }).click();
+    await page.locator('[data-feedback-id="hero-button"]').click();
+    const composer = frame.getByLabel('What would you like to change?');
+    await composer.focus();
+    await expect(composer).toHaveCSS('border-color', expectedBorder);
+  }
+});

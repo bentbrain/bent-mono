@@ -92,9 +92,12 @@ export function applyTheme(theme: Theme, element: HTMLElement = document.documen
     resolved === 'dark'
       ? (darkAccentMap[theme.accent.toLowerCase()] ?? theme.accent)
       : theme.accent;
-  const surface = resolved === 'dark' ? '#111111' : '#ffffff';
+  const surfaces =
+    resolved === 'dark' ? ['#111111', '#18181b', '#0a0a0a'] : ['#ffffff', '#fafafa', '#f4f4f5'];
   const fallbackRing = resolved === 'dark' ? '#fafafa' : '#171717';
-  const ring = contrastRatio(accent, surface) >= 4.5 ? accent : fallbackRing;
+  const ring = surfaces.every((surface) => contrastRatio(accent, surface) >= 4.5)
+    ? accent
+    : fallbackRing;
   element.style.setProperty('--primary', accent);
   element.style.setProperty('--ring', ring);
   element.style.setProperty('--primary-foreground', contrastingForeground(accent));
