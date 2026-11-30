@@ -317,6 +317,7 @@ export function SettingsEditor({
       )}
       <form
         ref={form}
+        className="settings-form"
         onSubmit={(e) => {
           e.preventDefault();
           save();
@@ -478,27 +479,29 @@ export function SettingsEditor({
               Add only the sizes you have checked. A dumbbell weight in a
               workout is for one dumbbell.
             </p>
-            <TextField
-              label={`Dumbbell sizes · ${draft.units}, comma separated`}
-              id="dumbbells"
-              accepts={(value) =>
-                Boolean(parseDumbbells(value, draft.units).values)
-              }
-              value={dumbbellText}
-              inputMode="decimal"
-              aria-invalid={Boolean(dumbbellError)}
-              aria-describedby={dumbbellError ? "dumbbell-error" : undefined}
-              onValueChange={(value) => {
-                setDumbbellText(value);
-                setDumbbellError("");
-                setNotice("Unsaved settings");
-              }}
-            />
-            {dumbbellError && (
-              <p className="field-error" role="alert" id="dumbbell-error">
-                {dumbbellError}
-              </p>
-            )}
+            <div className="settings-field">
+              <TextField
+                label={`Dumbbell sizes · ${draft.units}, comma separated`}
+                id="dumbbells"
+                accepts={(value) =>
+                  Boolean(parseDumbbells(value, draft.units).values)
+                }
+                value={dumbbellText}
+                inputMode="decimal"
+                aria-invalid={Boolean(dumbbellError)}
+                aria-describedby={dumbbellError ? "dumbbell-error" : undefined}
+                onValueChange={(value) => {
+                  setDumbbellText(value);
+                  setDumbbellError("");
+                  setNotice("Unsaved settings");
+                }}
+              />
+              {dumbbellError && (
+                <p className="field-error" role="alert" id="dumbbell-error">
+                  {dumbbellError}
+                </p>
+              )}
+            </div>
             {draft.equipment.map((item, i) => (
               <div className="equipment-editor card" key={item.id}>
                 <TextField

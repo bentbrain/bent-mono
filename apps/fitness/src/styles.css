@@ -3264,7 +3264,11 @@ legend {
 .content form > .bent-button--outline {
   margin: 8px 0 20px;
 }
-.content section > label.bent-field {
+/* A field directly in the settings form keeps the form's 16px rhythm, with
+   its error message grouped beneath it. */
+.settings-form > .settings-field {
+  display: grid;
+  gap: 6px;
   margin-bottom: 16px;
 }
 
