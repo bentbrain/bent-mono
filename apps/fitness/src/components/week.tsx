@@ -1,5 +1,4 @@
 import { dayKet } from "@bent/fitness-contracts/ket";
-import { Ket } from "./ket";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -28,6 +27,7 @@ import { ProposalNotice } from "./plan-proposal";
 import { DateBar } from "./date-bar";
 import { ExerciseHelp, ExerciseThumb, prescriptionText } from "./exercises";
 import { Icon } from "./icons";
+import { PageTitle } from "./page-title";
 import { useStartWorkout } from "./start-workout";
 
 import { ReorganiseWeek } from "./reorganise-week";
@@ -41,12 +41,18 @@ function boardLabel(type: string, name: string) {
 }
 
 export function WeekScreen() {
-  const { sync, date, settings } = useAccount();
+  const { sync, date, settings, today } = useAccount();
   const monday = mondayOf(date);
+  const workout = useStartWorkout();
+  const info = dayInfo(settings, completedActivity(sync.records), date, today);
   return (
     <section className="week-screen" data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <h1>Your week</h1>
+        <PageTitle
+          expression={dayKet(workout.active ? "inProgress" : info.state)}
+        >
+          Your week
+        </PageTitle>
         <p className="subtitle">{settings.goal}</p>
       </header>
       <ProposalNotice />
@@ -76,7 +82,7 @@ export function WeekScreen() {
         </div>
       </div>
       <div className="week-main">
-        <DayPanel day={date} />
+        <DayPanel day={date} info={info} workout={workout} />
       </div>
       <WeekTotals monday={monday} records={sync.records} />
     </section>
@@ -184,10 +190,7 @@ function ResumePanel({ record }: { record: RecordEntry }) {
         <span className="status-pill">Workout in progress</span>{" "}
         {formatDate(record.data.date)}
       </p>
-      <div className="ket-day-heading">
-        <h2>{record.data.name}</h2>
-        <Ket expression={dayKet("inProgress")} motion size={84} />
-      </div>
+      <h2>{record.data.name}</h2>
       <p className="now-meta">
         <span role="timer" aria-label="Elapsed time">
           {formatDuration(elapsedSeconds(record.data.startedAt, now))}
@@ -211,11 +214,16 @@ function ResumePanel({ record }: { record: RecordEntry }) {
   );
 }
 
-function DayPanel({ day }: { day: string }) {
+function DayPanel({
+  day,
+  info,
+  workout: { start, starting, active },
+}: {
+  day: string;
+  info: ReturnType<typeof dayInfo>;
+  workout: ReturnType<typeof useStartWorkout>;
+}) {
   const { sync, settings, today } = useAccount();
-  const { start, starting, active } = useStartWorkout();
-  const activity = completedActivity(sync.records);
-  const info = dayInfo(settings, activity, day, today);
   const { plan } = info;
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
@@ -269,10 +277,7 @@ function DayPanel({ day }: { day: string }) {
           <p className="now-label">
             {label} <span className="status-pill">{info.status}</span>
           </p>
-          <div className="ket-day-heading">
-            <h2>{info.name}</h2>
-            <Ket expression={dayKet(info.state)} motion size={84} />
-          </div>
+          <h2>{info.name}</h2>
           {done ? null : routine ? (
             <>
               <p className="now-meta">

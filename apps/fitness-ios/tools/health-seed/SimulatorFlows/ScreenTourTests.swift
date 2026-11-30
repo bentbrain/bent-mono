@@ -36,16 +36,30 @@ final class ScreenTourTests: XCTestCase {
 
   @discardableResult
   private func assertHeaderHasNoKet(
-    _ title: String, control identifier: String, file: StaticString = #filePath, line: UInt = #line
+    control identifier: String, file: StaticString = #filePath, line: UInt = #line
   ) -> XCUIElement {
-    let header = app.navigationBars[title]
-    XCTAssertTrue(header.waitForExistence(timeout: 5), "The \(title) navigation bar is missing.", file: file, line: line)
+    let header = app.navigationBars.containing(.any, identifier: identifier).firstMatch
     let control = header.descendants(matching: .any)[identifier].firstMatch
-    XCTAssertTrue(control.exists, "The \(identifier) control is missing from \(title).", file: file, line: line)
+    XCTAssertTrue(
+      control.waitForExistence(timeout: 5),
+      "The \(identifier) control is missing from the navigation bar.",
+      file: file,
+      line: line
+    )
     let art = header.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
-    XCTAssertFalse(art.exists, "Ket appears in the \(title) navigation bar.", file: file, line: line)
+    XCTAssertFalse(art.exists, "Ket appears in the navigation bar.", file: file, line: line)
     return control
+  }
+
+  private func assertTitleHasKet(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+    let row = element("page-title")
+    let heading = row.staticTexts[title]
+    let art = row.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5), "The \(title) heading is missing.", file: file, line: line)
+    XCTAssertTrue(art.exists, "Ket is missing from \(title).", file: file, line: line)
+    XCTAssertLessThan(art.frame.maxX, heading.frame.minX, "Ket should sit to the left of \(title).", file: file, line: line)
   }
 
   /// Taps the element with this test ID or label, if it appears.
@@ -364,15 +378,20 @@ final class ScreenTourTests: XCTestCase {
     if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
-    assertHeaderHasNoKet("Your week", control: "sync-status")
+    assertHeaderHasNoKet(control: "sync-status")
+    assertTitleHasKet("Your week")
+    let cardKet = element("day-panel").descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
+    XCTAssertFalse(cardKet.exists, "Ket appears in the Today card.")
     capture("header-week")
 
     openTab("Food")
-    let addFood = assertHeaderHasNoKet("Food", control: "food-add")
+    let addFood = assertHeaderHasNoKet(control: "food-add")
+    assertTitleHasKet("Food")
     capture("header-food")
     guard addFood.exists else { return }
     addFood.tap()
-    assertHeaderHasNoKet("Add food", control: "meal-cancel")
+    assertHeaderHasNoKet(control: "meal-cancel")
     capture("header-add-food")
   }
 

@@ -1,23 +1,16 @@
-import { dayKet } from "@bent/fitness-contracts/ket";
-import { Ket } from "../../ui/Ket";
 import { View } from "react-native";
-import {
-  completedActivity,
-  effectivePrescription,
-  formatDate,
-  nextSession,
-  sessionMinutes,
-} from "@bent/fitness-contracts/domain";
+import { effectivePrescription, formatDate, nextSession, sessionMinutes } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { Badge, Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
-import { dayInfo, recordedText } from "./logic";
+import { recordedText } from "./logic";
+import type { DayInfo } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, ResumePanel, stateTone } from "./parts";
-import { useStartWorkout } from "./useStartWorkout";
+import type { useStartWorkout } from "./useStartWorkout";
 
 function Body({ children }: { children: string }) {
   return (
@@ -28,12 +21,17 @@ function Body({ children }: { children: string }) {
 }
 
 /** The selected day: its session, how to start or record it, and what is next. */
-export function DayPanel({ day }: { day: string }) {
+export function DayPanel({
+  day,
+  info,
+  workout: { start, starting, active },
+}: {
+  day: string;
+  info: DayInfo;
+  workout: ReturnType<typeof useStartWorkout>;
+}) {
   const { sync, settings, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
-  const { start, starting, active } = useStartWorkout();
-  const activity = completedActivity(sync.records);
-  const info = dayInfo(settings, activity, day, today);
   const { plan } = info;
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
@@ -90,12 +88,9 @@ export function DayPanel({ day }: { day: string }) {
             </AppText>
             <Badge label={info.status} tone={stateTone[info.state]} />
           </View>
-          <View className="flex-row items-center justify-between gap-2.5">
-            <AppText textRole="title" weight="bold" accessibilityRole="header" className="flex-1">
-              {info.name}
-            </AppText>
-            <Ket expression={dayKet(info.state)} motion size={84} />
-          </View>
+          <AppText textRole="title" weight="bold" accessibilityRole="header">
+            {info.name}
+          </AppText>
           {done ? null : routine ? (
             <>
               <View className="flex-row flex-wrap gap-x-3 gap-y-1">

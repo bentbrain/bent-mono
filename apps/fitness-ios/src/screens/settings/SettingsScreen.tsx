@@ -10,7 +10,7 @@ import { useReminderSettings } from "../../data/reminders";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
 import { haptic } from "../../ui/haptics";
-import { Notice, Screen } from "../../ui/Layout";
+import { Notice, PageTitle, Screen } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { signOutMessage } from "./rules";
@@ -71,6 +71,7 @@ export function SettingsScreen() {
 
   return (
     <Screen testID="screen-settings">
+      <PageTitle>Settings</PageTitle>
       <ListSection title="Plan">
         <ListRow
           label="Profile and targets"

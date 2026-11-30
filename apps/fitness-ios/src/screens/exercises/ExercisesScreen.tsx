@@ -3,7 +3,7 @@ import { useNavigation } from "@react-navigation/native";
 import type { Exercise } from "@bent/fitness-contracts/domain";
 import { useAccount } from "../../account/AccountProvider";
 import { haptic } from "../../ui/haptics";
-import { Badge, Screen } from "../../ui/Layout";
+import { Badge, PageTitle, Screen } from "../../ui/Layout";
 import { ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
@@ -20,6 +20,7 @@ export function ExercisesScreen() {
   const others = library.filter((exercise) => !routinesWith(routines, exercise.id).length);
   return (
     <Screen testID="exercises-screen">
+      <PageTitle>Exercises</PageTitle>
       {planned.length ? (
         <ListSection title="In your routines" testID="exercises-planned">
           {planned.map((exercise) => (

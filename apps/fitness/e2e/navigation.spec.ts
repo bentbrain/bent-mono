@@ -195,6 +195,10 @@ test("main navigation returns to today and the date picker adds browser history 
 }) => {
   await expect(page).toHaveURL(/\/\?date=2026-01-05$/);
   await expect(page.locator(".date-label")).toContainText("Mon 5 Jan 2026");
+  await expect(
+    page.locator(".page-head [data-ket] + h1, .page-head .ket-live + h1"),
+  ).toHaveText("Your week");
+  await expect(page.locator(".now-panel [data-ket]")).toHaveCount(0);
   await page.getByRole("link", { name: "Food", exact: true }).click();
   await expect(page).toHaveURL(/\/food$/);
   await expect(page.getByRole("link", { name: /^Back to today/ })).toHaveCount(
@@ -204,6 +208,9 @@ test("main navigation returns to today and the date picker adds browser history 
     page.getByRole("navigation").locator("[aria-current=page]"),
   ).toHaveText("Food");
   await expect(page).toHaveTitle("Food · Fitness · bent.build");
+  await expect(page.locator(".page-head [data-ket=default] + h1")).toHaveText(
+    "Food",
+  );
   await expect(page.locator("h1")).toBeFocused();
   const today = await page.getByLabel("Choose date").inputValue();
   await page.reload();

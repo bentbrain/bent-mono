@@ -15,19 +15,17 @@ const headerBackground: NativeStackNavigationOptions = liquidGlass ? {} : { head
  */
 
 /**
- * A tab's root screen: a large title that collapses as the content
- * scrolls, with the sync status on the left.
+ * A tab's root screen puts its title in the scrolling content and keeps
+ * the sync status in the native bar.
  */
 export function rootRoute(title: string): NativeStackNavigationOptions {
   return {
     title,
+    headerTitle: "",
     headerLeft: () => createElement(SyncStatusButton),
-    headerLargeTitle: true,
-    headerLargeTitleShadowVisible: false,
     headerShadowVisible: false,
     headerTransparent: true,
     ...headerBackground,
-    headerLargeStyle: { backgroundColor: "transparent" },
   };
 }
 

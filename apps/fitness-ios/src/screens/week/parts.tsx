@@ -1,5 +1,3 @@
-import { dayKet } from "@bent/fitness-contracts/ket";
-import { Ket } from "../../ui/Ket";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { formatDate } from "@bent/fitness-contracts/domain";
@@ -76,12 +74,9 @@ export function ResumePanel({ record }: { record: RecordEntry }) {
           {formatDate(workout.date)}
         </AppText>
       </View>
-      <View className="flex-row items-center justify-between gap-2.5">
-        <AppText textRole="title" weight="bold" accessibilityRole="header" className="flex-1">
-          {workout.name}
-        </AppText>
-        <Ket expression={dayKet("inProgress")} motion size={84} />
-      </View>
+      <AppText textRole="title" weight="bold" accessibilityRole="header">
+        {workout.name}
+      </AppText>
       <View className="flex-row gap-4">
         <AppText
           textRole="footnote"
