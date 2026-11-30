@@ -374,6 +374,12 @@ export async function releaseVercel(
     fail("Unsupported release target, journal or action.");
   await checkout(sha);
   const project = await vercel(`/v9/projects/${config.projectId}`);
+  // With automatic assignment, Vercel would put a Git build in production
+  // without this command's review checks, so every action refuses it.
+  if (project.autoAssignCustomDomains !== false)
+    fail(
+      "Vercel assigns production domains automatically for this project. Turn off automatic assignment so production changes only through this command.",
+    );
   // Both qualifications check the pull requests since this production commit.
   // Admission below fails if production changes before the mutation. Only a
   // first release of a project with no production deployment checks just the

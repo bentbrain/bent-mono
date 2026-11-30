@@ -6,6 +6,7 @@ import os
 import re
 from ha_config import load_config
 from ha_bridge import HATransport
+from release_lock import ReleaseLock
 
 root = Path(__file__).resolve().parents[1]
 
@@ -66,17 +67,28 @@ def main():
     run('bun', 'run', 'build:card', env=release_env)
     # Read-only private-route authentication must pass before public mutation.
     HATransport(config).preflight()
-    previous = production_revision()
-    require_release_checks(sha, previous)
-    # The public Vite target strips HA bindings even when the private card's
-    # operator environment contains them. Both targets pin the same source SHA.
-    run('bun', 'run', 'deploy:public', env=release_env)
-    verify_public_release(sha)
-    require_release_checks(sha, previous)
-    run('python3', 'scripts/prepare_ha_release.py', str(config.checkout))
-    (root / 'runs/furniture-audit').mkdir(parents=True, exist_ok=True)
-    run('python3', 'scripts/deploy_ha_release.py')
-    run('python3', 'scripts/verify_ha_release.py')
+    # One paired release runs at a time, so another operator's public Worker
+    # can't replace this one while this release switches the private card.
+    lock = ReleaseLock(sha)
+    lock.acquire()
+    succeeded = False
+    try:
+        previous = production_revision()
+        require_release_checks(sha, previous)
+        # The public Vite target strips HA bindings even when the private card's
+        # operator environment contains them. Both targets pin the same source SHA.
+        run('bun', 'run', 'deploy:public', env=release_env)
+        verify_public_release(sha)
+        require_release_checks(sha, previous)
+        run('python3', 'scripts/prepare_ha_release.py', str(config.checkout))
+        (root / 'runs/furniture-audit').mkdir(parents=True, exist_ok=True)
+        # The public Worker must still serve this commit when the private card switches.
+        verify_public_release(sha)
+        run('python3', 'scripts/deploy_ha_release.py')
+        run('python3', 'scripts/verify_ha_release.py')
+        succeeded = True
+    finally:
+        lock.release(succeeded)
     print('Both apartment apps deployed and verified.')
 
 

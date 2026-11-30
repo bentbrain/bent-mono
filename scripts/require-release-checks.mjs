@@ -319,18 +319,48 @@ export const RELEASE_STEPS = {
   },
 };
 
+// When a run attempt's release step succeeded, or undefined. The jobs come
+// from that attempt alone, so a later failed rerun cannot hide the release.
+async function attemptRelease(api, file, target, run, attempt) {
+  const jobs = await pages(
+    api,
+    `/repos/${REPOSITORY}/actions/runs/${run.id}/attempts/${attempt}/jobs`,
+    "jobs",
+    `the ${file} run's jobs`,
+  );
+  let released;
+  for (const job of jobs) {
+    if (
+      job?.name !== target.job ||
+      job.run_id !== run.id ||
+      job.run_attempt !== attempt ||
+      !Array.isArray(job.steps)
+    )
+      continue;
+    for (const step of job.steps) {
+      if (step?.name !== target.step || step.conclusion !== "success") continue;
+      const at = Date.parse(step.completed_at);
+      if (!Number.isFinite(at))
+        fail(`GitHub returned a malformed ${file} release step.`);
+      released = Math.max(released ?? at, at);
+    }
+  }
+  return released;
+}
+
 /**
- * The commit of the newest successful main run of a deploy workflow whose
- * release step succeeded: the commit that workflow last put in production.
+ * The commit a deploy workflow last put in production: the main run attempt
+ * whose release step succeeded most recently. Each attempt is read on its
+ * own, whatever the run's final result.
  */
 export async function previousWorkflowRelease(file, api) {
   const target = Object.hasOwn(RELEASE_STEPS, file)
     ? RELEASE_STEPS[file]
     : fail("Unsupported release workflow.");
-  const prefix = `/repos/${REPOSITORY}`;
+  let latest;
   for (let page = 1; page <= 10; page++) {
     const result = await api(
-      `${prefix}/actions/workflows/${file}/runs?branch=main&status=success&per_page=100&page=${page}`,
+      `/repos/${REPOSITORY}/actions/workflows/${file}/runs?branch=main&per_page=100&page=${page}`,
       `the ${file} runs`,
     );
     const runs = result?.workflow_runs;
@@ -340,43 +370,41 @@ export async function previousWorkflowRelease(file, api) {
       if (
         run?.head_branch !== "main" ||
         run.path !== `.github/workflows/${file}` ||
-        run.status !== "completed" ||
-        run.conclusion !== "success" ||
         run.repository?.full_name !== REPOSITORY ||
         run.head_repository?.full_name !== REPOSITORY
       )
         continue;
-      if (!isId(run.id) || !SHA.test(run.head_sha))
-        fail(`GitHub returned a malformed ${file} run.`);
-      const jobs = await pages(
-        api,
-        `${prefix}/actions/runs/${run.id}/jobs?filter=all`,
-        "jobs",
-        `the ${file} run's jobs`,
-      );
+      const updated = Date.parse(run.updated_at);
       if (
-        jobs.some(
-          (job) =>
-            job?.name === target.job &&
-            Array.isArray(job.steps) &&
-            job.steps.some(
-              (step) =>
-                step?.name === target.step && step.conclusion === "success",
-            ),
-        )
+        !isId(run.id) ||
+        !isId(run.run_attempt) ||
+        !SHA.test(run.head_sha) ||
+        !Number.isFinite(updated)
       )
-        return run.head_sha;
+        fail(`GitHub returned a malformed ${file} run.`);
+      // A run last active before the latest release found cannot have released after it.
+      if (latest && updated <= latest.at) continue;
+      for (let attempt = run.run_attempt; attempt >= 1; attempt--) {
+        const at = await attemptRelease(api, file, target, run, attempt);
+        if (at === undefined) continue;
+        if (!latest || at > latest.at) latest = { at, sha: run.head_sha };
+        break;
+      }
     }
     if (runs.length < 100) break;
   }
-  return fail(
-    `No earlier successful ${file} run released to production, so the commits in this release can't be checked.`,
+  return (
+    latest?.sha ??
+    fail(
+      `No earlier ${file} run released to production, so the commits in this release can't be checked.`,
+    )
   );
 }
 
 // Every commit after `previous` up to and including `sha`, oldest first.
+// Releasing the production commit again checks that commit alone.
 async function releaseRange(previous, sha, api) {
-  if (previous === sha) return [];
+  if (previous === sha) return [sha];
   const notAncestor = `Previous release commit ${short(previous)} is not an ancestor of release commit ${short(sha)}, so the commits in this release can't be checked.`;
   const commits = [];
   let total;
@@ -424,17 +452,23 @@ async function releaseRange(previous, sha, api) {
 /**
  * Every pull request merged after `previous`, up to and including the release
  * commit, must meet the review rule, and so must every commit pushed to main
- * without one. Returns the pull request numbers in merge order.
+ * without one. The release commit is classified like the others. A first
+ * release has no previous commit and checks only `release`, the PR merged as
+ * the release commit. Returns the pull request numbers in merge order, and
+ * the one merged as the release commit, or null for a push.
  */
 async function requireReviewedRange({ sha, previous, release }, api) {
   const prefix = `/repos/${REPOSITORY}`;
-  // A first release has no previous commit and checks only its own PR.
   const commits =
     previous === null ? [] : await releaseRange(previous, sha, api);
   const pullRequests = new Map();
   const problems = [];
+  let pullRequest = null;
+  if (release) {
+    pullRequests.set(release.number, release.head.sha);
+    pullRequest = release.number;
+  }
   for (const commit of commits) {
-    if (commit === sha) continue;
     const pulls = await pages(
       api,
       `${prefix}/commits/${commit}/pulls`,
@@ -450,6 +484,7 @@ async function requireReviewedRange({ sha, previous, release }, api) {
       if (!isId(merged[0].number))
         fail("GitHub returned a malformed pull request number.");
       pullRequests.set(merged[0].number, merged[0].head.sha);
+      if (commit === sha) pullRequest = merged[0].number;
     } else {
       const files = await pages(
         api,
@@ -463,7 +498,6 @@ async function requireReviewedRange({ sha, previous, release }, api) {
         );
     }
   }
-  pullRequests.set(release.number, release.head.sha);
   for (const [number, head] of pullRequests) {
     const problem = await reviewProblem(
       { sha: head, pullRequest: number },
@@ -480,7 +514,7 @@ async function requireReviewedRange({ sha, previous, release }, api) {
         ...problems.map((problem) => `- ${problem}`),
       ].join("\n"),
     );
-  return [...pullRequests.keys()];
+  return { pullRequests: [...pullRequests.keys()], pullRequest };
 }
 
 /**
@@ -517,25 +551,32 @@ export async function requireReleaseChecks(
     api,
     workflow,
   );
-  const pulls = await pages(
-    api,
-    `${prefix}/commits/${sha}/pulls`,
-    undefined,
-    "the pull requests",
-  );
-  const merged = mergedAs(pulls, sha);
-  if (merged.length !== 1)
-    fail(
-      "Release source must be a reviewed pull request merged into canonical main.",
+  // A first release must come from a merged PR. Otherwise the release
+  // commit is checked with the rest of the range, where a push that changes
+  // only exempt files needs no PR.
+  let release;
+  if (previous === null) {
+    const pulls = await pages(
+      api,
+      `${prefix}/commits/${sha}/pulls`,
+      undefined,
+      "the pull requests",
     );
-  if (!isId(merged[0].number))
-    fail("GitHub returned a malformed pull request number.");
+    const merged = mergedAs(pulls, sha);
+    if (merged.length !== 1)
+      fail(
+        "A first release must be a reviewed pull request merged into canonical main.",
+      );
+    if (!isId(merged[0].number))
+      fail("GitHub returned a malformed pull request number.");
+    release = merged[0];
+  }
   // GitHub publishes its native code-scanning check on PR heads, not on the
   // squash-main commit. Main must pass the complete raw-SARIF Quality gate;
   // each merged PR in the release must also have passed the native security
   // check, and its review when its changes need one.
-  const pullRequests = await requireReviewedRange(
-    { sha, previous, release: merged[0] },
+  const { pullRequests, pullRequest } = await requireReviewedRange(
+    { sha, previous, release },
     api,
   );
   // A rerun, a newer run for the commit or a new merge during qualification must not release stale evidence.
@@ -555,7 +596,7 @@ export async function requireReleaseChecks(
     sha,
     qualityRunId: run.id,
     qualityAttempt: run.run_attempt,
-    pullRequest: merged[0].number,
+    pullRequest,
     previous,
     pullRequests,
   };

@@ -49,4 +49,4 @@ bun run test:browser
 
 Trackmap deploys as a static Vite build to Vercel from `apps/trackmap`, using Node 24, the pinned Bun bootstrap and the root lockfile. `vercel.json` sets a strict Content Security Policy and disables geolocation, camera and microphone access.
 
-Assigning `trackmap.bent.build` uses the shared `bun run release:vercel` route from the repository root and requires the exact-head `Release qualification` production Deployment Check.
+Assigning `trackmap.bent.build` uses the shared `bun run release:vercel` route from the repository root. The project must have automatic domain assignment turned off.

@@ -863,7 +863,10 @@ function fixture(change = () => {}) {
     },
     // Earlier commits in the release, and their pull requests by number and head.
     commitPulls: {},
-    commitFiles: {},
+    // The files of a commit with no merged PR, read only for such a commit.
+    commitFiles: {
+      [sha]: [{ filename: "apps/fitness/src/server/devices.ts" }],
+    },
     pullFiles: {},
     headChecks: {},
     headStatuses: {},
@@ -1613,37 +1616,57 @@ test("a missing or unrelated previous release commit stops the release before it
   assert.ok(!again.paths.some((path) => path.includes("/compare/")));
 });
 
-function workflowRuns(file, runs, jobs) {
+function workflowRuns(file, runs, attempts) {
   const api = async (path) => {
     api.paths.push(path);
     if (path.startsWith(`/repos/${repo}/actions/workflows/${file}/runs?`)) {
-      assert.match(path, /[?&]branch=main&status=success&/);
+      assert.match(path, /[?&]branch=main&per_page=100&page=1$/);
       return { workflow_runs: runs };
     }
-    const id = /\/actions\/runs\/(\d+)\/jobs\?filter=all&/.exec(path)?.[1];
-    if (id) return { jobs: jobs[id] ?? [] };
+    const match =
+      /\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?per_page=100&page=1$/.exec(
+        path,
+      );
+    if (match) return { jobs: attempts[`${match[1]}/${match[2]}`] ?? [] };
     throw new Error(`Unexpected request: ${path}`);
   };
   api.paths = [];
   return api;
 }
-const releaseRun = (file, id, headSha) => ({
+const releaseRun = (file, id, headSha, { attempt = 1, updated = id } = {}) => ({
   id,
   head_sha: headSha,
   head_branch: "main",
   path: `.github/workflows/${file}`,
+  run_attempt: attempt,
   status: "completed",
   conclusion: "success",
+  updated_at: new Date(Date.UTC(2026, 10, 30, 0, updated)).toISOString(),
   repository: { full_name: repo },
   head_repository: { full_name: repo },
 });
+// The release job of one run attempt, with its release step's result and finish time.
+const releaseJob = (file, id, attempt, conclusion, minute = id) => [
+  {
+    name: RELEASE_STEPS[file].job,
+    run_id: id,
+    run_attempt: attempt,
+    steps: [
+      { name: "Set up job", conclusion: "success" },
+      {
+        name: RELEASE_STEPS[file].step,
+        conclusion,
+        completed_at:
+          conclusion === "success"
+            ? new Date(Date.UTC(2026, 10, 30, 0, minute)).toISOString()
+            : null,
+      },
+    ],
+  },
+];
 
-test("a deploy workflow's previous release is its newest successful run whose release step succeeded", async () => {
+test("a deploy workflow's previous release is its most recent attempt whose release step succeeded", async () => {
   const file = "deploy-fitness-ios.yml";
-  const { job, step } = RELEASE_STEPS[file];
-  const submitted = [
-    { name: job, steps: [{ name: step, conclusion: "success" }] },
-  ];
   const runs = [
     // The newest run never reached the submission.
     releaseRun(file, 30, one),
@@ -1657,40 +1680,105 @@ test("a deploy workflow's previous release is its newest successful run whose re
     releaseRun(file, 26, base),
     releaseRun(file, 25, three),
   ];
-  const jobs = {
-    30: [{ name: job, steps: [{ name: step, conclusion: "skipped" }] }],
-    29: submitted,
-    28: submitted,
-    27: submitted,
-    26: submitted,
-    25: submitted,
+  const attempts = {
+    "30/1": releaseJob(file, 30, 1, "skipped"),
+    "29/1": releaseJob(file, 29, 1, "success"),
+    "28/1": releaseJob(file, 28, 1, "success"),
+    "27/1": releaseJob(file, 27, 1, "success"),
+    "26/1": releaseJob(file, 26, 1, "success"),
+    "25/1": releaseJob(file, 25, 1, "success"),
   };
-  const api = workflowRuns(file, runs, jobs);
+  const api = workflowRuns(file, runs, attempts);
   assert.equal(await previousWorkflowRelease(file, api), base);
+  // Run 25 was last active before run 26 released, so it is never read.
   assert.deepEqual(
-    api.paths.filter((path) => path.includes("/jobs?")).length,
-    2,
+    api.paths
+      .filter((path) => path.includes("/jobs?"))
+      .map((path) => /runs\/(\d+\/attempts\/\d+)/.exec(path)[1]),
+    ["30/attempts/1", "26/attempts/1"],
   );
-  // With no run that released, the release stops.
-  await assert.rejects(
-    previousWorkflowRelease(file, workflowRuns(file, runs.slice(0, 4), jobs)),
-    {
-      message: `No earlier successful ${file} run released to production, so the commits in this release can't be checked.`,
-    },
+
+  // Attempt 1 released and the rerun, attempt 2, failed: the run still released.
+  const rerun = [
+    { ...releaseRun(file, 40, one, { attempt: 2 }), conclusion: "failure" },
+    releaseRun(file, 26, base),
+  ];
+  assert.equal(
+    await previousWorkflowRelease(
+      file,
+      workflowRuns(file, rerun, {
+        "40/2": releaseJob(file, 40, 2, "failure"),
+        "40/1": releaseJob(file, 40, 1, "success"),
+        "26/1": releaseJob(file, 26, 1, "success"),
+      }),
+    ),
+    one,
   );
-  await assert.rejects(
-    previousWorkflowRelease(file, workflowRuns(file, [], {})),
-    {
-      message: `No earlier successful ${file} run released to production, so the commits in this release can't be checked.`,
-    },
+  // A job listed under another attempt or run is not that attempt's release.
+  assert.equal(
+    await previousWorkflowRelease(
+      file,
+      workflowRuns(file, rerun, {
+        "40/2": releaseJob(file, 40, 2, "failure"),
+        "40/1": releaseJob(file, 40, 2, "success"),
+        "26/1": releaseJob(file, 26, 1, "success"),
+      }),
+    ),
+    base,
   );
-  // A malformed run is never trusted.
+  // An older run rerun later released after a newer run did.
+  assert.equal(
+    await previousWorkflowRelease(
+      file,
+      workflowRuns(
+        file,
+        [
+          releaseRun(file, 50, one),
+          releaseRun(file, 45, two, { attempt: 2, updated: 60 }),
+        ],
+        {
+          "50/1": releaseJob(file, 50, 1, "success"),
+          "45/2": releaseJob(file, 45, 2, "success", 58),
+          "45/1": releaseJob(file, 45, 1, "failure"),
+        },
+      ),
+    ),
+    two,
+  );
+
+  // With no attempt that released, the release stops.
+  const none = {
+    message: `No earlier ${file} run released to production, so the commits in this release can't be checked.`,
+  };
   await assert.rejects(
     previousWorkflowRelease(
       file,
-      workflowRuns(file, [{ ...releaseRun(file, 26, "main") }], jobs),
+      workflowRuns(file, runs.slice(0, 4), attempts),
     ),
-    { message: `GitHub returned a malformed ${file} run.` },
+    none,
+  );
+  await assert.rejects(
+    previousWorkflowRelease(file, workflowRuns(file, [], {})),
+    none,
+  );
+  // A malformed run or release step is never trusted.
+  for (const run of [
+    releaseRun(file, 26, "main"),
+    { ...releaseRun(file, 26, base), run_attempt: 0 },
+    { ...releaseRun(file, 26, base), updated_at: "later" },
+  ])
+    await assert.rejects(
+      previousWorkflowRelease(file, workflowRuns(file, [run], attempts)),
+      { message: `GitHub returned a malformed ${file} run.` },
+    );
+  const badStep = releaseJob(file, 26, 1, "success");
+  badStep[0].steps[1].completed_at = null;
+  await assert.rejects(
+    previousWorkflowRelease(
+      file,
+      workflowRuns(file, [releaseRun(file, 26, base)], { "26/1": badStep }),
+    ),
+    { message: `GitHub returned a malformed ${file} release step.` },
   );
   // Only the deploy workflows have a release step.
   for (const other of ["quality.yml", "../deploy-jp.yml", "constructor"])
@@ -1783,4 +1871,57 @@ test("a first release checks only the PR merged as the release commit", async ()
         "The previous release commit is unknown, so the commits in this release can't be checked.",
     },
   );
+});
+
+test("the release commit is classified like the rest of the range", async () => {
+  // A push to main that changes only exempt files can be released.
+  for (const files of [
+    [{ filename: "README.md" }],
+    [
+      { filename: "docs/setup.md" },
+      { filename: ".github/workflows/quality.yml" },
+    ],
+  ]) {
+    const api = fixture((d) => {
+      addPull(d, { number: 150, commit: one, prHead: headOne });
+      d.pulls = [];
+      d.commitFiles[sha] = files;
+    });
+    const result = await releaseChecks(api);
+    assert.equal(result.pullRequest, null);
+    assert.deepEqual(result.pullRequests, [150]);
+  }
+  // A push of reviewed code, an app README among them, needs a PR.
+  for (const filename of ["apps/fitness/README.md", "package.json"])
+    await assert.rejects(
+      releaseChecks(
+        fixture((d) => {
+          d.pulls = [];
+          d.commitFiles[sha] = [{ filename }];
+        }),
+      ),
+      {
+        message: [
+          `The release includes changes that have not met the review rule since previous release commit ${base.slice(0, 12)}:`,
+          `- Commit ${sha.slice(0, 12)}: The commit reached main without a merged pull request, and its changes need independent review.`,
+        ].join("\n"),
+      },
+    );
+  // A first release still requires the PR merged as the release commit.
+  for (const change of [
+    (d) => {
+      d.pulls = [];
+      d.commitFiles[sha] = [{ filename: "README.md" }];
+    },
+    (d) => {
+      d.pulls.push(d.pulls[0]);
+    },
+  ])
+    await assert.rejects(
+      requireReleaseChecks(sha, fixture(change), { firstRelease: true }),
+      {
+        message:
+          "A first release must be a reviewed pull request merged into canonical main.",
+      },
+    );
 });

@@ -435,6 +435,24 @@ test("a first release stops before qualification when the project has a producti
       );
 });
 
+test("every action refuses a project that assigns production domains automatically", async () => {
+  for (const setting of [true, undefined, null, "false"])
+    for (const action of ["inspect", "stage", "promote"])
+      await trial(
+        action,
+        () => {},
+        async (f, options) => {
+          f.state.project.autoAssignCustomDomains = setting;
+          await assert.rejects(releaseVercel(options, f), {
+            message:
+              "Vercel assigns production domains automatically for this project. Turn off automatic assignment so production changes only through this command.",
+          });
+          assert.equal(f.state.qualifications, 0);
+          assert.equal(f.state.posts.length, 0);
+        },
+      );
+});
+
 test("a production deployment without its bent-mono commit stops the release before qualification", async () => {
   const cases = [
     (s) => {
