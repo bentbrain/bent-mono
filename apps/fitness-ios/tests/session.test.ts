@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { runDeletionHandoff } from "../src/account/deletion-handoff";
 import type { DeletionHandoff } from "../src/account/deletion-handoff";
-import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
+import { RefreshRejected, Session, SessionExpired, memorySignOutRecord } from "../src/account/session";
 import { forgetDeviceAccount } from "../src/account/sign-out";
 import { WidgetPublisher } from "../src/logic/widget";
-import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
+import type { OAuthClient, SecretStore, SignOutRecord, Tokens } from "../src/account/session";
 
 function memorySecrets(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -373,6 +373,246 @@ describe("account session", () => {
       status: "signedOut",
       message: expect.stringContaining("could not be removed"),
     });
+  });
+});
+
+/** A Keychain whose deletions fail while `failing` is true, as when iOS refuses the change. */
+function keychainRefusingDeletes(initial: Record<string, string>) {
+  const memory = memorySecrets(initial);
+  const control = { failing: true, attempts: 0 };
+  const store: SecretStore = {
+    ...memory.store,
+    remove: async (key) => {
+      control.attempts++;
+      if (control.failing) throw new Error("The Keychain could not delete the item.");
+      return memory.store.remove(key);
+    },
+  };
+  return { store, values: memory.values, control };
+}
+
+/** Clerk while this iPhone is offline: refreshes and revocations fail until `online`. */
+function offlineClerk() {
+  const control = { online: false, revoked: [] as string[], refreshed: [] as string[] };
+  const oauth: OAuthClient = {
+    authorize: async () => ({ accessToken: "new-access", refreshToken: "new-refresh", expiresAt: null }),
+    refresh: async (token) => {
+      control.refreshed.push(token);
+      if (!control.online) throw new TypeError("Network request failed");
+      return { accessToken: "access", refreshToken: null, expiresAt: null };
+    },
+    revoke: async (token) => {
+      if (!control.online) throw new TypeError("Network request failed");
+      control.revoked.push(token);
+    },
+  };
+  return { oauth, control };
+}
+
+const settledRevocations = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+describe("signing out when the Keychain can't delete the sign-in", () => {
+  test("offline, sign-out says it didn't finish and keeps the account closed", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    let cleaned = false;
+    await session.signOut(async () => {
+      cleaned = true;
+    });
+    // The account's data on this iPhone is still deleted.
+    expect(cleaned).toBe(true);
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(keychain.values.get(keys.refresh)).toBe("saved");
+    expect(await record.pending()).toBe(true);
+    await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
+    await settledRevocations();
+    expect(control.revoked).toEqual([]);
+    expect(control.refreshed).toEqual([]);
+  });
+
+  test("a relaunch deletes the saved sign-in instead of opening it, and keeps trying", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    await new Session(oauth, keychain.store, Date.now, record).signOut();
+
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    await expect(relaunched.token()).rejects.toBeInstanceOf(SessionExpired);
+    expect(control.refreshed).toEqual([]);
+    // Coming back to the foreground tries again; the Keychain still refuses.
+    const attempts = keychain.control.attempts;
+    expect(await relaunched.finishSignOut()).toBe(false);
+    expect(keychain.control.attempts).toBe(attempts + 1);
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(keychain.values.get(keys.refresh)).toBe("saved");
+  });
+
+  test("a later retry deletes the sign-in, revokes it and shows the sign-in screen", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut(async () => {
+      throw new Error("disk");
+    });
+    expect(session.getState()).toEqual({
+      status: "signOutUnfinished",
+      message: expect.stringContaining("could not be removed"),
+    });
+
+    control.online = true;
+    keychain.control.failing = false;
+    expect(await session.finishSignOut()).toBe(true);
+    // What cleanup left is shown once signing out has finished.
+    expect(session.getState()).toEqual({
+      status: "signedOut",
+      message: expect.stringContaining("could not be removed"),
+    });
+    expect(keychain.values.size).toBe(0);
+    expect(await record.pending()).toBe(false);
+    await settledRevocations();
+    expect(control.revoked).toEqual(["saved"]);
+
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+  });
+
+  test("a relaunch that can delete the sign-in shows the sign-in screen", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    await new Session(oauth, keychain.store, Date.now, record).signOut();
+    control.online = true;
+    keychain.control.failing = false;
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.size).toBe(0);
+    await settledRevocations();
+    expect(control.revoked).toEqual(["saved"]);
+  });
+
+  test("the account stays closed in this run when the record can't be written either", async () => {
+    const { oauth } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record: SignOutRecord = {
+      pending: () => false,
+      set: () => {
+        throw new Error("disk full");
+      },
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(await session.finishSignOut()).toBe(false);
+    keychain.control.failing = false;
+    expect(await session.finishSignOut()).toBe(true);
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.size).toBe(0);
+  });
+
+  test("a record that can't be read keeps the saved sign-in closed", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record: SignOutRecord = {
+      pending: () => {
+        throw new Error("database unavailable");
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(control.refreshed).toEqual([]);
+  });
+
+  test("signing in replaces the sign-in left behind and revokes it", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    control.online = true;
+    keychain.control.failing = false;
+    await session.signIn();
+    expect(session.getState()).toEqual({ status: "signedIn", owner: null });
+    expect(keychain.values.get(keys.refresh)).toBe("new-refresh");
+    expect(await record.pending()).toBe(false);
+    await settledRevocations();
+    expect(control.revoked).toEqual(["saved"]);
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedIn", owner: null });
+  });
+
+  test("a sign-in whose record can't be cleared is left closed too", async () => {
+    const { oauth, control } = offlineClerk();
+    control.online = true;
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved" });
+    const memory = memorySignOutRecord();
+    const record: SignOutRecord = {
+      ...memory,
+      clear: () => {
+        throw new Error("disk");
+      },
+    };
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    keychain.control.failing = false;
+    // Deleting works now, but clearing the record doesn't.
+    await expect(session.signIn()).rejects.toThrow("Sign-in didn't finish");
+    expect(session.getState().status).not.toBe("signedIn");
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.has(keys.refresh)).toBe(false);
+    await settledRevocations();
+    // Each attempt asks Clerk again; repeating a revocation is harmless.
+    expect(new Set(control.revoked)).toEqual(new Set(["new-refresh", "saved"]));
+  });
+
+  test("a refused refresh that can't delete the token never reopens on relaunch", async () => {
+    const { oauth, behaviour } = fakeOAuth();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, () => 1_000_000, record);
+    await session.restore();
+    behaviour.refresh = "rejected";
+    await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
+    expect(session.getState()).toMatchObject({ status: "signedOut" });
+    const relaunched = new Session(oauth, keychain.store, () => 1_000_000, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+  });
+
+  test("normal sign-out leaves no record and the next launch is signed out", async () => {
+    const { oauth, calls } = fakeOAuth();
+    const secrets = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, secrets.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    expect(secrets.values.size).toBe(0);
+    expect(await record.pending()).toBe(false);
+    expect(calls.revoke).toEqual(["saved"]);
+    expect(await session.finishSignOut()).toBe(true);
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    const relaunched = new Session(oauth, secrets.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
   });
 });
 

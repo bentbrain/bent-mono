@@ -6,7 +6,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
-import { accountErrorSignOutNote, signOutFromAccountError } from "./account/sign-out";
+import {
+  accountErrorSignOutNote,
+  signOutFromAccountError,
+  signOutRetryFailedNote,
+  signOutUnfinishedNote,
+} from "./account/sign-out";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { signOutMessage } from "./screens/settings/rules";
@@ -54,14 +59,17 @@ function Root() {
   // sign-in, the workout leaves the Lock Screen, its timer alert goes and
   // no workout reminders stay scheduled. The reminder settings stay. The
   // session clears the widget when it closes; a clear that failed is tried
-  // again each time the app comes to the foreground while signed out.
-  const closed = state.status === "signedOut" || state.status === "signingOut";
+  // again each time the app comes to the foreground while signed out, and
+  // so is deleting a sign-in that an unfinished sign-out left.
+  const closed = state.status === "signedOut" || state.status === "signingOut" || state.status === "signOutUnfinished";
   useEffect(() => {
     if (!closed) return;
     endAllWorkoutActivities();
     void reminders.cancel();
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") void widget.signOut(session.generation());
+      if (next !== "active") return;
+      void widget.signOut(session.generation());
+      void session.finishSignOut();
     });
     return () => subscription.remove();
   }, [closed]);
@@ -70,6 +78,8 @@ function Root() {
       return <Loading label="Opening bent Fitness" />;
     case "signingOut":
       return <Loading label="Signing out" />;
+    case "signOutUnfinished":
+      return <SignOutUnfinished />;
     case "signedOut":
       return <SignInScreen message={state.message} />;
     case "signedIn":
@@ -124,6 +134,31 @@ function FindAccount() {
       <AppText textRole="footnote" tone="muted">
         {accountErrorSignOutNote}
       </AppText>
+      <HealthOutsideAccount />
+    </View>
+  );
+}
+
+/** Shown while the sign-in that signing out couldn't delete is still on this iPhone. */
+function SignOutUnfinished() {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function retry() {
+    setBusy(true);
+    setFailed(false);
+    const removed = await session.finishSignOut();
+    setBusy(false);
+    setFailed(!removed);
+  }
+  return (
+    <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-sign-out-unfinished">
+      <Ket size={40} />
+      <AppText textRole="title" weight="bold">
+        Sign-out didn't finish
+      </AppText>
+      <Notice tone="danger">{signOutUnfinishedNote}</Notice>
+      {failed ? <Notice tone="warning">{signOutRetryFailedNote}</Notice> : null}
+      <Button label="Try again" busy={busy} disabled={busy} onPress={() => void retry()} />
       <HealthOutsideAccount />
     </View>
   );

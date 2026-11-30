@@ -54,3 +54,13 @@ export const accountErrorSignOutNote =
 export function signOutFromAccountError(session: Pick<Session, "signOut">) {
   return session.signOut();
 }
+
+/**
+ * Shown when signing out couldn't remove the sign-in from this iPhone. The
+ * app tries again at launch and each time it comes to the foreground.
+ */
+export const signOutUnfinishedNote =
+  "Fitness couldn't remove your sign-in from this iPhone, so your account stays closed until it can. The app tries again each time you open it.";
+
+/** Shown when Try again on that screen couldn't remove the sign-in either. */
+export const signOutRetryFailedNote = "Your sign-in is still on this iPhone. Try again in a moment.";
