@@ -442,9 +442,11 @@ small,
   margin-bottom: 16px;
 }
 /* The row's layout depends on the screen width, never on the date shown,
-   so the bar keeps its height on any day. */
+   so the bar keeps its height on any day. With large text, the date picker
+   moves to its own line instead of covering the date. */
 .date-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -487,6 +489,8 @@ small,
   white-space: nowrap;
 }
 .date-pick .bent-control {
+  flex: auto;
+  width: auto;
   min-height: 44px;
   padding: 6px 12px;
   border: 1px solid var(--field-line);
@@ -505,9 +509,6 @@ small,
 /* On narrow screens, day steps and the date share one row and the date
    picker takes the next. */
 @media (max-width: 419px) {
-  .date-row.is-stepped {
-    flex-wrap: wrap;
-  }
   .date-row.is-stepped .date-pick {
     flex-basis: 100%;
   }
@@ -3339,6 +3340,7 @@ legend {
     position: static;
     width: auto;
     height: auto;
+    overflow: visible;
     clip-path: none;
   }
   .schedule-editor {
