@@ -357,7 +357,7 @@ async function canRaise(pool: Pool, retry: RaiseRetry = {}) {
                 OR NOT has_table_privilege(current_user, c.oid, 'SELECT')
                 OR (c.relname ~ '^fitness_(records|operations|plan_proposals)_c[0-9]+$'
                   AND NOT has_table_privilege(current_user, c.oid, 'TRIGGER'))
-                OR (c.relname = 'fitness_records_contract'
+                OR (c.relname = ${"fitness_records_contract"}
                   AND NOT has_table_privilege(current_user, c.oid, 'UPDATE'))
                 OR (c.relname = ANY(${[...guardedTables]}::text[]) AND (
                   NOT has_table_privilege(current_user, c.oid, 'INSERT')
