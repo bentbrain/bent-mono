@@ -15,10 +15,12 @@ export function Ket({
   expression = "default",
   size = 28,
   motion = false,
+  continuous = false,
 }: {
   expression?: KetExpression;
   size?: number;
   motion?: boolean;
+  continuous?: boolean;
 }) {
   const image = (
     <img
@@ -31,7 +33,7 @@ export function Ket({
     />
   );
   return motion ? (
-    <LiveKet expression={expression} size={size}>
+    <LiveKet expression={expression} size={size} continuous={continuous}>
       {image}
     </LiveKet>
   ) : (
@@ -42,10 +44,12 @@ export function Ket({
 function LiveKet({
   expression,
   size,
+  continuous,
   children,
 }: {
   expression: KetExpression;
   size: number;
+  continuous: boolean;
   children: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -93,7 +97,7 @@ function LiveKet({
         const { createKetRenderer } =
           await import("@bent/fitness-contracts/ket-live");
         if (request !== current || gl.isContextLost()) return;
-        renderer = createKetRenderer(gl, expression);
+        renderer = createKetRenderer(gl, expression, { continuous });
         renderer.draw(0, look.current);
         if (gl.getError() !== gl.NO_ERROR) {
           stop();
@@ -131,7 +135,7 @@ function LiveKet({
       surface.removeEventListener("webglcontextlost", contextLost);
       surface.removeEventListener("webglcontextrestored", startDrawing);
     };
-  }, [expression]);
+  }, [expression, continuous]);
 
   return (
     <span className="ket-live" style={{ width: size, height: size }}>

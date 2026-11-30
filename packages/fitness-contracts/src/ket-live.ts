@@ -123,6 +123,28 @@ function idleMotion(random: () => number, blinks: boolean) {
   };
 }
 
+function motionTrack(random: () => number, blinks: boolean) {
+  const idle = idleMotion(random, blinks);
+  let look = { x: 0, y: 0 };
+  return (seconds: number, target: { x: number; y: number }) => {
+    look = {
+      x: look.x + (clamp(target.x) - look.x) * 0.16,
+      y: look.y + (clamp(target.y) - look.y) * 0.16,
+    };
+    return { movement: idle(seconds), look };
+  };
+}
+
+// A heading can get a new GL surface when its route opens. Keep the figure's
+// rhythm and gaze in the same track while the surface or expression changes.
+const headingMotion = motionTrack(Math.random, true);
+let headingStart: number | undefined;
+
+function headingSeconds() {
+  const now = performance.now();
+  return (now - (headingStart ??= now)) / 1000;
+}
+
 export function createKetRenderer(
   gl: Graphics,
   expression: KetExpression,
@@ -130,10 +152,12 @@ export function createKetRenderer(
     geometry = model,
     random = Math.random,
     exclusiveContext = false,
+    continuous = false,
   }: {
     geometry?: KetGeometry;
     random?: () => number;
     exclusiveContext?: boolean;
+    continuous?: boolean;
   } = {},
 ) {
   const program = createProgram(gl);
@@ -197,7 +221,7 @@ export function createKetRenderer(
       mesh(points, earcut(points, undefined, 3)),
     );
     const blinks = expression !== "rest" && expression !== "celebrate";
-    const idle = idleMotion(random, blinks);
+    const animate = continuous ? headingMotion : motionTrack(random, blinks);
     const movingLids = blinks
       ? pose.blink.map((closed, eye) => ({
           mesh: { vertices: buffer(), triangles: buffer(), count: 0 },
@@ -207,7 +231,6 @@ export function createKetRenderer(
         }))
       : [];
     const limits = geometry.limits;
-    let look = { x: 0, y: 0 };
 
     gl.useProgram(program);
     gl.enableVertexAttribArray(locations.position);
@@ -222,11 +245,10 @@ export function createKetRenderer(
 
     return {
       draw(seconds: number, target: { x: number; y: number }) {
-        look = {
-          x: look.x + (clamp(target.x) - look.x) * 0.16,
-          y: look.y + (clamp(target.y) - look.y) * 0.16,
-        };
-        const movement = idle(seconds);
+        const { movement, look } = animate(
+          continuous ? headingSeconds() : seconds,
+          target,
+        );
         const yaw = limits.yaw * (movement.turn * 0.46 + look.x * 0.54);
         const pitch = limits.pitch * (movement.nod * 0.32 + look.y * 0.68);
         const roll = limits.roll * (movement.roll * 0.53 - look.x * 0.47);

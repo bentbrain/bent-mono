@@ -10,11 +10,7 @@ export function PageTitle({
 }) {
   return (
     <div className="ket-row">
-      <Ket
-        expression={expression}
-        motion={expression !== undefined}
-        size={48}
-      />
+      <Ket expression={expression} motion continuous size={48} />
       <h1>{children}</h1>
     </div>
   );

@@ -76,7 +76,7 @@ export function Card({ children, className, testID }: { children: ReactNode; cla
 export function PageTitle({ children, expression }: { children: string; expression?: KetExpression }) {
   return (
     <View className="flex-row items-center gap-2.5" testID="page-title">
-      <Ket expression={expression} motion={expression !== undefined} size={48} />
+      <Ket expression={expression} motion continuous size={48} />
       <AppText textRole="display" weight="bold" accessibilityRole="header" className="shrink">
         {children}
       </AppText>
