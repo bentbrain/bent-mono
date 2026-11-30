@@ -97,9 +97,6 @@ export function ResumePanel({ record }: { record: RecordEntry }) {
         </AppText>
       </View>
       <Meter fraction={fraction} />
-      <AppText textRole="footnote" tone="secondary">
-        Your timers and results are saved. Pick up where you left off.
-      </AppText>
       <Button
         label="Resume workout"
         icon="play.fill"

@@ -69,7 +69,6 @@ export function Bodyweight({
   return (
     <section data-feedback-redact data-feedback-private>
       <header className="page-head">
-        <p className="eyebrow">Progress</p>
         <h1>Bodyweight</h1>
       </header>
       <ProgressTabs />
@@ -250,8 +249,8 @@ export function Bodyweight({
       </Disclosure>
       <p className="muted">
         Compare trends over 2–3 weeks under similar weighing conditions.
-        Carbohydrate changes and starting creatine can change water weight. Give
-        those changes time to settle before adjusting calories.
+        Carbohydrate changes and starting creatine shift water weight; let them
+        settle before adjusting calories.
       </p>
     </section>
   );

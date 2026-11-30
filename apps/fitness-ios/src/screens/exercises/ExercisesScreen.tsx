@@ -20,10 +20,6 @@ export function ExercisesScreen() {
   const others = library.filter((exercise) => !routinesWith(routines, exercise.id).length);
   return (
     <Screen testID="exercises-screen">
-      <AppText tone="secondary" className="px-1">
-        Read the setup, practise with a light weight, then watch a demonstration. Illustrated guides show the movement
-        from two angles.
-      </AppText>
       {planned.length ? (
         <ListSection title="In your routines" testID="exercises-planned">
           {planned.map((exercise) => (

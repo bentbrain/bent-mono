@@ -199,9 +199,6 @@ function ResumePanel({ record }: { record: RecordEntry }) {
       <div className="meter" aria-hidden="true">
         <span style={{ width: `${(handled / sets.length) * 100}%` }} />
       </div>
-      <p className="now-note">
-        Your timers and results are saved. Pick up where you left off.
-      </p>
       <div className="now-actions">
         <Button
           className="bent-button bent-button--primary"
@@ -310,12 +307,6 @@ function DayPanel({ day }: { day: string }) {
                   View workout plan
                 </Button>
               </div>
-              {day > today && (
-                <p className="now-note">
-                  Planned. The plan shows last time's results and suggested
-                  loads.
-                </p>
-              )}
               {day < today && (
                 <p className="now-note">
                   Not recorded. Open the plan to log it for this date or do it

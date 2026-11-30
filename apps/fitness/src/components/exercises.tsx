@@ -514,7 +514,7 @@ export function ExercisesScreen({
         >
           <Icon name="back" size={16} /> All exercises
         </Button>
-        <p className="eyebrow">{custom ? writtenLabel : "Exercise guide"}</p>
+        {custom && <p className="eyebrow">{writtenLabel}</p>}
         <h1>{nameFor(settings, id)}</h1>
         {custom && <CatalogueLinkOffer id={id} />}
         <ExerciseDetail id={id} />
@@ -533,12 +533,7 @@ export function ExercisesScreen({
   return (
     <section data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <p className="eyebrow">Learn the movements</p>
         <h1>Exercises</h1>
-        <p className="lede">
-          Read the setup, practise with a light weight, then watch a
-          demonstration. Illustrated guides show the movement from two angles.
-        </p>
       </header>
       <ul className="exercise-grid">
         {order.map((id) => {

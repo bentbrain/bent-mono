@@ -78,7 +78,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
         {active ? (
           <>
             <AppText textRole="footnote" tone="secondary">
-              You have a workout in progress. Resume it when you are ready to train.
+              You have a workout in progress.
             </AppText>
             <Button
               label="Resume workout"
@@ -105,9 +105,11 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
                 testID="plan-start-today"
               />
             ) : null}
-            <AppText textRole="footnote" tone="muted">
-              {note}
-            </AppText>
+            {note ? (
+              <AppText textRole="footnote" tone="muted">
+                {note}
+              </AppText>
+            ) : null}
           </>
         )}
       </Card>

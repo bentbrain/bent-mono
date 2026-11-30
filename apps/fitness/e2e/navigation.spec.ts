@@ -4266,9 +4266,7 @@ test("catalogue exercises without an illustration show their written guide and v
   await expect(
     page.getByRole("heading", { name: "Seated leg press", level: 1 }),
   ).toBeVisible();
-  await expect(page.locator(".exercise-page .eyebrow")).toHaveText(
-    "Exercise guide",
-  );
+  await expect(page.locator(".exercise-page .eyebrow")).toHaveCount(0);
   await expect(page.locator(".exercise-illustration")).toHaveCount(0);
   await expect(
     page.getByRole("button", {

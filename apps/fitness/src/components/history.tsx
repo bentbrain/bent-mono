@@ -170,7 +170,6 @@ export function History() {
   return (
     <section data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <p className="eyebrow">Progress</p>
         <h1>History</h1>
       </header>
       <ProgressTabs />

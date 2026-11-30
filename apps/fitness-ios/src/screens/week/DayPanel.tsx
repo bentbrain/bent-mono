@@ -127,7 +127,6 @@ export function DayPanel({ day }: { day: string }) {
                   testID="view-plan"
                 />
               </View>
-              {day > today ? <Body>Planned. The plan shows last time's results and suggested loads.</Body> : null}
               {day < today ? <Body>Not recorded. Open the plan to log it for this date or do it today.</Body> : null}
             </>
           ) : plan.type === "run" ? (

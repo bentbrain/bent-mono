@@ -127,7 +127,7 @@ describe("workout plan page", () => {
     expect(planAction(settings, routineA, "2026-11-25", "2026-11-25", true)).toEqual({
       workoutDate: "2026-11-25",
       label: "Start workout",
-      note: "Start when you are ready to train. This begins your session and elapsed timer.",
+      note: null,
     });
     const past = planAction(settings, routineA, "2026-11-23", "2026-11-25", true);
     expect(past.workoutDate).toBe("2026-11-23");

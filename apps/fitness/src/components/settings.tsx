@@ -288,7 +288,6 @@ export function SettingsEditor({
     <section data-feedback-redact data-feedback-private>
       {section === "plan" ? (
         <header className="page-head">
-          <p className="eyebrow">Week · plan</p>
           <h1>Repeating week</h1>
           <p className="lede">
             Strength days take turns through your routines in calendar order,
@@ -301,7 +300,6 @@ export function SettingsEditor({
         </header>
       ) : (
         <header className="page-head">
-          <p className="eyebrow">Account</p>
           <h1>Settings</h1>
           <ul className="settings-links">
             <li>
@@ -1014,7 +1012,7 @@ export function SettingsEditor({
               );
             })}
           </div>
-          <h2 className="section-label">Take your data with you</h2>
+          <h2 className="section-label">Data</h2>
           {sync.pending > 0 ? (
             <p role="status">Finish syncing to export your account.</p>
           ) : (
