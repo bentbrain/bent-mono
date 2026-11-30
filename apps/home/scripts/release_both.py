@@ -4,6 +4,7 @@ import subprocess
 import json
 import os
 import re
+import sys
 from ha_config import load_config
 from ha_bridge import HATransport
 from release_lock import ReleaseLock
@@ -56,6 +57,18 @@ def verify_public_release(sha):
         raise RuntimeError('Public layout schema is not ready; private release left unchanged')
 
 
+def release_lock(lock):
+    # A lock that can't be released stays visible; the original outcome still stands.
+    try:
+        lock.release()
+    except Exception as error:
+        print(
+            f'Could not release the Home release lock ({error}). Check it with '
+            f'`python3 scripts/release_lock.py status`.',
+            file=sys.stderr,
+        )
+
+
 def main():
     config = load_config()
     sha = source_revision()
@@ -71,10 +84,14 @@ def main():
     # can't replace this one while this release switches the private card.
     lock = ReleaseLock(sha)
     lock.acquire()
-    succeeded = False
+    public_changed = False
     try:
         previous = production_revision()
         require_release_checks(sha, previous)
+        # Recorded before the public Worker changes, so a release that stops
+        # from here on keeps the lock until an operator checks both targets.
+        lock.mark_public(previous)
+        public_changed = True
         # The public Vite target strips HA bindings even when the private card's
         # operator environment contains them. Both targets pin the same source SHA.
         run('bun', 'run', 'deploy:public', env=release_env)
@@ -86,9 +103,18 @@ def main():
         verify_public_release(sha)
         run('python3', 'scripts/deploy_ha_release.py')
         run('python3', 'scripts/verify_ha_release.py')
-        succeeded = True
-    finally:
-        lock.release(succeeded)
+    except BaseException:
+        if public_changed:
+            print(
+                f'The Home release lock stays held: the public Worker may have changed, and the private card '
+                f'is not confirmed. Check both, then clear it with `python3 scripts/release_lock.py clear '
+                f'--run-id {lock.run_id} --processes-stopped --paired-release-finished` or `... --public-rolled-back`.',
+                file=sys.stderr,
+            )
+        else:
+            release_lock(lock)
+        raise
+    release_lock(lock)
     print('Both apartment apps deployed and verified.')
 
 

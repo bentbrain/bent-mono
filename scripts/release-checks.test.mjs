@@ -870,6 +870,10 @@ function fixture(change = () => {}) {
     pullFiles: {},
     headChecks: {},
     headStatuses: {},
+    // release-reviews.json at the release commit, and the fix PRs it names.
+    reviewRecord: { reviews: [] },
+    fixPulls: {},
+    fixCompare: {},
   };
   change(data);
   let mainCalls = 0;
@@ -885,6 +889,27 @@ function fixture(change = () => {}) {
         workflow_runs: (++qualityLists > 1 && data.laterRuns) || data.runs,
       };
     if (path.includes("/attempts/2/jobs?")) return { jobs: data.jobs };
+    if (path.includes(`/contents/release-reviews.json?ref=${sha}`))
+      return {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(JSON.stringify(data.reviewRecord)).toString(
+          "base64",
+        ),
+      };
+    const fixPull = /\/pulls\/(\d+)$/.exec(path)?.[1];
+    if (fixPull) return data.fixPulls[fixPull];
+    const fixMerge =
+      /\/compare\/([a-f0-9]{40})\.\.\.[a-f0-9]{40}\?per_page=1$/.exec(
+        path,
+      )?.[1];
+    if (fixMerge)
+      return (
+        data.fixCompare[fixMerge] ?? {
+          status: "ahead",
+          merge_base_commit: { sha: fixMerge },
+        }
+      );
     if (path.includes("/compare/")) {
       const page = Number(/[?&]page=(\d+)/.exec(path)[1]);
       return {
@@ -1069,9 +1094,6 @@ test("requires actual merged PR, native security publisher and successful exact-
   const mutations = [
     (d) => {
       d.pulls[0].merged_at = null;
-    },
-    (d) => {
-      d.pulls[0].head.repo.full_name = "fork/repo";
     },
     (d) => {
       d.pulls.push(d.pulls[0]);
@@ -1496,13 +1518,13 @@ test("every pull request merged since production must meet the review rule", asy
     },
   );
 
-  // A commit GitHub links to a PR merged elsewhere, or from a fork, counts as a push.
+  // A commit GitHub links to a PR merged elsewhere counts as a push.
   for (const change of [
     (pull) => {
       pull.base.ref = "release";
     },
     (pull) => {
-      pull.head.repo.full_name = "fork/repo";
+      pull.base.repo.full_name = "fork/repo";
     },
     (pull) => {
       pull.merge_commit_sha = two;
@@ -1714,18 +1736,22 @@ test("a deploy workflow's previous release is its most recent attempt whose rele
     ),
     one,
   );
-  // A job listed under another attempt or run is not that attempt's release.
-  assert.equal(
-    await previousWorkflowRelease(
-      file,
-      workflowRuns(file, rerun, {
-        "40/2": releaseJob(file, 40, 2, "failure"),
-        "40/1": releaseJob(file, 40, 2, "success"),
-        "26/1": releaseJob(file, 26, 1, "success"),
-      }),
-    ),
-    base,
-  );
+  // A job listed under another attempt or another run is not that attempt's release.
+  for (const misplaced of [
+    releaseJob(file, 40, 2, "success"),
+    releaseJob(file, 39, 1, "success"),
+  ])
+    assert.equal(
+      await previousWorkflowRelease(
+        file,
+        workflowRuns(file, rerun, {
+          "40/2": releaseJob(file, 40, 2, "failure"),
+          "40/1": misplaced,
+          "26/1": releaseJob(file, 26, 1, "success"),
+        }),
+      ),
+      base,
+    );
   // An older run rerun later released after a newer run did.
   assert.equal(
     await previousWorkflowRelease(
@@ -1924,4 +1950,251 @@ test("the release commit is classified like the rest of the range", async () => 
           "A first release must be a reviewed pull request merged into canonical main.",
       },
     );
+});
+
+const forkHead = "f".repeat(40);
+// Adds a PR merged from a fork; GitHub may no longer list the fork at all.
+function addForkPull(d, options) {
+  addPull(d, { ...options, prHead: forkHead });
+  d.commitPulls[options.commit][0].head = options.listed
+    ? { sha: forkHead, repo: { full_name: "someone/bent-mono" } }
+    : { sha: forkHead, repo: null };
+}
+
+test("a PR merged from a fork is checked on its head like any other PR", async () => {
+  for (const listed of [true, false]) {
+    // A reviewed fork PR passes.
+    assert.deepEqual(
+      (
+        await releaseChecks(
+          fixture((d) => addForkPull(d, { number: 160, commit: one, listed })),
+        )
+      ).pullRequests,
+      [160, 2],
+    );
+    // An exempt fork PR needs no review, but still needs CodeQL on its head.
+    const exempt = {
+      number: 161,
+      commit: one,
+      listed,
+      reviewed: false,
+      files: [{ filename: "docs/fork.md" }],
+    };
+    assert.deepEqual(
+      (await releaseChecks(fixture((d) => addForkPull(d, exempt))))
+        .pullRequests,
+      [161, 2],
+    );
+    const api = fixture((d) => {
+      addForkPull(d, exempt);
+      d.headChecks[forkHead][0].conclusion = "failure";
+    });
+    await assert.rejects(
+      releaseChecks(api),
+      /- PR #161: Native CodeQL security analysis has not passed/,
+    );
+    assert.ok(
+      api.paths.some((path) =>
+        path.includes(`/commits/${forkHead}/check-runs?`),
+      ),
+    );
+    // An unreviewed fork PR that changes reviewed paths stops the release.
+    await assert.rejects(
+      releaseChecks(
+        fixture((d) =>
+          addForkPull(d, { number: 162, commit: one, listed, reviewed: false }),
+        ),
+      ),
+      /- PR #162: The pull request lacks its exact-head independent review evidence\./,
+    );
+  }
+});
+
+const unreviewedHead = "9".repeat(40);
+const fixHead = "8".repeat(40);
+const fixMerge = "7".repeat(40);
+// A merged fix PR with its own exact-head review and CodeQL check.
+function addFix(d, number, { reviewed = true } = {}) {
+  d.fixPulls[number] = {
+    number,
+    merged_at: "2026-11-27T00:00:00Z",
+    merge_commit_sha: fixMerge,
+    base: { ref: "main", repo: { full_name: repo } },
+    head: { sha: fixHead, repo: { full_name: repo } },
+  };
+  d.pullFiles[number] = appFile;
+  d.headChecks[fixHead] = [{ ...d.checks[0], head_sha: fixHead }];
+  d.headStatuses[fixHead] = reviewed
+    ? [
+        {
+          ...d.statuses[0],
+          target_url: `https://github.com/${repo}/pull/${number}#issuecomment-5`,
+        },
+      ]
+    : [];
+}
+// PR #80 merged without review; its after-merge review found two problems.
+function afterMerge(d, entry = {}) {
+  addPull(d, {
+    number: 80,
+    commit: one,
+    prHead: unreviewedHead,
+    reviewed: false,
+  });
+  d.reviewRecord = {
+    reviews: [
+      {
+        pullRequest: 80,
+        head: unreviewedHead,
+        review: `https://github.com/${repo}/pull/80#issuecomment-1`,
+        findings: [
+          {
+            summary: "The browser bundle loads the database driver.",
+            fixedBy: 85,
+          },
+          {
+            summary: "A replayed save can restore a deleted record.",
+            fixedBy: 85,
+          },
+        ],
+        ...entry,
+      },
+    ],
+  };
+  addFix(d, 85);
+}
+
+test("a PR reviewed after merging passes once every finding has a reviewed fix in the release", async () => {
+  const api = fixture((d) => afterMerge(d));
+  assert.deepEqual((await releaseChecks(api)).pullRequests, [80, 2]);
+  // The record is read at the release commit, and each fix PR is checked once.
+  assert.equal(
+    api.paths.filter((path) => path.includes("/contents/release-reviews.json"))
+      .length,
+    1,
+  );
+  assert.equal(
+    api.paths.filter((path) => path.endsWith("/pulls/85")).length,
+    1,
+  );
+  assert.ok(
+    api.paths.some((path) => path.includes(`/compare/${fixMerge}...${sha}?`)),
+  );
+
+  const refused = async (change, message) =>
+    assert.rejects(releaseChecks(fixture(change)), {
+      message: [
+        `The release includes changes that have not met the review rule since previous release commit ${base.slice(0, 12)}:`,
+        `- PR #80: ${message}`,
+      ].join("\n"),
+    });
+  // A finding with no fix yet.
+  await refused(
+    (d) =>
+      afterMerge(d, {
+        findings: [
+          {
+            summary: "Sign-out can leave the account signed in.",
+            fixedBy: null,
+          },
+          {
+            summary: "A replayed save can restore a deleted record.",
+            fixedBy: 85,
+          },
+        ],
+      }),
+    "release-reviews.json lists 1 unresolved after-merge review finding for this pull request.",
+  );
+  // A record for a different head than the one that merged.
+  await refused(
+    (d) => afterMerge(d, { head: headOne }),
+    `release-reviews.json records head ${headOne.slice(0, 12)} for this pull request, not its merged head ${unreviewedHead.slice(0, 12)}.`,
+  );
+  // No link to the review on the pull request.
+  for (const review of [
+    null,
+    "https://example.com/review",
+    `https://github.com/${repo}/pull/81#issuecomment-1`,
+  ])
+    await refused(
+      (d) => afterMerge(d, { review }),
+      "The pull request lacks its exact-head independent review evidence, and release-reviews.json has no link to its after-merge review on the pull request.",
+    );
+  // A fix PR without its own review.
+  await refused((d) => {
+    afterMerge(d);
+    addFix(d, 85, { reviewed: false });
+  }, "Fix PR #85: The pull request lacks its exact-head independent review evidence.");
+  // A fix PR that isn't merged into main, or isn't in the release.
+  await refused((d) => {
+    afterMerge(d);
+    d.fixPulls[85].merged_at = null;
+  }, "Fix PR #85: The pull request is not merged into canonical main.");
+  await refused((d) => {
+    afterMerge(d);
+    d.fixCompare[fixMerge] = { status: "behind", merge_base_commit: { sha } };
+  }, "Fix PR #85: The release commit does not include the pull request.");
+  // No entry at all: the usual message.
+  await refused((d) => {
+    afterMerge(d);
+    d.reviewRecord = { reviews: [] };
+  }, "The pull request lacks its exact-head independent review evidence.");
+  // A malformed record stops the release.
+  for (const record of [
+    {},
+    {
+      reviews: [
+        { pullRequest: 80, head: unreviewedHead, review: null, findings: [] },
+      ],
+    },
+    {
+      reviews: [
+        {
+          pullRequest: 80,
+          head: "main",
+          review: null,
+          findings: [{ summary: "x", fixedBy: null }],
+        },
+      ],
+    },
+    {
+      reviews: [
+        {
+          pullRequest: 80,
+          head: unreviewedHead,
+          review: null,
+          findings: [{ summary: "x", fixedBy: "85" }],
+        },
+      ],
+    },
+  ])
+    await assert.rejects(
+      releaseChecks(
+        fixture((d) => {
+          afterMerge(d);
+          d.reviewRecord = record;
+        }),
+      ),
+      { message: "release-reviews.json at the release commit is malformed." },
+    );
+  // The record is reviewed code.
+  assert.equal(needsReview([{ filename: "release-reviews.json" }]), true);
+});
+
+test("the after-merge review record names real merged heads", async () => {
+  const record = JSON.parse(
+    await readFile(new URL("../release-reviews.json", import.meta.url), "utf8"),
+  );
+  const numbers = record.reviews.map((entry) => entry.pullRequest);
+  assert.deepEqual(numbers, [...new Set(numbers)]);
+  for (const entry of record.reviews) {
+    assert.match(entry.head, /^[a-f0-9]{40}$/);
+    assert.ok(entry.findings.length > 0);
+    for (const finding of entry.findings) {
+      assert.ok(finding.summary.trim());
+      assert.ok(
+        finding.fixedBy === null || Number.isSafeInteger(finding.fixedBy),
+      );
+    }
+  }
 });

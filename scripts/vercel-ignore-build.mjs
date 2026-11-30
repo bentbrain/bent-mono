@@ -53,6 +53,7 @@ export function shouldBuild(
           "README.md",
           "AGENTS.md",
           "SOURCE_PROVENANCE.json",
+          "release-reviews.json",
           ".gitignore",
         ].includes(file)
       )

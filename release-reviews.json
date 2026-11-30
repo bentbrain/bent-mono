@@ -1,0 +1,45 @@
+{
+  "reviews": [
+    {
+      "pullRequest": 80,
+      "head": "377339a97c426bbb64117f98ae7e22ca269a9a58",
+      "review": null,
+      "findings": [
+        {
+          "summary": "The Settings screen imported a module that put the Postgres driver in the browser bundle, so the production site failed to open.",
+          "fixedBy": 85
+        }
+      ]
+    },
+    {
+      "pullRequest": 81,
+      "head": "976ae47112b5c0b29eb04dfeaf7df9783ee31591",
+      "review": null,
+      "findings": [
+        {
+          "summary": "Sign-out reports success when deleting the saved sign-in fails, so the next launch can reopen the account without signing in.",
+          "fixedBy": null
+        },
+        {
+          "summary": "A replayed save could restore a deleted record to the phone's cache when the next queued change was refused.",
+          "fixedBy": 82
+        },
+        {
+          "summary": "An older load could arrive after a newer refresh and overwrite its snapshot.",
+          "fixedBy": 82
+        }
+      ]
+    },
+    {
+      "pullRequest": 127,
+      "head": "11a5d1f13d225a550c4b3cacdf0e390972f11965",
+      "review": null,
+      "findings": [
+        {
+          "summary": "The local native build runs CocoaPods and Xcode code under the same runner account as the Expo CLI that holds the build-and-submit credential.",
+          "fixedBy": null
+        }
+      ]
+    }
+  ]
+}

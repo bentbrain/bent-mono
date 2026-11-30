@@ -61,6 +61,7 @@ test("application and shared build inputs rebuild while unrelated release change
       "README.md",
       "AGENTS.md",
       "SOURCE_PROVENANCE.json",
+      "release-reviews.json",
       ".gitignore",
       ".github/codeql/reviewed-flows.json",
       "scripts/release-vercel.mjs",

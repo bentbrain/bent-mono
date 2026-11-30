@@ -385,10 +385,20 @@ export async function releaseVercel(
   // first release of a project with no production deployment checks just the
   // PR merged as the release commit.
   const previous = await productionCommit(vercel, project);
-  if (config.firstRelease === true && previous !== null)
+  // Once a first release is promoted, inspection may still verify it: its
+  // candidate is production, so the range holds just the release commit.
+  const inspectingFirstRelease =
+    action === "inspect" && productionId(project) === deploymentId;
+  if (
+    config.firstRelease === true &&
+    previous !== null &&
+    !inspectingFirstRelease
+  )
     fail("First release requires a project with no production deployment.");
   const since =
-    config.firstRelease === true ? { firstRelease: true } : { previous };
+    config.firstRelease === true && previous === null
+      ? { firstRelease: true }
+      : { previous };
   const quality = await qualify(sha, since);
   if (action === "stage") {
     if (

@@ -1,100 +1,177 @@
 from pathlib import Path
+import json
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts'))
-from release_lock import ReleaseLock  # noqa: E402
+from release_lock import REF, ReleaseLock, clear  # noqa: E402
 
 SHA = 'a' * 40
-DEPLOYMENTS = 'repos/bentbrain/bent-mono/deployments'
+OTHER = 'b' * 40
+PREVIOUS = 'c' * 40
+REPO = 'repos/bentbrain/bent-mono'
+LOCK = f'{REPO}/git/ref/release-locks/home'
 
 
 class FakeGitHub:
-    """Home deployments and their newest statuses, as GitHub's API returns them."""
+    """The Git refs and commits API as GitHub answers it: a ref is created only when absent."""
 
-    def __init__(self, existing=(), created=50, fail_on=None):
-        self.created = created
-        self.deployments = [{'id': id} for id, _ in existing]
-        self.statuses = {id: ([] if state is None else [{'state': state}]) for id, state in existing}
-        self.posts = []
-        self.fail_on = fail_on
+    def __init__(self, login='operator'):
+        self.login = login
+        self.commits = {SHA: {'tree': 'e' * 40, 'parents': []}, OTHER: {'tree': 'd' * 40, 'parents': []}}
+        self.ref = None
+        self.calls = []
+        self.fail = set()
 
-    def __call__(self, path, payload=None):
-        if self.fail_on and self.fail_on in path:
-            raise RuntimeError('GitHub unavailable')
-        if payload is not None:
-            self.posts.append((path, payload))
-            if path == DEPLOYMENTS:
-                self.deployments.insert(0, {'id': self.created})
-                self.statuses[self.created] = []
-                return {'id': self.created}
-            id = int(path.split('/')[-2])
-            self.statuses[id].insert(0, {'state': payload['state']})
-            return {}
-        if path.startswith(DEPLOYMENTS + '?'):
-            assert 'environment=home-production' in path
-            return sorted(self.deployments, key=lambda item: -item['id'])
-        id = int(path.split('/')[-2])
-        return self.statuses[id][:1]
+    def client(self, login):
+        def api(method, path, payload=None):
+            return self(method, path, payload, login)
+        return api
 
-    def states(self, id):
-        return [payload['state'] for path, payload in self.posts if path == f'{DEPLOYMENTS}/{id}/statuses']
+    def __call__(self, method, path, payload=None, login=None):
+        self.calls.append((method, path))
+        if (method, path) in self.fail:
+            return 500, {'message': 'Server Error'}
+        if (method, path) == ('GET', 'user'):
+            return 200, {'login': login or self.login}
+        if method == 'POST' and path == f'{REPO}/git/commits':
+            sha = f'{len(self.commits):040x}'
+            self.commits[sha] = {'tree': payload['tree'], 'parents': payload['parents'], 'message': payload['message'],
+                                 'author': payload['author']}
+            return 201, {'sha': sha}
+        if method == 'GET' and path.startswith(f'{REPO}/git/commits/'):
+            commit = self.commits.get(path.rsplit('/', 1)[1])
+            if commit is None:
+                return 404, {'message': 'Not Found'}
+            return 200, {'tree': {'sha': commit['tree']}, 'message': commit.get('message', '')}
+        if method == 'POST' and path == f'{REPO}/git/refs':
+            assert payload['ref'] == REF
+            if self.ref is not None:
+                return 422, {'message': 'Reference already exists'}
+            self.ref = payload['sha']
+            return 201, {'ref': REF, 'object': {'sha': self.ref}}
+        if method == 'GET' and path == LOCK:
+            return (404, {'message': 'Not Found'}) if self.ref is None else (200, {'ref': REF, 'object': {'sha': self.ref}})
+        if method == 'PATCH' and path == f'{REPO}/git/refs/release-locks/home':
+            # Without force, only a fast-forward from the current ref is accepted.
+            if self.ref is None or self.ref not in self.commits[payload['sha']]['parents']:
+                return 422, {'message': 'Update is not a fast forward'}
+            self.ref = payload['sha']
+            return 200, {'ref': REF, 'object': {'sha': self.ref}}
+        if method == 'DELETE' and path == f'{REPO}/git/refs/release-locks/home':
+            if self.ref is None:
+                return 422, {'message': 'Reference does not exist'}
+            self.ref = None
+            return 204, None
+        raise AssertionError(f'Unexpected request {method} {path}')
+
+    def record(self):
+        return json.loads(self.commits[self.ref]['message'].partition('\n\n')[2])
+
+
+def lock(github, sha=SHA, login='operator', run_id='run-1'):
+    return ReleaseLock(sha, github.client(login), now=lambda: '2026-11-30T10:00:00Z', run_id=run_id)
 
 
 class ReleaseLockTests(unittest.TestCase):
-    def test_a_release_holds_a_visible_deployment_until_it_ends(self):
-        for succeeded, final in [(True, 'success'), (False, 'failure')]:
-            api = FakeGitHub(existing=[(40, 'success'), (30, 'failure'), (20, 'inactive'), (10, 'error')])
-            lock = ReleaseLock(SHA, api)
-            lock.acquire()
-            path, deployment = api.posts[0]
-            self.assertEqual(path, DEPLOYMENTS)
-            self.assertEqual(deployment['ref'], SHA)
-            self.assertEqual(deployment['environment'], 'home-production')
-            self.assertEqual(deployment['required_contexts'], [])
-            self.assertFalse(deployment['auto_merge'])
-            self.assertEqual(api.states(50), ['in_progress'])
-            lock.release(succeeded)
-            self.assertEqual(api.states(50), ['in_progress', final])
-            lock.release(succeeded)
-            self.assertEqual(api.states(50), ['in_progress', final])
+    def test_of_two_releases_only_one_holds_the_lock(self):
+        github = FakeGitHub()
+        first, second = lock(github, login='first', run_id='run-1'), lock(github, OTHER, login='second', run_id='run-2')
+        first.acquire()
+        with self.assertRaisesRegex(RuntimeError, 'Another Home release holds the lock .run run-1 by first'):
+            second.acquire()
+        self.assertEqual(github.record()['runId'], 'run-1')
+        # The loser never deletes the winner's lock.
+        second.release()
+        self.assertIsNotNone(github.ref)
+        first.release()
+        self.assertIsNone(github.ref)
+        second.acquire()
+        self.assertEqual(github.record(), {'sha': OTHER, 'operator': 'second', 'startedAt': '2026-11-30T10:00:00Z',
+                                           'runId': 'run-2', 'state': 'running'})
 
-    def test_an_older_active_release_stops_the_newer_one(self):
-        # An older release may be queued, running or still starting, with no status yet.
-        for state in ['in_progress', 'queued', 'pending', None]:
-            api = FakeGitHub(existing=[(40, 'success'), (30, state)])
-            with self.assertRaisesRegex(RuntimeError, 'Home release deployment 30 is still running'):
-                ReleaseLock(SHA, api).acquire()
-            self.assertEqual(api.states(50), ['error'])
-            self.assertEqual(api.states(30), [])
+    def test_the_record_names_the_holder_without_a_private_address(self):
+        github = FakeGitHub()
+        lock(github).acquire()
+        commit = github.commits[github.ref]
+        self.assertEqual(commit['parents'], [SHA])
+        self.assertEqual(commit['tree'], 'e' * 40)
+        self.assertEqual(commit['author']['email'], 'operator@users.noreply.github.com')
+        self.assertTrue(commit['message'].startswith('Home release lock\n\n'))
 
-    def test_a_newer_release_does_not_stop_the_older_one(self):
-        # Two releases started together: the older one runs, the newer one stops.
-        api = FakeGitHub(existing=[(60, None), (40, 'success')])
-        lock = ReleaseLock(SHA, api)
-        lock.acquire()
-        self.assertEqual(api.states(50), ['in_progress'])
+    def test_a_release_deletes_only_its_own_lock(self):
+        github = FakeGitHub()
+        mine = lock(github)
+        mine.acquire()
+        # An operator cleared the lock and another release took it.
+        github.ref = None
+        lock(github, OTHER, run_id='run-2').acquire()
+        with self.assertRaisesRegex(RuntimeError, 'changed hands'):
+            mine.release()
+        self.assertEqual(github.record()['runId'], 'run-2')
 
-    def test_a_failed_check_never_leaves_the_new_deployment_active(self):
-        api = FakeGitHub(existing=[(40, 'success')], fail_on='/40/statuses')
-        with self.assertRaises(RuntimeError):
-            ReleaseLock(SHA, api).acquire()
-        self.assertEqual(api.states(50), ['error'])
+    def test_the_public_state_is_recorded_on_the_holders_own_record(self):
+        github = FakeGitHub()
+        mine = lock(github)
+        mine.acquire()
+        mine.mark_public(PREVIOUS)
+        self.assertEqual(github.record()['state'], 'public')
+        self.assertEqual(github.record()['previous'], PREVIOUS)
+        # A release that no longer holds the lock can't record over another holder.
+        github.ref = None
+        other = lock(github, OTHER, run_id='run-2')
+        other.acquire()
+        with self.assertRaisesRegex(RuntimeError, 'HTTP 422'):
+            mine.mark_public(PREVIOUS)
+        self.assertEqual(github.record()['state'], 'running')
 
-    def test_malformed_replies_and_commits_are_refused(self):
+    def test_a_release_that_changed_the_public_worker_blocks_the_next_one(self):
+        github = FakeGitHub()
+        stopped = lock(github)
+        stopped.acquire()
+        stopped.mark_public(PREVIOUS)
+        with self.assertRaisesRegex(RuntimeError, 'stopped after changing the public Worker.*clear --run-id run-1'):
+            lock(github, OTHER, run_id='run-2').acquire()
+
+    def test_clearing_needs_the_operators_checks(self):
+        github = FakeGitHub()
+        stopped = lock(github)
+        stopped.acquire()
+        options = dict(processes_stopped=True, finished=False, rolled_back=False, public_revision=lambda: SHA, api=github)
+        with self.assertRaisesRegex(RuntimeError, 'different release'):
+            clear('run-9', **options)
+        with self.assertRaisesRegex(RuntimeError, '--processes-stopped'):
+            clear('run-1', **{**options, 'processes_stopped': False})
+        # A release that stopped before the public Worker changed clears on the process check alone.
+        self.assertIn('Cleared', clear('run-1', **options))
+        self.assertIsNone(github.ref)
+        self.assertEqual(clear('run-1', **options), 'No Home release holds the lock.')
+
+        stopped = lock(github)
+        stopped.acquire()
+        stopped.mark_public(PREVIOUS)
+        with self.assertRaisesRegex(RuntimeError, 'either --paired-release-finished or --public-rolled-back'):
+            clear('run-1', **options)
+        # The public Worker must match the operator's account of what happened.
+        with self.assertRaisesRegex(RuntimeError, 'Finish the paired release first'):
+            clear('run-1', **{**options, 'finished': True, 'public_revision': lambda: PREVIOUS})
+        with self.assertRaisesRegex(RuntimeError, 'Roll the public Worker back first'):
+            clear('run-1', **{**options, 'rolled_back': True, 'public_revision': lambda: SHA})
+        self.assertIsNotNone(github.ref)
+        self.assertIn('Cleared', clear('run-1', **{**options, 'rolled_back': True, 'public_revision': lambda: PREVIOUS}))
+        self.assertIsNone(github.ref)
+
+    def test_github_failures_and_foreign_refs_stop_the_release(self):
+        github = FakeGitHub()
+        github.fail.add(('POST', f'{REPO}/git/refs'))
+        with self.assertRaisesRegex(RuntimeError, 'HTTP 500'):
+            lock(github).acquire()
+        github = FakeGitHub()
+        github.ref = OTHER
+        with self.assertRaisesRegex(RuntimeError, 'not a lock record'):
+            lock(github).acquire()
         with self.assertRaises(RuntimeError):
             ReleaseLock('main', FakeGitHub())
-        for reply in [{}, {'id': 0}, {'id': '50'}, {'id': True}, []]:
-            with self.assertRaisesRegex(RuntimeError, 'malformed Home deployment'):
-                ReleaseLock(SHA, lambda path, payload=None, reply=reply: reply).acquire()
-
-    def test_a_failed_finish_leaves_instructions(self):
-        api = FakeGitHub()
-        lock = ReleaseLock(SHA, api)
-        lock.acquire()
-        api.fail_on = '/50/statuses'
-        lock.release(True)
-        self.assertIsNone(lock.id)
 
 
 if __name__ == '__main__':

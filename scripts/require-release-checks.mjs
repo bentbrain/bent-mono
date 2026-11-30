@@ -211,6 +211,7 @@ const REVIEWED = [
   /^bunfig\.toml$/,
   /^deployments\.json$/,
   /^AGENTS\.md$/,
+  /^release-reviews\.json$/,
 ];
 // GitHub lists at most 3000 files for a pull request; a longer list is treated as reviewed code.
 const FILE_LIMIT = 3000;
@@ -237,9 +238,14 @@ export function needsReview(files) {
   });
 }
 
+const LACKS_REVIEW =
+  "The pull request lacks its exact-head independent review evidence.";
+
 // The reason a merged pull request's head does not meet the review rule, or
 // nothing when it does. Malformed or failed GitHub replies still stop at once.
-async function reviewProblem({ sha, pullRequest }, api) {
+// Without an exact-head review, `afterMerge` may accept a PR whose review
+// happened after merging, as `release-reviews.json` records.
+async function reviewProblem({ sha, pullRequest }, api, afterMerge) {
   if (!isId(pullRequest))
     fail("GitHub returned a malformed pull request number.");
   const prefix = `/repos/${REPOSITORY}`;
@@ -283,12 +289,126 @@ async function reviewProblem({ sha, pullRequest }, api) {
       `https://github.com/${REPOSITORY}/pull/${pullRequest}#`,
     )
   )
-    return "The pull request lacks its exact-head independent review evidence.";
+    return afterMerge ? afterMerge(pullRequest, sha) : LACKS_REVIEW;
   return undefined;
 }
 
+const REVIEW_RECORD = "release-reviews.json";
+const malformedRecord = () =>
+  fail(`${REVIEW_RECORD} at the release commit is malformed.`);
+
+// The after-merge reviews recorded at the release commit, by PR number.
+async function reviewRecord(sha, api) {
+  const reply = await api(
+    `/repos/${REPOSITORY}/contents/${REVIEW_RECORD}?ref=${sha}`,
+    "the release review record",
+  );
+  if (
+    reply?.type !== "file" ||
+    reply.encoding !== "base64" ||
+    typeof reply.content !== "string"
+  )
+    malformedRecord();
+  let record;
+  try {
+    record = JSON.parse(Buffer.from(reply.content, "base64").toString("utf8"));
+  } catch {
+    malformedRecord();
+  }
+  if (!Array.isArray(record?.reviews)) malformedRecord();
+  const entries = new Map();
+  for (const entry of record.reviews) {
+    if (
+      !isId(entry?.pullRequest) ||
+      entries.has(entry.pullRequest) ||
+      typeof entry.head !== "string" ||
+      !SHA.test(entry.head) ||
+      (entry.review !== null && typeof entry.review !== "string") ||
+      !Array.isArray(entry.findings) ||
+      entry.findings.length === 0 ||
+      entry.findings.some(
+        (finding) =>
+          typeof finding?.summary !== "string" ||
+          !finding.summary.trim() ||
+          (finding.fixedBy !== null && !isId(finding.fixedBy)),
+      )
+    )
+      malformedRecord();
+    entries.set(entry.pullRequest, entry);
+  }
+  return entries;
+}
+
+// Why a PR named as a fix does not count: it must be merged into canonical
+// main, included in the release commit, and meet the review rule itself.
+async function fixProblem(number, sha, api) {
+  const pr = await api(
+    `/repos/${REPOSITORY}/pulls/${number}`,
+    "the fix pull request",
+  );
+  if (
+    pr?.number !== number ||
+    !pr.merged_at ||
+    pr.base?.ref !== "main" ||
+    pr.base.repo?.full_name !== REPOSITORY ||
+    typeof pr.merge_commit_sha !== "string" ||
+    !SHA.test(pr.merge_commit_sha) ||
+    typeof pr.head?.sha !== "string" ||
+    !SHA.test(pr.head.sha)
+  )
+    return "The pull request is not merged into canonical main.";
+  if (pr.merge_commit_sha !== sha) {
+    const comparison = await api(
+      `/repos/${REPOSITORY}/compare/${pr.merge_commit_sha}...${sha}?per_page=1`,
+      "the fix pull request's place in main",
+    );
+    if (
+      comparison?.status !== "ahead" ||
+      comparison.merge_base_commit?.sha !== pr.merge_commit_sha
+    )
+      return "The release commit does not include the pull request.";
+  }
+  return reviewProblem({ sha: pr.head.sha, pullRequest: number }, api);
+}
+
+/**
+ * Accepts a merged PR without an exact-head review when `release-reviews.json`
+ * at the release commit records its after-merge review: the same head, a link
+ * to the review on the PR, and a fix for every finding. Each fix PR must be
+ * merged into main, included in the release, and reviewed itself.
+ */
+function afterMergeReviews(sha, api) {
+  let record;
+  const fixes = new Map();
+  return async (pullRequest, head) => {
+    record ??= await reviewRecord(sha, api);
+    const entry = record.get(pullRequest);
+    if (!entry) return LACKS_REVIEW;
+    if (entry.head !== head)
+      return `${REVIEW_RECORD} records head ${short(entry.head)} for this pull request, not its merged head ${short(head)}.`;
+    if (
+      typeof entry.review !== "string" ||
+      !entry.review.startsWith(
+        `https://github.com/${REPOSITORY}/pull/${pullRequest}#`,
+      )
+    )
+      return `${LACKS_REVIEW.slice(0, -1)}, and ${REVIEW_RECORD} has no link to its after-merge review on the pull request.`;
+    const open = entry.findings.filter((finding) => finding.fixedBy === null);
+    if (open.length)
+      return `${REVIEW_RECORD} lists ${open.length} unresolved after-merge review finding${open.length === 1 ? "" : "s"} for this pull request.`;
+    for (const number of new Set(entry.findings.map((f) => f.fixedBy))) {
+      if (!fixes.has(number))
+        fixes.set(number, await fixProblem(number, sha, api));
+      const problem = fixes.get(number);
+      if (problem) return `Fix PR #${number}: ${problem}`;
+    }
+    return undefined;
+  };
+}
+
 // Pull requests that GitHub lists for `commit` and that merged it into
-// canonical main as their squash commit, from a branch of this repository.
+// canonical main as their squash commit. A PR from a fork counts, even when
+// GitHub no longer lists the fork; its checks are read from its head commit.
 const mergedAs = (pulls, commit) =>
   pulls.filter(
     (pr) =>
@@ -296,7 +416,7 @@ const mergedAs = (pulls, commit) =>
       pr.merge_commit_sha === commit &&
       pr.base?.ref === "main" &&
       pr.base.repo?.full_name === REPOSITORY &&
-      pr.head?.repo?.full_name === REPOSITORY &&
+      typeof pr.head?.sha === "string" &&
       SHA.test(pr.head.sha),
   );
 
@@ -498,10 +618,12 @@ async function requireReviewedRange({ sha, previous, release }, api) {
         );
     }
   }
+  const afterMerge = afterMergeReviews(sha, api);
   for (const [number, head] of pullRequests) {
     const problem = await reviewProblem(
       { sha: head, pullRequest: number },
       api,
+      afterMerge,
     );
     if (problem) problems.push(`PR #${number}: ${problem}`);
   }

@@ -417,7 +417,9 @@ test("a first release with no production deployment checks only the release PR",
 
 test("a first release stops before qualification when the project has a production deployment", async () => {
   for (const action of ["inspect", "stage", "promote"])
-    for (const production of ["dpl_original", "dpl_candidate"])
+    for (const production of ["dpl_original", "dpl_candidate"]) {
+      // Inspecting the promoted first release is read-only verification.
+      if (action === "inspect" && production === "dpl_candidate") continue;
       await trial(
         action,
         () => {},
@@ -433,6 +435,23 @@ test("a first release stops before qualification when the project has a producti
           assert.equal(f.state.posts.length, 0);
         },
       );
+    }
+});
+
+test("inspection verifies a promoted first release from its own commit", async () => {
+  await trial(
+    "inspect",
+    () => {},
+    async (f, options) => {
+      firstRelease(f, options);
+      f.state.project.targets = { production: { id: "dpl_candidate" } };
+      f.state.production = structuredClone(f.state.deployment);
+      const report = await releaseVercel(options, f);
+      assert.equal(report.isCurrentProduction, true);
+      assert.deepEqual(f.state.qualifiedSince, [{ previous: sha }]);
+      assert.equal(f.state.posts.length, 0);
+    },
+  );
 });
 
 test("every action refuses a project that assigns production domains automatically", async () => {
