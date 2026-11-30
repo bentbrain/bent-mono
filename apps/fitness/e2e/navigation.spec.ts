@@ -3759,18 +3759,210 @@ test("a save answered by a deployment from before records contract 5 asks to rel
 });
 
 /** Whether `url` calls the server function that loads an account's records. */
-function isLoad(url: string) {
+/** The name of the server function `url` calls, or null. */
+function serverFn(url: string) {
   const id = new URL(url).pathname.split("/_serverFn/")[1] ?? "";
   try {
     const name: unknown = Reflect.get(
       JSON.parse(Buffer.from(id, "base64url").toString()) as object,
       "export",
     );
-    return typeof name === "string" && name.startsWith("load_");
+    return typeof name === "string" ? name : null;
   } catch {
-    return false;
+    return null;
   }
 }
+const isLoad = (url: string) => serverFn(url)?.startsWith("load_") ?? false;
+const isSave = (url: string) => serverFn(url)?.startsWith("save_") ?? false;
+
+/**
+ * Holds the reply to the next save until `release`, as Fitness answered it
+ * then. Of the loads that start once it is held, the first goes through and
+ * the rest fail, so the load after the pass that sent it fails.
+ */
+async function holdSaveReply(page: Page) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const state = { held: 0, loads: 0 };
+  await page.route("**/_serverFn/**", async (route) => {
+    const url = route.request().url();
+    if (isSave(url) && state.held === 0) {
+      const response = await route.fetch();
+      const body = await response.text();
+      state.held += 1;
+      await released;
+      return route.fulfill({ response, body });
+    }
+    if (state.held === 0 || !isLoad(url)) return route.fallback();
+    state.loads += 1;
+    return state.loads === 1 ? route.continue() : route.abort();
+  });
+  return { state, release };
+}
+/** Changes the weigh-in `id` as another device does, to `kg`, or removes it with null. */
+async function changeElsewhere(id: string, kg: number | null) {
+  await withDatabase(
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, deleted=${kg === null}, data=${kg === null ? null : sql.json({ kind: "weight", date: "2026-01-05", kg })} WHERE id=${id}`,
+  );
+}
+/**
+ * Shows Retry connection while a save is in flight: another tab writes a
+ * queue entry this page can't read, then removes it.
+ */
+async function showRetry(page: Page) {
+  const owner = await ownerId(page);
+  const other = await page.context().newPage();
+  await other.goto("/privacy");
+  await other.evaluate((key) => {
+    localStorage.setItem(key, "{");
+    localStorage.removeItem(key);
+  }, `fitness:pending:v2:${owner}:unreadable`);
+  await other.close();
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+}
+
+test("a replayed save's reply can't undo a newer load that started while it was in flight", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  // The page sends the change again, as when the reply was lost. Fitness
+  // answers with the weigh-in as it has it then, 81.5 kg.
+  const hold = await holdSaveReply(page);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device changes it to 82 kg, and the page loads again.
+  await changeElsewhere(first.request.id, 82);
+  await showRetry(page);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  // The load after that pass fails, so nothing corrects a stale reply.
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  await page.unroute("**/_serverFn/**");
+});
+
+test("a replayed removal's reply can't remove a weigh-in a newer load shows", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  const removal = q.change(1, null, Date.now() + 1);
+  await q.queue(removal);
+  await page.reload();
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  // The removal is sent again; Fitness answers that the weigh-in is gone.
+  const hold = await holdSaveReply(page);
+  await q.queue(removal);
+  await page.reload();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device adds it back, at 83 kg, and the page loads again.
+  await changeElsewhere(first.request.id, 83);
+  await showRetry(page);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await expect(page.locator(".big-number")).toHaveText(/^83(\.0)? kg$/);
+  await page.unroute("**/_serverFn/**");
+});
+
+test("accepting a proposal while a replayed save is in flight shows the newer load", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const q = await weighInQueue(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await withDatabase(
+    (sql, t) =>
+      sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(
+        storePlan({
+          summary: "Two strength days.",
+          schedule: [
+            "strength",
+            "rest",
+            "rest",
+            "strength",
+            "rest",
+            "rest",
+            "rest",
+          ],
+          routines: [
+            {
+              name: "Upper",
+              exercises: [{ id: "bench", sets: 3, min: 8, max: 12 }],
+            },
+            {
+              name: "Lower",
+              exercises: [{ id: "squat", sets: 3, min: 8, max: 12 }],
+            },
+          ],
+        }),
+      )})`,
+  );
+  await page.goto("/proposal");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // The decision's reply waits until the test lets it through.
+  let decide = () => {};
+  const decided = new Promise<void>((resolve) => (decide = resolve));
+  let deciding = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!serverFn(route.request().url())?.startsWith("decidePlanProposal_"))
+      return route.fallback();
+    const response = await route.fetch();
+    const body = await response.text();
+    deciding += 1;
+    await decided;
+    return route.fulfill({ response, body });
+  });
+  const hold = await holdSaveReply(page);
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  await expect.poll(() => deciding).toBe(1);
+  // Meanwhile another tab sends the weigh-in change again, and Fitness
+  // answers with it as it has it then, 81.5 kg.
+  const other = await page.context().newPage();
+  await other.goto("/privacy");
+  await other.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+    key: `fitness:pending:v2:${owner}:${first.request.operationId}`,
+    value: JSON.stringify(first),
+  });
+  await other.close();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device changes it to 82 kg. Accepting then loads the account
+  // while the save's reply is still held.
+  await changeElsewhere(first.request.id, 82);
+  decide();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await page.unroute("**/_serverFn/**");
+  await openBodyweight(page);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+});
 
 test("a page back online before its first load fails loads again by itself when the failure arrives", async ({
   page,

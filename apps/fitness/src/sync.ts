@@ -113,28 +113,41 @@ export function useSync(owner: string, transport: Transport) {
       return "A saved draft could not be read. Export the browser drafts before clearing them.";
     }
   }, [readPending]);
-  const reload = useCallback(async () => {
-    const started = Date.now();
-    const result = await transport.load();
-    if (result.owner !== owner)
-      throw new Error("Your account changed. Reload to continue.");
-    // A deployment from before records contract 5 can't save the records
-    // this page reads.
-    if (typeof result.contract !== "number")
-      throw new Error(pageOutdatedMessage);
-    cloud.current = z.array(recordSchema).parse(result.records);
-    setRecords(cloud.current);
-    setStoredContract(result.contract);
-    // This load shows the changes Fitness answered before it started.
-    const settled = queue.current.filter(
-      (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
-    );
-    if (settled.length) {
-      for (const p of settled) forget(p.request.operationId);
-      queue.current = readPending();
-      setPending(queue.current);
-    }
-  }, [forget, owner, readPending, transport]);
+  // Loads and saves run one at a time, in the order requested, and each
+  // applies its reply before the next starts, as the iPhone app's do. A
+  // save's reply then can't land after a load that started later.
+  const lane = useRef<Promise<unknown>>(Promise.resolve());
+  const serial = useCallback(<T>(task: () => Promise<T>) => {
+    const run = lane.current.then(task, task);
+    lane.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  const reload = useCallback(
+    () =>
+      serial(async () => {
+        const started = Date.now();
+        const result = await transport.load();
+        if (result.owner !== owner)
+          throw new Error("Your account changed. Reload to continue.");
+        // A deployment from before records contract 5 can't save the records
+        // this page reads.
+        if (typeof result.contract !== "number")
+          throw new Error(pageOutdatedMessage);
+        cloud.current = z.array(recordSchema).parse(result.records);
+        setRecords(cloud.current);
+        setStoredContract(result.contract);
+        // This load shows the changes Fitness answered before it started.
+        const settled = queue.current.filter(
+          (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
+        );
+        if (settled.length) {
+          for (const p of settled) forget(p.request.operationId);
+          queue.current = readPending();
+          setPending(queue.current);
+        }
+      }),
+    [forget, owner, readPending, serial, transport],
+  );
   /**
    * The message for a save Fitness refused with an error. A deployment from
    * before records contract 5 refuses this page's saves, so one load checks
@@ -282,36 +295,43 @@ export function useSync(owner: string, transport: Transport) {
             (p) => p.acknowledgedAt === undefined,
           );
           if (!item) break;
-          const result = await transport.save(item.request);
-          if (result.status === "conflict") {
-            conflictId.current = item.request.id;
-            setConflict(result);
-            setError(
-              "This record changed on another device. Review both versions before continuing.",
+          const sent = await serial(async () => {
+            const result = await transport.save(item.request);
+            if (result.status === "conflict") {
+              conflictId.current = item.request.id;
+              setConflict(result);
+              setError(
+                "This record changed on another device. Review both versions before continuing.",
+              );
+              return "conflict";
+            }
+            // A first save's reply holds the saved record, and a replayed
+            // one the record as Fitness has it now. Without either marker,
+            // the change waits for the next load.
+            const acknowledged = acknowledgedRecords(
+              cloud.current,
+              item.request,
+              result,
             );
+            needsRefresh.current = true;
+            setError("");
+            if (!acknowledged.settled) {
+              holdForLoad(item);
+              return "held";
+            }
+            cloud.current = acknowledged.records;
+            setRecords(acknowledged.records);
+            if (result.contract !== undefined)
+              setStoredContract(result.contract);
+            forget(item.request.operationId);
+            queue.current = readPending();
+            setPending(queue.current);
+            return "saved";
+          });
+          if (sent === "conflict") {
             conflicted = true;
             break;
           }
-          // A first save's reply holds the saved record, and a replayed one
-          // the record as Fitness has it now. Without either marker, the
-          // change waits for the next load.
-          const acknowledged = acknowledgedRecords(
-            cloud.current,
-            item.request,
-            result,
-          );
-          needsRefresh.current = true;
-          setError("");
-          if (!acknowledged.settled) {
-            holdForLoad(item);
-            continue;
-          }
-          cloud.current = acknowledged.records;
-          setRecords(acknowledged.records);
-          if (result.contract !== undefined) setStoredContract(result.contract);
-          forget(item.request.operationId);
-          queue.current = readPending();
-          setPending(queue.current);
         }
         if (conflicted || !needsRefresh.current) {
           if (needsRefresh.current) await refresh();
@@ -348,6 +368,7 @@ export function useSync(owner: string, transport: Transport) {
     ready,
     reload,
     saveFailure,
+    serial,
     transport,
   ]);
   useEffect(() => {
