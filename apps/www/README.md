@@ -14,7 +14,7 @@ The Next.js landing website for [bent.build](https://bent.build) and `www.bent.b
 - Product Analytics groups `$autocapture` clicks by `interaction` and `app_id`. Expanding an app, collapsing it, opening its site and opening its source are distinct interactions. Footer links use `destination` to distinguish GitHub and X.
 - Heatmaps show click locations and scroll depth. Session Replay shows how visitors navigate and interact during a page visit.
 
-PostHog keeps analytics state in page memory. Each full page load starts a fresh anonymous session. The SDK respects Do Not Track, masks form values in replays, and disables replay capture of console logs and network diagnostics. The PostHog project discards client IP addresses after adding location data to each event.
+PostHog keeps analytics state in page memory. Each full page load starts a fresh anonymous session. Event URLs, heatmap URLs, and recorded page URLs use the page path without the query string or fragment. UTM values have their own attribution fields. The SDK respects Do Not Track, masks form values in replays, and disables replay capture of console logs and network diagnostics. The PostHog project discards client IP addresses after adding location data to each event.
 
 The Vercel project sets `NEXT_PUBLIC_POSTHOG_KEY` for production deployments only, so local and preview builds send no events. To test analytics locally, set the variable when starting the development server:
 

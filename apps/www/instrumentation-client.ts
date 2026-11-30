@@ -2,6 +2,10 @@ import posthog from "posthog-js";
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
+function pageUrl(url: string) {
+  return url.split(/[?#]/, 1)[0];
+}
+
 // Analytics run only where the project key is configured (production on Vercel).
 if (posthogKey) {
   posthog.init(posthogKey, {
@@ -20,6 +24,32 @@ if (posthogKey) {
     mask_all_text: true,
     capture_pageleave: true,
     capture_heatmaps: true,
+    before_send: (event) => {
+      const { properties } = event;
+      for (const key of [
+        "$current_url",
+        "$session_entry_url",
+        "$referrer",
+        "$session_entry_referrer",
+      ]) {
+        const value: unknown = properties[key];
+        if (typeof value === "string") properties[key] = pageUrl(value);
+      }
+
+      // PostHog keys each batch of heatmap points by URL. Combine points
+      // from query and fragment variants of the same page.
+      const heatmapData: unknown = properties.$heatmap_data;
+      if (heatmapData && typeof heatmapData === "object") {
+        const pointsByPage = new Map<string, unknown[]>();
+        for (const [url, points] of Object.entries(heatmapData)) {
+          if (!Array.isArray(points)) continue;
+          const page = pageUrl(url);
+          pointsByPage.set(page, (pointsByPage.get(page) ?? []).concat(points));
+        }
+        properties.$heatmap_data = Object.fromEntries(pointsByPage);
+      }
+      return event;
+    },
     disable_session_recording: false,
     enable_recording_console_log: false,
     capture_performance: false,
@@ -33,7 +63,7 @@ if (posthogKey) {
       // visitor data, so leave them out of the recorded URL.
       maskCapturedNetworkRequestFn: (request) => ({
         ...request,
-        name: request.name?.split(/[?#]/, 1)[0],
+        name: request.name && pageUrl(request.name),
       }),
     },
   });
