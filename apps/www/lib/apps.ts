@@ -61,19 +61,17 @@ export const apps: readonly ShowcaseApp[] = [
     id: "fitness",
     name: "Fitness",
     tagline:
-      "Workout planner, food log and bodyweight tracker for the web and iPhone.",
+      "Bring-your-own-AI fitness app for training plans, food and bodyweight.",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Plan a week of strength sessions, runs and rest days with dumbbell and bodyweight exercises. Start with a dumbbell plan, and once you're set up, accept a plan an assistant proposes for your equipment. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
+      "Fitness is a bring-your-own-AI fitness app. Connect ChatGPT, Claude or another MCP client, and your assistant plans your training and logs your meals, weigh-ins and runs. You accept each plan in Fitness. The iPhone app uses the same account and syncs with Apple Health.",
     highlights: [
-      "Weekly schedule you can drag to reorganise",
-      "Guides with a video for 30 catalogue exercises, from dumbbell and bodyweight to barbell, machine and cable, most illustrated, and written guides for custom exercises in plans you accept",
-      "Food log with saved meals, plus carbs, fat and fibre if you track them",
-      "Strength history, bodyweight trend and data export",
-      "AI assistants log food and runs, and propose training plans for you to accept",
-      "iPhone reminders, a Today widget and a Live Activity during workouts",
+      "Works with ChatGPT, Claude and other MCP clients",
+      "Training plans from your assistant",
+      "Log food, weigh-ins and runs from chat",
+      "Rest timer, progress charts and iPhone widgets",
     ],
     desktop: {
       image: fitnessDesktop,

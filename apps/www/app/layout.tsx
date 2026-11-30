@@ -1,3 +1,4 @@
+import { FeedbackToolbar } from "@/components/feedback-toolbar";
 import { ThemeProvider } from "@/components/theme-provider";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
@@ -39,6 +40,7 @@ export default function RootLayout({
         >
           {children}
         </ThemeProvider>
+        <FeedbackToolbar />
       </body>
     </html>
   );
