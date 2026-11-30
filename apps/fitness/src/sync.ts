@@ -46,6 +46,34 @@ export type Transport = {
 const deadlineMs = 30_000;
 /** Thrown for work an account's lane no longer runs. */
 class LaneClosed extends Error {}
+/**
+ * A signal for one request that aborts when `lane` does or after
+ * `deadlineMs`, without `AbortSignal.any` or `AbortSignal.timeout`, which
+ * some browsers the site supports lack. `done` stops the timer.
+ */
+function requestSignal(lane: AbortSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const close = () => controller.abort();
+  lane.addEventListener("abort", close, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, deadlineMs);
+  if (lane.aborted) close();
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    done() {
+      clearTimeout(timer);
+      lane.removeEventListener("abort", close);
+    },
+  };
+}
+/** Stops a task whose request was aborted before its reply is used. */
+function stopIfAborted(signal: AbortSignal) {
+  if (signal.aborted) throw new LaneClosed();
+}
 export function useSync(owner: string, transport: Transport) {
   const [records, setRecords] = useState<RecordEntry[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -143,19 +171,18 @@ export function useSync(owner: string, transport: Transport) {
     const controller = laneOpen.current;
     const run = lane.current.then(async () => {
       if (!controller || controller.signal.aborted) throw new LaneClosed();
-      const signal = AbortSignal.any([
-        controller.signal,
-        AbortSignal.timeout(deadlineMs),
-      ]);
+      const request = requestSignal(controller.signal);
       try {
-        return await task(signal);
+        return await task(request.signal);
       } catch (error) {
         if (controller.signal.aborted) throw new LaneClosed();
-        if (signal.aborted)
+        if (request.timedOut())
           throw new TypeError(
             "Fitness didn't answer in time. Your changes stay in this browser.",
           );
         throw error;
+      } finally {
+        request.done();
       }
     });
     lane.current = run.catch(() => undefined);
@@ -166,7 +193,7 @@ export function useSync(owner: string, transport: Transport) {
       serial(async (signal) => {
         const started = Date.now();
         const result = await transport.load(signal);
-        signal.throwIfAborted();
+        stopIfAborted(signal);
         if (result.owner !== owner)
           throw new Error("Your account changed. Reload to continue.");
         // A deployment from before records contract 5 can't save the records
@@ -201,15 +228,16 @@ export function useSync(owner: string, transport: Transport) {
           : "Save failed. Your pending changes remain on this device.";
       const controller = laneOpen.current;
       if (message === pageOutdatedMessage || !controller) return message;
+      const request = requestSignal(controller.signal);
       try {
-        const answer = await transport.load(
-          AbortSignal.any([controller.signal, AbortSignal.timeout(deadlineMs)]),
-        );
+        const answer = await transport.load(request.signal);
         return typeof answer.contract === "number"
           ? message
           : pageOutdatedMessage;
       } catch {
         return message;
+      } finally {
+        request.done();
       }
     },
     [transport],
@@ -343,7 +371,7 @@ export function useSync(owner: string, transport: Transport) {
           if (!item) break;
           const sent = await serial(async (signal) => {
             const result = await transport.save(item.request, owner, signal);
-            signal.throwIfAborted();
+            stopIfAborted(signal);
             if (result.status === "conflict") {
               conflictId.current = item.request.id;
               setConflict(result);
