@@ -61,18 +61,19 @@ export const apps: readonly ShowcaseApp[] = [
     id: "fitness",
     name: "Fitness",
     tagline:
-      "Workout planner, food log and bodyweight tracker for the web and iPhone.",
+      "BYOAI fitness app: your own AI assistant plans your training and logs your food, runs and bodyweight.",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Plan a week of strength sessions, runs and rest days with dumbbell and bodyweight exercises. Start with a dumbbell plan, and once you're set up, accept a plan an assistant proposes for your equipment. Log each set with a rest timer, and record daily calories, protein and bodyweight. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
+      "Fitness is a bring-your-own-AI (BYOAI) fitness app. Connect ChatGPT, Claude or another MCP client, and your assistant asks about your goals, time, equipment and injuries, then proposes a week of strength sessions, runs and rest days. Review the plan in Fitness and accept it. From the same chat, your assistant can log meals, weigh-ins and runs, adjust your calorie and protein targets, and write exercises for equipment the catalogue doesn't cover. In the gym, log each set with a rest timer, and Fitness suggests when to go heavier. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
     highlights: [
-      "Weekly schedule you can drag to reorganise",
-      "Guides with a video for 30 catalogue exercises, from dumbbell and bodyweight to barbell, machine and cable, most illustrated, and written guides for custom exercises in plans you accept",
-      "Food log with saved meals, plus carbs, fat and fibre if you track them",
+      "Connects to ChatGPT, Claude and other MCP clients",
+      "Your assistant interviews you and proposes a training plan for you to review and accept",
+      "Tell your assistant what you ate, what you weighed or how far you ran, and it logs it",
+      "Assistant-written exercises, with setup and steps, when the catalogue has nothing for your equipment",
+      "Weekly schedule you can drag to reorganise, with video guides for 30 catalogue exercises",
       "Strength history, bodyweight trend and data export",
-      "AI assistants log food and runs, and propose training plans for you to accept",
       "iPhone reminders, a Today widget and a Live Activity during workouts",
     ],
     desktop: {

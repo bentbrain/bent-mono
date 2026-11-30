@@ -22,6 +22,10 @@ The Vercel project sets `NEXT_PUBLIC_POSTHOG_KEY` for production deployments onl
 NEXT_PUBLIC_POSTHOG_KEY=phc_... bun run --cwd apps/www dev
 ```
 
+## Feedback toolbar
+
+The root layout loads the [feedback toolbar](../toolbar/README.md) from `toolbar.bent.build` after the page goes idle. It stays hidden until the feedback service recognises a signed-in member of the project. [`.feedback-toolbar.json`](.feedback-toolbar.json) holds the public service URL and project ID, and links local agent tools to the same project. Agent credentials stay in private user configuration outside the repository.
+
 ## Development
 
 Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then start the development server:
