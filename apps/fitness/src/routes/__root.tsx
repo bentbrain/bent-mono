@@ -1,4 +1,4 @@
-import { Pebble } from "../components/pebble";
+import { Ket } from "../components/ket";
 import {
   createRootRoute,
   HeadContent,
@@ -46,7 +46,7 @@ export const Route = createRootRoute({
   component: Root,
   errorComponent: ({ reset }) => (
     <main className="landing">
-      <Pebble size={40} />
+      <Ket size={40} />
       <h1>We could not open your plan.</h1>
       <p>
         Check your connection, then try again. Pending changes remain on this
@@ -75,7 +75,7 @@ function Root() {
           </ClerkProvider>
         ) : (
           <main className="landing">
-            <Pebble motion size={148} />
+            <Ket motion size={148} />
             <div className="wordmark">bent/fitness</div>
             <h1>Account services need setup.</h1>
             <p>

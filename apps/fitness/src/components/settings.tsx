@@ -1,4 +1,4 @@
-import { Pebble } from "./pebble";
+import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -1066,8 +1066,8 @@ export function Onboarding({ sync }: { sync: Sync }) {
   return (
     <section className="welcome card">
       <p className="eyebrow">Your first week</p>
-      <div className="pebble-row">
-        <Pebble expression="nudge" motion size={112} />
+      <div className="ket-row">
+        <Ket expression="nudge" motion size={112} />
         <h1>Set up your training week</h1>
       </div>
       <p>

@@ -1,5 +1,5 @@
-import { dayPebble } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "../../ui/Pebble";
+import { dayKet } from "@bent/fitness-contracts/ket";
+import { Ket } from "../../ui/Ket";
 import { View } from "react-native";
 import {
   completedActivity,
@@ -93,7 +93,7 @@ export function DayPanel({ day }: { day: string }) {
             <AppText textRole="title" weight="bold" accessibilityRole="header" className="flex-1">
               {info.name}
             </AppText>
-            <Pebble expression={dayPebble(info.state)} motion size={84} />
+            <Ket expression={dayKet(info.state)} motion size={84} />
           </View>
           {recorded ? (
             <>

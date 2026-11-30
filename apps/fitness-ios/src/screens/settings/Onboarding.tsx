@@ -1,4 +1,4 @@
-import { Pebble } from "../../ui/Pebble";
+import { Ket } from "../../ui/Ket";
 import { useState } from "react";
 import { View } from "react-native";
 import { defaultSettings, localDate, settingsId } from "@bent/fitness-contracts/domain";
@@ -33,7 +33,7 @@ export function Onboarding() {
           Your first week
         </AppText>
         <View className="flex-row items-center gap-2.5">
-          <Pebble expression="nudge" motion size={112} />
+          <Ket expression="nudge" motion size={112} />
           <AppText textRole="display" weight="bold" accessibilityRole="header" className="flex-1">
             Set up your training week
           </AppText>

@@ -2,7 +2,7 @@
  * Run Playwright Chromium's software renderer to compare all body variants.
  *
  * From the repo root, pass the JSON produced by export-live.py:
- * bun assets/fitness/pebble/optimize.mjs VARIANTS packages/fitness-contracts/assets/pebble/live-mesh.json
+ * bun assets/fitness/ket/optimize.mjs VARIANTS packages/fitness-contracts/assets/ket/live-mesh.json
  */
 import { chromium } from "@playwright/test";
 import { fileURLToPath } from "node:url";
@@ -37,8 +37,7 @@ try {
   const page = await browser.newPage();
   await page.addScriptTag({ content: await bundle.outputs[0].text() });
   const results = await page.evaluate(
-    ({ reference, candidates }) =>
-      window.benchmarkPebble(reference, candidates),
+    ({ reference, candidates }) => window.benchmarkKet(reference, candidates),
     { reference: candidates.reference, candidates },
   );
   console.table(results);

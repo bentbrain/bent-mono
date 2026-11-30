@@ -24,8 +24,8 @@ import {
 import type { OpenedCorrection } from "./record-edit";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 
-import { workoutCompletedTitle } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "./pebble";
+import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
+import { Ket } from "./ket";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -182,10 +182,10 @@ export function History() {
         ) && (
           <p
             key={completedWorkout}
-            className="pebble-completion pebble-row"
+            className="ket-completion ket-row"
             role="status"
           >
-            <Pebble expression="celebrate" motion size={68} />
+            <Ket expression="celebrate" motion size={68} />
             {workoutCompletedTitle}
           </p>
         )}

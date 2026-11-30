@@ -1,5 +1,5 @@
-import { timerPebble } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "./pebble";
+import { timerKet } from "@bent/fitness-contracts/ket";
+import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
 import { Button, Toggle } from "@bent/ui/sdk/button";
 import { Checkbox, Field, FieldLabel, Textarea } from "@bent/ui/sdk/field";
@@ -143,7 +143,7 @@ export function WorkoutEditor({
       </div>
       <div className={`workout-timing ${restDone ? "rest-finished" : ""}`}>
         <div className="timing-row">
-          <Pebble expression={timerPebble(rest > 0, restDone)} size={36} />
+          <Ket expression={timerKet(rest > 0, restDone)} size={36} />
           <div role="timer" aria-label="Workout elapsed time">
             <span>Elapsed</span> <strong>{formatDuration(elapsed)}</strong>
           </div>

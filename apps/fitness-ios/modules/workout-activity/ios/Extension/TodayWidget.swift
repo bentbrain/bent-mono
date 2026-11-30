@@ -221,7 +221,7 @@ struct TodayRectangular: View {
         Label {
           Text(day.plan.title).font(.headline).lineLimit(1)
         } icon: {
-          WidgetPebble(expression: PebbleExpression(plan: day.plan), size: 18)
+          WidgetKet(expression: KetExpression(plan: day.plan), size: 18)
         }
         .widgetAccentable()
         Text(day.plan.summary)
@@ -232,7 +232,7 @@ struct TodayRectangular: View {
         Label {
           Text("bent Fitness").font(.headline).lineLimit(1)
         } icon: {
-          WidgetPebble(expression: .neutral, size: 18)
+          WidgetKet(expression: .neutral, size: 18)
         }
         .widgetAccentable()
         Text(content.message).font(.caption).lineLimit(2).minimumScaleFactor(0.8)
@@ -253,7 +253,7 @@ struct TodayCircular: View {
         Image(systemName: "flame.fill")
       } currentValueLabel: {
         VStack(spacing: 0) {
-          WidgetPebble(expression: PebbleExpression(plan: day.plan), size: 14)
+          WidgetKet(expression: KetExpression(plan: day.plan), size: 14)
           Text(calories.value.whole).monospacedDigit().minimumScaleFactor(0.5)
         }
       }
@@ -263,7 +263,7 @@ struct TodayCircular: View {
     } else {
       ZStack {
         AccessoryWidgetBackground()
-        WidgetPebble(expression: .neutral, size: 24)
+        WidgetKet(expression: .neutral, size: 24)
       }
       .accessibilityLabel(content.message)
     }
@@ -279,14 +279,14 @@ struct TodayInline: View {
       Label {
         Text("\(prefix)\(day.plan.title) · \(day.food.calories.value.whole) kcal")
       } icon: {
-        PebbleExpression(plan: day.plan).artwork(monochrome: true)
+        KetExpression(plan: day.plan).artwork(monochrome: true)
           .resizable().scaledToFit().frame(width: 13, height: 13).accessibilityHidden(true)
       }
     } else {
       Label {
         Text(content.shortMessage)
       } icon: {
-        PebbleExpression.neutral.artwork(monochrome: true)
+        KetExpression.neutral.artwork(monochrome: true)
           .resizable().scaledToFit().frame(width: 13, height: 13).accessibilityHidden(true)
       }
     }
@@ -302,7 +302,7 @@ struct PlanHeader: View {
 
   var body: some View {
     HStack(spacing: 4) {
-      WidgetPebble(expression: PebbleExpression(plan: plan), size: 20)
+      WidgetKet(expression: KetExpression(plan: plan), size: 20)
       Text(plan.state == "rest" ? "Today" : "Today · \(plan.status)")
         .font(.caption2.weight(.semibold))
         .foregroundStyle(plan.state == "done" ? palette.done : Color.secondary)
@@ -366,7 +366,7 @@ struct MessageView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      WidgetPebble(expression: .neutral, size: 24)
+      WidgetKet(expression: .neutral, size: 24)
       Text("bent Fitness").font(.headline).lineLimit(1)
       Text(content.message).font(.caption).foregroundStyle(.secondary).lineLimit(4).minimumScaleFactor(0.8)
       Spacer(minLength: 0)

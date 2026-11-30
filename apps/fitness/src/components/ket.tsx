@@ -1,29 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import type { PebbleExpression } from "@bent/fitness-contracts/pebble";
-import type { createPebbleRenderer } from "@bent/fitness-contracts/pebble-live";
-import neutral from "@bent/fitness-contracts/pebble-assets/pebble-default.png";
-import nudge from "@bent/fitness-contracts/pebble-assets/pebble-nudge.png";
-import focus from "@bent/fitness-contracts/pebble-assets/pebble-focus.png";
-import rest from "@bent/fitness-contracts/pebble-assets/pebble-rest.png";
-import wink from "@bent/fitness-contracts/pebble-assets/pebble-wink.png";
-import celebrate from "@bent/fitness-contracts/pebble-assets/pebble-celebrate.png";
+import type { KetExpression } from "@bent/fitness-contracts/ket";
+import type { createKetRenderer } from "@bent/fitness-contracts/ket-live";
+import neutral from "@bent/fitness-contracts/ket-assets/ket-default.png";
+import nudge from "@bent/fitness-contracts/ket-assets/ket-nudge.png";
+import focus from "@bent/fitness-contracts/ket-assets/ket-focus.png";
+import rest from "@bent/fitness-contracts/ket-assets/ket-rest.png";
+import wink from "@bent/fitness-contracts/ket-assets/ket-wink.png";
+import celebrate from "@bent/fitness-contracts/ket-assets/ket-celebrate.png";
 
 const assets = { default: neutral, nudge, focus, rest, wink, celebrate };
 
 /** Decorative artwork. The surrounding labels carry the state and action. */
-export function Pebble({
+export function Ket({
   expression = "default",
   size = 28,
   motion = false,
 }: {
-  expression?: PebbleExpression;
+  expression?: KetExpression;
   size?: number;
   motion?: boolean;
 }) {
   const image = (
     <img
-      className="pebble"
-      data-pebble={expression}
+      className="ket"
+      data-ket={expression}
       src={assets[expression]}
       width={size}
       height={size}
@@ -31,20 +31,20 @@ export function Pebble({
     />
   );
   return motion ? (
-    <LivePebble expression={expression} size={size}>
+    <LiveKet expression={expression} size={size}>
       {image}
-    </LivePebble>
+    </LiveKet>
   ) : (
     image
   );
 }
 
-function LivePebble({
+function LiveKet({
   expression,
   size,
   children,
 }: {
-  expression: PebbleExpression;
+  expression: KetExpression;
   size: number;
   children: React.ReactNode;
 }) {
@@ -58,7 +58,7 @@ function LivePebble({
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
     let current = 0;
     let frame: number | undefined;
-    let renderer: ReturnType<typeof createPebbleRenderer> | undefined;
+    let renderer: ReturnType<typeof createKetRenderer> | undefined;
     let visible = true;
     let start = 0;
     let last = -Infinity;
@@ -90,10 +90,10 @@ function LivePebble({
       const gl = surface.getContext("webgl", { alpha: true });
       if (!gl || gl.isContextLost()) return;
       try {
-        const { createPebbleRenderer } =
-          await import("@bent/fitness-contracts/pebble-live");
+        const { createKetRenderer } =
+          await import("@bent/fitness-contracts/ket-live");
         if (request !== current || gl.isContextLost()) return;
-        renderer = createPebbleRenderer(gl, expression);
+        renderer = createKetRenderer(gl, expression);
         renderer.draw(0, look.current);
         if (gl.getError() !== gl.NO_ERROR) {
           stop();
@@ -134,13 +134,13 @@ function LivePebble({
   }, [expression]);
 
   return (
-    <span className="pebble-live" style={{ width: size, height: size }}>
+    <span className="ket-live" style={{ width: size, height: size }}>
       <span hidden={ready}>{children}</span>
       <canvas
         ref={canvas}
         width={size * 2}
         height={size * 2}
-        data-pebble-live={expression}
+        data-ket-live={expression}
         aria-hidden="true"
         style={{ visibility: ready ? "visible" : "hidden" }}
         onPointerMove={(event) => {

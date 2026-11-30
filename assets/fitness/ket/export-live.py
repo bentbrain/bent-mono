@@ -1,6 +1,6 @@
 """Export the live mascot and a reference for the renderer benchmark.
 
-blender -b assets/fitness/pebble/pebble.blend -P assets/fitness/pebble/export-live.py -- OUTPUT
+blender -b assets/fitness/ket/ket.blend -P assets/fitness/ket/export-live.py -- OUTPUT
 Run optimize.mjs with the resulting JSON to select and publish a mesh.
 """
 
@@ -17,7 +17,7 @@ from mathutils.geometry import interpolate_bezier
 
 UNIT = 8192
 FEATURES = ("Left eye", "Right eye", "Mouth")
-# Limits in pebble-live.ts include both idle movement and pointer tracking.
+# Limits in ket-live.ts include both idle movement and pointer tracking.
 MOTION_LIMITS = {"yaw": 0.205, "pitch": 0.11, "roll": 0.085, "lift": 0.038}
 
 
@@ -111,7 +111,7 @@ def contour(part, key, surface, depsgraph):
 
 def export(output, eye_scale):
     scene = bpy.context.scene
-    rig = bpy.data.objects["Pebble controls"]
+    rig = bpy.data.objects["Ket controls"]
     if eye_scale is not None:
         rig["eye_scale"] = eye_scale
         rig.update_tag()

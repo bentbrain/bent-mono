@@ -10,7 +10,7 @@ const settings = appSettings(variant, process.env);
 const config: ExpoConfig = {
   name: settings.name,
   slug: "fitnessbentbuild",
-  icon: "../../packages/fitness-contracts/assets/pebble/icon.png",
+  icon: "../../packages/fitness-contracts/assets/ket/icon.png",
   owner: "bentbuilds-team",
   version: "1.0.0",
   scheme: settings.scheme,

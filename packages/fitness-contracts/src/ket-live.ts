@@ -1,17 +1,17 @@
 /// <reference lib="dom" />
 
 import earcut from "earcut";
-import model from "../assets/pebble/live-mesh.json";
-import type { PebbleExpression } from "./pebble";
+import model from "../assets/ket/live-mesh.json";
+import type { KetExpression } from "./ket";
 
 type Graphics = WebGLRenderingContext | WebGL2RenderingContext;
 type Surface = { positions: number[]; indices: number[] };
-export type PebbleGeometry = {
+export type KetGeometry = {
   unit: number;
   camera: number[];
   limits: { yaw: number; pitch: number; roll: number; lift: number };
   body: Surface;
-  poses: Record<PebbleExpression, { face: number[][]; blink: number[][] }>;
+  poses: Record<KetExpression, { face: number[][]; blink: number[][] }>;
 };
 
 const vertexShader = `
@@ -43,13 +43,13 @@ const fragmentShader = `
 
 function compile(gl: Graphics, type: number, source: string) {
   const shader = gl.createShader(type);
-  if (!shader) throw new Error("Pebble could not allocate a shader.");
+  if (!shader) throw new Error("Ket could not allocate a shader.");
   try {
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       throw new Error(
-        gl.getShaderInfoLog(shader) || "Pebble could not compile a shader.",
+        gl.getShaderInfoLog(shader) || "Ket could not compile a shader.",
       );
     }
     return shader;
@@ -61,7 +61,7 @@ function compile(gl: Graphics, type: number, source: string) {
 
 function createProgram(gl: Graphics) {
   const program = gl.createProgram();
-  if (!program) throw new Error("Pebble could not allocate a program.");
+  if (!program) throw new Error("Ket could not allocate a program.");
   const shaders: WebGLShader[] = [];
   try {
     for (const { type, source } of [
@@ -75,7 +75,7 @@ function createProgram(gl: Graphics) {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(
-        gl.getProgramInfoLog(program) || "Pebble could not link its program.",
+        gl.getProgramInfoLog(program) || "Ket could not link its program.",
       );
     }
     return program;
@@ -123,15 +123,15 @@ function idleMotion(random: () => number, blinks: boolean) {
   };
 }
 
-export function createPebbleRenderer(
+export function createKetRenderer(
   gl: Graphics,
-  expression: PebbleExpression,
+  expression: KetExpression,
   {
     geometry = model,
     random = Math.random,
     exclusiveContext = false,
   }: {
-    geometry?: PebbleGeometry;
+    geometry?: KetGeometry;
     random?: () => number;
     exclusiveContext?: boolean;
   } = {},
@@ -148,7 +148,7 @@ export function createPebbleRenderer(
   const buffers: WebGLBuffer[] = [];
   function buffer() {
     const result = gl.createBuffer();
-    if (!result) throw new Error("Pebble could not allocate geometry.");
+    if (!result) throw new Error("Ket could not allocate geometry.");
     buffers.push(result);
     return result;
   }
@@ -182,7 +182,7 @@ export function createPebbleRenderer(
   }
   function dispose() {
     // Expo GL can confuse a buffer and a program with the same numeric name.
-    // On iPhone, Pebble owns the whole GLView and can unbind directly.
+    // On iPhone, Ket owns the whole GLView and can unbind directly.
     if (exclusiveContext || gl.getParameter(gl.CURRENT_PROGRAM) === program) {
       gl.useProgram(null);
     }
@@ -248,8 +248,8 @@ export function createPebbleRenderer(
         gl.uniform4f(locations.ink, 6 / 255, 71 / 255, 1, 1);
         draw(body);
 
-        // The curved relief cuts through the flat colour only where it is visible.
-        gl.uniform4f(locations.ink, 0, 0, 0, 0);
+        // Depth testing keeps the curved face behind the body wherever it turns away.
+        gl.uniform4f(locations.ink, 1, 1, 1, 1);
         face.forEach((part, index) => {
           const eye = movement.closure > 0 ? movingLids[index] : undefined;
           if (!eye) {
