@@ -1404,7 +1404,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(calls).toHaveLength(3);
     for (const [position, output] of ["quality-initial", "quality-build", "quality-submit"].entries()) {
       expect(calls[position].run).toContain(
-        `node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/${output}.json"`,
+        `node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-fitness-ios.yml > "$RUNNER_TEMP/${output}.json"`,
       );
       expect(calls[position].env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     }

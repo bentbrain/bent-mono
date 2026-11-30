@@ -21,12 +21,17 @@ export function toolbarReleaseSource(environment: NodeJS.ProcessEnv) {
 export async function requireToolbarRelease() {
   const sha = toolbarReleaseSource(process.env);
   // The shared gate validates the actual event file, clean checkout, current
-  // main, authoritative Quality attempt and merged PR review/security evidence.
-  await invoke(process.execPath, ['scripts/require-release-checks.mjs', '--sha', sha], {
-    cwd: root,
-    env: process.env,
-    timeout: 120_000,
-    maxBuffer: 1024 * 1024,
-  });
+  // main, authoritative Quality attempt and the review/security evidence of
+  // every PR merged since the last Deploy Toolbar release.
+  await invoke(
+    process.execPath,
+    ['scripts/require-release-checks.mjs', '--sha', sha, '--previous-from', 'deploy-toolbar.yml'],
+    {
+      cwd: root,
+      env: process.env,
+      timeout: 120_000,
+      maxBuffer: 1024 * 1024,
+    },
+  );
   return sha;
 }

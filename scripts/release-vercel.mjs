@@ -34,6 +34,35 @@ function productionId(project) {
   if (!id(target.id, "dpl")) fail("Malformed current production target.");
   return target.id;
 }
+
+/**
+ * The bent-mono commit of the deployment production serves now, or null
+ * before a first release. Release qualification checks every pull request
+ * merged after it, and stops when there is none.
+ */
+async function productionCommit(vercel, project) {
+  const current = productionId(project);
+  if (current === null) return null;
+  const deployment = await vercel(
+    `/v13/deployments/${current}?withGitRepoInfo=true`,
+  );
+  const commit = deployment.gitSource?.sha;
+  if (
+    deployment.id !== current ||
+    deployment.project?.id !== project.id ||
+    deployment.gitSource?.type !== "github" ||
+    deployment.gitSource.repoId !== project.link?.repoId ||
+    deployment.meta?.githubCommitOrg !== "bentbrain" ||
+    deployment.meta.githubCommitRepo !== "bent-mono" ||
+    deployment.meta.githubCommitSha !== commit ||
+    typeof commit !== "string" ||
+    !/^[a-f0-9]{40}$/.test(commit)
+  )
+    fail(
+      "The current production deployment does not record its bent-mono commit, so the commits in this release can't be checked.",
+    );
+  return commit;
+}
 const canonical = (value) =>
   JSON.stringify(value, (_, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -345,8 +374,11 @@ export async function releaseVercel(
   )
     fail("Unsupported release target, journal or action.");
   await checkout(sha);
-  const quality = await qualify(sha);
   const project = await vercel(`/v9/projects/${config.projectId}`);
+  // Both qualifications check the pull requests since this production commit.
+  // Admission below fails if production changes before the mutation.
+  const previous = await productionCommit(vercel, project);
+  const quality = await qualify(sha, previous);
   if (action === "stage") {
     if (
       project.id !== config.projectId ||
@@ -412,7 +444,7 @@ export async function releaseVercel(
   // page is checked again below, so a build created while paging is not missed.
   const inventory = await deploymentInventory(vercel, config.projectId);
   await checkout(sha);
-  const finalQuality = await qualify(sha);
+  const finalQuality = await qualify(sha, previous);
   if (canonical(finalQuality) !== canonical(quality))
     fail("Quality qualification changed during admission.");
   // GitHub admission performs several asynchronous reads. Refresh provider
@@ -641,7 +673,8 @@ if (
         },
         {
           vercel: vercelApi,
-          qualify: (sha) => requireReleaseChecks(sha, githubApi),
+          qualify: (sha, previous) =>
+            requireReleaseChecks(sha, githubApi, { previous }),
           checkout,
         },
       ),

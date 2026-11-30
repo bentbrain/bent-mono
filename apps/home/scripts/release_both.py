@@ -24,10 +24,10 @@ def source_revision():
     return sha
 
 
-def require_release_checks(sha):
+def require_release_checks(sha, previous):
     if source_revision() != sha:
         raise RuntimeError('Home source changed during release')
-    run('node', str(root.parents[1] / 'scripts/require-release-checks.mjs'), '--sha', sha)
+    run('node', str(root.parents[1] / 'scripts/require-release-checks.mjs'), '--sha', sha, '--previous', previous)
 
 
 def public_json(path):
@@ -36,6 +36,16 @@ def public_json(path):
         'https://home.bent.build' + path,
     ], text=True)
     return json.loads(response)
+
+
+def production_revision():
+    # The public Worker reports the commit it runs. Read it once, before the
+    # release replaces it, so both gates check every PR since that commit.
+    release = public_json('/api/release')
+    sha = release.get('sourceRevision') if isinstance(release, dict) else None
+    if not isinstance(sha, str) or not re.fullmatch(r'[a-f0-9]{40}', sha):
+        raise RuntimeError('Production does not report its source revision; the release range cannot be checked')
+    return sha
 
 
 def verify_public_release(sha):
@@ -56,12 +66,13 @@ def main():
     run('bun', 'run', 'build:card', env=release_env)
     # Read-only private-route authentication must pass before public mutation.
     HATransport(config).preflight()
-    require_release_checks(sha)
+    previous = production_revision()
+    require_release_checks(sha, previous)
     # The public Vite target strips HA bindings even when the private card's
     # operator environment contains them. Both targets pin the same source SHA.
     run('bun', 'run', 'deploy:public', env=release_env)
     verify_public_release(sha)
-    require_release_checks(sha)
+    require_release_checks(sha, previous)
     run('python3', 'scripts/prepare_ha_release.py', str(config.checkout))
     (root / 'runs/furniture-audit').mkdir(parents=True, exist_ok=True)
     run('python3', 'scripts/deploy_ha_release.py')

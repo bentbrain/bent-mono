@@ -5,8 +5,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  RELEASE_STEPS,
   githubApi,
   needsReview,
+  previousWorkflowRelease,
   releaseArguments,
   requireReleaseChecks,
   validateReleaseEvent,
@@ -17,6 +19,8 @@ import { requireIosNative } from "./require-ios-native.mjs";
 
 const sha = "a".repeat(40);
 const head = "b".repeat(40);
+// The commit production runs before the release.
+const base = "c".repeat(40);
 const repo = "bentbrain/bent-mono";
 const workflow = {
   id: 12,
@@ -850,6 +854,19 @@ function fixture(change = () => {}) {
     ],
     files: [{ filename: "apps/fitness/src/server/devices.ts" }],
     finalRun: structuredClone(run),
+    // The commits after production, oldest first, ending with the release.
+    compare: {
+      status: "ahead",
+      merge_base_commit: { sha: base },
+      total_commits: 1,
+      commits: [{ sha }],
+    },
+    // Earlier commits in the release, and their pull requests by number and head.
+    commitPulls: {},
+    commitFiles: {},
+    pullFiles: {},
+    headChecks: {},
+    headStatuses: {},
   };
   change(data);
   let mainCalls = 0;
@@ -865,23 +882,83 @@ function fixture(change = () => {}) {
         workflow_runs: (++qualityLists > 1 && data.laterRuns) || data.runs,
       };
     if (path.includes("/attempts/2/jobs?")) return { jobs: data.jobs };
-    if (path.includes("/check-runs?")) return { check_runs: data.checks };
+    if (path.includes("/compare/")) {
+      const page = Number(/[?&]page=(\d+)/.exec(path)[1]);
+      return {
+        ...data.compare,
+        commits: data.compare.commits.slice((page - 1) * 100, page * 100),
+      };
+    }
+    const commit = /\/commits\/([a-f0-9]{40})[/?]/.exec(path)?.[1];
+    const number = Number(/\/pulls\/(\d+)\/files\?/.exec(path)?.[1]);
+    if (path.includes("/check-runs?"))
+      return { check_runs: data.headChecks[commit] ?? data.checks };
+    if (number && number !== 2) return data.pullFiles[number];
     if (path.includes("/pulls/2/files?")) return data.files;
-    if (path.includes("/pulls?")) return data.pulls;
-    if (path.includes("/statuses?")) return data.statuses;
+    if (path.includes("/pulls?")) return data.commitPulls[commit] ?? data.pulls;
+    if (path.includes("/statuses?"))
+      return data.headStatuses[commit] ?? data.statuses;
+    if (commit in data.commitFiles) return { files: data.commitFiles[commit] };
     if (path.endsWith("/actions/runs/23")) return data.finalRun;
     throw new Error(`Unexpected qualification request: ${path}`);
   };
   api.paths = [];
   return api;
 }
+const releaseChecks = (api, previous = base) =>
+  requireReleaseChecks(sha, api, { previous });
+const appFile = [{ filename: "apps/fitness/src/routes/today.tsx" }];
+// Adds a commit before the release commit.
+function addCommit(d, commit) {
+  d.compare.commits.splice(-1, 0, { sha: commit });
+  d.compare.total_commits++;
+}
+// Adds a pull request merged before the release, reviewed and passing CodeQL unless told otherwise.
+function addPull(
+  d,
+  { number, commit, prHead, files = appFile, reviewed = true, codeql = true },
+) {
+  addCommit(d, commit);
+  d.commitPulls[commit] = [
+    {
+      ...structuredClone(d.pulls[0]),
+      number,
+      merge_commit_sha: commit,
+      head: { sha: prHead, repo: { full_name: repo } },
+    },
+  ];
+  d.pullFiles[number] = files;
+  d.headChecks[prHead] = [
+    {
+      ...d.checks[0],
+      head_sha: prHead,
+      conclusion: codeql ? "success" : "failure",
+    },
+  ];
+  d.headStatuses[prHead] = reviewed
+    ? [
+        {
+          ...d.statuses[0],
+          target_url: `https://github.com/${repo}/pull/${number}#issuecomment-9`,
+        },
+      ]
+    : [];
+}
+// Adds a commit pushed straight to main, with no pull request.
+function addPush(d, commit, files) {
+  addCommit(d, commit);
+  d.commitPulls[commit] = [];
+  d.commitFiles[commit] = files;
+}
 test("qualifies exact successful main and reviewed merged PR using the latest run attempt", async () => {
   const api = fixture();
-  assert.deepEqual(await requireReleaseChecks(sha, api), {
+  assert.deepEqual(await releaseChecks(api), {
     sha,
     qualityRunId: 23,
     qualityAttempt: 2,
     pullRequest: 2,
+    previous: base,
+    pullRequests: [2],
   });
   // The Quality run is read and listed again after every other inspection, and main is read last.
   assert.deepEqual(
@@ -929,7 +1006,7 @@ test("a newer run or a new attempt that appears during qualification supersedes 
     },
   ];
   for (const mutate of qualitySuperseded)
-    await assert.rejects(requireReleaseChecks(sha, fixture(mutate)), changed);
+    await assert.rejects(releaseChecks(fixture(mutate)), changed);
   // A newer run outside the eligible set does not supersede the selected one.
   const ignored = (d) => {
     d.laterRuns = [
@@ -940,11 +1017,13 @@ test("a newer run or a new attempt that appears during qualification supersedes 
       { ...run, id: 27, head_repository: { full_name: "fork/repo" } },
     ];
   };
-  assert.deepEqual(await requireReleaseChecks(sha, fixture(ignored)), {
+  assert.deepEqual(await releaseChecks(fixture(ignored)), {
     sha,
     qualityRunId: 23,
     qualityAttempt: 2,
     pullRequest: 2,
+    previous: base,
+    pullRequests: [2],
   });
 });
 test("fails closed for stale source, newer failed runs, skipped/missing/duplicate jobs and foreign workflows", async () => {
@@ -981,7 +1060,7 @@ test("fails closed for stale source, newer failed runs, skipped/missing/duplicat
     },
   ];
   for (const mutate of mutations)
-    await assert.rejects(requireReleaseChecks(sha, fixture(mutate)));
+    await assert.rejects(releaseChecks(fixture(mutate)));
 });
 test("requires actual merged PR, native security publisher and successful exact-head review evidence", async () => {
   const mutations = [
@@ -1012,7 +1091,7 @@ test("requires actual merged PR, native security publisher and successful exact-
     },
   ];
   for (const mutate of mutations)
-    await assert.rejects(requireReleaseChecks(sha, fixture(mutate)));
+    await assert.rejects(releaseChecks(fixture(mutate)));
 });
 test("validates actual main release events without accepting fabricated push or untrusted workflow-run triggers", () => {
   const env = {
@@ -1072,7 +1151,7 @@ test("provider IDs used in request paths must be positive safe integers, and a b
       },
     ]) {
       await assert.rejects(
-        requireReleaseChecks(sha, fixture(mutate)),
+        releaseChecks(fixture(mutate)),
         (error) =>
           /^GitHub returned a malformed Quality (workflow|run) ID\.$/.test(
             error.message,
@@ -1081,29 +1160,40 @@ test("provider IDs used in request paths must be positive safe integers, and a b
     }
   }
 });
-test("the command takes exactly one --sha", () => {
-  assert.deepEqual(releaseArguments(["--sha", sha]), { sha });
+test("the command takes --sha and either --previous or --previous-from, once each", () => {
+  assert.deepEqual(releaseArguments(["--sha", sha, "--previous", base]), {
+    sha,
+    previous: base,
+  });
+  assert.deepEqual(
+    releaseArguments(["--sha", sha, "--previous-from", "deploy-jp.yml"]),
+    { sha, previousFrom: "deploy-jp.yml" },
+  );
   for (const args of [
     [],
     ["--sha"],
     [sha],
+    ["--sha", sha],
     ["--sha", sha, "--ios"],
     ["--ios", "--sha", sha],
     ["--sha", sha, "--sha", sha],
     ["--sha", sha, "extra"],
     ["--SHA", sha],
+    ["--previous", base, "--sha", sha],
+    ["--sha", sha, "--previous"],
+    ["--sha", sha, "--previous", base, "--previous-from", "deploy-jp.yml"],
+    ["--sha", sha, "--since", base],
   ]) {
     assert.throws(() => releaseArguments(args), {
       message:
-        "Usage: node scripts/require-release-checks.mjs --sha <full-sha>",
+        "Usage: node scripts/require-release-checks.mjs --sha <full-sha> (--previous <full-sha> | --previous-from <deploy-workflow-file>)",
     });
   }
 });
 test("the merged pull request number must be a positive safe integer, and a bad one is never shown", async () => {
   for (const number of ["2", email, 2.5, 0, -1, null]) {
     await assert.rejects(
-      requireReleaseChecks(
-        sha,
+      releaseChecks(
         fixture((d) => {
           d.pulls[0].number = number;
           d.statuses[0].target_url = `https://github.com/${repo}/pull/${number}#issuecomment-123`;
@@ -1140,6 +1230,8 @@ async function qualify(env, preload = []) {
         new URL("./require-release-checks.mjs", import.meta.url).pathname,
         "--sha",
         commit,
+        "--previous",
+        base,
       ],
       { cwd: checkout, encoding: "utf8", timeout: 30_000, env },
     );
@@ -1277,15 +1369,12 @@ test("only pull requests that change application, package or release code need r
     ];
     d.statuses = [];
   };
-  assert.equal(
-    (await requireReleaseChecks(sha, fixture(ciOnly))).pullRequest,
-    2,
-  );
+  assert.equal((await releaseChecks(fixture(ciOnly))).pullRequest, 2);
   const unreviewedApp = (d) => {
     d.statuses = [];
   };
   await assert.rejects(
-    requireReleaseChecks(sha, fixture(unreviewedApp)),
+    releaseChecks(fixture(unreviewedApp)),
     /independent review evidence/,
   );
   const ciOnlyFailedCodeQL = (d) => {
@@ -1293,7 +1382,338 @@ test("only pull requests that change application, package or release code need r
     d.checks[0].conclusion = "failure";
   };
   await assert.rejects(
-    requireReleaseChecks(sha, fixture(ciOnlyFailedCodeQL)),
+    releaseChecks(fixture(ciOnlyFailedCodeQL)),
     /Native CodeQL/,
   );
+});
+
+const one = "1".repeat(40);
+const two = "2".repeat(40);
+const three = "3".repeat(40);
+const headOne = "d".repeat(40);
+const headTwo = "e".repeat(40);
+
+test("every pull request merged since production must meet the review rule", async () => {
+  // Everything passes: two reviewed PRs and a docs-only push precede the release.
+  const passing = (d) => {
+    addPull(d, { number: 150, commit: one, prHead: headOne });
+    addPush(d, two, [{ filename: "docs/release.md" }]);
+    addPull(d, { number: 151, commit: three, prHead: headTwo });
+  };
+  const api = fixture(passing);
+  assert.deepEqual(await releaseChecks(api), {
+    sha,
+    qualityRunId: 23,
+    qualityAttempt: 2,
+    pullRequest: 2,
+    previous: base,
+    pullRequests: [150, 151, 2],
+  });
+  // Each PR is read once: its files, its head's check runs and its head's statuses.
+  for (const number of [150, 151, 2])
+    assert.equal(
+      api.paths.filter((path) => path.includes(`/pulls/${number}/files?`))
+        .length,
+      1,
+    );
+  assert.ok(
+    api.paths.some((path) =>
+      path.startsWith(`/repos/${repo}/compare/${base}...${sha}?`),
+    ),
+  );
+
+  // An unreviewed PR in the middle of the release stops it and is named.
+  await assert.rejects(
+    releaseChecks(
+      fixture((d) => {
+        addPull(d, {
+          number: 150,
+          commit: one,
+          prHead: headOne,
+          reviewed: false,
+        });
+        addPull(d, { number: 151, commit: three, prHead: headTwo });
+      }),
+    ),
+    {
+      message: [
+        `The release includes changes that have not met the review rule since previous release commit ${base.slice(0, 12)}:`,
+        "- PR #150: The pull request lacks its exact-head independent review evidence.",
+      ].join("\n"),
+    },
+  );
+
+  // A docs-only PR needs no review, but still needs its native CodeQL check.
+  const docsOnly = (d) => {
+    addPull(d, {
+      number: 150,
+      commit: one,
+      prHead: headOne,
+      files: [{ filename: "README.md" }, { filename: "docs/setup.md" }],
+      reviewed: false,
+    });
+  };
+  assert.deepEqual(
+    (await releaseChecks(fixture(docsOnly))).pullRequests,
+    [150, 2],
+  );
+  await assert.rejects(
+    releaseChecks(
+      fixture((d) => {
+        docsOnly(d);
+        d.headChecks[headOne][0].conclusion = "failure";
+      }),
+    ),
+    /- PR #150: Native CodeQL security analysis has not passed/,
+  );
+
+  // A push to main that changes reviewed code stops the release; every failure is listed.
+  await assert.rejects(
+    releaseChecks(
+      fixture((d) => {
+        addPull(d, {
+          number: 150,
+          commit: one,
+          prHead: headOne,
+          reviewed: false,
+        });
+        addPush(d, two, [{ filename: "apps/jp/src/pages/index.astro" }]);
+        addPush(d, three, []);
+        d.statuses = [];
+      }),
+    ),
+    {
+      message: [
+        `The release includes changes that have not met the review rule since previous release commit ${base.slice(0, 12)}:`,
+        `- Commit ${two.slice(0, 12)}: The commit reached main without a merged pull request, and its changes need independent review.`,
+        `- Commit ${three.slice(0, 12)}: The commit reached main without a merged pull request, and its changes need independent review.`,
+        "- PR #150: The pull request lacks its exact-head independent review evidence.",
+        "- PR #2: The pull request lacks its exact-head independent review evidence.",
+      ].join("\n"),
+    },
+  );
+
+  // A commit GitHub links to a PR merged elsewhere, or from a fork, counts as a push.
+  for (const change of [
+    (pull) => {
+      pull.base.ref = "release";
+    },
+    (pull) => {
+      pull.head.repo.full_name = "fork/repo";
+    },
+    (pull) => {
+      pull.merge_commit_sha = two;
+    },
+  ])
+    await assert.rejects(
+      releaseChecks(
+        fixture((d) => {
+          addPull(d, { number: 150, commit: one, prHead: headOne });
+          change(d.commitPulls[one][0]);
+          d.commitFiles[one] = appFile;
+        }),
+      ),
+      new RegExp(
+        `- Commit ${one.slice(0, 12)}: The commit reached main without a merged pull request`,
+      ),
+    );
+});
+
+test("a release range spanning more than one compare page is read in full", async () => {
+  const commits = Array.from({ length: 150 }, (_, i) =>
+    (i + 1).toString(16).padStart(40, "f"),
+  );
+  const api = fixture((d) => {
+    for (const commit of commits)
+      addPush(d, commit, [{ filename: "docs/x.md" }]);
+  });
+  assert.deepEqual((await releaseChecks(api)).pullRequests, [2]);
+  assert.equal(
+    api.paths.filter((path) => path.includes("/compare/")).length,
+    2,
+  );
+  // A range shorter than GitHub's count is incomplete.
+  await assert.rejects(
+    releaseChecks(
+      fixture((d) => {
+        d.compare.total_commits = 2;
+      }),
+    ),
+    { message: "GitHub returned an incomplete release range." },
+  );
+  // The release commit must end the range.
+  await assert.rejects(
+    releaseChecks(
+      fixture((d) => {
+        d.compare.commits = [{ sha: one }];
+      }),
+    ),
+    { message: "GitHub returned an incomplete release range." },
+  );
+});
+
+test("a missing or unrelated previous release commit stops the release before it is checked", async () => {
+  for (const options of [{}, { previous: undefined }, { previous: null }]) {
+    const api = fixture();
+    await assert.rejects(requireReleaseChecks(sha, api, options), {
+      message:
+        "The previous release commit is unknown, so the commits in this release can't be checked.",
+    });
+    assert.deepEqual(api.paths, []);
+  }
+  for (const previous of ["", "main", base.slice(0, 12), email, 7])
+    await assert.rejects(releaseChecks(fixture(), previous), {
+      message: "The previous release commit must be a full commit SHA.",
+    });
+  // After a rollback or force-push, production is not an ancestor of the release.
+  const notAncestor = {
+    message: `Previous release commit ${base.slice(0, 12)} is not an ancestor of release commit ${sha.slice(0, 12)}, so the commits in this release can't be checked.`,
+  };
+  for (const change of [
+    (d) => {
+      d.compare = {
+        status: "diverged",
+        merge_base_commit: { sha: one },
+        total_commits: 1,
+        commits: [{ sha }],
+      };
+    },
+    (d) => {
+      d.compare = {
+        status: "behind",
+        merge_base_commit: { sha },
+        total_commits: 0,
+        commits: [],
+      };
+    },
+    (d) => {
+      d.compare.merge_base_commit.sha = one;
+    },
+  ])
+    await assert.rejects(releaseChecks(fixture(change)), notAncestor);
+  // GitHub cannot compare a commit it no longer has.
+  const original = { fetch: globalThis.fetch, token: process.env.GH_TOKEN };
+  globalThis.fetch = async () => new Response("{}", { status: 404 });
+  process.env.GH_TOKEN = "test-token";
+  try {
+    const api = fixture();
+    const compareThroughGitHub = async (path, label) =>
+      path.includes("/compare/") ? githubApi(path, label) : api(path, label);
+    await assert.rejects(releaseChecks(compareThroughGitHub), {
+      message: `GitHub could not compare previous release commit ${base.slice(0, 12)} with release commit ${sha.slice(0, 12)}, so the commits in this release can't be checked.`,
+    });
+  } finally {
+    globalThis.fetch = original.fetch;
+    if (original.token === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = original.token;
+  }
+  // Releasing the production commit again checks only its own PR.
+  const again = fixture();
+  assert.deepEqual((await releaseChecks(again, sha)).pullRequests, [2]);
+  assert.ok(!again.paths.some((path) => path.includes("/compare/")));
+});
+
+function workflowRuns(file, runs, jobs) {
+  const api = async (path) => {
+    api.paths.push(path);
+    if (path.startsWith(`/repos/${repo}/actions/workflows/${file}/runs?`)) {
+      assert.match(path, /[?&]branch=main&status=success&/);
+      return { workflow_runs: runs };
+    }
+    const id = /\/actions\/runs\/(\d+)\/jobs\?filter=all&/.exec(path)?.[1];
+    if (id) return { jobs: jobs[id] ?? [] };
+    throw new Error(`Unexpected request: ${path}`);
+  };
+  api.paths = [];
+  return api;
+}
+const releaseRun = (file, id, headSha) => ({
+  id,
+  head_sha: headSha,
+  head_branch: "main",
+  path: `.github/workflows/${file}`,
+  status: "completed",
+  conclusion: "success",
+  repository: { full_name: repo },
+  head_repository: { full_name: repo },
+});
+
+test("a deploy workflow's previous release is its newest successful run whose release step succeeded", async () => {
+  const file = "deploy-fitness-ios.yml";
+  const { job, step } = RELEASE_STEPS[file];
+  const submitted = [
+    { name: job, steps: [{ name: step, conclusion: "success" }] },
+  ];
+  const runs = [
+    // The newest run never reached the submission.
+    releaseRun(file, 30, one),
+    // Runs from another branch, workflow or fork never count.
+    { ...releaseRun(file, 29, two), head_branch: "topic" },
+    { ...releaseRun(file, 28, two), path: ".github/workflows/quality.yml" },
+    {
+      ...releaseRun(file, 27, two),
+      head_repository: { full_name: "fork/repo" },
+    },
+    releaseRun(file, 26, base),
+    releaseRun(file, 25, three),
+  ];
+  const jobs = {
+    30: [{ name: job, steps: [{ name: step, conclusion: "skipped" }] }],
+    29: submitted,
+    28: submitted,
+    27: submitted,
+    26: submitted,
+    25: submitted,
+  };
+  const api = workflowRuns(file, runs, jobs);
+  assert.equal(await previousWorkflowRelease(file, api), base);
+  assert.deepEqual(
+    api.paths.filter((path) => path.includes("/jobs?")).length,
+    2,
+  );
+  // With no run that released, the release stops.
+  await assert.rejects(
+    previousWorkflowRelease(file, workflowRuns(file, runs.slice(0, 4), jobs)),
+    {
+      message: `No earlier successful ${file} run released to production, so the commits in this release can't be checked.`,
+    },
+  );
+  await assert.rejects(
+    previousWorkflowRelease(file, workflowRuns(file, [], {})),
+    {
+      message: `No earlier successful ${file} run released to production, so the commits in this release can't be checked.`,
+    },
+  );
+  // A malformed run is never trusted.
+  await assert.rejects(
+    previousWorkflowRelease(
+      file,
+      workflowRuns(file, [{ ...releaseRun(file, 26, "main") }], jobs),
+    ),
+    { message: `GitHub returned a malformed ${file} run.` },
+  );
+  // Only the deploy workflows have a release step.
+  for (const other of ["quality.yml", "../deploy-jp.yml", "constructor"])
+    await assert.rejects(previousWorkflowRelease(other, api), {
+      message: "Unsupported release workflow.",
+    });
+});
+
+test("each deploy workflow names the job and step its previous release is read from", async () => {
+  for (const [file, { job, step }] of Object.entries(RELEASE_STEPS)) {
+    const source = await readFile(
+      new URL(`../.github/workflows/${file}`, import.meta.url),
+      "utf8",
+    );
+    assert.ok(source.includes(`\njobs:\n  ${job}:\n`), file);
+    assert.ok(source.includes(`      - name: ${step}\n`), file);
+    // Every qualification in the workflow reads its previous release from the workflow itself.
+    const calls = source.match(/require-release-checks\.mjs[^\n]*/g);
+    assert.ok(calls.length > 0);
+    for (const call of calls)
+      assert.ok(
+        call.includes(`--sha "$RELEASE_SHA" --previous-from ${file}`),
+        call,
+      );
+  }
 });

@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: 24.18.0
       - name: Qualify exact main source before installing
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-jp.yml
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: ./.github/actions/setup
@@ -55,7 +55,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Recheck source immediately before release
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-jp.yml
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Deploy without replacing provisioned runtime secrets

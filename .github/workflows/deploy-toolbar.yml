@@ -42,7 +42,7 @@ jobs:
       - name: Require the exact qualified main source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-toolbar.yml
       - uses: ./.github/actions/setup
       - name: Release retained frontend and API Worker
         env:

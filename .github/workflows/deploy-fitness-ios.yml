@@ -56,7 +56,7 @@ jobs:
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-initial.json"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-fitness-ios.yml > "$RUNNER_TEMP/quality-initial.json"
       - name: Check the release config and install the pinned EAS CLI and local build plugin
         timeout-minutes: 10
         run: |
@@ -188,7 +188,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-build.json"
+          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-fitness-ios.yml > "$RUNNER_TEMP/quality-build.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-build.json"
       # The build runs here, on the runner, with the pinned local build plugin. The EAS
       # CLI resolves the signing credentials, the next build number and the production
@@ -268,7 +268,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-submit.json"
+          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous-from deploy-fitness-ios.yml > "$RUNNER_TEMP/quality-submit.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-submit.json"
       - name: Submit the build to TestFlight
         timeout-minutes: 60

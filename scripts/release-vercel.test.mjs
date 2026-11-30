@@ -21,6 +21,7 @@ import {
 } from "./release-vercel.mjs";
 
 const sha = "a".repeat(40);
+const previous = "c".repeat(40);
 const app = {
   name: "stay",
   directory: "apps/stay",
@@ -80,9 +81,18 @@ function fixture(change = () => {}) {
     projectId: config.projectId,
     ownerId: config.teamId,
   };
+  // The deployment production serves before the release, from an earlier commit.
+  const production = {
+    ...structuredClone(deployment),
+    id: config.expectedProductionId,
+    gitSource: { ...deployment.gitSource, sha: previous },
+    meta: { ...deployment.meta, githubCommitSha: previous },
+  };
   const state = {
     project,
     deployment,
+    production,
+    qualifiedSince: [],
     definitions: [definition],
     runs: [],
     inventory: [{ uid: deployment.id, created: 10, state: "READY" }],
@@ -113,6 +123,8 @@ function fixture(change = () => {}) {
       return { accepted: true };
     }
     if (path.startsWith("/v9/")) return structuredClone(state.project);
+    if (path.startsWith(`/v13/deployments/${state.production.id}?`))
+      return structuredClone(state.production);
     if (path.startsWith("/v13/")) return structuredClone(state.deployment);
     if (path.includes("check-runs"))
       return { runs: structuredClone(state.runs) };
@@ -142,8 +154,9 @@ function fixture(change = () => {}) {
     state,
     receipt,
     vercel,
-    qualify: async () => {
+    qualify: async (_, since) => {
       state.qualifications++;
+      state.qualifiedSince.push(since);
       if (state.rejectQuality) throw new Error("Quality not passed");
       if (state.qualifications === 2) state.duringFinalQualification?.(state);
       if (state.mutateOnFinalQuality && state.qualifications === 2)
@@ -351,6 +364,69 @@ test("first promotion retains source, native-check and runtime admission", async
         assert.equal(f.state.posts.length, 0);
       },
     );
+});
+
+test("both qualifications check the pull requests since the commit production serves", async () => {
+  for (const action of ["inspect", "stage", "promote"])
+    await trial(
+      action,
+      () => {},
+      async (f, options) => {
+        await releaseVercel(options, f);
+        assert.deepEqual(
+          f.state.qualifiedSince,
+          action === "inspect" ? [previous] : [previous, previous],
+        );
+      },
+    );
+  // Before a first release production serves nothing, so the shared gate
+  // receives no previous commit and stops the release.
+  await trial(
+    "stage",
+    () => {},
+    async (f, options) => {
+      firstRelease(f, options);
+      await releaseVercel(options, f);
+      assert.deepEqual(f.state.qualifiedSince, [null, null]);
+    },
+  );
+});
+
+test("a production deployment without its bent-mono commit stops the release before qualification", async () => {
+  const cases = [
+    (s) => {
+      delete s.production.gitSource;
+    },
+    (s) => {
+      s.production.gitSource.sha = "main";
+      s.production.meta.githubCommitSha = "main";
+    },
+    (s) => {
+      s.production.meta.githubCommitSha = sha;
+    },
+    (s) => {
+      s.production.meta.githubCommitRepo = "other-repo";
+    },
+    (s) => {
+      s.production.gitSource.repoId = 456;
+    },
+    (s) => {
+      s.production.project.id = "prj_other";
+    },
+    (s) => {
+      s.production.id = "dpl_other";
+    },
+  ];
+  for (const change of cases)
+    for (const action of ["inspect", "stage", "promote"])
+      await trial(action, change, async (f, options) => {
+        await assert.rejects(releaseVercel(options, f), {
+          message:
+            "The current production deployment does not record its bent-mono commit, so the commits in this release can't be checked.",
+        });
+        assert.equal(f.state.qualifications, 0);
+        assert.equal(f.state.posts.length, 0);
+      });
 });
 
 test("manual staged promotion uses genuine source qualification without manufacturing a Vercel result", async () => {
