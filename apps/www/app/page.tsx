@@ -19,16 +19,16 @@ export default function Home() {
         >
           <h1
             id="intro-title"
-            className="text-[clamp(3.5rem,12vw,11rem)] font-semibold leading-[0.85] tracking-tighter"
+            className="text-[clamp(3.5rem,12vw,11rem)] font-bold leading-[0.85] tracking-tighter md:text-[clamp(3.5rem,10.5vw,9.5rem)]"
           >
-            Apps I&apos;ve
+            Apps I&apos;m
             <br />
-            built<span className="text-cobalt">.</span>
+            building<span className="text-cobalt">.</span>
           </h1>
           <p className="mt-10 max-w-xl text-lg text-muted-foreground text-pretty">
-            Websites, tools and games I&apos;ve made. Some are open to everyone;
-            others need a sign-in or an invitation. Select an app to see
-            screenshots and details.
+            Websites, tools and games I&apos;m working on. Some are open to
+            everyone; others need a sign-in or an invitation. Select an app to
+            see screenshots and details.
           </p>
         </section>
 

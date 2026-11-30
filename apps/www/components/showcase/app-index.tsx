@@ -211,7 +211,7 @@ export function AppIndex() {
                 >
                   <span
                     className={cn(
-                      "text-4xl font-semibold tracking-tighter transition-colors group-hover:text-cobalt md:text-7xl",
+                      "break-words text-4xl font-semibold tracking-tighter transition-colors group-hover:text-cobalt md:text-[clamp(3rem,6.5vw,4.5rem)]",
                       open && "text-cobalt",
                     )}
                   >
