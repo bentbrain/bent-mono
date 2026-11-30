@@ -1,6 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireOwner } from "./auth";
-import { forPage, pageContract, pageLoad, pageSave } from "./contract";
+import {
+  forPage,
+  pageContract,
+  pageLoad,
+  pageSave,
+  requireQueuedFor,
+} from "./contract";
 import { loadServed, saveRecord } from "./store";
 import {
   assistantEndpoint,
@@ -39,6 +45,7 @@ export const save = createServerFn({ method: "POST" })
   .validator(pageSave)
   .handler(async ({ data }) => {
     const owner = await requireOwner();
+    requireQueuedFor(owner, data.owner);
     return forPage(() =>
       saveRecord(owner, data.request, pageContract(data.contract)),
     );

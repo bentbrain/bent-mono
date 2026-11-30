@@ -149,11 +149,40 @@ export function requireReader(reader: number | undefined, minimum: number) {
 const contract = z.number().int().positive();
 /** Pages from releases before the records contract was sent call with nothing. */
 export const pageLoad = z.object({ contract }).strict().optional();
-/** Those pages also sent the change by itself. */
+/**
+ * A page's save: the change, the contract the page reads and the account
+ * the change was queued for. Pages from earlier releases sent the change
+ * by itself, or without the account.
+ */
 export const pageSave = z.union([
-  mutationSchema.transform((request) => ({ request, contract: undefined })),
-  z.object({ request: mutationSchema, contract }).strict(),
+  mutationSchema.transform((request) => ({
+    request,
+    contract: undefined,
+    owner: undefined,
+  })),
+  z
+    .object({
+      request: mutationSchema,
+      contract,
+      owner: z.string().min(1).max(200).optional(),
+    })
+    .strict(),
 ]);
+/** Thrown for a save queued for another account than the one signed in. */
+export class OtherAccount extends Error {
+  constructor() {
+    super(
+      "This change was made in another account, so it wasn't saved. It stays in this browser until that account signs in here.",
+    );
+  }
+}
+/**
+ * Refuses a page's save queued for `queuedFor` while `owner` is signed in.
+ * Pages that don't name the account are accepted, as before.
+ */
+export function requireQueuedFor(owner: string, queuedFor: string | undefined) {
+  if (queuedFor !== undefined && queuedFor !== owner) throw new OtherAccount();
+}
 /**
  * The records contract a website page reads. Each page sends the contract
  * it was built with; pages from releases that sent none read contract 4.

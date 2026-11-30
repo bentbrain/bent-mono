@@ -3706,6 +3706,95 @@ test("Retry connection runs the load a failed pass left due once, and again when
   await page.unroute("**/_serverFn/**");
 });
 
+/** `text`, a server function's body, with its `field` string set to `value`. */
+function withString(text: string, field: string, value: string) {
+  let changed = 0;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values)) {
+      const at = keys.indexOf(field);
+      const current: unknown = values[at];
+      if (at !== -1 && current && typeof current === "object") {
+        Reflect.set(current, "s", value);
+        changed += 1;
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  const parsed: unknown = JSON.parse(text);
+  visit(parsed);
+  return { text: JSON.stringify(parsed), changed };
+}
+
+test("Fitness refuses a save queued for another account and the change stays in the browser", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // The save names an account other than the one signed in.
+  let renamed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (!isSave(request.url())) return route.continue();
+    const body = withString(
+      request.postData() ?? "",
+      "owner",
+      "user_someone_else",
+    );
+    renamed += body.changed;
+    return route.continue({ postData: body.text });
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "This change was made in another account, so it wasn't saved. It stays in this browser until that account signs in here.",
+  );
+  expect(renamed).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // Sent for the right account, it saves.
+  await page.unroute("**/_serverFn/**");
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+});
+
+test("a load Fitness doesn't answer fails after its deadline, and the next one runs", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // The first load hangs and never gets an answer.
+  let stop = () => {};
+  const stopped = new Promise<void>((resolve) => (stop = resolve));
+  let hung = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url()) || hung > 0) return route.continue();
+    hung += 1;
+    await stopped;
+    await route.abort().catch(() => undefined);
+  });
+  await page.reload();
+  await expect.poll(() => hung).toBe(1);
+  await expect(page.getByRole("alert")).toContainText(
+    "Fitness didn't answer in time. Your changes stay in this browser.",
+    { timeout: 45000 },
+  );
+  // The lane moves on: Retry connection's load runs and answers.
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  stop();
+  await page.unroute("**/_serverFn/**");
+});
+
 const outdated =
   "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
 

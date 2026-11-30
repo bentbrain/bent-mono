@@ -30,13 +30,22 @@ export type Transport = {
    * The owner's records and the records contract Fitness stores, which
    * deployments from before records contract 5 leave out.
    */
-  load: () => Promise<{
+  load: (signal: AbortSignal) => Promise<{
     owner: string;
     records: RecordEntry[];
     contract?: number;
   }>;
-  save: (request: Mutation) => Promise<SaveResult>;
+  /** Saves `request`, queued for `owner`, which Fitness refuses for anyone else. */
+  save: (
+    request: Mutation,
+    owner: string,
+    signal: AbortSignal,
+  ) => Promise<SaveResult>;
 };
+/** How long a load or save may take before it fails as a connection error. */
+const deadlineMs = 30_000;
+/** Thrown for work an account's lane no longer runs. */
+class LaneClosed extends Error {}
 export function useSync(owner: string, transport: Transport) {
   const [records, setRecords] = useState<RecordEntry[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -115,18 +124,49 @@ export function useSync(owner: string, transport: Transport) {
   }, [readPending]);
   // Loads and saves run one at a time, in the order requested, and each
   // applies its reply before the next starts, as the iPhone app's do. A
-  // save's reply then can't land after a load that started later.
+  // save's reply then can't land after a load that started later. The
+  // lane belongs to this account's view: it closes when the view goes or
+  // the account changes, cancelling what it hasn't run and stopping what
+  // it is running before the reply touches anything. Each request has a
+  // deadline, after which it fails as a connection error.
   const lane = useRef<Promise<unknown>>(Promise.resolve());
-  const serial = useCallback(<T>(task: () => Promise<T>) => {
-    const run = lane.current.then(task, task);
+  const laneOpen = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    laneOpen.current = controller;
+    return () => {
+      controller.abort(new LaneClosed());
+      if (laneOpen.current === controller) laneOpen.current = null;
+    };
+  }, [owner]);
+  const serial = useCallback(<T>(task: (signal: AbortSignal) => Promise<T>) => {
+    const controller = laneOpen.current;
+    const run = lane.current.then(async () => {
+      if (!controller || controller.signal.aborted) throw new LaneClosed();
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(deadlineMs),
+      ]);
+      try {
+        return await task(signal);
+      } catch (error) {
+        if (controller.signal.aborted) throw new LaneClosed();
+        if (signal.aborted)
+          throw new TypeError(
+            "Fitness didn't answer in time. Your changes stay in this browser.",
+          );
+        throw error;
+      }
+    });
     lane.current = run.catch(() => undefined);
     return run;
   }, []);
   const reload = useCallback(
     () =>
-      serial(async () => {
+      serial(async (signal) => {
         const started = Date.now();
-        const result = await transport.load();
+        const result = await transport.load(signal);
+        signal.throwIfAborted();
         if (result.owner !== owner)
           throw new Error("Your account changed. Reload to continue.");
         // A deployment from before records contract 5 can't save the records
@@ -159,9 +199,12 @@ export function useSync(owner: string, transport: Transport) {
         error instanceof Error
           ? error.message
           : "Save failed. Your pending changes remain on this device.";
-      if (message === pageOutdatedMessage) return message;
+      const controller = laneOpen.current;
+      if (message === pageOutdatedMessage || !controller) return message;
       try {
-        const answer = await transport.load();
+        const answer = await transport.load(
+          AbortSignal.any([controller.signal, AbortSignal.timeout(deadlineMs)]),
+        );
         return typeof answer.contract === "number"
           ? message
           : pageOutdatedMessage;
@@ -188,7 +231,7 @@ export function useSync(owner: string, transport: Transport) {
       })
       .catch((e) => {
         opening.current = false;
-        if (!active) return;
+        if (!active || e instanceof LaneClosed) return;
         setError(
           e instanceof Error
             ? e.message
@@ -295,8 +338,9 @@ export function useSync(owner: string, transport: Transport) {
             (p) => p.acknowledgedAt === undefined,
           );
           if (!item) break;
-          const sent = await serial(async () => {
-            const result = await transport.save(item.request);
+          const sent = await serial(async (signal) => {
+            const result = await transport.save(item.request, owner, signal);
+            signal.throwIfAborted();
             if (result.status === "conflict") {
               conflictId.current = item.request.id;
               setConflict(result);
@@ -340,6 +384,8 @@ export function useSync(owner: string, transport: Transport) {
         await refresh();
       }
     } catch (e) {
+      // The account's view has gone: nothing more to show or store.
+      if (e instanceof LaneClosed) return;
       // A request that couldn't reach Fitness fails with a TypeError.
       const fromConnection = e instanceof TypeError || !navigator.onLine;
       // Back online while the pass was in flight: it runs again.
@@ -364,6 +410,7 @@ export function useSync(owner: string, transport: Transport) {
     forget,
     holdForLoad,
     online,
+    owner,
     readPending,
     ready,
     reload,
@@ -487,6 +534,7 @@ export function useSync(owner: string, transport: Transport) {
       return true;
     } catch (e) {
       opening.current = false;
+      if (e instanceof LaneClosed) return false;
       if (due) needsRefresh.current = true;
       setError(e instanceof Error ? e.message : "Could not load your account.");
       if (first) openingFailed(e);

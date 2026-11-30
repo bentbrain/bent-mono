@@ -4,6 +4,7 @@ import { fencedName } from "../src/server/fence";
 import {
   ContractAhead,
   PageOutdated,
+  OtherAccount,
   ReaderOutdated,
   forPage,
   highestAppContract,
@@ -12,6 +13,7 @@ import {
   pageDecision,
   pageLoad,
   pageSave,
+  requireQueuedFor,
   requireReader,
   servedContract,
   setMinimumAppContractForTests,
@@ -46,7 +48,11 @@ test("a stored contract is served from the lowest this deployment handles, and a
 
 test("pages that send no records contract read contract 4", () => {
   expect(pageLoad.parse(undefined)).toBeUndefined();
-  expect(pageSave.parse(request)).toEqual({ request, contract: undefined });
+  expect(pageSave.parse(request)).toEqual({
+    request,
+    contract: undefined,
+    owner: undefined,
+  });
   expect(pageContract(undefined)).toBe(4);
   expect(() => requireReader(pageContract(undefined), 4)).not.toThrow();
   expect(() => requireReader(pageContract(undefined), 5)).toThrow(
@@ -61,6 +67,13 @@ test("pages built for the minimum contract or newer load and save", () => {
     contract: 5,
   });
   expect(() => pageSave.parse({ request, contract: 0 })).toThrow();
+  // Pages name the account each change was queued for.
+  expect(pageSave.parse({ request, contract: 5, owner: "user_a" })).toEqual({
+    request,
+    contract: 5,
+    owner: "user_a",
+  });
+  expect(() => pageSave.parse({ request, contract: 5, owner: "" })).toThrow();
   expect(() => requireReader(5, 5)).not.toThrow();
   expect(() => requireReader(6, 5)).not.toThrow();
   // Work without a reader, such as an assistant's, has no page to refuse.
@@ -106,4 +119,15 @@ test("tables keep their own names up to contract 4 and take the contract's after
     expect(() => fencedName("fitness_records", contract)).toThrow(
       "A records contract is a positive whole number.",
     );
+});
+
+test("a save queued for another account is refused, and one that names none is accepted", () => {
+  expect(() => requireQueuedFor("user_a", "user_a")).not.toThrow();
+  expect(() => requireQueuedFor("user_a", undefined)).not.toThrow();
+  expect(() => requireQueuedFor("user_b", "user_a")).toThrow(
+    new OtherAccount(),
+  );
+  expect(new OtherAccount().message).toBe(
+    "This change was made in another account, so it wasn't saved. It stays in this browser until that account signs in here.",
+  );
 });

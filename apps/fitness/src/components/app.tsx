@@ -14,9 +14,9 @@ import { AgentBridge } from "./agent";
 import { ConfirmDialog } from "./confirm";
 import { appContract } from "@bent/fitness-contracts";
 import { localDate, settingsId } from "@bent/fitness-contracts/domain";
-import type { Mutation } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
 import { useSync } from "../sync";
+import type { Transport } from "../sync";
 import { download } from "./fields";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
@@ -29,10 +29,12 @@ import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 // Each call names the records contract this page was built with, so
 // Fitness can ask an older page to reload before it misreads records.
-const transport = {
-  load: () => load({ data: { contract: appContract } }),
-  save: (request: Mutation) =>
-    save({ data: { request, contract: appContract } }),
+// Each save names the account it was queued for, so Fitness refuses it
+// for any other account signed in by the time it is sent.
+const transport: Transport = {
+  load: (signal) => load({ data: { contract: appContract }, signal }),
+  save: (request, owner, signal) =>
+    save({ data: { request, contract: appContract, owner }, signal }),
 };
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();

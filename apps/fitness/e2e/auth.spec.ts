@@ -491,3 +491,95 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   expect((await pageB.request.get("/api/export")).status()).toBe(403);
   await contextB.close();
 });
+
+/** The name of the server function `url` calls, or null. */
+function serverFn(url: string) {
+  const id = new URL(url).pathname.split("/_serverFn/")[1] ?? "";
+  try {
+    const name: unknown = Reflect.get(
+      JSON.parse(Buffer.from(id, "base64url").toString()) as object,
+      "export",
+    );
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
+/** Signs in as `email` on the open page and waits for its account to load. */
+async function signInAs(page: Page, email: string) {
+  await clerk.signIn({ page, emailAddress: email });
+  await page.reload();
+  await expect(page.getByRole("status").first()).toHaveText("Saved");
+  const setup = page.getByRole("button", { name: "Set up my plan" });
+  if (await setup.isVisible()) await setup.click();
+  await expect(page.getByRole("status").first()).toHaveText("Saved");
+}
+const weighIns = async (page: Page) =>
+  z
+    .object({ records: z.array(z.object({ data: z.unknown() })) })
+    .parse(await (await page.request.get("/api/export")).json())
+    .records.filter(
+      (record) =>
+        typeof record.data === "object" &&
+        record.data !== null &&
+        Reflect.get(record.data, "kind") === "weight",
+    );
+
+test("changes one account queued aren't sent once another signs in, and send when it signs back in", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await signInAs(page, syntheticEmails[0] ?? "");
+  await openBodyweight(page);
+  // The first save is slow: it goes out only when the test lets it.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const name = serverFn(route.request().url()) ?? "";
+    if (!name.startsWith("save_") || held > 0) return route.continue();
+    held += 1;
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  const weighIn = async (date: string, kg: string) => {
+    await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
+    await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
+    await page.getByRole("button", { name: "Save weigh-in" }).click();
+  };
+  await weighIn("2026-01-05", "70");
+  await expect.poll(() => held).toBe(1);
+  // A second weigh-in waits behind that save.
+  await weighIn("2026-01-06", "71");
+  const pending = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("fitness:pending:v2:"))
+        .sort(),
+    );
+  await expect.poll(pending).toHaveLength(2);
+  const queued = await pending();
+  // Account A signs out and B signs in before that save goes out.
+  await clerk.signOut({ page });
+  await clerk.signIn({ page, emailAddress: syntheticEmails[1] ?? "" });
+  await expect(
+    page.getByRole("button", { name: "Set up my plan" }),
+  ).toBeVisible();
+  release();
+  // B's session receives nothing of A's, and A's changes stay queued.
+  await page.waitForTimeout(2000);
+  expect(await weighIns(page)).toEqual([]);
+  expect(await pending()).toEqual(queued);
+  await page.unroute("**/_serverFn/**");
+
+  // A signs back in, and the changes send.
+  await clerk.signOut({ page });
+  await signInAs(page, syntheticEmails[0] ?? "");
+  await expect.poll(pending).toEqual([]);
+  await expect
+    .poll(async () => JSON.stringify(await weighIns(page)))
+    .toContain('"date":"2026-01-06","kg":71');
+  expect(JSON.stringify(await weighIns(page))).toContain(
+    '"date":"2026-01-05","kg":70',
+  );
+});
