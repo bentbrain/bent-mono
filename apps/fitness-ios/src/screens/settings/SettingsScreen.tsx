@@ -206,6 +206,19 @@ export function SettingsScreen() {
           onPress={signOut}
           testID="sign-out"
         />
+        <ListRow
+          label="Delete account"
+          description="Permanently remove your Fitness account and stored data"
+          icon="trash"
+          tone="danger"
+          onPress={() => {
+            setError("");
+            void openBrowserAsync(`${fitnessOrigin}/delete-account`).catch(() =>
+              setError("Fitness could not open the website. Try again."),
+            );
+          }}
+          testID="delete-account"
+        />
       </ListSection>
 
       <AppText textRole="footnote" tone="muted" className="text-center" testID="app-version">

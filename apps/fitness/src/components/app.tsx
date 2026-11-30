@@ -365,23 +365,28 @@ export function SettingsScreen() {
         settings={settings}
         sync={sync}
       />
-      {(assistantEndpoint || betaOpen) && (
-        <div className="setup-actions">
-          {assistantEndpoint && (
-            <Button
-              appearance="outline"
-              render={<Link to="/setup-assistant" search={{}} />}
-            >
-              {setupCopy.assistant}
-            </Button>
-          )}
-          {betaOpen && (
-            <Button appearance="outline" render={<Link to="/beta" />}>
-              Join the iPhone beta
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="setup-actions">
+        {assistantEndpoint && (
+          <Button
+            appearance="outline"
+            render={<Link to="/setup-assistant" search={{}} />}
+          >
+            {setupCopy.assistant}
+          </Button>
+        )}
+        {betaOpen && (
+          <Button appearance="outline" render={<Link to="/beta" />}>
+            Join the iPhone beta
+          </Button>
+        )}
+        <Button
+          className="delete-account-button"
+          appearance="outline"
+          render={<Link to="/delete-account" />}
+        >
+          Delete account
+        </Button>
+      </div>
     </>
   );
 }

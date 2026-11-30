@@ -3,6 +3,7 @@ import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { requireOwner } from "./auth";
 import { loadRecords, saveRecord } from "./store";
 import {
+  accountServicesConfigured,
   assistantSetupEndpoint,
   configurationReady,
   publicSignupEnabled,
@@ -16,6 +17,7 @@ import {
 export const readiness = createServerFn({ method: "GET" }).handler(() => {
   return {
     ready: configurationReady(),
+    accountServices: accountServicesConfigured(),
     assistantEndpoint: assistantSetupEndpoint(),
     publicSignup: publicSignupEnabled(),
     betaOpen: testFlightInvite() !== null,

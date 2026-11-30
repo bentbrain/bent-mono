@@ -1,10 +1,16 @@
 import { parsePublishableKey } from "@clerk/shared/keys";
-export function configurationReady() {
+export function accountServicesConfigured() {
   return Boolean(
     process.env.DATABASE_URL &&
     process.env.CLERK_SECRET_KEY &&
-    process.env.VITE_CLERK_PUBLISHABLE_KEY &&
-    (publicSignupEnabled() || allowedEmails().size > 0),
+    process.env.VITE_CLERK_PUBLISHABLE_KEY,
+  );
+}
+
+export function configurationReady() {
+  return (
+    accountServicesConfigured() &&
+    (publicSignupEnabled() || allowedEmails().size > 0)
   );
 }
 

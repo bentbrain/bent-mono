@@ -3232,7 +3232,7 @@ legend {
   grid-column: 1 / -1;
 }
 
-.landing .setup-actions {
+.landing > .setup-actions {
   margin-block: 0;
 }
 
@@ -3621,6 +3621,15 @@ legend {
   align-items: center;
   gap: 0.65rem;
   margin-block: 1rem;
+}
+
+.account-delete-form {
+  max-width: 420px;
+}
+
+.bent-button.delete-account-button {
+  color: var(--missed-ink);
+  border-color: currentColor;
 }
 
 .setup-steps {

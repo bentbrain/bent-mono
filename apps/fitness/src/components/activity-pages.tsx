@@ -1,3 +1,4 @@
+import { legacyWorkoutInputKey, workoutInputKey } from "../storage-keys";
 import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
@@ -24,11 +25,7 @@ import { ExerciseHelp, ExerciseThumb, prescriptionText } from "./exercises";
 import { Icon } from "./icons";
 import { useStartWorkout } from "./start-workout";
 import { TextField } from "./fields";
-import {
-  legacyWorkoutInputKey,
-  WorkoutEditor,
-  workoutInputKey,
-} from "./workout";
+import { WorkoutEditor } from "./workout";
 import type { Entity } from "@bent/fitness-contracts/domain";
 import { EditConflict, editStatus } from "./record-edit";
 import type { Opened } from "./record-edit";

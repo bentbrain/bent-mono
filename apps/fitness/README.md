@@ -39,6 +39,12 @@ Open [the iPhone beta page](https://fitness.bent.build/beta) when enrollment is 
 
 For a self-service beta, set the Clerk application to [Open access](https://clerk.com/docs/guides/secure/restricting-access) and require email verification. In the Fitness environment, set `FITNESS_PUBLIC_SIGNUP=enabled` and set `FITNESS_TESTFLIGHT_URL` to the [public link for an external TestFlight group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) with an approved build. Qualify a fresh signup, email verification, Apple enrollment and same-account iPhone sign-in before sharing the beta page.
 
+## Delete your account
+
+In Settings, choose **Delete account**, then confirm on the Fitness website. Fitness deletes your sign-in and the account's stored data. Export anything you want to keep first, and sign out on your devices before deleting to remove their offline copies.
+
+Apply `schema.sql` before releasing account deletion. In Clerk's **User & authentication → User model**, turn off Clerk's built-in **Allow users to delete their accounts** option so deletion goes through Fitness. Qualify the flow with a fresh disposable account, including signing in again when Clerk asks and checking that its saved records and Clerk sign-in were removed.
+
 ## Connect an assistant
 
 Choose **Set up with an assistant** during first-run setup or in Settings. Pick an MCP client, connect Fitness, and paste the setup prompt. The assistant interviews you about your training and proposes a plan. Open the proposal in Fitness to review and accept it.

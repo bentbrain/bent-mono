@@ -15,7 +15,7 @@ Ket, the blue kettlebell, changes expression as you work out.
 - **Apple Health:** new weigh-ins and runs sync in the background whenever iOS wakes the app, and each time the app comes to the foreground. The first sync sends your chosen history while the app is open.
 
 
-When the iPhone beta is open, join through [Fitness](https://fitness.bent.build/beta) and install the app in TestFlight. Sign in with the same Fitness account. On your first visit, set your goal and units, then start with the included plan or choose **Set up with an assistant** to continue on the website. Review the assistant's proposal in Fitness before using its plan.
+When the iPhone beta is open, join through [Fitness](https://fitness.bent.build/beta) and install the app in TestFlight. Sign in with the same Fitness account. On your first visit, set your goal and units, then start with the included plan or choose **Set up with an assistant** to continue on the website. Review the assistant's proposal in Fitness before using its plan. In Settings, choose **Delete account** to permanently remove your sign-in and stored Fitness data through the website.
 
 ## The app
 

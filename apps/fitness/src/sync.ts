@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { pendingPrefix } from "./storage-keys";
 import {
   mutationSchema,
   recordSchema,
@@ -33,7 +34,7 @@ export function useSync(owner: string, transport: Transport) {
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
     needsRefresh = useRef(false);
-  const prefix = `fitness:pending:v1:${owner}:`;
+  const prefix = pendingPrefix(owner);
   const readPending = useCallback(() => {
     const items: Pending[] = [];
     for (let i = 0; i < localStorage.length; i++) {

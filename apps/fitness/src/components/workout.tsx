@@ -1,3 +1,4 @@
+import { legacyWorkoutInputKey, workoutInputKey } from "../storage-keys";
 import { timerKet } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
@@ -304,14 +305,6 @@ export function WorkoutEditor({
       </Disclosure>
     </section>
   );
-}
-
-export function workoutInputKey(owner: string, workoutId: string) {
-  return `bent:fitness:inputs:v2:${owner}:${workoutId}`;
-}
-/** Typed values kept before units were stored with each value. */
-export function legacyWorkoutInputKey(owner: string, workoutId: string) {
-  return `bent:fitness:inputs:v1:${owner}:${workoutId}`;
 }
 
 export function InputNotices({ inputs }: { inputs: WorkoutInputs }) {

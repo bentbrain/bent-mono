@@ -57,7 +57,7 @@ export const Route = createRootRoute({
   ),
 });
 function Root() {
-  const { ready } = Route.useLoaderData();
+  const { ready, accountServices } = Route.useLoaderData();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -69,7 +69,9 @@ function Root() {
       <body>
         {isPublicPage(pathname) ? (
           <Outlet />
-        ) : ready ? (
+        ) : ready ||
+          (accountServices &&
+            pathname.replace(/\/$/, "") === "/delete-account") ? (
           <ClerkProvider>
             <Outlet />
           </ClerkProvider>

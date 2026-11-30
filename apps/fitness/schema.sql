@@ -188,3 +188,29 @@ CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
+
+-- Keep a digest after erasure so a save authorised before deletion cannot
+-- recreate the account. New sign-ups get a different Clerk user ID.
+CREATE TABLE IF NOT EXISTS fitness_account_deletions (
+  owner_digest bytea PRIMARY KEY CHECK (octet_length(owner_digest) = 32)
+);
+
+CREATE OR REPLACE FUNCTION fitness_prevent_deleted_account_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.owner_id, 171141942));
+  IF EXISTS (
+    SELECT 1 FROM fitness_account_deletions
+    WHERE owner_digest = sha256(convert_to(NEW.owner_id, 'UTF8'))
+  ) THEN
+    RAISE EXCEPTION 'This Fitness account has been deleted.' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_prevent_deleted_account_insert
+  BEFORE INSERT ON fitness_accounts
+  FOR EACH ROW EXECUTE FUNCTION fitness_prevent_deleted_account_insert();

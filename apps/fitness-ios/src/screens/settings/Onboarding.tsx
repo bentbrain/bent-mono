@@ -23,6 +23,8 @@ export function Onboarding({ onContinueWithAssistant }: { onContinueWithAssistan
   const summary = planSummary(starter);
   const [error, setError] = useState("");
 
+  const [openError, setOpenError] = useState("");
+
   function save(assistant: boolean) {
     const plan = firstPlan(timezone, goal, units);
     if (!plan) {
@@ -95,6 +97,17 @@ export function Onboarding({ onContinueWithAssistant }: { onContinueWithAssistan
           {summary.introduction}
         </AppText>
       </Card>
+      {openError ? <Notice tone="danger">{openError}</Notice> : null}
+      <Button
+        label="Delete account"
+        tone="danger"
+        onPress={() => {
+          setOpenError("");
+          void openBrowserAsync(`${fitnessOrigin}/delete-account`).catch(() =>
+            setOpenError("Fitness could not open the website. Try again."),
+          );
+        }}
+      />
     </Screen>
   );
 }

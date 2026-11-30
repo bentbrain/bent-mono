@@ -20,7 +20,12 @@ function Account() {
         Back to Fitness
       </Button>
       {userId ? (
-        <UserProfile routing="path" path="/account" />
+        <>
+          <UserProfile routing="path" path="/account" />
+          <Button className="text-link" render={<Link to="/delete-account" />}>
+            Delete account
+          </Button>
+        </>
       ) : (
         <SignInButton mode="modal">
           <Button appearance="primary">Sign in</Button>

@@ -96,6 +96,10 @@ function createFake() {
     /** Makes authenticateRequest itself throw. */
     throws: false,
     browserUser: "",
+    browserRecentlyVerified: false,
+    impersonating: false,
+    userDeletionFails: false,
+    deletedUsers: new Set<string>(),
     usersDown: false,
     /** Holds each user lookup until it settles. */
     usersStall: null as Promise<void> | null,
@@ -148,6 +152,10 @@ function createFake() {
       fake.failure = null;
       fake.throws = false;
       fake.browserUser = "";
+      fake.browserRecentlyVerified = false;
+      fake.impersonating = false;
+      fake.userDeletionFails = false;
+      fake.deletedUsers.clear();
       fake.usersDown = false;
       fake.usersStall = null;
       fake.create = "ok";
@@ -253,6 +261,12 @@ function createFake() {
       return authenticate(token, accepts, options.audience);
     },
     users: {
+      async deleteUser(id: string) {
+        if (fake.userDeletionFails) throw apiError(502);
+        if (!fake.users.delete(id)) throw apiError(404, "resource_not_found");
+        fake.deletedUsers.add(id);
+        return { id, deleted: true, object: "user" };
+      },
       async getUser(id: string) {
         if (fake.usersStall) await fake.usersStall;
         if (fake.usersDown) throw apiError(502);
@@ -362,7 +376,11 @@ export function installClerkFake() {
   const { client, fake } = installed;
   mock.module("@clerk/tanstack-react-start/server", () => ({
     clerkClient: () => client,
-    auth: async () => ({ userId: fake.browserUser || null }),
+    auth: async () => ({
+      userId: fake.browserUser || null,
+      has: () => fake.browserRecentlyVerified,
+      actor: fake.impersonating ? { sub: "user_impersonating" } : null,
+    }),
     clerkMiddleware: () => ({ options: {} }),
   }));
   return installed.fake;

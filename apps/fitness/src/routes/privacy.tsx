@@ -1,5 +1,5 @@
 import { Ket } from "../components/ket";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -171,8 +171,11 @@ function Privacy() {
           if you want it to stop too.
         </li>
         <li>
-          To delete your Fitness account and all of its data, contact the app
-          owner.
+          In Settings, choose <Link to="/delete-account">Delete account</Link>
+          to permanently remove your sign-in and the data stored for your
+          account. Fitness keeps a one-way digest of the old account ID to
+          prevent queued sync from recreating the account. Sign out on your
+          devices before deletion to remove their offline copies.
         </li>
       </ul>
     </main>
