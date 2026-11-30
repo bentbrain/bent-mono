@@ -34,6 +34,7 @@ async function openToolbar(
   projectId: string,
   override?: Mode,
   waitVisible = true,
+  dataset: Record<string, string> = {},
 ): Promise<Frame> {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(website.href);
@@ -42,7 +43,7 @@ async function openToolbar(
       ':root{color-scheme:light dark}body{background:#fff}@media(prefers-color-scheme:dark){body{background:#000}}',
   });
   await page.evaluate(
-    ({ projectId, override, serviceOrigin, embedUrl }) => {
+    ({ projectId, override, serviceOrigin, embedUrl, dataset }) => {
       window.addEventListener('message', (event: MessageEvent<unknown>) => {
         if (
           event.origin !== serviceOrigin ||
@@ -60,9 +61,16 @@ async function openToolbar(
       script.src = embedUrl;
       script.dataset.project = projectId;
       if (override) script.dataset.mode = override;
+      for (const [key, value] of Object.entries(dataset)) script.dataset[key] = value;
       document.head.append(script);
     },
-    { projectId, override, serviceOrigin, embedUrl: new URL('/embed.js', serviceOrigin).href },
+    {
+      projectId,
+      override,
+      serviceOrigin,
+      embedUrl: new URL('/embed.js', serviceOrigin).href,
+      dataset,
+    },
   );
   await expect
     .poll(() => page.frames().some((frame) => frame.url().includes('/toolbar?')))
@@ -77,7 +85,7 @@ async function expectMode(frame: Frame, mode: 'light' | 'dark') {
   await expect(frame.locator('html')).toHaveAttribute('data-mode', mode);
   await expect(
     frame.getByRole('button', { name: 'Feedback', exact: false }).locator('..'),
-  ).toHaveCSS('background-color', mode === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)');
+  ).toHaveCSS('background-color', mode === 'dark' ? 'rgb(17, 17, 17)' : 'rgb(255, 255, 255)');
 }
 async function constrainFrameToLight(frame: Frame) {
   // Reproduce an embedding/browser color-scheme mismatch using real CSS and native media queries.
@@ -144,7 +152,7 @@ test('system toolbar follows the dark parent when the iframe preference is light
             .parse(JSON.parse(value))
         : null;
     })
-    .toEqual({ mode: 'dark', accent: '#2870ff', radius: 'square' });
+    .toEqual({ mode: 'dark', accent: '#fafafa', radius: 'soft' });
   // Neither a different origin nor another window at the registered origin can set the preference.
   await frame.evaluate((websiteOrigin) => {
     for (const message of [
@@ -350,3 +358,93 @@ for (const saved of ['system', 'light', 'dark'] satisfies Mode[]) {
     }
   });
 }
+
+test('embed script attributes customize radius, density, and accent overrides', async ({
+  page,
+}) => {
+  const project = await projectFixture(page, 'light');
+  const radii: { radius: Theme['radius']; token: string }[] = [
+    { radius: 'square', token: '0px' },
+    { radius: 'soft', token: '10px' },
+    { radius: 'round', token: '16px' },
+  ];
+  for (const { radius, token } of radii) {
+    const frame = await openToolbar(page, project.id, undefined, true, {
+      radius,
+      density: 'compact',
+      accent: '#0070f3',
+    });
+    await expect(frame.locator('html')).toHaveCSS('--radius', token);
+    await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
+    await expect(frame.locator('html')).toHaveCSS('--primary', '#0070f3');
+    const dock = frame.getByRole('button', { name: 'Feedback', exact: false }).locator('..');
+    if (radius === 'round') {
+      const value = await dock.evaluate((element) =>
+        parseFloat(getComputedStyle(element).borderRadius),
+      );
+      expect(value).toBeGreaterThanOrEqual(24);
+    } else {
+      await expect(dock).toHaveCSS('border-radius', token);
+    }
+  }
+});
+
+test('appearance preview scopes radius and light controls inside a dark dashboard', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await projectFixture(page);
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('tab', { name: 'light', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Corners', exact: true }).click();
+  await page.getByRole('option', { name: 'Square', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Example close button', exact: true })).toHaveCSS(
+    'border-radius',
+    '0px',
+  );
+  await expect(page.getByRole('button', { name: '👍 2', exact: true })).toHaveCSS(
+    'border-color',
+    'rgb(140, 140, 148)',
+  );
+  await page.getByRole('tab', { name: 'dark', exact: true }).click();
+  await page.getByRole('button', { name: 'Use #6d28d9', exact: true }).click();
+  await expect(page.locator('[data-theme-scope]')).toHaveCSS('--ring', '#fafafa');
+});
+
+test('focused composer retains a high-contrast border across dark violet and light gray accents', async ({
+  page,
+}) => {
+  const project = await projectFixture(page, 'dark', { accent: '#6d28d9' });
+  const cases: { mode: 'dark' | 'light'; accent: string; expectedBorder: string }[] = [
+    { mode: 'dark', accent: '#6d28d9', expectedBorder: 'rgb(250, 250, 250)' },
+    { mode: 'light', accent: '#767676', expectedBorder: 'rgb(23, 23, 23)' },
+  ];
+  for (const { mode, accent, expectedBorder } of cases) {
+    const updated = await page.request.patch(`/api/projects/${project.id}`, {
+      data: { theme: { mode, accent } },
+    });
+    expect(updated.status()).toBe(200);
+    const frame = await openToolbar(page, project.id);
+    await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+    await frame.getByRole('button', { name: 'New feedback', exact: true }).click();
+    await page.locator('[data-feedback-id="hero-button"]').click();
+    const composer = frame.getByLabel('What would you like to change?');
+    await composer.focus();
+    await expect(composer).toHaveCSS('border-color', expectedBorder);
+  }
+  const gray = await page.request.patch(`/api/projects/${project.id}`, {
+    data: { theme: { mode: 'dark', accent: '#828282' } },
+  });
+  expect(gray.status()).toBe(200);
+  const frame = await openToolbar(page, project.id);
+  const pins = frame.getByRole('switch', { name: 'Show feedback pins', exact: true });
+  await pins.click();
+  const activePins = frame.getByRole('switch', { name: 'Hide feedback pins', exact: true });
+  await expect(activePins).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(activePins).toBeFocused();
+  await expect(activePins).toHaveCSS('border-color', 'rgb(250, 250, 250)');
+});

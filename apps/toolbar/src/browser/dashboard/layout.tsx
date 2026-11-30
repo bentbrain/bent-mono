@@ -154,9 +154,9 @@ function DashboardContent() {
   return (
     <>
       <Sidebar>
-        <SidebarHeader>
+        <SidebarHeader className="gap-5 p-4 pt-5">
           <Brand small />
-          <div className="min-w-0 rounded-lg border bg-muted/30 p-3">
+          <div className="min-w-0">
             <Choice
               label="Project"
               value={p?.id ?? ''}
@@ -167,7 +167,7 @@ function DashboardContent() {
             />
           </div>
         </SidebarHeader>
-        <SidebarContent>
+        <SidebarContent className="gap-4 px-4">
           <SidebarGroup>
             <nav aria-label="Project navigation">
               <SidebarMenu>
@@ -186,7 +186,10 @@ function DashboardContent() {
                       <span>{label}</span>
                       {id === 'feedback' &&
                       threads.filter((thread) => thread.status === 'open').length ? (
-                        <Badge variant="secondary" className="ml-auto text-[9px]">
+                        <Badge
+                          variant="secondary"
+                          className="ml-auto h-5 min-w-5 px-1.5 text-[11px] font-medium tabular-nums"
+                        >
                           {threads.filter((thread) => thread.status === 'open').length}
                         </Badge>
                       ) : null}
@@ -197,9 +200,9 @@ function DashboardContent() {
             </nav>
           </SidebarGroup>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="justify-start text-muted-foreground"
+            className="h-8 justify-start text-xs text-muted-foreground hover:text-foreground"
             onClick={() => {
               setOpenMobile(false);
               setNewOpen(true);
@@ -208,29 +211,38 @@ function DashboardContent() {
             <Plus className="size-3.5" /> New project
           </Button>
         </SidebarContent>
-        <SidebarFooter>
-          <div className="border-t pt-4">
+        <SidebarFooter className="p-4">
+          <div className="border-t border-border pt-3">
             <SidebarMenu>
               <SidebarMenuItem>
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    render={<SidebarMenuButton className="h-14 gap-2" aria-label="Account menu" />}
+                    render={
+                      <SidebarMenuButton
+                        className="h-12 gap-2.5 px-2 text-foreground"
+                        aria-label="Account menu"
+                      />
+                    }
                   >
-                    <Person name={user.name} />
-                    <span className="min-w-0 flex-1 text-left text-xs normal-case">
-                      <span data-feedback-content className="block truncate" title={user.name}>
+                    <Person name={user.name} small />
+                    <span className="min-w-0 flex-1 text-left">
+                      <span
+                        data-feedback-content
+                        className="block truncate text-[13px] font-medium text-foreground"
+                        title={user.name}
+                      >
                         {user.name}
                       </span>
-                      <span className="mt-1 block text-[10px] capitalize text-muted-foreground">
+                      <span className="block text-[11px] capitalize text-muted-foreground">
                         {p?.role ?? 'Account'}
                       </span>
                     </span>
-                    <ChevronsUpDown className="ml-auto" />
+                    <ChevronsUpDown className="ml-auto size-3.5 text-muted-foreground" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     side={isMobile ? 'top' : 'right'}
                     align="end"
-                    sideOffset={isMobile ? 8 : 28}
+                    sideOffset={isMobile ? 8 : 24}
                     className="w-56 max-w-[calc(100vw-1rem)]"
                   >
                     <DropdownMenuItem onClick={onLogout}>
@@ -244,15 +256,15 @@ function DashboardContent() {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
-        <header className="flex min-h-[74px] flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-5 py-4 sm:px-10">
-          <div className="flex min-w-0 flex-1 items-center gap-3 text-[11px] text-muted-foreground">
+        <header className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-border bg-background/85 px-5 py-3 backdrop-blur-sm sm:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] text-muted-foreground">
             <SidebarTrigger />
             <Breadcrumb className="min-w-0">
-              <BreadcrumbList className="flex-nowrap gap-3 text-[11px]">
+              <BreadcrumbList className="flex-nowrap gap-2 text-[13px]">
                 <BreadcrumbItem className="min-w-0">
                   <span
                     data-feedback-content
-                    className="truncate text-secondary-foreground"
+                    className="truncate font-medium text-foreground"
                     title={p?.name}
                   >
                     {p?.name ?? 'Projects'}
@@ -275,7 +287,7 @@ function DashboardContent() {
         </header>
         <div
           data-slot="dashboard-content"
-          className="mx-auto w-full max-w-[1280px] px-5 py-8 sm:px-10 sm:py-10"
+          className="mx-auto w-full max-w-[1280px] px-5 py-7 sm:px-8 sm:py-8"
         >
           {!ready ? (
             <Empty title="Loading…" symbol={<Loader2 className="size-5 animate-spin" />} />

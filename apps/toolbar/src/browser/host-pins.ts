@@ -269,22 +269,35 @@ export function publicAnchor(selector: string): Element | null {
   }
 }
 
+function pinForeground(hex: string): '#000000' | '#ffffff' {
+  const rgb = hex.match(/[a-fA-F\d]{2}/g)?.map((value) => Number.parseInt(value, 16)) ?? [0, 0, 0];
+  const luminance = rgb.reduce((sum, channel, index) => {
+    const value = channel / 255;
+    const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
+  }, 0);
+  return luminance > Math.sqrt(0.05 * 1.05) - 0.05 ? '#000000' : '#ffffff';
+}
+
 // The host embed is deliberately framework-free. These native controls use the
 // toolbar's theme variables inside its closed shadow root, with no asset requests.
 export function createHostPins(shadow: ShadowRoot, open: (threadId: string) => void) {
   const style = document.createElement('style');
   style.textContent = `
     .feedback-pins { position:fixed; inset:0; pointer-events:none; z-index:1;
-      --primary:#0647ff; --background:#fff; --ring:var(--primary); --radius:0px; }
+      --primary:#171717; --primary-foreground:#ffffff; --background:#ffffff; --ring:var(--primary); --radius:8px; }
     .feedback-pin { all:initial; box-sizing:border-box; position:fixed; display:flex;
       align-items:center; justify-content:center; width:32px; height:32px;
-      border:2px solid var(--primary); border-radius:var(--radius);
-      background:var(--background); color:var(--primary); cursor:pointer;
-      font:600 12px/1 ui-monospace,monospace; pointer-events:auto;
-      box-shadow:0 2px 6px #0003; }
+      border:2px solid var(--background); border-radius:var(--radius);
+      background:var(--primary); color:var(--primary-foreground); cursor:pointer;
+      font:600 12px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+      font-variant-numeric:tabular-nums; pointer-events:auto;
+      box-shadow:0 2px 8px rgb(0 0 0 / 0.2),0 0 0 1px rgb(0 0 0 / 0.08);
+      transition:box-shadow 120ms ease; }
     .feedback-pin[hidden] { display:none; }
-    .feedback-pin:hover { box-shadow:0 0 0 2px var(--background),0 0 0 3px var(--ring); }
-    .feedback-pin:focus-visible { outline:3px solid var(--ring); outline-offset:3px; }
+    .feedback-pin:hover { box-shadow:0 4px 12px rgb(0 0 0 / 0.26),0 0 0 2px var(--ring); }
+    .feedback-pin:focus-visible { outline:2px solid var(--primary-foreground); outline-offset:4px;
+      box-shadow:0 0 0 2px var(--background),0 0 0 4px var(--primary); }
   `;
   const layer = document.createElement('div');
   layer.className = 'feedback-pins';
@@ -630,7 +643,8 @@ export function createHostPins(shadow: ShadowRoot, open: (threadId: string) => v
     },
     theme(accent: string, mode: string, radius: string) {
       layer.style.setProperty('--primary', accent);
-      layer.style.setProperty('--background', mode === 'dark' ? '#000' : '#fff');
+      layer.style.setProperty('--primary-foreground', pinForeground(accent));
+      layer.style.setProperty('--background', mode === 'dark' ? '#111111' : '#ffffff');
       layer.style.setProperty(
         '--radius',
         radius === 'round' ? '16px' : radius === 'soft' ? '8px' : '0px',

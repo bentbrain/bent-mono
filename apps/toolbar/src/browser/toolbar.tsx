@@ -311,7 +311,7 @@ function Toolbar() {
   useEffect(() => {
     send({
       type: 'feedback:resize',
-      width: expanded ? 382 : mini ? 56 : 280,
+      width: expanded ? 382 : mini ? 56 : 292,
       height: selecting ? (error || selectionUnavailable ? 144 : 80) : expanded ? 636 : 56,
     });
   }, [expanded, mini, selecting, error, selectionUnavailable]);
@@ -603,6 +603,7 @@ function Toolbar() {
     <Button
       variant={showPins ? 'secondary' : 'ghost'}
       size="icon-sm"
+      className={showPins ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}
       aria-label={showPins ? 'Hide feedback pins' : 'Show feedback pins'}
       role="switch"
       aria-checked={showPins}
@@ -666,20 +667,33 @@ function Toolbar() {
     (auth && screen === 'selecting' && selectionUnavailable
       ? 'This element cannot be identified reliably. Select a containing element.'
       : '');
+  const dockShape =
+    appliedTheme.radius === 'square'
+      ? 'rounded-none'
+      : appliedTheme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-lg';
+  const dockControlShape =
+    appliedTheme.radius === 'square'
+      ? 'rounded-none'
+      : appliedTheme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-md';
   return (
     <TooltipProvider>
       <Toaster position="top-center" theme={appliedTheme.mode} />
       {selecting ? (
         <section
           aria-label="Element selection"
-          className="m-1 flex h-[calc(100dvh-8px)] flex-col overflow-auto rounded-lg border bg-card shadow-sm"
+          className="m-1 flex h-[calc(100dvh-8px)] flex-col overflow-auto rounded-lg border border-border bg-card shadow-sm"
         >
-          <div className="flex shrink-0 items-center gap-1 px-2 py-3">
+          <div className="flex shrink-0 items-center gap-2.5 px-3 py-2.5">
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium">Select an element</p>
-              <p className="mt-1 text-[10px] text-muted-foreground">Tap or click the page</p>
+              <p className="text-xs font-medium text-foreground">Select an element</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Tap or click the page</p>
             </div>
-            <Button variant="ghost" size="sm" aria-label="Cancel selection" onClick={back}>
+            <Button variant="outline" size="sm" aria-label="Cancel selection" onClick={back}>
               Cancel
             </Button>
             <IconAction label="Minimize toolbar" onClick={collapse}>
@@ -687,14 +701,14 @@ function Toolbar() {
             </IconAction>
           </div>
           {displayedError ? (
-            <p role="alert" className="px-3 pb-3 text-[11px] leading-4 text-destructive">
+            <p role="alert" className="px-3 pb-3 text-xs leading-4 text-destructive">
               {displayedError}
             </p>
           ) : null}
         </section>
       ) : !expanded ? (
         <div
-          className={`m-1 flex h-12 items-center justify-between rounded-lg border bg-card shadow-sm ${mini ? 'justify-center' : 'px-2'}`}
+          className={`m-1 flex h-12 items-center border border-border bg-card shadow-sm ${dockShape} ${mini ? 'justify-center' : 'justify-between gap-0.5 px-1.5'}`}
         >
           {mini ? (
             <IconAction
@@ -704,7 +718,11 @@ function Toolbar() {
                 setExpanded(true);
               }}
             >
-              <MessageCircle className="size-4 text-primary" />
+              <span
+                className={`grid size-6 place-items-center bg-primary text-primary-foreground ${dockControlShape}`}
+              >
+                <MessageCircle className="size-3.5" />
+              </span>
             </IconAction>
           ) : (
             <>
@@ -714,52 +732,63 @@ function Toolbar() {
                 onClick={() => {
                   setExpanded(true);
                 }}
-                className="gap-2 text-xs"
+                className={`gap-2 pl-1.5 pr-2 text-[13px] font-medium ${dockControlShape}`}
               >
-                <MessageCircle className="size-4 text-primary" />
+                <span
+                  className={`grid size-6 shrink-0 place-items-center bg-primary text-primary-foreground ${dockControlShape}`}
+                >
+                  <MessageCircle className="size-3.5" />
+                </span>
                 Feedback
-                <Badge variant="secondary" className="px-1.5 text-[9px]">
+                <Badge
+                  variant="secondary"
+                  className="h-5 min-w-5 px-1.5 text-[11px] font-medium tabular-nums"
+                >
                   {pageThreads.length}
                 </Badge>
               </Button>
-              <span className="h-4 border-l" />
-              {pinsToggle}
-              <IconAction label="Select an element" onClick={select}>
-                <Target className="size-4" />
-              </IconAction>
-              <IconAction
-                label="Minimize to icon"
-                onClick={() => {
-                  setMini(true);
-                }}
-              >
-                <X className="size-3" />
-              </IconAction>
+              <span className="h-4 w-px shrink-0 bg-border" />
+              <div className="flex items-center">
+                {pinsToggle}
+                <IconAction label="Select an element" onClick={select}>
+                  <Target className="size-4" />
+                </IconAction>
+                <IconAction
+                  label="Minimize to icon"
+                  onClick={() => {
+                    setMini(true);
+                  }}
+                >
+                  <X className="size-3.5" />
+                </IconAction>
+              </div>
             </>
           )}
         </div>
       ) : (
-        <section className="m-1 flex h-[calc(100dvh-8px)] max-h-[628px] flex-col overflow-hidden rounded-lg border bg-card shadow-sm">
-          <header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-3 sm:px-5 sm:py-4">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+        <section className="m-1 flex h-[calc(100dvh-8px)] max-h-[628px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-md">
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-3 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {['thread', 'compose'].includes(screen) ? (
                 <IconAction label="Back to feedback" onClick={back}>
                   <ArrowLeft className="size-4" />
                 </IconAction>
               ) : (
-                <MessageCircle className="size-4 text-primary" />
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
+                  <MessageCircle className="size-3.5" />
+                </span>
               )}
-              <div className="min-w-0 text-sm font-medium">
-                Feedback
+              <div className="min-w-0">
+                <p className="text-[13px] leading-tight font-semibold text-foreground">Feedback</p>
                 <p
-                  className="mt-0.5 truncate text-[10px] font-normal text-muted-foreground"
+                  className="mt-0.5 truncate text-[11px] font-normal text-muted-foreground"
                   title={projectName}
                 >
                   {projectName}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               {pinsToggle}
               <IconAction label="Minimize toolbar" onClick={collapse}>
                 <X className="size-4" />
@@ -769,31 +798,34 @@ function Toolbar() {
           {displayedError ? (
             <p
               role="alert"
-              className="mx-4 mt-3 rounded-lg border bg-muted/40 p-3 text-[11px] leading-5 text-destructive"
+              className="mx-4 mt-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive"
             >
               {displayedError}
             </p>
           ) : null}
           {!auth ? (
             <div className="flex-1 overflow-auto">
-              <Empty title="Sign in">
+              <Empty
+                title="Sign in"
+                description="Sign in to view comments and leave feedback on this page."
+              >
                 <Button onClick={() => void signIn()} size="sm">
                   Sign in to Feedback <ArrowUpRight />
                 </Button>
                 {pending ? (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="font-mono text-xs text-muted-foreground">
                     Approval code: {pending.code}. Confirm this code in the sign-in window.
                   </p>
                 ) : null}
               </Empty>
             </div>
           ) : screen === 'compose' && context ? (
-            <div className="flex-1 overflow-auto p-5">
-              <div className="mb-5 rounded-lg border bg-muted/40 p-3">
-                <code className="break-all text-[10px] text-primary">
+            <div className="flex-1 overflow-auto p-4 sm:p-5">
+              <div className="mb-4 rounded-lg border border-border bg-muted/50 p-3">
+                <code className="block break-all font-mono text-[11px] font-medium text-foreground">
                   {context.anchor.selector}
                 </code>
-                <p className="mt-2 line-clamp-3 text-[11px] leading-5 text-muted-foreground">
+                <p className="mt-1.5 line-clamp-3 text-xs leading-5 text-muted-foreground">
                   {context.anchor.text || context.anchor.tag}
                 </p>
               </div>
@@ -823,7 +855,7 @@ function Toolbar() {
                     });
                 }}
               >
-                <Label htmlFor="comment" className="text-xs">
+                <Label htmlFor="comment" className="text-[13px] font-medium">
                   What would you like to change?
                 </Label>
                 <Textarea
@@ -835,11 +867,11 @@ function Toolbar() {
                   placeholder="Describe the change…"
                   maxLength={8000}
                   required
-                  className="min-h-32 text-xs leading-6"
+                  className="min-h-32 text-[13px] leading-6"
                   autoFocus
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     Visible to project members
                   </span>
                   <Button type="submit" disabled={busy || !draft.trim()} size="sm">
@@ -894,8 +926,8 @@ function Toolbar() {
             />
           ) : (
             <>
-              <div className="flex items-center justify-between border-b px-5 py-3">
-                <span className="eyebrow text-[9px]">On this page</span>
+              <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-2.5">
+                <span className="eyebrow">On this page</span>
                 {role !== 'viewer' ? (
                   <Button variant="outline" size="xs" onClick={select}>
                     <Plus className="size-3" />
@@ -903,30 +935,34 @@ function Toolbar() {
                   </Button>
                 ) : null}
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border">
                 {pageThreads.length ? (
                   pageThreads.map((thread) => {
                     const job = jobs.filter((job) => job.threadId === thread.id).at(-1);
+                    const count = thread.messageCount ?? thread.messages.length;
                     return (
                       <Button
                         key={thread.id}
                         variant="ghost"
-                        className="h-auto w-full flex-col items-start gap-2 whitespace-normal rounded-none border-b px-5 py-4 text-left font-normal last:border-b-0"
+                        className="h-auto w-full flex-col items-start gap-2 whitespace-normal rounded-none px-4 py-3.5 text-left font-normal hover:bg-muted/50"
                         onClick={() => {
                           setActiveId(thread.id);
                           setScreen('thread');
                           setError('');
                         }}
                       >
-                        <span data-feedback-content className="line-clamp-2 text-xs leading-6">
+                        <span
+                          data-feedback-content
+                          className="line-clamp-2 text-[13px] leading-5 font-medium text-foreground"
+                        >
                           {thread.messages[0]?.body}
                         </span>
-                        <span className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span data-feedback-content>{thread.messages[0]?.author}</span>
-                          <span>·</span>
-                          {relativeTime(thread.updatedAt)}
-                          <Badge variant="secondary" className="text-[9px]">
-                            {thread.messageCount ?? thread.messages.length} messages
+                          <span aria-hidden="true">·</span>
+                          <span>{relativeTime(thread.updatedAt)}</span>
+                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
+                            {count} {count === 1 ? 'message' : 'messages'}
                           </Badge>
                           {job ? <JobBadge job={job} /> : null}
                           <UnsubmittedFeedback thread={thread} job={job} />
@@ -936,8 +972,8 @@ function Toolbar() {
                   })
                 ) : (
                   <Empty
-                    title="No feedback"
-                    description="Select an element to leave feedback."
+                    title="No feedback yet"
+                    description="Select any element on this page to start a conversation."
                     symbol={<Target className="size-5" />}
                   >
                     {role !== 'viewer' ? (
@@ -988,10 +1024,10 @@ function Toolbar() {
               </div>
             </>
           )}
-          <footer className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2 text-[10px] text-muted-foreground sm:px-5 sm:py-3">
-            <span className="flex min-w-0 items-center gap-1.5">
+          <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-2">
               <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-              <span className="truncate" data-feedback-content title={auth?.user?.name}>
+              <span className="truncate font-medium" data-feedback-content title={auth?.user?.name}>
                 {auth?.user?.name ?? ''}
               </span>
             </span>
@@ -999,7 +1035,7 @@ function Toolbar() {
               <Button
                 variant="ghost"
                 size="xs"
-                className="h-5 text-[10px]"
+                className="h-6 text-[11px] text-muted-foreground hover:text-foreground"
                 onClick={() =>
                   void signOut().catch((failure: unknown) => {
                     setError(messageOf(failure));

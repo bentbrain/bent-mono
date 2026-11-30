@@ -5,10 +5,10 @@
 @source "./**/*.{ts,tsx}";
 @source not '../../README.md';
 @source not '../../LICENSE';
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *):not(:where([data-theme-scope][data-mode='light'], [data-theme-scope][data-mode='light'] *)));
 @theme inline {
-  --font-sans: 'Geist Mono', ui-monospace, monospace;
-  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --font-sans: 'Geist Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: var(--bent-font-mono);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -36,41 +36,63 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 :root,
+[data-mode='light'],
+[data-mode='dark'] {
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+:root,
 [data-mode='light'] {
-  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   font-synthesis: none;
   color-scheme: light;
-  --background: #fff;
-  --foreground: var(--primary);
-  --card: #fff;
-  --card-foreground: var(--foreground);
-  --popover: #fff;
-  --popover-foreground: var(--foreground);
-  --primary: var(--bent-color-accent-light);
-  --primary-foreground: #fff;
-  --secondary: #eef2ff;
-  --secondary-foreground: var(--foreground);
-  --muted: #f5f6fa;
-  --muted-foreground: #526080;
-  --accent: #eef2ff;
-  --accent-foreground: var(--foreground);
+  --background: #fafafa;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #171717;
+  --muted: #f4f4f5;
+  --muted-foreground: #666666;
+  --accent: #f4f4f5;
+  --accent-foreground: #171717;
   --destructive: #b42318;
-  --border: var(--primary);
-  --input: var(--primary);
+  --border: #e5e5e5;
+  --input: #8c8c94;
   --ring: var(--primary);
-  --radius: 0px;
+  --radius: 10px;
 }
-.dark {
+.dark,
+[data-mode='dark'] {
   color-scheme: dark;
-  --background: #000;
-  --card: #000;
-  --popover: #000;
-  --primary: var(--bent-color-accent-dark);
-  --secondary: #000;
-  --muted: #000;
-  --muted-foreground: #a2aec8;
-  --accent: #000;
-  --destructive: #ff8b85;
+  --background: #0a0a0a;
+  --foreground: #ededed;
+  --card: #111111;
+  --card-foreground: #ededed;
+  --popover: #161616;
+  --popover-foreground: #ededed;
+  --primary: #fafafa;
+  --primary-foreground: #000000;
+  --secondary: #1f1f22;
+  --secondary-foreground: #ededed;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --accent: #1f1f22;
+  --accent-foreground: #ededed;
+  --destructive: #fca5a5;
+  --border: #262626;
+  --input: #686870;
+  --ring: var(--primary);
 }
 @layer base {
   * {
@@ -79,22 +101,10 @@
   body {
     @apply bg-background text-foreground antialiased;
     margin: 0;
-    text-transform: lowercase;
   }
   button,
   [role='button'] {
     cursor: pointer;
-  }
-  button,
-  [role='button'] {
-    text-transform: uppercase;
-  }
-  input,
-  textarea,
-  code,
-  pre,
-  [data-feedback-content] {
-    text-transform: none;
   }
   button:disabled {
     cursor: not-allowed;
@@ -102,11 +112,14 @@
 }
 @layer utilities {
   .eyebrow {
-    @apply text-[10px] font-semibold tracking-[.16em] uppercase text-muted-foreground;
+    @apply text-[11px] font-medium tracking-[0.06em] uppercase text-muted-foreground;
   }
   .preview-dots {
-    background-image: radial-gradient(var(--border) 0.8px, transparent 0.8px);
-    background-size: 14px 14px;
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--foreground) 14%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 16px 16px;
   }
 }
 .toolbar-document body {
@@ -172,7 +185,7 @@
 }
 
 .toaster[data-sonner-toaster] {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   --normal-bg: var(--card);
   --normal-text: var(--card-foreground);
   --normal-border: var(--border);
@@ -181,12 +194,12 @@
   --border-radius: var(--radius);
 }
 .toaster [data-sonner-toast].cn-toast {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   background: var(--card);
   color: var(--card-foreground);
   border-color: var(--border);
   border-radius: var(--radius);
-  box-shadow: none;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
 }
 .toaster [data-sonner-toast].cn-toast [data-description] {
   color: var(--muted-foreground);

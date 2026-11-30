@@ -26,7 +26,10 @@ function Agents({
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <PageHeading title="Agents" />
+      <PageHeading
+        title="Agents"
+        description="Connect local coding agents through the CLI and MCP to resolve feedback."
+      />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <div className="grid gap-6">
           <Section title="Connect an agent">

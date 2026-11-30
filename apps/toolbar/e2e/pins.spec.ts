@@ -550,8 +550,8 @@ test('toggle renders isolated accessible pins and click or keyboard opens the ma
   ]);
   expect(visible[0]?.x).not.toBe(visible[1]?.x);
   expect(visible[0]).toMatchObject({
-    background: 'rgb(0, 0, 0)',
-    color: 'rgb(120, 132, 104)',
+    background: 'rgb(120, 132, 104)',
+    color: 'rgb(0, 0, 0)',
     radius: '8px',
   });
   await page.addStyleTag({
@@ -559,7 +559,8 @@ test('toggle renders isolated accessible pins and click or keyboard opens the ma
       '* { color:red !important } [data-feedback-host] button { font-size:64px !important; display:none !important }',
   });
   expect((await pins(page))[0]?.width).toBe(32);
-  expect((await pins(page))[0]?.color).toBe('rgb(120, 132, 104)');
+  expect((await pins(page))[0]?.background).toBe('rgb(120, 132, 104)');
+  expect((await pins(page))[0]?.color).toBe('rgb(0, 0, 0)');
   expect(await page.locator('[data-feedback-host]').evaluate((host) => host.shadowRoot)).toBeNull();
   const metadata = (await pinMessages(page)).at(-1);
   expect(metadata?.items.map((item) => item.threadId)).toEqual([second.id, first.id]);
@@ -1020,12 +1021,12 @@ test('system theme pins follow the applied default dark accent and OS theme chan
   const frame = await openToolbar(page, project.id);
   await frame.getByRole('switch', { name: 'Show feedback pins', exact: true }).click();
   await expect(frame.locator('html')).toHaveAttribute('data-mode', 'dark');
-  await expect.poll(async () => (await pins(page))[0]?.color).toBe('rgb(40, 112, 255)');
-  expect((await pins(page))[0]?.background).toBe('rgb(0, 0, 0)');
+  await expect.poll(async () => (await pins(page))[0]?.background).toBe('rgb(59, 130, 246)');
+  expect((await pins(page))[0]?.color).toBe('rgb(0, 0, 0)');
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(frame.locator('html')).toHaveAttribute('data-mode', 'light');
-  await expect.poll(async () => (await pins(page))[0]?.color).toBe('rgb(6, 71, 255)');
-  expect((await pins(page))[0]?.background).toBe('rgb(255, 255, 255)');
+  await expect.poll(async () => (await pins(page))[0]?.background).toBe('rgb(6, 71, 255)');
+  expect((await pins(page))[0]?.color).toBe('rgb(255, 255, 255)');
 });
 
 test('visibility regression hides content-visibility descendants and fully clipped anchors', async ({

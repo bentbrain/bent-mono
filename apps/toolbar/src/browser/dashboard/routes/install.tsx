@@ -25,7 +25,10 @@ function Installation({
   const info = installation(project, location.origin);
   return (
     <>
-      <PageHeading title="Installation" />
+      <PageHeading
+        title="Installation"
+        description="Embed the toolbar on any website with a single script tag or JavaScript module."
+      />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <Section title="Install the toolbar">
           <div className="grid gap-7">

@@ -16,6 +16,14 @@ if (current instanceof HTMLScriptElement) {
             ? { mode: current.dataset.mode }
             : {}),
           ...(current.dataset.accent ? { accent: current.dataset.accent } : {}),
+          ...(current.dataset.radius === 'square' ||
+          current.dataset.radius === 'soft' ||
+          current.dataset.radius === 'round'
+            ? { radius: current.dataset.radius }
+            : {}),
+          ...(current.dataset.density === 'comfortable' || current.dataset.density === 'compact'
+            ? { density: current.dataset.density }
+            : {}),
           ...(current.dataset.placement === 'bottom-left' ||
           current.dataset.placement === 'bottom-right'
             ? { placement: current.dataset.placement }

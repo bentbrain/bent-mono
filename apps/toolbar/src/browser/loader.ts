@@ -70,6 +70,16 @@ function selectorFor(element: Element): string | null {
   return identifies(candidate) ? candidate : null;
 }
 
+function contrastingStroke(hex: string): '#000000' | '#ffffff' {
+  const rgb = hex.match(/[a-fA-F\d]{2}/g)?.map((value) => Number.parseInt(value, 16)) ?? [0, 0, 0];
+  const luminance = rgb.reduce((sum, channel, index) => {
+    const value = channel / 255;
+    const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
+  }, 0);
+  return luminance > Math.sqrt(0.05 * 1.05) - 0.05 ? '#000000' : '#ffffff';
+}
+
 export function mountFeedback(options: FeedbackOptions): { destroy(): void } {
   const service = new URL(options.server);
   if (
@@ -129,7 +139,7 @@ export function mountFeedback(options: FeedbackOptions): { destroy(): void } {
   document.documentElement.append(host);
   const highlight = document.createElement('div');
   highlight.style.cssText =
-    'position:fixed;pointer-events:none;border:2px solid #e66b42;background:rgba(230,107,66,.08);border-radius:4px;display:none;box-sizing:border-box;';
+    'position:fixed;pointer-events:none;border:2px solid #171717;background:rgba(23,23,23,.08);box-shadow:0 0 0 1px #ffffff,inset 0 0 0 1px #ffffff;border-radius:6px;display:none;box-sizing:border-box;';
   shadow.append(highlight);
   let selecting = false;
   let marked: Element | null = null;
@@ -297,14 +307,18 @@ export function mountFeedback(options: FeedbackOptions): { destroy(): void } {
       typeof data.accent === 'string' &&
       /^#[\da-fA-F]{6}$/.test(data.accent)
     ) {
+      const stroke = contrastingStroke(data.accent);
       highlight.style.borderColor = data.accent;
       highlight.style.background = `${data.accent}14`;
+      highlight.style.boxShadow = `0 0 0 1px ${stroke}, inset 0 0 0 1px ${stroke}`;
       if (
         (data.mode === 'light' || data.mode === 'dark') &&
         (data.radius === 'square' || data.radius === 'soft' || data.radius === 'round')
       ) {
         // A scheme mismatch makes browsers paint an opaque canvas behind the toolbar.
         frame.style.colorScheme = data.mode;
+        highlight.style.borderRadius =
+          data.radius === 'square' ? '0px' : data.radius === 'round' ? '8px' : '6px';
         pins.theme(data.accent, data.mode, data.radius);
       }
       if (data.placement === 'bottom-left' || data.placement === 'bottom-right') {

@@ -51,47 +51,52 @@ export default function AccountSecurity() {
   };
   return (
     <>
-      <PageHeading title="Account security" />
-      <Section title="Connected tools and websites">
-        {!ready ? (
-          <p className="text-xs text-muted-foreground">Loading connections…</p>
-        ) : !connections.length ? (
-          <p className="text-xs text-muted-foreground">No connected tools or websites.</p>
-        ) : (
-          connections.map((connection) => (
-            <div
-              className="flex items-center justify-between gap-4 border-b py-4 last:border-b-0"
-              key={connection.clientId}
-            >
-              <div>
-                <p className="text-sm">
-                  {connection.kind === 'embed' ? 'Website toolbar' : 'Local CLI / MCP'}
-                </p>
-                <p className="mt-1 break-all text-xs text-muted-foreground">
-                  {connection.parentOrigin ?? 'Account access'}
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void revoke(connection.clientId)}
+      <PageHeading
+        title="Account security"
+        description="Manage connected toolbars, local CLI/MCP sessions, and active access."
+      />
+      <div className="grid gap-6">
+        <Section title="Connected tools and websites">
+          {!ready ? (
+            <p className="text-xs text-muted-foreground">Loading connections…</p>
+          ) : !connections.length ? (
+            <p className="text-sm text-muted-foreground">No connected tools or websites.</p>
+          ) : (
+            connections.map((connection) => (
+              <div
+                className="flex items-center justify-between gap-4 border-b border-border py-4 last:border-b-0"
+                key={connection.clientId}
               >
-                Disconnect
-              </Button>
-            </div>
-          ))
-        )}
-      </Section>
-      <Section title="Recover a lost device">
-        <p className="mb-4 text-xs leading-6 text-muted-foreground">
-          Revokes tool connections, agent keys and other browser sessions. This browser stays signed
-          in.
-        </p>
-        <Button variant="destructive" disabled={busy} onClick={() => void revoke()}>
-          Revoke other access
-        </Button>
-      </Section>
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    {connection.kind === 'embed' ? 'Website toolbar' : 'Local CLI / MCP'}
+                  </p>
+                  <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
+                    {connection.parentOrigin ?? 'Account access'}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void revoke(connection.clientId)}
+                >
+                  Disconnect
+                </Button>
+              </div>
+            ))
+          )}
+        </Section>
+        <Section title="Recover a lost device">
+          <p className="mb-4 text-sm leading-6 text-muted-foreground">
+            Revokes tool connections, agent keys and other browser sessions. This browser stays
+            signed in.
+          </p>
+          <Button variant="destructive" disabled={busy} onClick={() => void revoke()}>
+            Revoke other access
+          </Button>
+        </Section>
+      </div>
     </>
   );
 }
