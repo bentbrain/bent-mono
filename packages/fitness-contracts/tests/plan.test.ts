@@ -591,7 +591,10 @@ describe("app contract", () => {
       const added = !original.includes(id);
       expect(routineAddition(id, 4)).toEqual(
         added
-          ? { addable: false, text: "It can be added to a routine soon." }
+          ? {
+              addable: false,
+              text: "This exercise isn't available in routines yet.",
+            }
           : { addable: true, text: "Add it to a routine from Repeating week." },
       );
       expect(routineAddition(id, 5).addable).toBe(true);

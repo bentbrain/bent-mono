@@ -4128,7 +4128,7 @@ function withContract(text: string, contract: number) {
   return { text: JSON.stringify(parsed), changed };
 }
 
-test("while Fitness stores contract 4, a guide says an exercise contract 5 added can be added to a routine soon", async ({
+test("while Fitness stores contract 4, a guide says an exercise contract 5 added isn't available in routines yet", async ({
   page,
 }) => {
   let changed = 0;
@@ -4146,14 +4146,18 @@ test("while Fitness stores contract 4, a guide says an exercise contract 5 added
   ).toBeVisible();
   expect(changed).toBeGreaterThan(0);
   await expect(
-    page.getByText("Not in your routines. It can be added to a routine soon."),
+    page.getByText(
+      "Not in your routines. This exercise isn't available in routines yet.",
+    ),
   ).toBeVisible();
   await expect(
     page.getByText("Add it to a routine from Repeating week."),
   ).toHaveCount(0);
   await page.goto("/guides?exercise=face-pull");
   await expect(
-    page.getByText("Not in your routines. It can be added to a routine soon."),
+    page.getByText(
+      "Not in your routines. This exercise isn't available in routines yet.",
+    ),
   ).toBeVisible();
 });
 

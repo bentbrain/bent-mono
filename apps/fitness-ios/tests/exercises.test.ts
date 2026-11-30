@@ -127,7 +127,7 @@ describe("library order", () => {
 describe("routines", () => {
   test("a guide points to Repeating week only for an exercise routines can hold", async () => {
     const legPress = routineAddition("leg-press", 4);
-    expect(legPress).toEqual({ addable: false, text: "It can be added to a routine soon." });
+    expect(legPress).toEqual({ addable: false, text: "This exercise isn't available in routines yet." });
     expect(routineAddition("leg-press", 5)).toEqual({
       addable: true,
       text: "Add it to a routine from Repeating week.",
