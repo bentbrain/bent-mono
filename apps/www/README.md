@@ -5,19 +5,22 @@ The Next.js landing website for [bent.build](https://bent.build) and `www.bent.b
 - Lists every application on the bent.build subdomains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots, a description, access notes, a link to the live site and, for apps in this repository, their GitHub folder.
 - Stores each app's metadata, screenshots and source URL in [`lib/apps.ts`](lib/apps.ts), rendered by `components/showcase`.
 - Bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
-- Sends page views, clicks, referrers, UTM parameters and visitor location to the PostHog `bent.build` project. [`instrumentation-client.ts`](instrumentation-client.ts) starts PostHog when `NEXT_PUBLIC_POSTHOG_KEY` is set, and `next.config.ts` routes its requests through `/ingest` on the site's own domain.
 
 ## Analytics
 
-PostHog keeps its state in memory, so it sets no cookies and keeps no analytics state in the visitor's browser between page loads. Each page load counts as a new anonymous visit, and session replay is off. The PostHog project discards client IP addresses after adding location data to each event.
+[`instrumentation-client.ts`](instrumentation-client.ts) starts PostHog when `NEXT_PUBLIC_POSTHOG_KEY` is set. `next.config.ts` routes requests through `/ingest` on the site's own domain. In the `bent.build` project:
+
+- Web Analytics reports page views, referrers, UTM parameters and visitor location.
+- Product Analytics groups `$autocapture` clicks by `interaction` and `app_id`. Expanding an app, collapsing it, opening its site and opening its source are distinct interactions. Footer links use `destination` to distinguish GitHub and X.
+- Heatmaps show click locations and scroll depth. Session Replay shows how visitors navigate and interact during a page visit.
+
+PostHog keeps analytics state in page memory. Each full page load starts a fresh anonymous session. Event URLs, heatmap URLs, and recorded page URLs use the page path without the query string or fragment. UTM values have their own attribution fields. HTTP referrers sent to the analytics proxy carry only the site origin. The SDK respects Do Not Track, masks form values in replays, and disables replay capture of console logs and network diagnostics. The PostHog project discards client IP addresses after adding location data to each event.
 
 The Vercel project sets `NEXT_PUBLIC_POSTHOG_KEY` for production deployments only, so local and preview builds send no events. To test analytics locally, set the variable when starting the development server:
 
 ```sh
 NEXT_PUBLIC_POSTHOG_KEY=phc_... bun run --cwd apps/www dev
 ```
-
-View traffic sources and locations in PostHog's Web analytics dashboard for the `bent.build` project.
 
 ## Development
 

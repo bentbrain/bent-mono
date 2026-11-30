@@ -3,6 +3,15 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // PostHog's ingestion API uses trailing slashes, so keep them on /ingest requests.
   skipTrailingSlashRedirect: true,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        // Requests to the same-origin analytics proxy only need the site origin.
+        headers: [{ key: "Referrer-Policy", value: "strict-origin" }],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

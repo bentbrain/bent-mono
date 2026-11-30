@@ -22,7 +22,13 @@ export function AppLinks({
           variant="outline"
           className={cn("font-mono", buttonClassName)}
         >
-          <a href={app.source} target="_blank" rel="noopener noreferrer">
+          <a
+            href={app.source}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-ph-capture-attribute-interaction="open_source"
+            data-ph-capture-attribute-app_id={app.id}
+          >
             Source
             <span className="sr-only">
               {" "}
@@ -37,6 +43,8 @@ export function AppLinks({
           href={`https://${app.domain}/`}
           target="_blank"
           rel="noopener noreferrer"
+          data-ph-capture-attribute-interaction="open_app"
+          data-ph-capture-attribute-app_id={app.id}
         >
           Open
           <span className="sr-only"> {app.name} (opens in a new tab)</span>

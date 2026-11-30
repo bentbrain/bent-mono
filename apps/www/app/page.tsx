@@ -44,6 +44,8 @@ export default function Home() {
                 href={link.href}
                 target="_blank"
                 rel="me noopener noreferrer"
+                data-ph-capture-attribute-interaction="open_social"
+                data-ph-capture-attribute-destination={link.label}
                 className="underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt"
               >
                 <span className="text-foreground">{link.label}</span>{" "}
