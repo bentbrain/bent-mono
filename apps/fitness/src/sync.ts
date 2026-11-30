@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { pendingPrefix } from "./storage-keys";
 import {
   acknowledgedRecords,
   mutationSchema,
@@ -113,8 +114,8 @@ export function useSync(owner: string, transport: Transport) {
   // it refuses those pages' loads. This page sends both queues and removes
   // an entry, under either key, only once Fitness has it or the owner
   // discards it.
-  const prefix = `fitness:pending:v2:${owner}:`;
-  const legacyPrefix = `fitness:pending:v1:${owner}:`;
+  const prefix = pendingPrefix(owner, 2);
+  const legacyPrefix = pendingPrefix(owner, 1);
   const forget = useCallback(
     (operationId: string) => {
       localStorage.removeItem(prefix + operationId);
@@ -194,6 +195,7 @@ export function useSync(owner: string, transport: Transport) {
         const started = Date.now();
         const result = await transport.load(signal);
         stopIfAborted(signal);
+        if (!result) throw new LaneClosed();
         if (result.owner !== owner)
           throw new Error("Your account changed. Reload to continue.");
         // A deployment from before records contract 5 can't save the records
@@ -372,6 +374,7 @@ export function useSync(owner: string, transport: Transport) {
           const sent = await serial(async (signal) => {
             const result = await transport.save(item.request, owner, signal);
             stopIfAborted(signal);
+            if (!result) throw new LaneClosed();
             if (result.status === "conflict") {
               conflictId.current = item.request.id;
               setConflict(result);
@@ -607,6 +610,7 @@ export function useSync(owner: string, transport: Transport) {
     error,
     conflict,
     pending: pending.length,
+    profilePending: pending.some((item) => item.request.id === settingsId),
     saving,
     online,
     storedContract,

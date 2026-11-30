@@ -12,24 +12,31 @@ export type DeviceCleanup = {
   clearWidget(): Promise<string>;
 };
 
+/** Removes the account's data, including the widget, from this iPhone. */
+export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup) {
+  cleanup.forget(owner);
+  cleanup.clearPickerCopies();
+  await cleanup.clearImages();
+  if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows account data. Try again.");
+  return true;
+}
+
 /**
  * Signs out from Settings and deletes what this iPhone keeps for `owner`.
  * `beforeSignOut` stops syncing first.
  */
-export function signOutAndForget(
+export async function signOutAndForget(
   session: Pick<Session, "signOut">,
   owner: string,
   cleanup: DeviceCleanup,
   beforeSignOut: () => void = () => undefined,
 ) {
   beforeSignOut();
-  return session.signOut(async () => {
-    cleanup.forget(owner);
-    cleanup.clearPickerCopies();
-    await cleanup.clearImages();
-    // The session cleared the widget when it closed; this waits for that and reports a failure.
-    if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows this account.");
+  let cleared = false;
+  await session.signOut(async () => {
+    cleared = await forgetDeviceAccount(owner, cleanup);
   });
+  return cleared;
 }
 
 /**

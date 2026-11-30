@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Link,
   Outlet,
@@ -7,8 +7,14 @@ import {
   useRouter,
   useSearch,
 } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { AccountContext, useAccount } from "./account-context";
-import { UserButton, SignInButton, useAuth } from "@clerk/tanstack-react-start";
+import {
+  UserButton,
+  SignInButton,
+  SignUpButton,
+  useAuth,
+} from "@clerk/tanstack-react-start";
 import { Button } from "@bent/ui/sdk/button";
 import { AgentBridge } from "./agent";
 import { ConfirmDialog } from "./confirm";
@@ -20,24 +26,29 @@ import type { Transport } from "../sync";
 import { download } from "./fields";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
-import { Onboarding, SettingsEditor } from "./settings";
+import { SettingsEditor } from "./settings";
+import { AccountHandoffMismatch } from "./account-handoff";
+import { Onboarding } from "./onboarding";
+import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { History } from "./history";
 import { Icon } from "./icons";
 import { Ket } from "./ket";
 import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
-// Each call names the records contract this page was built with, so
-// Fitness can ask an older page to reload before it misreads records.
-// Each save names the account it was queued for, so Fitness refuses it
-// for any other account signed in by the time it is sent.
-const transport: Transport = {
-  load: (signal) => load({ data: { contract: appContract }, signal }),
-  save: (request, owner, signal) =>
-    save({ data: { request, contract: appContract, owner }, signal }),
-};
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
+  const location = useLocation();
+  const assistantSetup =
+    location.pathname.replace(/\/$/, "") === "/setup-assistant";
+  const assistantAccount = assistantSetup
+    ? new URLSearchParams(location.searchStr).get("owner")
+    : null;
+  const returnPath = assistantAccount
+    ? "/setup-assistant?" + new URLSearchParams({ owner: assistantAccount })
+    : assistantSetup
+      ? "/setup-assistant"
+      : "/";
   if (!isLoaded)
     return (
       <p className="loading ket-row">
@@ -45,10 +56,18 @@ export function AuthenticatedApp() {
         Loading account…
       </p>
     );
-  return userId ? <Account key={userId} owner={userId} /> : <Welcome />;
+  if (userId && assistantAccount && userId !== assistantAccount)
+    return <AccountHandoffMismatch returnPath={returnPath} />;
+  return userId ? (
+    <Account key={userId} owner={userId} />
+  ) : (
+    <Welcome afterSignIn={returnPath} />
+  );
 }
-function Welcome() {
-  const { assistantPlans } = useLoaderData({ from: "__root__" });
+function Welcome({ afterSignIn }: { afterSignIn: string }) {
+  const { assistantEndpoint, betaOpen, publicSignup } = useLoaderData({
+    from: "__root__",
+  });
   return (
     <main className="landing">
       <Ket motion size={148} />
@@ -56,6 +75,28 @@ function Welcome() {
         bent<span>/</span>fitness
       </div>
       <h1>Track strength sessions, runs, food and bodyweight.</h1>
+      <div className="setup-actions">
+        {publicSignup && (
+          <SignUpButton mode="modal" forceRedirectUrl={afterSignIn}>
+            <Button appearance="primary">Create account</Button>
+          </SignUpButton>
+        )}
+        <SignInButton mode="modal" forceRedirectUrl={afterSignIn}>
+          <Button appearance={publicSignup ? "outline" : "primary"}>
+            Sign in
+          </Button>
+        </SignInButton>
+        {betaOpen && (
+          <Button appearance="outline" render={<Link to="/beta" />}>
+            Join the iPhone beta
+          </Button>
+        )}
+      </div>
+      <p className="muted">
+        {publicSignup
+          ? "Your training and nutrition stay private."
+          : "Access is by invitation."}
+      </p>
       <ul className="landing-jobs">
         <li>
           <strong>Week</strong>
@@ -75,21 +116,14 @@ function Welcome() {
           <strong>Progress</strong>
           Sessions by week, strength by exercise and your bodyweight trend.
         </li>
-        {assistantPlans && (
-          <li>
+        {assistantEndpoint && (
+          <li className="landing-assistant">
             <strong>Your AI assistant</strong>
-            Send this website to an assistant that supports custom connectors,
-            such as Claude or ChatGPT, and ask it to set up your training. It
-            reads how to connect at <a href="/llms.txt">/llms.txt</a>.
+            Set up a training plan with Claude, ChatGPT or another assistant
+            that supports MCP connectors.
           </li>
         )}
       </ul>
-      <SignInButton mode="modal">
-        <Button appearance="primary">Sign in</Button>
-      </SignInButton>
-      <p className="muted">
-        Invited accounts only. Your training and nutrition stay private.
-      </p>
       <p className="install-tip">
         Add this website to your home screen from your browser's share menu.
       </p>
@@ -121,7 +155,20 @@ function browserTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 function Account({ owner }: { owner: string }) {
+  const loadCloud = useServerFn(load);
+  const saveCloud = useServerFn(save);
+  // Requests carry the page's records contract. Saves also carry the owner
+  // they were queued for, in case the sign-in changes before sending.
+  const transport = useMemo<Transport>(
+    () => ({
+      load: (signal) => loadCloud({ data: { contract: appContract }, signal }),
+      save: (request, owner, signal) =>
+        saveCloud({ data: { request, contract: appContract, owner }, signal }),
+    }),
+    [loadCloud, saveCloud],
+  );
   const sync = useSync(owner, transport);
+  const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const location = useLocation();
   const { date: selectedDate } = useSearch({ from: "/_app" });
   const settings =
@@ -152,7 +199,7 @@ function Account({ owner }: { owner: string }) {
     [router],
   );
   return (
-    <div className="app-shell">
+    <div className={settings ? "app-shell" : "app-shell app-shell--setup"}>
       <AgentBridge />
       <ConfirmDialog />
       <PageRegion
@@ -208,35 +255,43 @@ function Account({ owner }: { owner: string }) {
                         ? "Saved"
                         : "Loading…"}
           </span>
-          <Button
-            className="icon-button"
-            aria-label="Settings"
-            aria-current={
-              location.pathname === "/settings" ? "page" : undefined
-            }
-            render={<Link to="/settings" search={{}} />}
-          >
-            <Icon name="settings" />
-          </Button>
+          {settings && (
+            <Button
+              className="icon-button"
+              aria-label="Settings"
+              aria-current={
+                location.pathname === "/settings" ? "page" : undefined
+              }
+              render={<Link to="/settings" search={{}} />}
+            >
+              <Icon name="settings" />
+            </Button>
+          )}
           <UserButton userProfileMode="navigation" userProfileUrl="/account" />
         </div>
       </PageRegion>
-      <PageRegion className="navigation" aria-label="Main navigation">
-        {navigation.map((item) => (
-          <Button
-            key={item.to}
-            aria-current={
-              item.paths.includes(location.pathname) ? "page" : undefined
-            }
-            render={
-              <Link to={item.to} search={{}} activeOptions={{ exact: true }} />
-            }
-          >
-            <Icon name={item.icon} />
-            {item.name}
-          </Button>
-        ))}
-      </PageRegion>
+      {settings && (
+        <PageRegion className="navigation" aria-label="Main navigation">
+          {navigation.map((item) => (
+            <Button
+              key={item.to}
+              aria-current={
+                item.paths.includes(location.pathname) ? "page" : undefined
+              }
+              render={
+                <Link
+                  to={item.to}
+                  search={{}}
+                  activeOptions={{ exact: true }}
+                />
+              }
+            >
+              <Icon name={item.icon} />
+              {item.name}
+            </Button>
+          ))}
+        </PageRegion>
+      )}
       <main className="content">
         {sync.error && (
           <div className="error" role="alert">
@@ -293,7 +348,11 @@ function Account({ owner }: { owner: string }) {
             </p>
           </div>
         ) : !settings ? (
-          <Onboarding sync={sync} />
+          <Onboarding
+            sync={sync}
+            assistantAvailable={assistantEndpoint !== null}
+            betaOpen={betaOpen}
+          />
         ) : (
           <AccountContext.Provider
             value={{ sync, settings, date, today, owner, setInputPending }}
@@ -318,16 +377,41 @@ export function BodyScreen() {
 }
 export function SettingsScreen() {
   const { sync, settings } = useAccount();
+  const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const revision =
     sync.records.find((record) => record.id === settingsId)?.revision ?? 0;
   return (
-    <SettingsEditor
-      key={sync.editorReset}
-      section="profile"
-      revision={revision}
-      settings={settings}
-      sync={sync}
-    />
+    <>
+      <SettingsEditor
+        key={sync.editorReset}
+        section="profile"
+        revision={revision}
+        settings={settings}
+        sync={sync}
+      />
+      <div className="setup-actions">
+        {assistantEndpoint && (
+          <Button
+            appearance="outline"
+            render={<Link to="/setup-assistant" search={{}} />}
+          >
+            {setupCopy.assistant}
+          </Button>
+        )}
+        {betaOpen && (
+          <Button appearance="outline" render={<Link to="/beta" />}>
+            Join the iPhone beta
+          </Button>
+        )}
+        <Button
+          className="delete-account-button"
+          appearance="outline"
+          render={<Link to="/delete-account" />}
+        >
+          Delete account
+        </Button>
+      </div>
+    </>
   );
 }
 export function ScheduleScreen() {

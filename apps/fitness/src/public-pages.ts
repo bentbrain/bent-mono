@@ -4,7 +4,12 @@
  * assistants how to connect, and `/api/contract` reports the records
  * contract Fitness serves.
  */
-const publicPages = new Set(["/privacy", "/llms.txt", "/api/contract"]);
+const publicPages = new Set([
+  "/privacy",
+  "/llms.txt",
+  "/api/setup",
+  "/api/contract",
+]);
 
 /** Whether a location's path is a public page, ignoring trailing slashes. */
 export function isPublicPage(pathname: string) {

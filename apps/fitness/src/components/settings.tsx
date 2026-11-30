@@ -1,17 +1,14 @@
-import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
   addDays,
-  defaultSettings,
   displayLoad,
   formatShortDate,
   mondayOf,
   scheduled,
   exercises,
   isNutrient,
-  localDate,
   nutrientInfo,
   nutrients,
   settingsId,
@@ -1056,60 +1053,6 @@ export function SettingsEditor({
           </p>
         </>
       )}
-    </section>
-  );
-}
-export function Onboarding({ sync }: { sync: Sync }) {
-  const [timezone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
-  const plan = defaultSettings(localDate(timezone), timezone);
-  return (
-    <section className="welcome card">
-      <p className="eyebrow">Your first week</p>
-      <div className="ket-row">
-        <Ket expression="nudge" motion size={112} />
-        <h1>Set up your training week</h1>
-      </div>
-      <p>
-        Start with a beginner dumbbell plan. You can change the days, routines
-        and food targets at any time.
-      </p>
-      <dl className="tally">
-        <div>
-          <dt>Strength</dt>
-          <dd>
-            {plan.schedule.filter((day) => day === "strength").length} days ·{" "}
-            {plan.routines.map((routine) => routine.name).join(" and ")} take
-            turns
-          </dd>
-        </div>
-        <div>
-          <dt>Runs</dt>
-          <dd>
-            {plan.schedule.filter((day) => day === "run").length} easy runs
-          </dd>
-        </div>
-        <div>
-          <dt>Food</dt>
-          <dd>
-            {plan.calories} kcal · {plan.protein} g protein
-          </dd>
-        </div>
-      </dl>
-      <p>
-        The first {plan.introductionWeeks} weeks use up to two sets per
-        exercise. Start light and learn the movements before increasing the
-        load.
-      </p>
-      <Button
-        appearance="primary"
-        onClick={() =>
-          sync.put(defaultSettings(localDate(timezone), timezone), settingsId)
-        }
-      >
-        Set up my plan
-      </Button>
     </section>
   );
 }

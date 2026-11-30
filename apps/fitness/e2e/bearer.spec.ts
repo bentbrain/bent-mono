@@ -116,6 +116,25 @@ test("serves public pages without a session handshake, even with an expired sess
     }
 });
 
+test("keeps a TestFlight invitation private and serves setup availability without sign-in", async ({
+  request,
+}) => {
+  const invite = await request.get("/api/beta/join", { maxRedirects: 0 });
+  expect(invite.status()).toBe(403);
+  expect(invite.headers().location).toBeUndefined();
+  expect(invite.headers()["cache-control"]).toContain("no-store");
+  const setup = await request.get("/api/setup", {
+    headers: browser,
+    maxRedirects: 0,
+  });
+  expect(setup.ok()).toBe(true);
+  expect(await setup.json()).toEqual({
+    publicSignup: false,
+    assistantSetup: false,
+  });
+  expect(setup.headers()["x-clerk-auth-status"]).toBeUndefined();
+});
+
 test("reports the records contract without a session handshake", async ({
   request,
 }) => {

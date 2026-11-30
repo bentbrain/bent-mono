@@ -140,6 +140,10 @@ export function openTables(db: Database) {
     );
     CREATE INDEX IF NOT EXISTS pending_v2_owner ON pending_v2 (owner, at);
     CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
+    CREATE TABLE IF NOT EXISTS deletion_handoffs (
+      owner TEXT PRIMARY KEY NOT NULL,
+      state TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS contracts (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
     CREATE TRIGGER IF NOT EXISTS forget_records_v2 AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'

@@ -1,11 +1,11 @@
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
-import Constants from "expo-constants";
 import { openBrowserAsync } from "expo-web-browser";
 import { useState } from "react";
 import { ActivityIndicator, Alert } from "react-native";
-import { session, useConfiguredAccount } from "../../account/AccountProvider";
-import { deviceCleanup } from "../../account/device-cleanup";
-import { signOutAndForget } from "../../account/sign-out";
+import { fitnessOrigin, useConfiguredAccount } from "../../account/AccountProvider";
+import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from "../../account/website";
+import { useSetupAvailability } from "../../account/setup";
+import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { useReminderSettings } from "../../data/reminders";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
@@ -16,13 +16,12 @@ import { AppText } from "../../ui/Text";
 import { signOutMessage } from "./rules";
 import { shareJson } from "./share";
 
-const origin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(/\/$/, "");
-
 /** The Settings tab: profile, plan, equipment, reminders, Apple Health, data and the account. */
 export function SettingsScreen() {
   const navigation = useTabNavigation<"SettingsTab">();
   const { owner, sync, settings, api } = useConfiguredAccount();
   const reminder = useReminderSettings();
+  const { assistantSetup } = useSetupAvailability();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
@@ -61,12 +60,7 @@ export function SettingsScreen() {
       {
         text: "Sign out",
         style: "destructive" as const,
-        onPress: async () => {
-          // Stop syncing, then sign out: the session refuses requests and
-          // clears the Keychain first, then this account's data on the iPhone
-          // is deleted, and only then does the sign-in screen show.
-          await signOutAndForget(session, owner, deviceCleanup(session), () => sync.stop());
-        },
+        onPress: () => void signOutAndClearAccount(owner, sync),
       },
     ]);
   }
@@ -105,6 +99,20 @@ export function SettingsScreen() {
           onPress={() => navigation.navigate("Equipment")}
           testID="open-equipment"
         />
+        {assistantSetup ? (
+          <ListRow
+            label={setupCopy.assistant}
+            disabled={sync.profilePending}
+            description={sync.profilePending ? setupCopy.sync : undefined}
+            icon="bubble.left.and.bubble.right"
+            iconTile="bg-primary"
+            navigates
+            onPress={() => {
+              setError("");
+              void openAssistantSetup(owner).catch(() => setError("Fitness could not open the website. Try again."));
+            }}
+          />
+        ) : null}
         <ListRow
           label="Reminders"
           description={
@@ -172,7 +180,7 @@ export function SettingsScreen() {
           description="Profile, email and security"
           icon="person.crop.circle"
           tone="primary"
-          onPress={() => void openBrowserAsync(`${origin}/account`)}
+          onPress={() => void openBrowserAsync(`${fitnessOrigin}/account`)}
           testID="manage-account"
         />
         <ListRow
@@ -181,6 +189,19 @@ export function SettingsScreen() {
           tone="danger"
           onPress={signOut}
           testID="sign-out"
+        />
+        <ListRow
+          label="Delete account"
+          description="Permanently remove your Fitness account and stored data"
+          icon="trash"
+          tone="danger"
+          onPress={() => {
+            setError("");
+            void openAccountDeletion(owner, sync).catch(() =>
+              setError("Fitness could not open the website. Try again."),
+            );
+          }}
+          testID="delete-account"
         />
       </ListSection>
 

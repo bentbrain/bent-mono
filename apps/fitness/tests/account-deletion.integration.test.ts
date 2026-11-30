@@ -1,0 +1,379 @@
+import postgres from "postgres";
+import { setDatabaseForTests } from "../src/server/db";
+import { storeContractForTests } from "./stored-contract";
+import { fencedName, fencedTables } from "../src/server/fence";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { appContract } from "@bent/fitness-contracts";
+import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
+import {
+  bearer,
+  configure,
+  installClerkFake,
+  iosClient,
+  resource,
+} from "./clerk-fake";
+import { isolatedSchema } from "./isolated-schema";
+
+const fake = installClerkFake();
+const {
+  deleteFitnessAccount,
+  handleDeletionCron,
+  hasPendingDeletion,
+  recoverDeletion,
+} = await import("../src/server/account-deletion");
+const { handleRecordsLoad, handleRecordSave } =
+  await import("../src/server/app-api");
+const { joinBeta } = await import("../src/server/beta");
+const { saveRecord } = await import("../src/server/store");
+const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
+if (process.env.CI && !configured)
+  throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
+const isolated = isolatedSchema("fitness_deletion");
+const tables = [
+  "fitness_accounts",
+  "fitness_records",
+  "fitness_operations",
+  "fitness_photos",
+  "fitness_health_samples",
+  "fitness_device_enrollments",
+  "fitness_device_issuance_leases",
+  "fitness_device_sequences",
+  "fitness_plan_proposals",
+  "fitness_illustration_reports",
+];
+
+beforeAll(async () => {
+  if (!configured) return;
+  await isolated.create();
+  await isolated
+    .pool()
+    .unsafe(await Bun.file(new URL("../schema.sql", import.meta.url)).text());
+});
+
+afterAll(async () => {
+  if (!configured) return;
+  await isolated.drop();
+});
+
+beforeEach(() => fake.reset());
+
+async function seed(owner: string) {
+  fake.users.set(owner, { email: owner + "@example.com", verified: true });
+  const sql = isolated.pool();
+  const id = crypto.randomUUID();
+  await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner})`;
+  await sql`INSERT INTO fitness_records(owner_id, id, revision, data) VALUES(${owner}, ${id}, 1, '{}'::jsonb)`;
+  await sql`INSERT INTO fitness_operations(owner_id, id, fingerprint, result) VALUES(${owner}, ${id}, 'synthetic', '{}'::jsonb)`;
+  await sql`INSERT INTO fitness_photos(owner_id, id, name, content_type, bytes) VALUES(${owner}, ${id}, 'dummy.png', 'image/png', decode('01', 'hex'))`;
+  await sql`INSERT INTO fitness_health_samples(owner_id, sample, record_id, record_date, matched) VALUES(${owner}, 'synthetic', ${id}, current_date, false)`;
+  await sql`INSERT INTO fitness_device_enrollments(owner_id, token_digest, installation_id, attempt_id) VALUES(${owner}, encode(sha256(convert_to(${owner}, 'UTF8')), 'hex'), ${id}, ${id})`;
+  await sql`INSERT INTO fitness_device_issuance_leases(owner_id, holder, expires_at) VALUES(${owner}, ${id}, now())`;
+  await sql`INSERT INTO fitness_device_sequences(owner_id, installation_id, max_seen) VALUES(${owner}, ${id}, 1)`;
+  await sql`INSERT INTO fitness_plan_proposals(owner_id, id, plan) VALUES(${owner}, ${id}, '{}'::jsonb)`;
+  await sql`INSERT INTO fitness_illustration_reports(owner_id, exercise, revision, reason) VALUES(${owner}, 'squat', '0000000000', 'labels')`;
+}
+
+async function expectStoredRows(owner: string, count: number) {
+  const sql = isolated.pool();
+  for (const table of tables) {
+    const rows = await sql`SELECT 1 FROM ${sql(table)} WHERE owner_id=${owner}`;
+    expect(rows.length).toBe(count);
+  }
+}
+
+test.skipIf(!configured)(
+  "requires recent sign-in from the requested owner",
+  async () => {
+    const owner = "user_deletion_auth_fixture";
+    await seed(owner);
+    expect(await deleteFitnessAccount(owner)).toMatchObject({
+      error: expect.any(String),
+    });
+    fake.browserUser = owner;
+    expect(await deleteFitnessAccount(owner)).toMatchObject({
+      clerk_error: { reason: "reverification-error" },
+    });
+    fake.browserRecentlyVerified = true;
+    expect(await deleteFitnessAccount("user_another")).toMatchObject({
+      error: expect.any(String),
+    });
+    fake.impersonating = true;
+    expect(await deleteFitnessAccount(owner)).toMatchObject({
+      error: expect.any(String),
+    });
+    expect(fake.deletedUsers.size).toBe(0);
+    await expectStoredRows(owner, 1);
+    fake.users.delete(owner);
+  },
+);
+
+test.skipIf(!configured)(
+  "erases all of the owner's stored data and retries Clerk deletion safely",
+  async () => {
+    const owner = "user_deletion_purge_fixture";
+    const state = "ab".repeat(24);
+    const other = "user_deletion_other_fixture";
+    await seed(owner);
+    await seed(other);
+    fake.browserUser = owner;
+    fake.browserRecentlyVerified = true;
+    fake.userDeletionFails = true;
+
+    try {
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      expect(await recoverDeletion(other, state)).toBeNull();
+      expect(await recoverDeletion(owner, "cd".repeat(24))).toBeNull();
+      expect(fake.users.has(owner)).toBe(true);
+      await expectStoredRows(owner, 0);
+      await expectStoredRows(other, 1);
+
+      await expect(
+        saveRecord(owner, {
+          id: settingsId,
+          revision: 0,
+          operationId: crypto.randomUUID(),
+          data: defaultSettings("2026-11-30", "Australia/Brisbane"),
+        }),
+      ).rejects.toThrow("This Fitness account has been deleted.");
+
+      expect(await hasPendingDeletion(owner)).toBe(true);
+      fake.userDeletionFails = false;
+      const previousSecret = process.env.CRON_SECRET;
+      process.env.CRON_SECRET = "test-deletion-cron-secret";
+      try {
+        const noSecret = await handleDeletionCron(
+          new Request("http://localhost"),
+        );
+        expect(noSecret.status).toBe(401);
+        expect(await hasPendingDeletion(owner)).toBe(true);
+        const retry = await handleDeletionCron(
+          new Request("http://localhost", {
+            headers: { authorization: "Bearer test-deletion-cron-secret" },
+          }),
+        );
+        expect(await retry.json()).toEqual({ completed: 1 });
+      } finally {
+        if (previousSecret === undefined) delete process.env.CRON_SECRET;
+        else process.env.CRON_SECRET = previousSecret;
+      }
+      expect(await hasPendingDeletion(owner)).toBe(false);
+      fake.browserUser = "";
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
+      await isolated.pool()`UPDATE fitness_account_deletion_receipts SET expires_at = now()`;
+      expect(await recoverDeletion(owner, state)).toBeNull();
+      fake.browserUser = owner;
+      expect(fake.deletedUsers).toEqual(new Set([owner]));
+      expect(fake.users.has(other)).toBe(true);
+      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+      await expectStoredRows(other, 1);
+    } finally {
+      fake.users.delete(owner);
+      fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "routes a pending beta account to its deletion status and refuses native records",
+  async () => {
+    const owner = "user_deletion_beta_fixture";
+    const previous = { ...process.env };
+    await seed(owner);
+    try {
+      configure(isolated.url);
+      process.env.FITNESS_PUBLIC_SIGNUP = "enabled";
+      process.env.FITNESS_TESTFLIGHT_URL =
+        "https://testflight.apple.com/join/Synthetic123";
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      const join = await joinBeta();
+      expect(join.headers.get("location")).toBe(
+        process.env.FITNESS_TESTFLIGHT_URL,
+      );
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(owner)).toEqual({ pending: true });
+      const redirect = await joinBeta();
+      expect(redirect.headers.get("location")).toBe("/delete-account");
+      const token = "oat_pending_eraser";
+      fake.oauth.set(token, {
+        userId: owner,
+        clientId: iosClient,
+        aud: resource,
+        scopes: ["fitness:read", "fitness:write"],
+      });
+      const headers = { "X-Fitness-Contract": String(appContract) };
+      const body = JSON.stringify({
+        id: settingsId,
+        revision: 0,
+        operationId: crypto.randomUUID(),
+        data: defaultSettings("2026-11-30", "Australia/Brisbane"),
+      });
+      const responses = await Promise.all([
+        handleRecordsLoad(bearer(token, { headers })),
+        handleRecordSave(bearer(token, { method: "POST", body, headers })),
+      ]);
+      for (const response of responses) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          error: "Your Fitness account deletion is in progress.",
+        });
+      }
+      fake.userDeletionFails = false;
+      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+    } finally {
+      for (const key of Object.keys(process.env))
+        if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+      fake.users.delete(owner);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "blocks a save that reaches the account while deletion holds the lock",
+  async () => {
+    const owner = "user_deletion_race_fixture";
+    await seed(owner);
+    fake.browserUser = owner;
+    fake.browserRecentlyVerified = true;
+    const sql = isolated.pool();
+    const rowLocked = Promise.withResolvers<void>();
+    const releaseRow = Promise.withResolvers<void>();
+    const olderTransaction = sql.begin(async (tx) => {
+      await tx`SELECT owner_id FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE`;
+      rowLocked.resolve();
+      await releaseRow.promise;
+    });
+    await rowLocked.promise;
+    const deleting = deleteFitnessAccount(owner);
+
+    try {
+      // The older transaction keeps DELETE open after the erasure changes
+      // have been made. Start the stale write while the digest is uncommitted.
+      const deadline = performance.now() + 3000;
+      let lockHeld = false;
+      while (!lockHeld && performance.now() < deadline) {
+        const [status] =
+          await sql`SELECT NOT pg_try_advisory_xact_lock(hashtextextended(${owner}, 171141942)) AS held`;
+        lockHeld = status?.held === true;
+        if (!lockHeld) await Bun.sleep(10);
+      }
+      expect(lockHeld).toBe(true);
+      const stale = saveRecord(owner, {
+        id: settingsId,
+        revision: 0,
+        operationId: crypto.randomUUID(),
+        data: defaultSettings("2026-11-30", "Australia/Brisbane"),
+      });
+      releaseRow.resolve();
+      await expect(stale).rejects.toThrow(
+        "This Fitness account has been deleted.",
+      );
+      expect(await deleting).toEqual({ deleted: true });
+      await expectStoredRows(owner, 0);
+    } finally {
+      releaseRow.resolve();
+      await Promise.allSettled([olderTransaction, deleting]);
+      fake.users.delete(owner);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "erases the owner after migration to records contract 5",
+  async () => {
+    const owner = "user_contract_five_deleted";
+    const other = "user_contract_five_untouched";
+    await seed(owner);
+    await seed(other);
+    fake.browserUser = owner;
+    fake.browserRecentlyVerified = true;
+    try {
+      await storeContractForTests(5);
+      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+      const sql = isolated.pool();
+      for (const table of fencedTables) {
+        const rows =
+          await sql`SELECT owner_id FROM ${sql(fencedName(table, 5))} WHERE owner_id IN (${owner}, ${other})`;
+        expect(rows.map((row) => row.owner_id)).toEqual([other]);
+      }
+    } finally {
+      await storeContractForTests(4);
+      fake.users.delete(owner);
+      fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "a restricted runtime role can erase data, recover receipts and retry Clerk deletion",
+  async () => {
+    const owner = "user_restricted_deletion";
+    const other = "user_restricted_untouched";
+    const state = "ef".repeat(24);
+    const admin = isolated.pool();
+    const url = new URL(isolated.url);
+    const schema = url.searchParams.get("search_path");
+    if (!schema)
+      throw new Error("Use an isolated schema for the restricted role.");
+    const role = "fitness_erase_" + crypto.randomUUID().replaceAll("-", "");
+    const previousSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-deletion-cron-secret";
+    await seed(owner);
+    await seed(other);
+    await admin`CREATE ROLE ${admin(role)} LOGIN PASSWORD 'synthetic'`;
+    url.username = role;
+    url.password = "synthetic";
+    const runtime = postgres(url.href, { max: 2, prepare: false });
+    try {
+      // Grant only the privileges documented for records and deletion.
+      await admin`GRANT USAGE ON SCHEMA ${admin(schema)} TO ${admin(role)}`;
+      await admin`GRANT SELECT, UPDATE ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_accounts, fitness_records, fitness_operations, fitness_plan_proposals TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT ON fitness_account_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples, fitness_device_enrollments,
+      fitness_device_sequences, fitness_device_issuance_leases, fitness_illustration_reports TO ${admin(role)}`;
+      setDatabaseForTests(runtime);
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      await expectStoredRows(owner, 0);
+      await expectStoredRows(other, 1);
+
+      // Only the test's admin connection forces a receipt to expire.
+      await admin`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest, expires_at)
+      VALUES(sha256(convert_to('expired receipt', 'UTF8')), sha256(convert_to(${other}, 'UTF8')), now())`;
+      fake.browserUser = "";
+      fake.userDeletionFails = false;
+      const response = await handleDeletionCron(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer test-deletion-cron-secret" },
+        }),
+      );
+      expect(await response.json()).toEqual({ completed: 1 });
+      expect(fake.deletedUsers).toEqual(new Set([owner]));
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
+      const expired =
+        await admin`SELECT 1 FROM fitness_account_deletion_receipts WHERE expires_at <= now()`;
+      expect(expired.length).toBe(0);
+    } finally {
+      setDatabaseForTests(admin);
+      await runtime.end();
+      await admin`DROP OWNED BY ${admin(role)}`;
+      await admin`DROP ROLE ${admin(role)}`;
+      if (previousSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previousSecret;
+      fake.users.delete(owner);
+      fake.users.delete(other);
+    }
+  },
+);

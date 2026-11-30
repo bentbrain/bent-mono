@@ -30,10 +30,11 @@ import {
   clerkRejected,
   deviceKeyClaims,
   headerToken,
-  invitedEmail,
+  eligibleEmail,
   verifyBearer,
 } from "./auth";
 import {
+  accountAccessMessage,
   clerkKeysValid,
   configurationReady,
   deviceClientIds,
@@ -411,7 +412,7 @@ function logged(event: string, error: unknown) {
  * 30 seconds), then the budget all servers share in Postgres, before any
  * Clerk call. The token must then be a Clerk OAuth access token for the MCP
  * resource with fitness:health:enroll, issued to a client in
- * FITNESS_DEVICE_CLIENT_IDS, for an invited account. Each Clerk call has up
+ * FITNESS_DEVICE_CLIENT_IDS, for a Fitness account. Each Clerk call has up
  * to `clerkMs`.
  *
  * Postgres decides which key may import, so enrollments for one account
@@ -531,16 +532,11 @@ export async function handleDeviceEnroll(request: Request) {
     );
   let email: string | null;
   try {
-    email = await bounded(() => invitedEmail(userId));
+    email = await bounded(() => eligibleEmail(userId));
   } catch {
     return authUnavailable();
   }
-  if (!email)
-    return failure(
-      403,
-      "not_invited",
-      "This account needs an invitation. Contact the app owner.",
-    );
+  if (!email) return failure(403, "not_invited", accountAccessMessage());
 
   const text = await readBody(request);
   let parsed: ReturnType<typeof DeviceEnrollRequest.safeParse> | null = null;

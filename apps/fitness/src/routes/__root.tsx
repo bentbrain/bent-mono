@@ -25,7 +25,7 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "Private tracker for strength sessions, runs, food and bodyweight. Access is by invitation. Instructions for AI assistants are at /llms.txt.",
+          "Private tracker for strength sessions, runs, food and bodyweight. Instructions for AI assistants are at /llms.txt.",
       },
       { name: "theme-color", content: "#0647ff" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -57,7 +57,7 @@ export const Route = createRootRoute({
   ),
 });
 function Root() {
-  const { ready } = Route.useLoaderData();
+  const { ready, accountServices } = Route.useLoaderData();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -69,7 +69,9 @@ function Root() {
       <body>
         {isPublicPage(pathname) ? (
           <Outlet />
-        ) : ready ? (
+        ) : ready ||
+          (accountServices &&
+            pathname.replace(/\/$/, "") === "/delete-account") ? (
           <ClerkProvider>
             <Outlet />
           </ClerkProvider>
@@ -80,7 +82,7 @@ function Root() {
             <h1>Account services need setup.</h1>
             <p>
               The app owner needs to configure authentication, the fitness
-              database and invited email addresses.
+              database and account access.
             </p>
           </main>
         )}

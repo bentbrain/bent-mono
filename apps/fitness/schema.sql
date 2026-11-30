@@ -219,3 +219,47 @@ CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
+
+-- Keep a digest after erasure so a save authorised before deletion cannot
+-- recreate the account. New sign-ups get a different Clerk user ID.
+CREATE TABLE IF NOT EXISTS fitness_account_deletions (
+  owner_digest bytea PRIMARY KEY CHECK (octet_length(owner_digest) = 32)
+);
+
+CREATE OR REPLACE FUNCTION fitness_prevent_deleted_account_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.owner_id, 171141942));
+  IF EXISTS (
+    SELECT 1 FROM fitness_account_deletions
+    WHERE owner_digest = sha256(convert_to(NEW.owner_id, 'UTF8'))
+  ) THEN
+    RAISE EXCEPTION 'This Fitness account has been deleted.' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_prevent_deleted_account_insert
+  BEFORE INSERT ON fitness_accounts
+  FOR EACH ROW EXECUTE FUNCTION fitness_prevent_deleted_account_insert();
+
+-- Clerk requests can fail after Fitness data is erased. Retain the ID only
+-- until Clerk confirms deletion so a scheduled retry can finish the request.
+CREATE TABLE IF NOT EXISTS fitness_pending_clerk_deletions (
+  owner_id text PRIMARY KEY,
+  retry_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
+  ON fitness_pending_clerk_deletions (retry_at, owner_id);
+
+-- A short-lived bearer receipt lets the browser recover a lost delete response
+-- after Clerk has removed the session. Keep only digests.
+CREATE TABLE IF NOT EXISTS fitness_account_deletion_receipts (
+  state_digest bytea NOT NULL CHECK (octet_length(state_digest) = 32),
+  owner_digest bytea NOT NULL CHECK (octet_length(owner_digest) = 32),
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',
+  PRIMARY KEY (state_digest, owner_digest)
+);

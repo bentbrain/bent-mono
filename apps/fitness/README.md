@@ -1,6 +1,6 @@
 # Fitness
 
-Plan strength sessions and runs, log workouts with a rest timer, and track food and bodyweight. Open [fitness.bent.build](https://fitness.bent.build) with an invited account. The same account works in [bent Fitness](../fitness-ios/README.md), the iPhone app.
+Plan strength sessions and runs, log workouts with a rest timer, and track food and bodyweight. Sign in at [fitness.bent.build](https://fitness.bent.build). The same account works in [bent Fitness](../fitness-ios/README.md), the iPhone app.
 
 <img src="../www/assets/screenshots/fitness-desktop.webp" width="720" alt="Fitness week view on desktop with two completed sessions, today's Strength B workout, weekly totals and the exercise list.">
 
@@ -29,11 +29,25 @@ bun run db:migrate
 bun run dev
 ```
 
-[`.env.example`](.env.example) lists every setting. `FITNESS_ALLOWED_EMAILS` holds the invited addresses, each matching the account's verified primary email, and an empty list lets nobody in. Keep development and production databases and Clerk applications separate.
+[`.env.example`](.env.example) lists every setting. Invitation-only access uses `FITNESS_ALLOWED_EMAILS` to match each account's verified primary email. With `FITNESS_PUBLIC_SIGNUP=enabled`, any Clerk account with a verified primary email can use Fitness. Keep development and production databases and Clerk applications separate.
 
 Shared schemas, domain rules and exercise guides live in `@bent/fitness-contracts`, which the iPhone app also uses. Every control is a [UI SDK](https://ui-sdk.dev) part, from the `@bent/ui/sdk/*` entries or `@ui-sdk/react`, so browser agents can see and use it. `bun run lint` refuses raw `button`, `input`, `select`, `textarea`, `details`, `summary`, `dialog`, `progress` and `meter` elements and Base UI imports under `src`, and names the part to use instead. `e2e/agent.spec.ts` checks that every control on each screen is named and that an agent's step reaches it by its name, or by its region and name, such as `Main navigation > Week`. Give a new control a name whose words don't appear in another control's name on the same screen, or put it in a named `PageRegion`. Any user-visible change needs the matching change in the iPhone app; see `.agents/skills/fitness-platform-parity`.
 
+## iPhone beta
+
+Open [the iPhone beta page](https://fitness.bent.build/beta) when enrollment is open. Create a Fitness account or sign in, then open the TestFlight invitation on your iPhone. Install bent Fitness and sign in with the same account.
+
+For a self-service beta, set the Clerk application to [Open access](https://clerk.com/docs/guides/secure/restricting-access) and require email verification. In the Fitness environment, set `FITNESS_PUBLIC_SIGNUP=enabled` and set `FITNESS_TESTFLIGHT_URL` to the [public link for an external TestFlight group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) with an approved build. Qualify a fresh signup, email verification, Apple enrollment and same-account iPhone sign-in before sharing the beta page.
+
+## Delete your account
+
+In Settings, choose **Delete account**, then confirm on the Fitness website. Fitness deletes your sign-in and the account's stored data. Export anything you want to keep first, and sign out of the iPhone app and clear Fitness site data in other browsers to remove their offline copies.
+
+Apply `schema.sql` and set the production Vercel `CRON_SECRET` before releasing account deletion. If Clerk is temporarily unavailable, Fitness keeps the deletion request and retries it daily. In Clerk's **User & authentication → User model**, turn off Clerk's built-in **Allow users to delete their accounts** option so deletion goes through Fitness. Qualify the flow with a fresh disposable account, including reverification for each enabled sign-in method. Check that the saved records and Clerk sign-in were removed.
+
 ## Connect an assistant
+
+Choose **Set up with an assistant** during first-run setup or in Settings. Pick an MCP client, connect Fitness, and paste the setup prompt. The assistant interviews you about your training and proposes a plan. Open the proposal in Fitness to review and accept it.
 
 Add `https://fitness.bent.build/api/mcp` as a custom connector in ChatGPT or Claude, then sign in and approve access. Scripts can use an API key from Manage account → API keys, sent as `Authorization: Bearer <key>`.
 
@@ -60,7 +74,23 @@ bun run test:browser
 
 Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. `test`, `test:integration` and `fixtures:wire` stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change, and needs the same database variable.
 
-Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and invited accounts before runtime qualification, and apply `schema.sql` to that database through the reviewed release procedure first. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner, with every privilege. A runtime role that doesn't own them needs `SELECT` and `UPDATE` on `fitness_records_contract`, since each load and save reads it `FOR SHARE`; `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`; and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals` under their names for the stored contract. `/api/contract` answers `503` until it has them. It is additive and safe to run again. Exports and illustration reports read the `fitness_illustration_reports` table, so apply the schema before releasing a website that has them, and send a report and download an export from the staged website during qualification. Release that website before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
+Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and account access before runtime qualification, and apply `schema.sql` to that database through the reviewed release procedure first. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner, with every privilege. A runtime role that doesn't own them needs `SELECT` and `UPDATE` on `fitness_records_contract`, since each load and save reads it `FOR SHARE`; `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`; `SELECT` on `fitness_account_deletions` and `fitness_pending_clerk_deletions`; and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals` under their names for the stored contract. `/api/contract` answers `503` until it has them. It is additive and safe to run again. Exports and illustration reports read the `fitness_illustration_reports` table, so apply the schema before releasing a website that has them, and send a report and download an export from the staged website during qualification. Release that website before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
+
+### Account deletion database grants
+
+A runtime role that does not own the tables needs the record sync privileges above and the following grants for account deletion. Run these as the table owner with the Fitness schema on the search path. Replace `fitness_runtime` with the role in the runtime `DATABASE_URL`.
+
+```sql
+GRANT INSERT ON fitness_account_deletions TO fitness_runtime;
+GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO fitness_runtime;
+GRANT INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO fitness_runtime;
+GRANT DELETE ON fitness_accounts TO fitness_runtime;
+GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples,
+  fitness_device_enrollments, fitness_device_sequences,
+  fitness_device_issuance_leases, fitness_illustration_reports TO fitness_runtime;
+```
+
+If the database retains tables for an earlier records contract, also grant `SELECT` and `DELETE` on those versions of `fitness_records`, `fitness_operations` and `fitness_plan_proposals`. Both record sync and deletion need `USAGE` on the Fitness schema. `/api/contract` checks record sync privileges. During account deletion qualification, verify erasure, receipt recovery and scheduled retry with a disposable account using the runtime role.
 
 ### Records contract
 

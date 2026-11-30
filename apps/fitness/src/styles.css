@@ -3227,6 +3227,15 @@ legend {
   font-size: 0.875rem;
   color: var(--ink-2);
 }
+
+.landing-jobs .landing-assistant {
+  grid-column: 1 / -1;
+}
+
+.landing > .setup-actions {
+  margin-block: 0;
+}
+
 .landing-jobs strong {
   font-size: 1rem;
   color: var(--ink);
@@ -3355,6 +3364,13 @@ legend {
     display: grid;
     grid-template-columns: 232px minmax(0, 1fr);
     grid-template-rows: auto 1fr;
+  }
+  .app-shell--setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell--setup .content {
+    width: min(100%, 760px);
+    justify-self: center;
   }
   .app-header {
     grid-column: 1 / -1;
@@ -3597,4 +3613,41 @@ legend {
 }
 .ket-day-heading > h2 {
   margin: 0;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-block: 1rem;
+}
+
+.account-delete-form {
+  max-width: 420px;
+}
+
+.bent-button.delete-account-button {
+  color: var(--missed-ink);
+  border-color: currentColor;
+}
+
+.setup-steps {
+  display: grid;
+  gap: 1rem;
+  padding-inline-start: 1.5rem;
+}
+
+.setup-steps h2 {
+  margin-block: 0;
+}
+
+.setup-address {
+  overflow-wrap: anywhere;
+}
+
+.setup-steps blockquote {
+  margin-inline: 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid currentColor;
 }

@@ -2,6 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "tanstack-start",
   "git": { "deploymentEnabled": false },
+  "crons": [
+    { "path": "/api/cron/fitness-account-deletion", "schedule": "0 14 * * *" }
+  ],
   "installCommand": "node ../../scripts/vercel-bun.mjs install --frozen-lockfile",
   "buildCommand": "node ../../scripts/vercel-bun.mjs run build",
   "headers": [

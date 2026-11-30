@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { runDeletionHandoff } from "../src/account/deletion-handoff";
+import type { DeletionHandoff } from "../src/account/deletion-handoff";
 import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
+import { forgetDeviceAccount } from "../src/account/sign-out";
+import { WidgetPublisher } from "../src/logic/widget";
 import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
 
 function memorySecrets(initial: Record<string, string> = {}) {
@@ -348,4 +352,77 @@ describe("account session", () => {
       message: expect.stringContaining("could not be removed"),
     });
   });
+});
+
+test("recovers the deleted account after the browser is dismissed and Clerk ends the sign-in", async () => {
+  const owner = "user_deleted";
+  const { oauth, behaviour } = fakeOAuth();
+  const secrets = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: owner });
+  const session = new Session(oauth, secrets.store);
+  await session.restore();
+  const localCopies = new Set([owner, "user_other"]);
+  const older = { owner: "user_other", state: "cd".repeat(24) };
+  const handoffs = new Map([[older.owner, older]]);
+  const store = {
+    read: (id: string) => handoffs.get(id) ?? null,
+    save: (handoff: DeletionHandoff) => void handoffs.set(handoff.owner, handoff),
+    remove: (handoff: DeletionHandoff) => void handoffs.delete(handoff.owner),
+  };
+  let committedState = "";
+  const state = "ab".repeat(24);
+  await runDeletionHandoff(owner, {
+    store,
+    newState: () => state,
+    async confirm(handoff) {
+      expect(handoffs.get(owner)).toEqual(handoff);
+      // The server committed. The phone lost the response and dismissed Safari.
+      committedState = handoff.state;
+      return false;
+    },
+    async clear() {
+      throw new Error("Dismissal cannot erase local data.");
+    },
+  });
+  behaviour.refresh = "rejected";
+  await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
+  expect(secrets.values.has(keys.owner)).toBe(false);
+  const relaunched = new Session(oauth, secrets.store);
+  await relaunched.restore();
+  expect(relaunched.getState().status).toBe("signedOut");
+
+  let widgetUnavailable = true;
+  const widget = new WidgetPublisher({
+    async save() {
+      if (widgetUnavailable) throw new Error("Cannot replace the widget snapshot.");
+    },
+    async clear() {
+      if (widgetUnavailable) throw new Error("Cannot remove the widget snapshot.");
+    },
+  });
+  const resume = () =>
+    runDeletionHandoff(owner, {
+      store,
+      newState: () => {
+        throw new Error("Recovery must reuse the receipt.");
+      },
+      async confirm(handoff) {
+        return handoff.owner === owner && handoff.state === committedState;
+      },
+      clear: (id) =>
+        forgetDeviceAccount(id, {
+          forget: (id) => {
+            localCopies.delete(id);
+          },
+          clearPickerCopies: () => undefined,
+          clearImages: async () => undefined,
+          clearWidget: () => widget.signOut(relaunched.generation()),
+        }),
+    });
+  await expect(resume()).rejects.toThrow("The widget still shows account data.");
+  expect(handoffs.get(owner)).toEqual({ owner, state });
+  expect(handoffs.get(older.owner)).toEqual(older);
+  widgetUnavailable = false;
+  await resume();
+  expect([...handoffs.values()]).toEqual([older]);
+  expect(localCopies).toEqual(new Set(["user_other"]));
 });

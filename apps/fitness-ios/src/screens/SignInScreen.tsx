@@ -1,8 +1,13 @@
+import { openBrowserAsync } from "expo-web-browser";
+import { clearSignedOutCopy, openAccountDeletion } from "../account/website";
+import type { DeletionHandoff } from "../account/deletion-handoff";
+import { deletionHandoffs } from "../data/storage";
+import { useSetupAvailability } from "../account/setup";
 import { Ket } from "../ui/Ket";
-import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Alert, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { session, signInConfigured } from "../account/AccountProvider";
+import { fitnessOrigin, session, signInConfigured } from "../account/AccountProvider";
 import { SignInCancelled } from "../logic/connect";
 import { Button } from "../ui/Button";
 import { HealthOutsideAccount } from "./health/HealthOutsideAccount";
@@ -29,8 +34,31 @@ const jobs: { icon: SFSymbol; title: string; body: string }[] = [
 
 /** The first screen: what the app does, and sign-in. */
 export function SignInScreen({ message }: { message?: string }) {
+  const { publicSignup } = useSetupAvailability();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletions, setDeletions] = useState(() => deletionHandoffs.list());
+  useEffect(() => {
+    const refresh = () => setDeletions(deletionHandoffs.list());
+    const unsubscribe = deletionHandoffs.subscribe(refresh);
+    refresh();
+    return unsubscribe;
+  }, []);
+
+  async function recoverDeletion(deletion: DeletionHandoff, clearOnly: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (clearOnly) await clearSignedOutCopy(deletion);
+      else await openAccountDeletion(deletion.owner);
+    } catch {
+      setError("Fitness could not finish. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function signIn() {
     setBusy(true);
     setError(null);
@@ -83,16 +111,70 @@ export function SignInScreen({ message }: { message?: string }) {
               Sign-in is not set up in this build.
             </Notice>
           )}
+          {deletions.length > 0 ? (
+            <View className="gap-3">
+              <AppText tone="secondary">You opened account deletion on this iPhone.</AppText>
+              {deletions.map((deletion) => {
+                const account = `Account ID ending in ${deletion.owner.slice(-8)}`;
+                return (
+                  <View key={deletion.owner} className="gap-2">
+                    {deletions.length > 1 ? <AppText tone="secondary">{account}</AppText> : null}
+                    <Button
+                      label="Resume account deletion"
+                      accessibilityLabel={`Resume account deletion for ${account}`}
+                      tone="secondary"
+                      disabled={busy}
+                      onPress={() => void recoverDeletion(deletion, false)}
+                    />
+                    <Button
+                      label="Clear the offline copy"
+                      accessibilityLabel={`Clear the offline copy for ${account}`}
+                      tone="plain"
+                      disabled={busy}
+                      onPress={() =>
+                        Alert.alert(
+                          "Clear the offline copy?",
+                          `${account}. This removes its saved data and unsynced changes from this iPhone. You can manage the online account on the Fitness website.`,
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Clear offline copy",
+                              style: "destructive",
+                              onPress: () => void recoverDeletion(deletion, true),
+                            },
+                          ],
+                        )
+                      }
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
           <Button
-            label="Sign in to Fitness"
+            label="Sign in"
             onPress={() => void signIn()}
             busy={busy}
             disabled={!signInConfigured}
             fullWidth
             testID="sign-in"
           />
+          {publicSignup ? (
+            <Button
+              label="Create account"
+              tone="secondary"
+              disabled={busy}
+              fullWidth
+              onPress={() => {
+                setError(null);
+                void openBrowserAsync(`${fitnessOrigin}/sign-up`).catch(() =>
+                  setError("Fitness could not open the website. Try again."),
+                );
+              }}
+            />
+          ) : null}
           <AppText textRole="footnote" tone="muted" className="text-center">
-            Invited accounts only. Your training and nutrition stay private.
+            Your training and nutrition stay private.
           </AppText>
         </View>
       </ScrollView>

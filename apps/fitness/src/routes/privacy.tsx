@@ -1,5 +1,5 @@
 import { Ket } from "../components/ket";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -81,6 +81,13 @@ function Privacy() {
         when you choose it. The app contains no analytics, advertising or
         crash-reporting services. Its logs on the iPhone hold status codes and
         counts, not Health values or entries.
+      </p>
+      <p>
+        If you connect an AI assistant on the Fitness website, the assistant can
+        access the data covered by the permissions you approve. Plan access can
+        include your goal, routines, equipment and any limitations you recorded.
+        Review the permissions and the assistant provider's privacy policy
+        before connecting.
       </p>
       <p>
         When you connect Apple Health in the app's Settings, the app uses your
@@ -169,8 +176,12 @@ function Privacy() {
           if you want it to stop too.
         </li>
         <li>
-          To delete your Fitness account and all of its data, contact the app
-          owner.
+          In Settings, choose <Link to="/delete-account">Delete account</Link>
+          to permanently remove your sign-in and the data stored for your
+          account. Fitness keeps a one-way digest of the old account ID to
+          prevent queued sync from recreating the account. To remove offline
+          copies, sign out of the iPhone app and clear Fitness site data in
+          other browsers.
         </li>
       </ul>
     </main>

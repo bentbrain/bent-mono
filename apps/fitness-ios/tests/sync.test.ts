@@ -226,10 +226,13 @@ describe("sync engine", () => {
     expect(engine.getState().pending).toBe(1);
     expect(engine.getState().records.some((r) => r.data.kind === "meal")).toBe(true);
     expect(device.pending.get(owner)).toHaveLength(1);
+    expect(engine.getState().profilePending).toBe(false);
+    expect(engine.put({ ...settings, goal: "Build strength" }, settingsId)).toBe(true);
+    expect(engine.getState().profilePending).toBe(true);
 
     fitness.state.offline = false;
     await engine.refresh();
-    expect(engine.getState()).toMatchObject({ pending: 0, online: true, loaded: true });
+    expect(engine.getState()).toMatchObject({ pending: 0, profilePending: false, online: true, loaded: true });
     expect([...fitness.records.values()].some((r) => r.data.kind === "meal")).toBe(true);
   });
 

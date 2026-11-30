@@ -1,0 +1,135 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
+import { reverificationError } from "@clerk/shared/authorization-errors";
+import { clerkNotFound } from "./auth";
+import { storedContract } from "./contract";
+import { fencedName, fencedTables } from "./fence";
+import { database } from "./db";
+
+async function eraseFitnessData(owner: string, state?: string) {
+  await database().begin(async (sql) => {
+    await sql`SET LOCAL lock_timeout = '5s'`;
+    await sql`SET LOCAL statement_timeout = '15s'`;
+    // The account INSERT trigger takes the same lock, so a write either
+    // finishes before erasure or sees the digest and cannot recreate data.
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
+    await sql`INSERT INTO fitness_account_deletions(owner_digest) VALUES(sha256(convert_to(${owner}, 'UTF8'))) ON CONFLICT DO NOTHING`;
+    await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${owner}`;
+    await sql`DELETE FROM fitness_device_sequences WHERE owner_id=${owner}`;
+    await sql`DELETE FROM fitness_device_enrollments WHERE owner_id=${owner}`;
+    await sql`DELETE FROM fitness_device_issuance_leases WHERE owner_id=${owner}`;
+    await sql`DELETE FROM fitness_health_samples WHERE owner_id=${owner}`;
+    await sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+    // A records cutover cannot rename these tables during erasure. Remove
+    // data in the current contract and any earlier tables still present.
+    const { stored } = await storedContract(sql);
+    for (let version = 4; version <= Math.max(4, stored); version++) {
+      for (const table of fencedTables) {
+        const name = fencedName(table, version);
+        const [row] =
+          await sql`SELECT to_regclass(${name}) IS NOT NULL AS present`;
+        if (row?.present === true)
+          await sql`DELETE FROM ${sql(name)} WHERE owner_id=${owner}`;
+      }
+    }
+    await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
+    await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    if (state) {
+      await sql`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest)
+        VALUES(sha256(convert_to(${state}, 'UTF8')), sha256(convert_to(${owner}, 'UTF8')))
+        ON CONFLICT DO NOTHING`;
+    }
+  });
+}
+
+/** Deletes the reverified browser account the person explicitly confirmed. */
+export async function deleteFitnessAccount(owner: string, state?: string) {
+  const { userId, has, actor } = await auth();
+  if (!userId || userId !== owner || actor)
+    return { error: "Sign in as the Fitness account you want to delete." };
+  if (!has?.({ reverification: "strict" }))
+    return reverificationError("strict");
+
+  try {
+    await eraseFitnessData(userId, state);
+  } catch (error) {
+    console.error("fitness.account.erase_failed", {
+      name: error instanceof Error ? error.name : typeof error,
+    });
+    return {
+      error: "Fitness could not confirm that your data was deleted. Try again.",
+    };
+  }
+
+  const deleted = await finishClerkDeletion(userId).catch(() => false);
+  return deleted ? { deleted: true } : { pending: true };
+}
+
+export async function hasPendingDeletion(owner: string) {
+  const [row] =
+    await database()`SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  return row !== undefined;
+}
+
+/** Called after a reload, even when Clerk has already removed the session. */
+export async function recoverDeletion(owner: string, state: string) {
+  const [receipt] = await database()`SELECT EXISTS(
+      SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}
+    ) AS pending
+    FROM fitness_account_deletion_receipts
+    WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
+      AND owner_digest=sha256(convert_to(${owner}, 'UTF8'))
+      AND expires_at > now()`;
+  return receipt ? { complete: receipt.pending === false } : null;
+}
+
+async function finishClerkDeletion(owner: string) {
+  try {
+    await clerkClient().users.deleteUser(owner);
+  } catch (error) {
+    if (!clerkNotFound(error)) {
+      console.error("fitness.account.clerk_delete_failed", {
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      return false;
+    }
+  }
+  await database()`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  return true;
+}
+
+/** Claims a bounded batch. Expired claims can run again if a worker stops. */
+async function retryPendingDeletions() {
+  await database()`DELETE FROM fitness_account_deletion_receipts WHERE expires_at <= now()`;
+  const batch = await database()<{ owner_id: string }[]>`
+    WITH due AS (
+      SELECT owner_id FROM fitness_pending_clerk_deletions
+      WHERE retry_at <= now()
+      ORDER BY retry_at, owner_id
+      LIMIT 10 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE fitness_pending_clerk_deletions AS pending
+      SET retry_at = now() + interval '15 minutes'
+      FROM due WHERE pending.owner_id = due.owner_id
+      RETURNING pending.owner_id`;
+  const results = await Promise.allSettled(
+    batch.map(({ owner_id }) => finishClerkDeletion(owner_id)),
+  );
+  return results.filter(
+    (result) => result.status === "fulfilled" && result.value,
+  ).length;
+}
+
+export async function handleDeletionCron(request: Request) {
+  const secret = process.env.CRON_SECRET;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  if (
+    !secret ||
+    !timingSafeEqual(
+      digest(request.headers.get("authorization") ?? ""),
+      digest(`Bearer ${secret}`),
+    )
+  )
+    return new Response("Unauthorized", { status: 401 });
+  return Response.json({ completed: await retryPendingDeletions() });
+}

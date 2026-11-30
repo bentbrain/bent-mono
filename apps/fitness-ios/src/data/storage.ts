@@ -1,5 +1,6 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
+import type { DeletionHandoff } from "../account/deletion-handoff";
 import { FitnessHealth } from "../../modules/fitness-health";
 import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
@@ -42,6 +43,33 @@ export const deviceValues = {
       key,
       value,
     );
+  },
+};
+
+const handoffListeners = new Set<() => void>();
+export const deletionHandoffs = {
+  subscribe(listener: () => void) {
+    handoffListeners.add(listener);
+    return () => {
+      handoffListeners.delete(listener);
+    };
+  },
+  read(owner: string) {
+    return database().getFirstSync<DeletionHandoff>(
+      "SELECT owner, state FROM deletion_handoffs WHERE owner = ?",
+      owner,
+    );
+  },
+  list() {
+    return database().getAllSync<DeletionHandoff>("SELECT owner, state FROM deletion_handoffs ORDER BY rowid DESC");
+  },
+  save({ owner, state }: DeletionHandoff) {
+    database().runSync("INSERT INTO deletion_handoffs (owner, state) VALUES (?, ?)", owner, state);
+    for (const listener of handoffListeners) listener();
+  },
+  remove({ owner, state }: DeletionHandoff) {
+    database().runSync("DELETE FROM deletion_handoffs WHERE owner = ? AND state = ?", owner, state);
+    for (const listener of handoffListeners) listener();
   },
 };
 

@@ -91,7 +91,7 @@ const codeGuidance: Record<string, string> = {
   distance_unknown: "A run's distance could not be read yet. The app tries again on the next sync.",
   locked: "Health data is locked until you unlock this iPhone.",
   key_invalid: "Fitness no longer accepts this iPhone's key. Connect again.",
-  not_invited: "This Fitness account needs an invitation.",
+  not_invited: "Check your primary email and account access in Fitness.",
   reconnect: "This iPhone's key lacks access. Connect again.",
   timezone_changed: "The account timezone changed. The app regroups the history and tries again.",
   needs_correction: "Fitness could not read some samples. Choose Sync now to try again.",
@@ -128,7 +128,7 @@ export function enrollMessage(outcome: EnrollOutcome): string {
         case "client_not_allowed":
           return "This build of the app is not allowed to connect. Install the current version.";
         case "not_invited":
-          return "This account needs an invitation to Fitness. Ask the app owner.";
+          return "Verify your primary email in Fitness. If access is by invitation, check with the app owner.";
         case "enrollment_unavailable":
           return "Fitness is not accepting new iPhones right now. Try again later.";
         default:

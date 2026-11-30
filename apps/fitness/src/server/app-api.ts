@@ -8,9 +8,10 @@ import type { ApiErrorCode } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { z } from "zod";
-import { invitedEmail, verifyBearer } from "./auth";
+import { hasPendingDeletion } from "./account-deletion";
+import { eligibleEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
-import { deviceClientIds } from "./config";
+import { accountAccessMessage, deviceClientIds } from "./config";
 import {
   ContractUnavailable,
   ReaderOutdated,
@@ -107,7 +108,7 @@ const outdated = () =>
   );
 
 /**
- * The invited owner of the request's app token and the records contract the
+ * The owner of the request's app token and the records contract the
  * build declares, or the reply that refuses it. Record loads and saves check
  * the contract again in their own transaction.
  */
@@ -162,18 +163,12 @@ async function authenticateApp(
   let email: string | null;
   try {
     const userId = bearer.userId;
-    email = await until(() => invitedEmail(userId), deadline);
+    email = await until(() => eligibleEmail(userId), deadline);
   } catch {
     return refuse(unavailable());
   }
   if (!email)
-    return refuse(
-      failure(
-        "This account needs an invitation. Contact the app owner.",
-        "not_invited",
-        403,
-      ),
-    );
+    return refuse(failure(accountAccessMessage(), "not_invited", 403));
   let minimum: number;
   try {
     minimum = await minimumAppContract();
@@ -256,11 +251,20 @@ function serverError(error: unknown) {
   );
 }
 
+function deletionInProgress() {
+  return failure(
+    "Your Fitness account deletion is in progress.",
+    "not_invited",
+    403,
+  );
+}
+
 /** `GET /api/app/records`: the owner and every record. */
 export async function handleRecordsLoad(request: Request) {
   const auth = await authenticateApp(request, ["read"]);
   if (!auth.ok) return auth.response;
   return guarded(async () => {
+    if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
     // The records and the contract they're served under are read together.
     const served = await loadServed(auth.owner, auth.reader);
     return json({ owner: auth.owner, ...served });
@@ -277,9 +281,10 @@ export async function handleRecordSave(request: Request) {
   if (!auth.ok) return auth.response;
   const body = await readJson(request, limits.record, mutationSchema);
   if (!body.ok) return body.response;
-  return guarded(async () =>
-    json(await saveRecord(auth.owner, body.value, auth.reader)),
-  );
+  return guarded(async () => {
+    if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
+    return json(await saveRecord(auth.owner, body.value, auth.reader));
+  });
 }
 
 /** `GET /api/app/photos`: the owner's equipment photos. */

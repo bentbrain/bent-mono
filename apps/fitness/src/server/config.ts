@@ -1,11 +1,35 @@
 import { parsePublishableKey } from "@clerk/shared/keys";
-export function configurationReady() {
+export function accountServicesConfigured() {
   return Boolean(
     process.env.DATABASE_URL &&
     process.env.CLERK_SECRET_KEY &&
-    process.env.VITE_CLERK_PUBLISHABLE_KEY &&
-    process.env.FITNESS_ALLOWED_EMAILS?.trim(),
+    process.env.VITE_CLERK_PUBLISHABLE_KEY,
   );
+}
+
+export function configurationReady() {
+  return (
+    accountServicesConfigured() &&
+    (publicSignupEnabled() || allowedEmails().size > 0)
+  );
+}
+
+export function publicSignupEnabled() {
+  return process.env.FITNESS_PUBLIC_SIGNUP?.trim() === "enabled";
+}
+
+export function accountAccessMessage() {
+  return publicSignupEnabled()
+    ? "Verify your primary email address in Manage account to use Fitness."
+    : "This account needs an invitation. Contact the app owner.";
+}
+
+/** Only App Store Connect's public TestFlight invitation format is accepted. */
+export function testFlightInvite() {
+  const link = process.env.FITNESS_TESTFLIGHT_URL?.trim() ?? "";
+  return /^https:\/\/testflight\.apple\.com\/join\/[a-zA-Z0-9]+$/.test(link)
+    ? link
+    : null;
 }
 export function allowedEmails() {
   return new Set(
@@ -104,6 +128,13 @@ export function assistantEndpoint() {
     clerkKeysValid() &&
     authorizationServer()
     ? resource
+    : null;
+}
+
+export function assistantSetupEndpoint() {
+  const endpoint = assistantEndpoint();
+  return planScopeEnabled() && endpoint && publicEndpoint(endpoint)
+    ? endpoint
     : null;
 }
 /** Top-level names reserved for local, private or documentation use. */

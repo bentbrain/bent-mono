@@ -247,6 +247,8 @@ async function loadsAndSavesGranted(contract: number) {
   const needed: [string, string[]][] = [
     ["fitness_records_contract", ["SELECT", "UPDATE"]],
     ["fitness_accounts", ["SELECT", "INSERT", "UPDATE"]],
+    ["fitness_account_deletions", ["SELECT"]],
+    ["fitness_pending_clerk_deletions", ["SELECT"]],
     ...fencedTables.map((table): [string, string[]] => [
       fencedName(table, contract),
       ["SELECT", "INSERT", "UPDATE", "DELETE"],

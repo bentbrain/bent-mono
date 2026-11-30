@@ -2,7 +2,13 @@ import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { isClerkAPIResponseError } from "@clerk/shared/error";
 import { deviceKeyKind, fitnessScopes } from "@bent/fitness-contracts";
 import type { ApiErrorCode } from "@bent/fitness-contracts";
-import { allowedEmails, configurationReady, mcpResource } from "./config";
+import {
+  accountAccessMessage,
+  allowedEmails,
+  configurationReady,
+  mcpResource,
+  publicSignupEnabled,
+} from "./config";
 import { deviceKeyActive } from "./store";
 import type { DeviceKeyClaims } from "./store";
 
@@ -26,8 +32,8 @@ export type AgentAccess = {
   plan: boolean;
 };
 
-/** The verified primary email, when it is on the invitation list. */
-export async function invitedEmail(userId: string) {
+/** The verified primary email of an account with access to Fitness. */
+export async function eligibleEmail(userId: string) {
   const user = await clerkClient().users.getUser(userId);
   const email = user.emailAddresses
     .find(
@@ -36,12 +42,14 @@ export async function invitedEmail(userId: string) {
         e.verification?.status === "verified",
     )
     ?.emailAddress.toLowerCase();
-  return email && allowedEmails().has(email) ? email : null;
+  return email && (publicSignupEnabled() || allowedEmails().has(email))
+    ? email
+    : null;
 }
 
-/** Returns the user ID when its verified primary email is invited. */
-async function invited(userId: string) {
-  return (await invitedEmail(userId)) ? userId : null;
+/** Returns the user ID when its verified primary email grants access. */
+async function eligibleOwner(userId: string) {
+  return (await eligibleEmail(userId)) ? userId : null;
 }
 
 export async function requireOwner() {
@@ -51,9 +59,8 @@ export async function requireOwner() {
     );
   const { userId } = await auth();
   if (!userId) throw new Error("Sign in to access your fitness data.");
-  const owner = await invited(userId);
-  if (!owner)
-    throw new Error("This account needs an invitation. Contact the app owner.");
+  const owner = await eligibleOwner(userId);
+  if (!owner) throw new Error(accountAccessMessage());
   return owner;
 }
 
@@ -366,7 +373,7 @@ async function clerkConfirmsKeyInvalid(secret: string, timeoutMs = 10_000) {
 }
 
 /**
- * Verifies a bearer token of an accepted type and returns its invited owner
+ * Verifies a bearer token of an accepted type and returns its owner
  * and the access its scopes grant.
  */
 async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
@@ -379,7 +386,7 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
     if (check.error !== undefined) throw check.error;
     throw new AgentAuthError(
       accepts.includes("oauth_token")
-        ? "Connect with an invited Fitness account."
+        ? "Connect with your Fitness account."
         : "Send a Fitness API key as the bearer token.",
     );
   }
@@ -396,11 +403,8 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
     throw new AgentScopeError(
       "Approve Fitness read or write access for this connection.",
     );
-  const owner = await invited(userId);
-  if (!owner)
-    throw new AgentAuthError(
-      "This account needs an invitation. Contact the app owner.",
-    );
+  const owner = await eligibleOwner(userId);
+  if (!owner) throw new AgentAuthError(accountAccessMessage());
   return { owner, access };
 }
 
@@ -486,7 +490,7 @@ export async function authenticateImport(
     });
   let owner: string | null;
   try {
-    owner = await invited(userId);
+    owner = await eligibleOwner(userId);
   } catch {
     return fail(unavailable);
   }
@@ -494,12 +498,12 @@ export async function authenticateImport(
     return device
       ? fail({
           status: 403,
-          error: "This account needs an invitation. Contact the app owner.",
+          error: accountAccessMessage(),
           code: "not_invited",
         })
       : fail({
           status: 401,
-          error: "This account needs an invitation. Contact the app owner.",
+          error: accountAccessMessage(),
           code: "unauthorized",
         });
   if (!device) return { kind: "owner", owner, access };

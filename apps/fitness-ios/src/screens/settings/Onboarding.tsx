@@ -1,86 +1,156 @@
-import { Ket } from "../../ui/Ket";
 import { useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { defaultSettings, localDate, settingsId } from "@bent/fitness-contracts/domain";
+import { displayUnits, firstPlan, planSummary, setupCopy } from "@bent/fitness-contracts/onboarding";
 import { useAccount } from "../../account/AccountProvider";
+import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from "../../account/website";
+import { signOutMessage } from "./rules";
+import { useSetupAvailability } from "../../account/setup";
 import { Button } from "../../ui/Button";
+import { Field, Segmented, TextField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
+import { Ket } from "../../ui/Ket";
 import { Card, Notice, Screen } from "../../ui/Layout";
-import { Symbol } from "../../ui/Symbol";
-import type { SFSymbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
-import { planSummary } from "./rules";
 
-/** Sets up the plan for an account without settings. */
-export function Onboarding() {
-  const { sync } = useAccount();
+/** Creates the account's first settings after the user chooses how to start. */
+export function Onboarding({ onContinueWithAssistant }: { onContinueWithAssistant: () => void }) {
+  const { owner, sync } = useAccount();
+  const { assistantSetup } = useSetupAvailability();
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const plan = defaultSettings(localDate(timezone), timezone);
-  const summary = planSummary(plan);
-  const [failed, setFailed] = useState(false);
+  const [starter] = useState(() => defaultSettings(localDate(timezone), timezone));
+  const [goal, setGoal] = useState(starter.goal);
+  const [units, setUnits] = useState(starter.units);
+  const summary = planSummary(starter);
+  const [error, setError] = useState("");
 
-  const rows: { icon: SFSymbol; label: string; value: string }[] = [
-    { icon: "dumbbell.fill", label: "Strength", value: summary.strength },
-    { icon: "figure.run", label: "Runs", value: summary.runs },
-    { icon: "fork.knife", label: "Food", value: summary.food },
-    { icon: "globe", label: "Timezone", value: timezone },
-  ];
+  const [openError, setOpenError] = useState("");
+
+  function save(assistant: boolean) {
+    const plan = firstPlan(timezone, goal, units);
+    if (!plan) {
+      setError(setupCopy.goalError);
+      return;
+    }
+    if (!sync.put(plan, settingsId, 0)) {
+      haptic("error");
+      return;
+    }
+    haptic("success");
+    if (assistant) onContinueWithAssistant();
+  }
 
   return (
     <Screen testID="screen-onboarding" className="pt-8">
-      <View className="gap-2">
-        <AppText textRole="footnote" weight="semibold" tone="primary" className="uppercase">
-          Your first week
-        </AppText>
-        <View className="flex-row items-center gap-2.5">
-          <Ket expression="nudge" motion size={112} />
-          <AppText textRole="display" weight="bold" accessibilityRole="header" className="flex-1">
-            Set up your training week
-          </AppText>
-        </View>
-        <AppText tone="secondary">
-          Start with a beginner dumbbell plan. You can change the days, routines and food targets at any time.
+      <View className="flex-row items-center gap-2.5">
+        <Ket expression="nudge" motion size={112} />
+        <AppText textRole="display" weight="bold" accessibilityRole="header" className="flex-1">
+          {setupCopy.title}
         </AppText>
       </View>
 
       <Card className="gap-4">
-        {rows.map((row) => (
-          <View
-            key={row.label}
-            className="flex-row items-start gap-3"
-            accessible
-            accessibilityLabel={`${row.label}: ${row.value}`}
-          >
-            <View className="size-8 items-center justify-center rounded-[9px] bg-primary-soft">
-              <Symbol name={row.icon} size={16} weight="semibold" tintColorClassName="accent-primary" />
-            </View>
-            <View className="min-w-0 flex-1 gap-0.5">
-              <AppText textRole="caption" weight="semibold" tone="muted" className="uppercase">
-                {row.label}
-              </AppText>
-              <AppText weight="medium">{row.value}</AppText>
-            </View>
-          </View>
-        ))}
+        <AppText textRole="headline" weight="semibold" accessibilityRole="header">
+          {setupCopy.profile}
+        </AppText>
+        <TextField
+          label={setupCopy.goal}
+          value={goal}
+          onChangeText={(value) => {
+            setGoal(value);
+            setError("");
+          }}
+          maxLength={160}
+          error={error || undefined}
+        />
+        <Field label={setupCopy.units}>
+          <Segmented label={setupCopy.units} options={displayUnits} value={units} onChange={setUnits} />
+        </Field>
+        <AppText tone="muted">Timezone · {timezone}</AppText>
       </Card>
 
-      <AppText textRole="footnote" tone="secondary">
-        {summary.introduction}
-      </AppText>
-
-      {failed && sync.error ? <Notice tone="danger">{sync.error}</Notice> : null}
-
+      <Card className="gap-3">
+        <AppText textRole="headline" weight="semibold" accessibilityRole="header">
+          {setupCopy.starter}
+        </AppText>
+        <AppText tone="secondary">{setupCopy.starterDescription}</AppText>
+        {sync.error ? <Notice tone="danger">{sync.error}</Notice> : null}
+        <Button label={setupCopy.save} onPress={() => save(false)} testID="set-up-plan" />
+        {assistantSetup ? (
+          <>
+            <Button label={setupCopy.assistant} tone="secondary" onPress={() => save(true)} />
+            <AppText tone="secondary">{setupCopy.assistantDescription}</AppText>
+          </>
+        ) : null}
+        {[
+          { label: "Strength", value: summary.strength },
+          { label: "Runs", value: summary.runs },
+          { label: "Food", value: summary.food },
+        ].map(({ label, value }) => (
+          <View key={label} accessible accessibilityLabel={`${label}: ${value}`}>
+            <AppText textRole="caption" weight="semibold" tone="muted">
+              {label}
+            </AppText>
+            <AppText weight="medium">{value}</AppText>
+          </View>
+        ))}
+        <AppText textRole="footnote" tone="secondary">
+          {summary.introduction}
+        </AppText>
+      </Card>
+      {openError ? <Notice tone="danger">{openError}</Notice> : null}
       <Button
-        label="Set up my plan"
-        icon="checkmark"
-        fullWidth
+        label="Delete account"
+        tone="danger"
         onPress={() => {
-          const saved = sync.put(defaultSettings(localDate(timezone), timezone), settingsId);
-          setFailed(!saved);
-          haptic(saved ? "success" : "error");
+          setOpenError("");
+          void openAccountDeletion(owner, sync).catch(() =>
+            setOpenError("Fitness could not open the website. Try again."),
+          );
         }}
-        testID="set-up-plan"
       />
+      <Button
+        label="Sign out"
+        tone="plain"
+        onPress={() =>
+          Alert.alert("Sign out of bent Fitness?", signOutMessage(sync.unsaved()), [
+            { text: "Cancel", style: "cancel" },
+            { text: "Sign out", style: "destructive", onPress: () => void signOutAndClearAccount(owner, sync) },
+          ])
+        }
+      />
+    </Screen>
+  );
+}
+
+export function AssistantHandoff({ onDone }: { onDone: () => void }) {
+  const { owner, sync } = useAccount();
+  const [error, setError] = useState("");
+
+  return (
+    <Screen testID="screen-assistant-setup" className="pt-8">
+      <AppText textRole="display" weight="bold" accessibilityRole="header">
+        {setupCopy.assistant}
+      </AppText>
+      <AppText>{setupCopy.assistantDescription}</AppText>
+      <AppText tone="secondary">
+        Continue on the Fitness website to choose and connect an assistant. Sign in with the same account if asked.
+      </AppText>
+      {sync.profilePending ? <Notice tone="warning">{setupCopy.sync}</Notice> : null}
+      {sync.error ? <Notice tone="danger">{sync.error}</Notice> : null}
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <Button
+        label="Continue on the website"
+        disabled={sync.profilePending}
+        onPress={() => {
+          setError("");
+          void openAssistantSetup(owner).catch(() => setError("Fitness could not open the website. Try again."));
+        }}
+      />
+      {sync.profilePending && !sync.saving && !sync.conflict && !sync.rejected ? (
+        <Button label="Retry sync" tone="secondary" onPress={() => void sync.retry()} />
+      ) : null}
+      <Button label="Back to week" tone="plain" onPress={onDone} />
     </Screen>
   );
 }
