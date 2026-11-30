@@ -3264,8 +3264,14 @@ legend {
 .content form > .bent-button--outline {
   margin: 8px 0 20px;
 }
-.settings-form > .bent-field {
+/* Fields directly in the settings form keep the form's 16px rhythm. A field's
+   error stays next to it and takes the gap below instead. */
+.settings-form > .bent-field,
+.settings-form > .field-error {
   margin-bottom: 16px;
+}
+.settings-form > .bent-field:has(+ .field-error) {
+  margin-bottom: 6px;
 }
 
 @media (max-width: 479px) {
