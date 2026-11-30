@@ -2174,6 +2174,7 @@ small,
 }
 .quick-meals {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
   overflow-x: auto;
   margin: 0 calc(-1 * var(--gutter)) 4px;
@@ -2181,8 +2182,10 @@ small,
   list-style: none;
   scrollbar-width: none;
 }
+/* Saved meal cards hold up to 18rem and wrap long names. */
 .quick-meals li {
   flex: none;
+  max-width: min(18rem, 100%);
 }
 .quick-add {
   display: grid;
@@ -2206,9 +2209,10 @@ small,
 }
 .quick-add strong {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 .quick-add strong .icon {
   width: 18px;
@@ -2220,6 +2224,13 @@ small,
 }
 .quick-add small {
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+@supports (margin-top: 1lh) {
+  /* Centres the icon on the name's first line. */
+  .quick-add strong .icon {
+    margin-top: calc((1lh - 18px) / 2);
+  }
 }
 .food-form {
   display: grid;
@@ -2289,6 +2300,7 @@ small,
 .saved-row > :first-child {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .list-row strong,
 .saved-row strong {
