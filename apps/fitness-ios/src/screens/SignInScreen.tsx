@@ -1,8 +1,10 @@
 import { openBrowserAsync } from "expo-web-browser";
+import { clearSignedOutCopy, openAccountDeletion } from "../account/website";
+import { deletionHandoffs } from "../data/storage";
 import { useSetupAvailability } from "../account/setup";
 import { Ket } from "../ui/Ket";
-import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Alert, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { fitnessOrigin, session, signInConfigured } from "../account/AccountProvider";
 import { SignInCancelled } from "../logic/connect";
@@ -34,6 +36,28 @@ export function SignInScreen({ message }: { message?: string }) {
   const { publicSignup } = useSetupAvailability();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletion, setDeletion] = useState(() => deletionHandoffs.first());
+  useEffect(() => {
+    const refresh = () => setDeletion(deletionHandoffs.first());
+    const unsubscribe = deletionHandoffs.subscribe(refresh);
+    refresh();
+    return unsubscribe;
+  }, []);
+
+  async function recoverDeletion(clearOnly: boolean) {
+    if (!deletion || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (clearOnly) await clearSignedOutCopy(deletion);
+      else await openAccountDeletion(deletion.owner);
+    } catch {
+      setError("Fitness could not finish. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function signIn() {
     setBusy(true);
     setError(null);
@@ -86,6 +110,32 @@ export function SignInScreen({ message }: { message?: string }) {
               Sign-in is not set up in this build.
             </Notice>
           )}
+          {deletion ? (
+            <View className="gap-2">
+              <AppText tone="secondary">You opened account deletion on this iPhone.</AppText>
+              <Button
+                label="Resume account deletion"
+                tone="secondary"
+                disabled={busy}
+                onPress={() => void recoverDeletion(false)}
+              />
+              <Button
+                label="Clear the offline copy"
+                tone="plain"
+                disabled={busy}
+                onPress={() =>
+                  Alert.alert(
+                    "Clear the offline copy?",
+                    "This removes the account's saved data and unsynced changes from this iPhone. You can manage the online account on the Fitness website.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      { text: "Clear offline copy", style: "destructive", onPress: () => void recoverDeletion(true) },
+                    ],
+                  )
+                }
+              />
+            </View>
+          ) : null}
           <Button
             label="Sign in"
             onPress={() => void signIn()}

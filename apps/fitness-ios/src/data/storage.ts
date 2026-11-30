@@ -1,5 +1,6 @@
 import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
+import type { DeletionHandoff } from "../account/deletion-handoff";
 import { z } from "zod";
 import { FitnessHealth } from "../../modules/fitness-health";
 import { recordSchema } from "@bent/fitness-contracts/domain";
@@ -34,6 +35,10 @@ function database() {
     );
     CREATE INDEX IF NOT EXISTS pending_owner ON pending (owner, at);
     CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
+    CREATE TABLE IF NOT EXISTS deletion_handoffs (
+      owner TEXT PRIMARY KEY NOT NULL,
+      state TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
   `);
   return db;
@@ -126,6 +131,35 @@ export const deviceValues = {
       key,
       value,
     );
+  },
+};
+
+const handoffListeners = new Set<() => void>();
+export const deletionHandoffs = {
+  subscribe(listener: () => void) {
+    handoffListeners.add(listener);
+    return () => {
+      handoffListeners.delete(listener);
+    };
+  },
+  read(owner: string) {
+    return database().getFirstSync<DeletionHandoff>(
+      "SELECT owner, state FROM deletion_handoffs WHERE owner = ?",
+      owner,
+    );
+  },
+  first() {
+    return database().getFirstSync<DeletionHandoff>(
+      "SELECT owner, state FROM deletion_handoffs ORDER BY rowid LIMIT 1",
+    );
+  },
+  save({ owner, state }: DeletionHandoff) {
+    database().runSync("INSERT INTO deletion_handoffs (owner, state) VALUES (?, ?)", owner, state);
+    for (const listener of handoffListeners) listener();
+  },
+  remove({ owner, state }: DeletionHandoff) {
+    database().runSync("DELETE FROM deletion_handoffs WHERE owner = ? AND state = ?", owner, state);
+    for (const listener of handoffListeners) listener();
   },
 };
 

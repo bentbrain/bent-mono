@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { runDeletionHandoff } from "../src/account/deletion-handoff";
+import type { DeletionHandoff } from "../src/account/deletion-handoff";
 import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
 import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
 
@@ -348,4 +350,60 @@ describe("account session", () => {
       message: expect.stringContaining("could not be removed"),
     });
   });
+});
+
+test("recovers the deleted account after the browser is dismissed and Clerk ends the sign-in", async () => {
+  const owner = "user_deleted";
+  const { oauth, behaviour } = fakeOAuth();
+  const secrets = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: owner });
+  const session = new Session(oauth, secrets.store);
+  await session.restore();
+  const localCopies = new Set([owner, "user_other"]);
+  const handoffs = new Map<string, DeletionHandoff>();
+  const store = {
+    read: (id: string) => handoffs.get(id) ?? null,
+    save: (handoff: DeletionHandoff) => void handoffs.set(handoff.owner, handoff),
+    remove: (handoff: DeletionHandoff) => void handoffs.delete(handoff.owner),
+  };
+  let committedState = "";
+  const state = "ab".repeat(24);
+  await runDeletionHandoff(owner, {
+    store,
+    newState: () => state,
+    async confirm(handoff) {
+      expect(handoffs.get(owner)).toEqual(handoff);
+      // The server committed. The phone lost the response and dismissed Safari.
+      committedState = handoff.state;
+      return false;
+    },
+    async clear() {
+      throw new Error("Dismissal cannot erase local data.");
+    },
+  });
+  behaviour.refresh = "rejected";
+  await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
+  expect(secrets.values.has(keys.owner)).toBe(false);
+  const relaunched = new Session(oauth, secrets.store);
+  await relaunched.restore();
+  expect(relaunched.getState().status).toBe("signedOut");
+
+  const resume = (canClear: boolean) =>
+    runDeletionHandoff(owner, {
+      store,
+      newState: () => {
+        throw new Error("Recovery must reuse the receipt.");
+      },
+      async confirm(handoff) {
+        return handoff.owner === owner && handoff.state === committedState;
+      },
+      async clear(id) {
+        if (canClear) localCopies.delete(id);
+        return canClear;
+      },
+    });
+  await resume(false);
+  expect(handoffs.get(owner)).toEqual({ owner, state });
+  await resume(true);
+  expect(handoffs.has(owner)).toBe(false);
+  expect(localCopies).toEqual(new Set(["user_other"]));
 });
