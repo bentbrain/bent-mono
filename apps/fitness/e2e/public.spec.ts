@@ -40,7 +40,7 @@ test("fails closed without provider configuration and serves installation assets
       expect.objectContaining({ src: "/icon-512.png", sizes: "512x512" }),
     ]),
   });
-  const mascot = page.locator("[data-pebble=default]");
+  const mascot = page.locator("[data-ket=default]");
   await expect(mascot).toBeVisible();
   await expect
     .poll(() =>
@@ -49,31 +49,47 @@ test("fails closed without provider configuration and serves installation assets
       ),
     )
     .toBe(128);
-  const cornerAlpha = await mascot.evaluate((image) => {
+  const artwork = await mascot.evaluate((image) => {
     if (!(image instanceof HTMLImageElement)) return null;
-    const context = document.createElement("canvas").getContext("2d");
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
     if (!context) return null;
     context.drawImage(image, 0, 0);
-    return context.getImageData(0, 0, 1, 1).data[3];
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    let whitePixels = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      if (
+        data[index] === 255 &&
+        data[index + 1] === 255 &&
+        data[index + 2] === 255 &&
+        data[index + 3] === 255
+      ) {
+        whitePixels++;
+      }
+    }
+    return { cornerAlpha: data[3], whitePixels };
   });
-  expect(cornerAlpha).toBe(0);
-  const livePebble = page.locator("canvas[data-pebble-live=default]");
-  await expect(livePebble).toBeHidden();
+  expect(artwork?.cornerAlpha).toBe(0);
+  expect(artwork?.whitePixels).toBeGreaterThan(0);
+  const liveKet = page.locator("canvas[data-ket-live=default]");
+  await expect(liveKet).toBeHidden();
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const supportsWebGL = await livePebble.evaluate(
+  const supportsWebGL = await liveKet.evaluate(
     (canvas) =>
       canvas instanceof HTMLCanvasElement &&
       Boolean(canvas.getContext("webgl")),
   );
   if (supportsWebGL) {
-    await expect(livePebble).toBeVisible();
+    await expect(liveKet).toBeVisible();
     await expect(mascot).toBeHidden();
   } else {
-    await expect(livePebble).toBeHidden();
+    await expect(liveKet).toBeHidden();
     await expect(mascot).toBeVisible();
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(livePebble).toBeHidden();
+  await expect(liveKet).toBeHidden();
   await expect(mascot).toBeVisible();
   for (const src of [
     "/apple-touch-icon.png",
@@ -86,7 +102,7 @@ test("fails closed without provider configuration and serves installation assets
   }
 });
 
-test.describe("Pebble rendering fallback", () => {
+test.describe("Ket rendering fallback", () => {
   test("keeps the still when WebGL fails its first draw", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.addInitScript(() => {
@@ -94,23 +110,23 @@ test.describe("Pebble rendering fallback", () => {
       const draw = gl.drawElements;
       const deleteProgram = gl.deleteProgram;
       gl.drawElements = function (...args) {
-        document.documentElement.dataset.pebbleDrawAttempted = "true";
+        document.documentElement.dataset.ketDrawAttempted = "true";
         this.bindBuffer(this.ELEMENT_ARRAY_BUFFER, null);
         draw.apply(this, args);
       };
       gl.deleteProgram = function (program) {
         deleteProgram.call(this, program);
-        document.documentElement.dataset.pebbleProgramReleased = String(
+        document.documentElement.dataset.ketProgramReleased = String(
           program !== null && !this.isProgram(program),
         );
       };
     });
     await page.goto("/");
     const root = page.locator("html");
-    await expect(root).toHaveAttribute("data-pebble-draw-attempted", "true");
-    await expect(root).toHaveAttribute("data-pebble-program-released", "true");
-    await expect(page.locator("canvas[data-pebble-live=default]")).toBeHidden();
-    await expect(page.locator("[data-pebble=default]")).toBeVisible();
+    await expect(root).toHaveAttribute("data-ket-draw-attempted", "true");
+    await expect(root).toHaveAttribute("data-ket-program-released", "true");
+    await expect(page.locator("canvas[data-ket-live=default]")).toBeHidden();
+    await expect(page.locator("[data-ket=default]")).toBeVisible();
   });
 
   test("releases the program and both shaders when fragment compilation fails", async ({
@@ -131,20 +147,20 @@ test.describe("Pebble rendering fallback", () => {
       gl.deleteShader = function (shader) {
         deleteShader.call(this, shader);
         const flags = document.documentElement.dataset;
-        flags.pebbleShadersDeleted = String(
-          Number(flags.pebbleShadersDeleted ?? 0) + 1,
+        flags.ketShadersDeleted = String(
+          Number(flags.ketShadersDeleted ?? 0) + 1,
         );
       };
       gl.deleteProgram = function (program) {
         deleteProgram.call(this, program);
-        document.documentElement.dataset.pebbleProgramDeleted = "true";
+        document.documentElement.dataset.ketProgramDeleted = "true";
       };
     });
     await page.goto("/");
     const root = page.locator("html");
-    await expect(root).toHaveAttribute("data-pebble-program-deleted", "true");
-    await expect(root).toHaveAttribute("data-pebble-shaders-deleted", "2");
-    await expect(page.locator("[data-pebble=default]")).toBeVisible();
+    await expect(root).toHaveAttribute("data-ket-program-deleted", "true");
+    await expect(root).toHaveAttribute("data-ket-shaders-deleted", "2");
+    await expect(page.locator("[data-ket=default]")).toBeVisible();
   });
 });
 

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-enum PebbleExpression: String {
+enum KetExpression: String {
   case neutral = "default"
   case nudge, focus, rest, wink, celebrate
 
@@ -22,17 +22,18 @@ enum PebbleExpression: String {
   }
 
   func artwork(monochrome: Bool = false) -> Image {
-    guard let url = Bundle.main.url(forResource: "pebble-\(rawValue)", withExtension: "png"),
+    let suffix = monochrome ? "-template" : ""
+    guard let url = Bundle.main.url(forResource: "ket-\(rawValue)\(suffix)", withExtension: "png"),
           let image = UIImage(contentsOfFile: url.path)
     else { return Image(systemName: "dumbbell.fill") }
     return Image(uiImage: image).renderingMode(monochrome ? .template : .original)
   }
 }
 
-/// A transparent mascot with a cutout face that reads in every widget tint.
-struct WidgetPebble: View {
+/// Ket uses a cutout face when the system tints the artwork.
+struct WidgetKet: View {
   @Environment(\.widgetRenderingMode) private var renderingMode
-  let expression: PebbleExpression
+  let expression: KetExpression
   let size: CGFloat
 
   var body: some View {

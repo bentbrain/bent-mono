@@ -53,8 +53,8 @@ apps/fitness-ios/src/config/variants.ts
 # Asset manifests are written by the home asset scripts.
 apps/home/public/models/manifest.json
 apps/home/assets/manifests/
-# The Pebble optimization benchmark writes this compact mesh deterministically.
-packages/fitness-contracts/assets/pebble/live-mesh.json
+# The Ket optimization benchmark writes this compact mesh deterministically.
+packages/fitness-contracts/assets/ket/live-mesh.json
 
 # Agent instructions, including blocks maintained by framework tooling
 **/AGENTS.md

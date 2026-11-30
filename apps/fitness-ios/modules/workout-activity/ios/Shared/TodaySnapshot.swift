@@ -34,6 +34,7 @@ public struct TodaySnapshot: Codable, Equatable {
     /// "planned", "done", "inProgress", "rest" or "missed".
     public var state: String
     public var status: String
+    /// Ket's expression, stored under the original key in version 1 snapshots.
     public var pebble: String?
   }
 

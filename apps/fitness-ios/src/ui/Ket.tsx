@@ -5,25 +5,25 @@ import { NavigationContext } from "@react-navigation/native";
 import { useContext, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, StyleSheet, View } from "react-native";
 import type { ReactNode } from "react";
-import { createPebbleRenderer } from "@bent/fitness-contracts/pebble-live";
-import type { PebbleExpression } from "@bent/fitness-contracts/pebble";
+import { createKetRenderer } from "@bent/fitness-contracts/ket-live";
+import type { KetExpression } from "@bent/fitness-contracts/ket";
 
-import neutral from "@bent/fitness-contracts/pebble-assets/pebble-default.png";
-import nudge from "@bent/fitness-contracts/pebble-assets/pebble-nudge.png";
-import focus from "@bent/fitness-contracts/pebble-assets/pebble-focus.png";
-import rest from "@bent/fitness-contracts/pebble-assets/pebble-rest.png";
-import wink from "@bent/fitness-contracts/pebble-assets/pebble-wink.png";
-import celebrate from "@bent/fitness-contracts/pebble-assets/pebble-celebrate.png";
+import neutral from "@bent/fitness-contracts/ket-assets/ket-default.png";
+import nudge from "@bent/fitness-contracts/ket-assets/ket-nudge.png";
+import focus from "@bent/fitness-contracts/ket-assets/ket-focus.png";
+import rest from "@bent/fitness-contracts/ket-assets/ket-rest.png";
+import wink from "@bent/fitness-contracts/ket-assets/ket-wink.png";
+import celebrate from "@bent/fitness-contracts/ket-assets/ket-celebrate.png";
 
 const assets = { default: neutral, nudge, focus, rest, wink, celebrate };
 
 /** Decorative artwork. The surrounding labels carry the state and action. */
-export function Pebble({
+export function Ket({
   expression = "default",
   size = 28,
   motion = false,
 }: {
-  expression?: PebbleExpression;
+  expression?: KetExpression;
   size?: number;
   motion?: boolean;
 }) {
@@ -54,27 +54,19 @@ export function Pebble({
       style={{ width: size, height: size, flexShrink: 0 }}
       accessible={false}
       contentFit="contain"
-      testID={`pebble-${expression}`}
+      testID={`ket-${expression}`}
     />
   );
   return motion && allowed ? (
-    <LivePebble expression={expression} size={size}>
+    <LiveKet expression={expression} size={size}>
       {image}
-    </LivePebble>
+    </LiveKet>
   ) : (
     image
   );
 }
 
-function LivePebble({
-  expression,
-  size,
-  children,
-}: {
-  expression: PebbleExpression;
-  size: number;
-  children: ReactNode;
-}) {
+function LiveKet({ expression, size, children }: { expression: KetExpression; size: number; children: ReactNode }) {
   const navigation = useContext(NavigationContext);
   const surface = useRef<GLView>(null);
   const look = useRef({ x: 0, y: 0 });
@@ -84,9 +76,9 @@ function LivePebble({
   useEffect(() => {
     if (!context) return;
     const gl = context;
-    let renderer: ReturnType<typeof createPebbleRenderer>;
+    let renderer: ReturnType<typeof createKetRenderer>;
     try {
-      renderer = createPebbleRenderer(gl, expression, { exclusiveContext: true });
+      renderer = createKetRenderer(gl, expression, { exclusiveContext: true });
     } catch {
       setReady(false);
       return;
@@ -155,7 +147,7 @@ function LivePebble({
         ref={surface}
         style={StyleSheet.absoluteFill}
         onContextCreate={setContext}
-        testID={`pebble-live-${expression}`}
+        testID={`ket-live-${expression}`}
       />
       {ready ? null : children}
     </View>

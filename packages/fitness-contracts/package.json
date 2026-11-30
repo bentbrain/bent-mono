@@ -15,9 +15,9 @@
     "./plan": "./src/plan.ts",
     "./proposal": "./src/proposal.ts",
     "./week": "./src/week.ts",
-    "./pebble": "./src/pebble.ts",
-    "./pebble-live": "./src/pebble-live.ts",
-    "./pebble-assets/*": "./assets/pebble/*",
+    "./ket": "./src/ket.ts",
+    "./ket-live": "./src/ket-live.ts",
+    "./ket-assets/*": "./assets/ket/*",
     "./reports": "./src/reports.ts"
   },
   "scripts": {

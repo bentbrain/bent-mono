@@ -35,7 +35,7 @@ final class ScreenTourTests: XCTestCase {
   }
 
   @discardableResult
-  private func assertHeaderHasNoPebble(
+  private func assertHeaderHasNoKet(
     _ title: String, control identifier: String, file: StaticString = #filePath, line: UInt = #line
   ) -> XCUIElement {
     let header = app.navigationBars[title]
@@ -43,8 +43,8 @@ final class ScreenTourTests: XCTestCase {
     let control = header.descendants(matching: .any)[identifier].firstMatch
     XCTAssertTrue(control.exists, "The \(identifier) control is missing from \(title).", file: file, line: line)
     let art = header.descendants(matching: .any)
-      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "pebble-")).firstMatch
-    XCTAssertFalse(art.exists, "Pebble appears in the \(title) navigation bar.", file: file, line: line)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
+    XCTAssertFalse(art.exists, "Ket appears in the \(title) navigation bar.", file: file, line: line)
     return control
   }
 
@@ -364,15 +364,15 @@ final class ScreenTourTests: XCTestCase {
     if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
-    assertHeaderHasNoPebble("Your week", control: "sync-status")
+    assertHeaderHasNoKet("Your week", control: "sync-status")
     capture("header-week")
 
     openTab("Food")
-    let addFood = assertHeaderHasNoPebble("Food", control: "food-add")
+    let addFood = assertHeaderHasNoKet("Food", control: "food-add")
     capture("header-food")
     guard addFood.exists else { return }
     addFood.tap()
-    assertHeaderHasNoPebble("Add food", control: "meal-cancel")
+    assertHeaderHasNoKet("Add food", control: "meal-cancel")
     capture("header-add-food")
   }
 

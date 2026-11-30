@@ -14,12 +14,12 @@ const targetName = "WorkoutActivityExtension";
 const sources = [
   "Extension/WorkoutActivityWidget.swift",
   "Extension/TodayWidget.swift",
-  "Extension/WidgetPebble.swift",
+  "Extension/WidgetKet.swift",
   "Shared/WorkoutActivityAttributes.swift",
   "Shared/TodaySnapshot.swift",
 ];
-const pebbleResources = ["default", "nudge", "focus", "rest", "wink", "celebrate"].map(
-  (expression) => `pebble-${expression}.png`,
+const ketResources = ["default", "nudge", "focus", "rest", "wink", "celebrate"].flatMap(
+  (expression) => [`ket-${expression}.png`, `ket-${expression}-template.png`],
 );
 const deploymentTarget = "16.4";
 const appGroupsKey = "com.apple.security.application-groups";
@@ -158,7 +158,7 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
   project.addTargetDependency(app, [target.uuid]);
 
   // The extension's sources, in a group that points at this module.
-  const group = project.addPbxGroup([...files, ...pebbleResources, "Info.plist", entitlementsFile], targetName, targetName);
+  const group = project.addPbxGroup([...files, ...ketResources, "Info.plist", entitlementsFile], targetName, targetName);
   const main = project.getFirstProject().firstProject.mainGroup;
   project.addToPbxGroup(group.uuid, main);
   // The xcode package writes unset file properties as "undefined"; leave them out.
@@ -170,7 +170,7 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
   }
   project.addBuildPhase(files, "PBXSourcesBuildPhase", "Sources", target.uuid);
   project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
-  project.addBuildPhase(pebbleResources, "PBXResourcesBuildPhase", "Resources", target.uuid);
+  project.addBuildPhase(ketResources, "PBXResourcesBuildPhase", "Resources", target.uuid);
 
   // The app embeds the extension in PlugIns.
   const embed = "Embed Foundation Extensions";
@@ -223,8 +223,8 @@ function withWorkoutActivity(config) {
     async (mod) => {
       const dir = path.join(mod.modRequest.platformProjectRoot, targetName);
       fs.mkdirSync(dir, { recursive: true });
-      for (const resource of pebbleResources) {
-        const source = require.resolve(`@bent/fitness-contracts/pebble-assets/${resource}`);
+      for (const resource of ketResources) {
+        const source = require.resolve(`@bent/fitness-contracts/ket-assets/${resource}`);
         fs.copyFileSync(source, path.join(dir, resource));
       }
       fs.writeFileSync(path.join(dir, "Info.plist"), infoPlist(version, buildNumber, group));

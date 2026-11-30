@@ -1,5 +1,5 @@
-import type { PebbleExpression } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "./Pebble";
+import type { KetExpression } from "@bent/fitness-contracts/ket";
+import { Ket } from "./Ket";
 import type { ComponentRef, ReactNode, Ref } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import type { ScrollViewProps } from "react-native";
@@ -97,10 +97,10 @@ export function Notice({
   tone = "info",
   action,
   testID,
-  pebble,
+  ket,
 }: {
   children: ReactNode;
-  pebble?: PebbleExpression;
+  ket?: KetExpression;
   tone?: keyof typeof noticeTones;
   action?: ReactNode;
   testID?: string;
@@ -112,9 +112,9 @@ export function Notice({
       style={{ borderRadius: shape.control, borderCurve: "continuous" }}
       accessibilityRole={tone === "danger" ? "alert" : undefined}
     >
-      <View className={cn("flex-row gap-2.5", pebble && "items-center")}>
-        {pebble ? (
-          <Pebble expression={pebble} motion size={68} />
+      <View className={cn("flex-row gap-2.5", ket && "items-center")}>
+        {ket ? (
+          <Ket expression={ket} motion size={68} />
         ) : (
           <Symbol name={style.icon} size={18} tintColorClassName={style.tint} />
         )}
@@ -133,18 +133,18 @@ export function EmptyState({
   title,
   body,
   action,
-  pebble,
+  ket,
 }: {
   icon: SFSymbol;
-  pebble?: PebbleExpression;
+  ket?: KetExpression;
   title: string;
   body?: string;
   action?: ReactNode;
 }) {
   return (
     <View className="items-center gap-2 px-6 py-10">
-      {pebble ? (
-        <Pebble expression={pebble} motion size={104} />
+      {ket ? (
+        <Ket expression={ket} motion size={104} />
       ) : (
         <Symbol name={icon} size={40} tintColorClassName="accent-chevron" />
       )}

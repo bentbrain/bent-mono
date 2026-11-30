@@ -21,7 +21,7 @@ import { Bodyweight } from "./bodyweight";
 import { Onboarding, SettingsEditor } from "./settings";
 import { History } from "./history";
 import { Icon } from "./icons";
-import { Pebble } from "./pebble";
+import { Ket } from "./ket";
 import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
@@ -34,8 +34,8 @@ export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
   if (!isLoaded)
     return (
-      <p className="loading pebble-row">
-        <Pebble />
+      <p className="loading ket-row">
+        <Ket />
         Loading account…
       </p>
     );
@@ -45,7 +45,7 @@ function Welcome() {
   const { assistantPlans } = useLoaderData({ from: "__root__" });
   return (
     <main className="landing">
-      <Pebble motion size={148} />
+      <Ket motion size={148} />
       <div className="wordmark">
         bent<span>/</span>fitness
       </div>
@@ -156,7 +156,7 @@ function Account({ owner }: { owner: string }) {
         aria-label="App header"
       >
         <Button
-          className="wordmark pebble-brand"
+          className="wordmark ket-brand"
           render={
             <Link
               to="/"
@@ -165,7 +165,7 @@ function Account({ owner }: { owner: string }) {
             />
           }
         >
-          <Pebble />
+          <Ket />
           bent<span>/</span>fitness
         </Button>
         <div

@@ -28,7 +28,7 @@ struct WorkoutActivityWidget: Widget {
           Label {
             Text(view.leadingTitle).font(.caption.weight(.semibold)).lineLimit(1)
           } icon: {
-            WidgetPebble(expression: view.expression, size: 18)
+            WidgetKet(expression: view.expression, size: 18)
           }
           .foregroundStyle(accentDark)
           .padding(.leading, 4)
@@ -55,11 +55,11 @@ struct WorkoutActivityWidget: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        WidgetPebble(expression: view.expression, size: 18)
+        WidgetKet(expression: view.expression, size: 18)
       } compactTrailing: {
         view.compact.foregroundStyle(view.counting ? accentDark : .primary)
       } minimal: {
-        WidgetPebble(expression: view.expression, size: 18)
+        WidgetKet(expression: view.expression, size: 18)
       }
       .keylineTint(accentDark)
     }
@@ -83,7 +83,7 @@ struct Content {
   /// The countdown to the end of the whole hold, while it runs.
   var finalTimer: ClosedRange<Date>? { counting ? state.finalTimer : nil }
 
-  var expression: PebbleExpression {
+  var expression: KetExpression {
     if ended { return .wink }
     return state.phase == "rest" && counting ? .rest : .focus
   }
@@ -127,7 +127,7 @@ struct LockScreenView: View {
     let tint = scheme == .dark ? accentDark : accent
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 6) {
-        WidgetPebble(expression: view.expression, size: 22)
+        WidgetKet(expression: view.expression, size: 22)
         Text(context.attributes.workoutName).font(.footnote.weight(.semibold)).lineLimit(1)
         Spacer(minLength: 8)
         Text(context.attributes.startedAt, style: .timer)

@@ -1,4 +1,4 @@
-import { workoutCompletedTitle } from "@bent/fitness-contracts/pebble";
+import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
 import { historyNotice } from "../../progress/notice";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { useMemo, useState } from "react";
@@ -58,7 +58,7 @@ export function WorkoutScreen({ route }: StaticScreenProps<{ workoutId: string }
         <EmptyState
           icon="checkmark.seal"
           title={workoutCompletedTitle}
-          pebble="celebrate"
+          ket="celebrate"
           body="View your results in History. Check the save status before closing the app."
           action={
             <Button label="Open history" testID="workout-open-history" onPress={() => openHistory(workout.date)} />

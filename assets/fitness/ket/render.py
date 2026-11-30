@@ -1,4 +1,4 @@
-"""Build Pebble's editable Blender scene and render its expression presets."""
+"""Build Ket's editable Blender scene and render its expression presets."""
 
 import argparse
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ from mathutils import Matrix, Vector
 EYE_SCALE = 1.0
 MIN_EYE_SCALE = 0.65
 MAX_EYE_SCALE = 1.35
-OUTPUT_DIRECTORY = Path("dist") / "pebble-rig"
+OUTPUT_DIRECTORY = Path("dist") / "ket-rig"
 POSE_INTERVAL = 12
 FEATURES = ("Left eye", "Right eye", "Mouth")
 
@@ -416,7 +416,7 @@ def animate_pose_controls(scene, rig):
             rig[control] = float(control == name)
             rig.keyframe_insert(data_path=f'["{control}"]', frame=frame, group="Expression weights")
 
-    rig.animation_data.action.name = "Pebble expression presets"
+    rig.animation_data.action.name = "Ket expression presets"
 
 
 def add_shape_target(part, rig, name, profile, weight):
@@ -463,8 +463,8 @@ def rig_face(rig, cream):
                 property_driver(part, "scale", rig, ("eye_scale",), "eye_scale", axis)
 
 
-def build_pebble(scene, eye_scale):
-    rig = bpy.data.objects.new("Pebble controls", None)
+def build_ket(scene, eye_scale):
+    rig = bpy.data.objects.new("Ket controls", None)
     scene.collection.objects.link(rig)
     rig.empty_display_type = "CIRCLE"
     rig.empty_display_size = 0.20
@@ -474,9 +474,9 @@ def build_pebble(scene, eye_scale):
         description="Width and height multiplier for both eyes in every expression",
     )
 
-    body = flat_material("Pebble body white", "FFFFFF")
-    face = flat_material("Pebble face blue", "0647FF")
-    solid_profile("Pebble body", (BODY, HANDLE_OPENING), body, 0.255, 0.104, rig)
+    body = flat_material("Ket body blue", "0647FF")
+    face = flat_material("Ket face white", "FFFFFF")
+    solid_profile("Ket body", (BODY, HANDLE_OPENING), body, 0.255, 0.104, rig)
     animate_pose_controls(scene, rig)
     rig_face(rig, face)
 
@@ -502,10 +502,10 @@ def make_camera(scene, name, location, scale):
 def build_scene(args):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    scene.name = "Pebble"
+    scene.name = "Ket"
     scene.frame_start = 1
     scene.frame_end = max(POSE_FRAMES.values())
-    build_pebble(scene, args.eye_scale)
+    build_ket(scene, args.eye_scale)
 
     front = make_camera(scene, "Front", (0, 0, 8), 3.20)
     alternate = make_camera(scene, "Three-quarter", (3.8, 1.65, 7.3), 3.36)
@@ -549,6 +549,30 @@ def parse_args():
     return args
 
 
+def render_still(scene, expression, output):
+    scene.frame_set(POSE_FRAMES[expression])
+    scene.render.filepath = str(output)
+    camera = scene.camera
+    original_lens = camera.data.lens
+    original_view = None
+    try:
+        if expression == "nudge" and camera.name == "Front":
+            # Orbit the close-up camera so both eyes sit within the blue outline.
+            original_view = camera.matrix_world.copy()
+            yaw = Matrix.Rotation(radians(9), 4, "Y")
+            pitch = Matrix.Rotation(radians(-4), 4, "X")
+            camera.matrix_world = pitch @ yaw @ original_view
+            if camera.data.type == "PERSP":
+                # Pull back to soften perspective and lengthen the lens to keep the framing.
+                camera.matrix_world @= Matrix.Translation((0, 0, 0.4))
+                camera.data.lens *= 4 / 3
+        bpy.ops.render.render(write_still=True)
+    finally:
+        if original_view is not None:
+            camera.matrix_world = original_view
+            camera.data.lens = original_lens
+
+
 def main():
     args = parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -556,15 +580,13 @@ def main():
     if not args.no_blend:
         bpy.context.preferences.filepaths.save_version = 0
         scene.render.filepath = "//"
-        bpy.ops.wm.save_as_mainfile(filepath=str(args.out / "pebble.blend"))
+        bpy.ops.wm.save_as_mainfile(filepath=str(args.out / "ket.blend"))
 
     suffix = "-three-quarter" if args.view == "three-quarter" else ""
-    for name, frame in POSE_FRAMES.items():
+    for name in POSE_FRAMES:
         if args.expression and name != args.expression:
             continue
-        scene.frame_set(frame)
-        scene.render.filepath = str(args.out / f"pebble-{name}{suffix}.png")
-        bpy.ops.render.render(write_still=True)
+        render_still(scene, name, args.out / f"ket-{name}{suffix}.png")
 
 
 if __name__ == "__main__":

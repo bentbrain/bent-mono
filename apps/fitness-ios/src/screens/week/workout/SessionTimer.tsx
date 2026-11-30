@@ -1,5 +1,5 @@
-import { timerPebble } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "../../../ui/Pebble";
+import { timerKet } from "@bent/fitness-contracts/ket";
+import { Ket } from "../../../ui/Ket";
 import { Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -94,7 +94,7 @@ export function SessionTimer({
         style={{ borderRadius: shape.card, borderCurve: "continuous" }}
       >
         <View className="flex-row items-end gap-4">
-          <Pebble expression={timerPebble(rest > 0, restDone)} size={36} />
+          <Ket expression={timerKet(rest > 0, restDone)} size={36} />
           <View
             className="flex-1 gap-0.5"
             accessible

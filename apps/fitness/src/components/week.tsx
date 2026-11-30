@@ -1,5 +1,5 @@
-import { dayPebble } from "@bent/fitness-contracts/pebble";
-import { Pebble } from "./pebble";
+import { dayKet } from "@bent/fitness-contracts/ket";
+import { Ket } from "./ket";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -229,9 +229,9 @@ function ResumePanel({ record }: { record: RecordEntry }) {
         <span className="status-pill">Workout in progress</span>{" "}
         {formatDate(record.data.date)}
       </p>
-      <div className="pebble-day-heading">
+      <div className="ket-day-heading">
         <h2>{record.data.name}</h2>
-        <Pebble expression={dayPebble("inProgress")} motion size={84} />
+        <Ket expression={dayKet("inProgress")} motion size={84} />
       </div>
       <p className="now-meta">
         <span role="timer" aria-label="Elapsed time">
@@ -316,9 +316,9 @@ function DayPanel({ day }: { day: string }) {
           <p className="now-label">
             {label} <span className="status-pill">{info.status}</span>
           </p>
-          <div className="pebble-day-heading">
+          <div className="ket-day-heading">
             <h2>{info.name}</h2>
-            <Pebble expression={dayPebble(info.state)} motion size={84} />
+            <Ket expression={dayKet(info.state)} motion size={84} />
           </div>
           {recorded ? (
             <>

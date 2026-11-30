@@ -1,8 +1,8 @@
-import { createPebbleRenderer } from "../../../packages/fitness-contracts/src/pebble-live";
-import type { PebbleGeometry } from "../../../packages/fitness-contracts/src/pebble-live";
-import type { PebbleExpression } from "../../../packages/fitness-contracts/src/pebble";
+import { createKetRenderer } from "../../../packages/fitness-contracts/src/ket-live";
+import type { KetGeometry } from "../../../packages/fitness-contracts/src/ket-live";
+import type { KetExpression } from "../../../packages/fitness-contracts/src/ket";
 
-const expressions: PebbleExpression[] = [
+const expressions: KetExpression[] = [
   "default",
   "nudge",
   "focus",
@@ -26,9 +26,9 @@ function seededRandom() {
   };
 }
 
-function benchmarkPebble(
-  reference: PebbleGeometry,
-  candidates: Record<string, PebbleGeometry>,
+function benchmarkKet(
+  reference: KetGeometry,
+  candidates: Record<string, KetGeometry>,
 ) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl", {
@@ -38,13 +38,13 @@ function benchmarkPebble(
   if (!context) throw new Error("WebGL is required to qualify the asset.");
   const gl = context;
 
-  function capture(geometry: PebbleGeometry) {
+  function capture(geometry: KetGeometry) {
     const frames: Uint8Array[] = [];
     for (const size of [128, 296]) {
       canvas.width = size;
       canvas.height = size;
       for (const expression of expressions) {
-        const renderer = createPebbleRenderer(gl, expression, {
+        const renderer = createKetRenderer(gl, expression, {
           geometry,
           random: seededRandom(),
         });
@@ -55,7 +55,7 @@ function benchmarkPebble(
               renderer.draw(time, { x, y });
             gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             if (!pixels.some((value, i) => i % 4 === 3 && value === 255)) {
-              throw new Error("A frame did not render Pebble.");
+              throw new Error("A frame did not render Ket.");
             }
             frames.push(pixels);
           }
@@ -67,9 +67,9 @@ function benchmarkPebble(
     return frames;
   }
 
-  function frameTime(geometry: PebbleGeometry) {
+  function frameTime(geometry: KetGeometry) {
     canvas.width = canvas.height = 296;
-    const renderer = createPebbleRenderer(gl, "default", {
+    const renderer = createKetRenderer(gl, "default", {
       geometry,
       random: seededRandom(),
     });
@@ -123,4 +123,4 @@ function benchmarkPebble(
   });
 }
 
-Object.assign(window, { benchmarkPebble });
+Object.assign(window, { benchmarkKet });

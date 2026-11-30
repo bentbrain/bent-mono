@@ -247,7 +247,7 @@ export function HistoryScreen() {
           key={completedWorkout}
           tone="success"
           testID="history-notice"
-          pebble={completedWorkout ? "celebrate" : undefined}
+          ket={completedWorkout ? "celebrate" : undefined}
         >
           {notice.message}
         </Notice>

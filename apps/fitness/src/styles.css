@@ -3550,26 +3550,26 @@ legend {
 }
 
 /* The transparent artwork sits alongside its text label. */
-.pebble {
+.ket {
   display: inline-block;
   flex: none;
   vertical-align: middle;
 }
-.pebble-brand,
-.pebble-row {
+.ket-brand,
+.ket-row {
   display: inline-flex;
   align-items: center;
 }
-.pebble-brand > .pebble {
+.ket-brand > .ket {
   margin-inline-end: 7px;
 }
-.pebble-row {
+.ket-row {
   gap: 10px;
 }
-.pebble-row > :is(h1, h2) {
+.ket-row > :is(h1, h2) {
   margin: 0;
 }
-.pebble-completion {
+.ket-completion {
   padding: 8px 12px;
   border-radius: var(--radius-md);
   background: var(--done-soft);
@@ -3577,24 +3577,24 @@ legend {
   font-weight: 650;
 }
 
-.pebble-live {
+.ket-live {
   position: relative;
   display: inline-flex;
   flex: none;
 }
-.pebble-live canvas {
+.ket-live canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: pan-y;
 }
-.pebble-day-heading {
+.ket-day-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.pebble-day-heading > h2 {
+.ket-day-heading > h2 {
   margin: 0;
 }
