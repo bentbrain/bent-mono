@@ -199,6 +199,10 @@ export function AppIndex() {
                   type="button"
                   id={`${app.id}-title`}
                   data-app-id={app.id}
+                  data-ph-capture-attribute-interaction={
+                    open ? "collapse_app" : "expand_app"
+                  }
+                  data-ph-capture-attribute-app_id={app.id}
                   aria-expanded={open}
                   aria-controls={panelId}
                   onClick={() => toggle(app.id)}
