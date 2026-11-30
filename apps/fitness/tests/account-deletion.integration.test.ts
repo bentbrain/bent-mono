@@ -1,3 +1,5 @@
+import postgres from "postgres";
+import { setDatabaseForTests } from "../src/server/db";
 import { storeContractForTests } from "./stored-contract";
 import { fencedName, fencedTables } from "../src/server/fence";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
@@ -300,6 +302,76 @@ test.skipIf(!configured)(
       }
     } finally {
       await storeContractForTests(4);
+      fake.users.delete(owner);
+      fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "a restricted runtime role can erase data, recover receipts and retry Clerk deletion",
+  async () => {
+    const owner = "user_restricted_deletion";
+    const other = "user_restricted_untouched";
+    const state = "ef".repeat(24);
+    const admin = isolated.pool();
+    const url = new URL(isolated.url);
+    const schema = url.searchParams.get("search_path");
+    if (!schema)
+      throw new Error("Use an isolated schema for the restricted role.");
+    const role = "fitness_erase_" + crypto.randomUUID().replaceAll("-", "");
+    const previousSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-deletion-cron-secret";
+    await seed(owner);
+    await seed(other);
+    await admin`CREATE ROLE ${admin(role)} LOGIN PASSWORD 'synthetic'`;
+    url.username = role;
+    url.password = "synthetic";
+    const runtime = postgres(url.href, { max: 2, prepare: false });
+    try {
+      // Grant only the privileges documented for records and deletion.
+      await admin`GRANT USAGE ON SCHEMA ${admin(schema)} TO ${admin(role)}`;
+      await admin`GRANT SELECT, UPDATE ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_accounts, fitness_records, fitness_operations, fitness_plan_proposals TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT ON fitness_account_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples, fitness_device_enrollments,
+      fitness_device_sequences, fitness_device_issuance_leases, fitness_illustration_reports TO ${admin(role)}`;
+      setDatabaseForTests(runtime);
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      await expectStoredRows(owner, 0);
+      await expectStoredRows(other, 1);
+
+      // Only the test's admin connection forces a receipt to expire.
+      await admin`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest, expires_at)
+      VALUES(sha256(convert_to('expired receipt', 'UTF8')), sha256(convert_to(${other}, 'UTF8')), now())`;
+      fake.browserUser = "";
+      fake.userDeletionFails = false;
+      const response = await handleDeletionCron(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer test-deletion-cron-secret" },
+        }),
+      );
+      expect(await response.json()).toEqual({ completed: 1 });
+      expect(fake.deletedUsers).toEqual(new Set([owner]));
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
+      const expired =
+        await admin`SELECT 1 FROM fitness_account_deletion_receipts WHERE expires_at <= now()`;
+      expect(expired.length).toBe(0);
+    } finally {
+      setDatabaseForTests(admin);
+      await runtime.end();
+      await admin`DROP OWNED BY ${admin(role)}`;
+      await admin`DROP ROLE ${admin(role)}`;
+      if (previousSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previousSecret;
       fake.users.delete(owner);
       fake.users.delete(other);
     }

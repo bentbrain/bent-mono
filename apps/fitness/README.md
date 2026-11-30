@@ -76,6 +76,22 @@ Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops
 
 Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and account access before runtime qualification, and apply `schema.sql` to that database through the reviewed release procedure first. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner, with every privilege. A runtime role that doesn't own them needs `SELECT` and `UPDATE` on `fitness_records_contract`, since each load and save reads it `FOR SHARE`; `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`; `SELECT` on `fitness_account_deletions` and `fitness_pending_clerk_deletions`; and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals` under their names for the stored contract. `/api/contract` answers `503` until it has them. It is additive and safe to run again. Exports and illustration reports read the `fitness_illustration_reports` table, so apply the schema before releasing a website that has them, and send a report and download an export from the staged website during qualification. Release that website before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
 
+### Account deletion database grants
+
+A runtime role that does not own the tables needs the record sync privileges above and the following grants for account deletion. Run these as the table owner with the Fitness schema on the search path. Replace `fitness_runtime` with the role in the runtime `DATABASE_URL`.
+
+```sql
+GRANT INSERT ON fitness_account_deletions TO fitness_runtime;
+GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO fitness_runtime;
+GRANT INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO fitness_runtime;
+GRANT DELETE ON fitness_accounts TO fitness_runtime;
+GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples,
+  fitness_device_enrollments, fitness_device_sequences,
+  fitness_device_issuance_leases, fitness_illustration_reports TO fitness_runtime;
+```
+
+If the database retains tables for an earlier records contract, also grant `SELECT` and `DELETE` on those versions of `fitness_records`, `fitness_operations` and `fitness_plan_proposals`. Both record sync and deletion need `USAGE` on the Fitness schema. `/api/contract` checks record sync privileges. During account deletion qualification, verify erasure, receipt recovery and scheduled retry with a disposable account using the runtime role.
+
 ### Records contract
 
 The database holds the records contract Fitness stores, in `fitness_records_contract`, and every deployment serves it as the oldest contract pages and iPhone builds must read. A deployment serves at least contract 4. It refuses record loads and saves while the stored contract is newer than `appContract` in `packages/fitness-contracts/src/app.ts`, asking pages to reload, iPhone builds to update and assistants to try again, and while the database holds no stored contract. `GET /api/contract` reports `{"highest", "minimum", "deployment", "database"}`: the highest contract the deployment understands, the minimum it serves now, the Vercel deployment that answered and the identity of the database it reads. It answers `503` in both of those cases, until `schema.sql` adds `database_id`, which loads and saves don't read, and while the role it connects as lacks a privilege loads and saves need. A staged deployment uses the production database, so it serves the same records as production. While the stored contract is 4, a deployment that understands 5 serves contract 4 pages and builds, refuses saves that use the exercises contract 5 added, and leaves them out of the routine editor, the switch from a written exercise and the assistant tools, as the iPhone app does. A page answered by a deployment from before contract 5, whose loads leave out the contract and which refuses the page's saves, asks to be reloaded and keeps its changes in the browser.
