@@ -132,9 +132,8 @@ describe("the widget snapshot", () => {
       pebble: "focus",
     });
     expect(started.plan.detail).toMatch(/^0\/\d+ sets handled$/);
-    // A run on a strength day is recorded activity, not the planned session.
     const other = first(widgetSnapshot(settings, [record(run(monday))], at("2026-11-23T12:00:00Z"), scheme));
-    expect(other.plan).toMatchObject({ title: "Strength A", state: "done", status: "Activity recorded" });
+    expect(other.plan).toMatchObject({ title: "Strength A", state: "planned", status: "Planned", pebble: "nudge" });
   });
 
   test("follows dated plans from the Week tab", () => {

@@ -1,11 +1,12 @@
 import {
   addDays,
+  formatDate,
   formatShortDate,
   reorganiseDays,
   sameData,
   scheduled,
 } from "./domain";
-import type { Entity, RecordEntry, Settings } from "./domain";
+import type { DayActivity, Entity, RecordEntry, Settings } from "./domain";
 
 /*
  * Week rules the website and the iPhone app share: weekly plan progress and
@@ -26,6 +27,54 @@ export function sessionName(plan: Plan) {
     : plan.type === "run"
       ? "Easy run"
       : "Rest";
+}
+
+export type DayState = "done" | "missed" | "planned" | "rest";
+
+/** The planned session's status and any training recorded on the day. */
+export function dayInfo(
+  settings: Settings,
+  activity: Map<string, DayActivity>,
+  day: string,
+  today: string,
+) {
+  const plan = scheduled(settings, day);
+  const done = activity.get(day);
+  const completed =
+    (plan.type === "strength" && done?.strength) ||
+    (plan.type === "run" && done?.run);
+  const activeRest = plan.type === "rest" && (done?.strength || done?.run);
+  const state: DayState =
+    completed || activeRest
+      ? "done"
+      : plan.type === "rest"
+        ? "rest"
+        : day < today
+          ? "missed"
+          : "planned";
+  const status = {
+    done: completed ? "Done" : "Activity recorded",
+    rest: "Rest day",
+    missed: "Not recorded",
+    planned: "Planned",
+  }[state];
+  return { plan, name: sessionName(plan), state, status, done };
+}
+
+/** The recorded activity, including on days when the plan still needs doing. */
+export function recordedText(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  today: string,
+) {
+  const { done } = info;
+  if (!done?.strength && !done?.run) return null;
+  const kind = done.strength
+    ? done.run
+      ? "Strength and run"
+      : "Strength workout"
+    : "Run";
+  return `${kind} recorded ${day === today ? "today" : `on ${formatDate(day)}`}.`;
 }
 
 /**

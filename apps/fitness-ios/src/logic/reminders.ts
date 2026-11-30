@@ -87,9 +87,9 @@ export function reminderText(
   // Corrections apply first, so a removed workout frees its day and a moved one counts on its new date.
   const training = trainingRecords(records);
   const info = dayInfo(settings, completedActivity(training), day, day);
-  // A day with a recorded or started session needs no reminder.
+  // A completed plan, an active rest day or a workout in progress needs no reminder.
   if (info.state === "done") return null;
-  if (training.some(({ data }) => data.kind === "workout" && data.date === day)) return null;
+  if (training.some(({ data }) => data.kind === "workout" && !data.finishedAt && data.date === day)) return null;
   const { title, detail } = sessionText(info);
   if (info.plan.type === "strength") return { title: `Today: ${title}`, body: detail ?? "Strength session" };
   if (info.plan.type === "run")

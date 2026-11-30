@@ -139,8 +139,13 @@ describe("reminderText", () => {
     expect(reminderText(settings, [record(run("2026-11-24"))], "2026-11-24", false)).toBeNull();
     // A run on a rest day counts as activity, as the Week tab shows it.
     expect(reminderText(settings, [record(run("2026-11-26"))], "2026-11-26", true)).toBeNull();
-    // A run on a strength day leaves the strength session to do, but the Week tab shows the day as done.
-    expect(reminderText(settings, [record(run("2026-11-23"))], "2026-11-23", false)).toBeNull();
+  });
+
+  test("keeps the reminder when a different type of session was recorded", () => {
+    expect(reminderText(settings, [record(run("2026-11-23"))], "2026-11-23", false)?.title).toBe("Today: Strength A");
+    expect(reminderText(settings, [record(workout("2026-11-24", true))], "2026-11-24", false)?.title).toBe(
+      "Today: Easy run",
+    );
   });
 
   test("follows corrections: a removed workout frees its day and a moved one counts on its new date", () => {

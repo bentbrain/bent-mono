@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { completedActivity, createWorkout, defaultSettings } from "@bent/fitness-contracts/domain";
+import { createWorkout, defaultSettings } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import {
   activeWorkout,
   boardLabel,
-  dayInfo,
   editStatus,
   isDay,
   parseRun,
   planAction,
   planRoutine,
-  recordedText,
   recordedWorkout,
   rotationNote,
   runForm,
@@ -56,36 +54,11 @@ describe("days", () => {
     expect(isDay(undefined)).toBe(false);
   });
 
-  test("dayInfo follows the plan and the records", () => {
-    const today = "2026-11-25";
-    const records = [record(finishedWorkout("2026-11-23")), record(run("2026-11-26"))];
-    const activity = completedActivity(records);
-    const done = dayInfo(settings, activity, "2026-11-23", today);
-    expect(done).toMatchObject({ name: "Strength A", status: "Done", state: "done", completed: true });
-    const missed = dayInfo(settings, activity, "2026-11-24", today);
-    expect(missed).toMatchObject({ name: "Easy run", status: "Not recorded", state: "missed" });
-    const planned = dayInfo(settings, activity, "2026-11-25", today);
-    expect(planned).toMatchObject({ name: "Strength B", status: "Planned", state: "planned" });
-    // A run on a rest day counts as other activity.
-    const other = dayInfo(settings, activity, "2026-11-26", today);
-    expect(other).toMatchObject({ name: "Rest", status: "Activity recorded", state: "done", other: true });
-    const rest = dayInfo(settings, activity, "2026-11-29", today);
-    expect(rest).toMatchObject({ status: "Rest day", state: "rest" });
-  });
-
   test("boardLabel splits strength routine names", () => {
     expect(boardLabel("strength", "Strength A")).toEqual(["Strength", "A"]);
     expect(boardLabel("strength", "Legs")).toEqual(["Legs", ""]);
     expect(boardLabel("run", "Easy run")).toEqual(["Run", ""]);
     expect(boardLabel("rest", "Rest")).toEqual(["Rest", ""]);
-  });
-
-  test("recordedText names what was recorded", () => {
-    const records = [record(finishedWorkout("2026-11-23")), record(run("2026-11-23"))];
-    const info = dayInfo(settings, completedActivity(records), "2026-11-23", "2026-11-24");
-    expect(recordedText(info, "2026-11-23", "2026-11-24")).toBe("Strength and run recorded on Mon 23 Nov 2026.");
-    const runOnly = dayInfo(settings, completedActivity([record(run("2026-11-24"))]), "2026-11-24", "2026-11-24");
-    expect(recordedText(runOnly, "2026-11-24", "2026-11-24")).toBe("Run recorded today.");
   });
 });
 

@@ -39,7 +39,8 @@ export function DayPanel({ day }: { day: string }) {
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
   const routine = plan.type === "strength" ? plan.routine : undefined;
-  const recorded = info.completed || info.other;
+  const done = info.state === "done";
+  const recorded = recordedText(info, day, today);
 
   const openHistory = () => {
     setDate(day);
@@ -95,19 +96,7 @@ export function DayPanel({ day }: { day: string }) {
             </AppText>
             <Ket expression={dayKet(info.state)} motion size={84} />
           </View>
-          {recorded ? (
-            <>
-              <Body>{recordedText(info, day, today)}</Body>
-              <Button
-                label="View results"
-                tone="secondary"
-                icon="list.bullet.clipboard"
-                onPress={openHistory}
-                testID="view-results"
-              />
-              {next}
-            </>
-          ) : routine ? (
+          {done ? null : routine ? (
             <>
               <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                 <AppText textRole="footnote" tone="muted">
@@ -179,9 +168,22 @@ export function DayPanel({ day }: { day: string }) {
               ) : null}
             </>
           )}
+          {recorded ? (
+            <>
+              <Body>{recorded}</Body>
+              <Button
+                label="View results"
+                tone="secondary"
+                icon="list.bullet.clipboard"
+                onPress={openHistory}
+                testID="view-results"
+              />
+              {done ? next : null}
+            </>
+          ) : null}
         </Card>
       )}
-      {routine && !recorded ? (
+      {routine && !done ? (
         <ListSection title={`${routine.name} exercises`} testID="day-exercises">
           {routine.exercises.map((exercise, index) => (
             <ListRow

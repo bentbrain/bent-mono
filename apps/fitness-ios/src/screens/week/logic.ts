@@ -10,8 +10,8 @@ import {
   sessionMinutes,
   trainingRecords,
 } from "@bent/fitness-contracts/domain";
-import type { DayActivity, Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
-import { sessionName } from "@bent/fitness-contracts/week";
+import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { dayInfo } from "@bent/fitness-contracts/week";
 import { runText } from "../../logic/format";
 
 /*
@@ -21,33 +21,12 @@ import { runText } from "../../logic/format";
  * `@bent/fitness-contracts/week`.
  */
 
-export type DayState = "done" | "missed" | "planned" | "rest";
+export { dayInfo, recordedText } from "@bent/fitness-contracts/week";
+export type { DayState } from "@bent/fitness-contracts/week";
 
 /** Whether a value is a calendar day such as 2026-11-27. */
 export function isDay(value: string | undefined): value is string {
   return z.iso.date().safeParse(value).success;
-}
-
-/** What a day holds in the repeating week and what was recorded on it. */
-export function dayInfo(settings: Settings, activity: Map<string, DayActivity>, day: string, today: string) {
-  const plan = scheduled(settings, day);
-  const done = activity.get(day);
-  const completed =
-    plan.type === "strength" ? Boolean(done?.strength) : plan.type === "run" ? Boolean(done?.run) : false;
-  const other = !completed && Boolean(done?.strength || done?.run);
-  const name = sessionName(plan);
-  const status = completed
-    ? "Done"
-    : other
-      ? "Activity recorded"
-      : plan.type === "rest"
-        ? "Rest day"
-        : day < today
-          ? "Not recorded"
-          : "Planned";
-  const state: DayState =
-    completed || other ? "done" : plan.type === "rest" ? "rest" : day < today ? "missed" : "planned";
-  return { plan, done, completed, other, name, status, state };
 }
 
 export type DayInfo = ReturnType<typeof dayInfo>;
@@ -83,13 +62,6 @@ export function boardLabel(type: string, name: string): [string, string] {
   if (type === "run") return ["Run", ""];
   const match = /^Strength\s+(.+)$/.exec(name);
   return match ? ["Strength", match[1] ?? ""] : [name, ""];
-}
-
-/** What was recorded on a day, as the day panel words it. */
-export function recordedText(info: DayInfo, day: string, today: string) {
-  const kind =
-    info.done?.strength && info.done.run ? "Strength and run" : info.done?.strength ? "Strength workout" : "Run";
-  return `${kind} recorded ${day === today ? "today" : `on ${formatDate(day)}`}.`;
 }
 
 /** The unfinished workout, if one is in progress. Only one runs at a time. */
