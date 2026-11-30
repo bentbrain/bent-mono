@@ -1,26 +1,82 @@
-CREATE TABLE IF NOT EXISTS fitness_accounts (
+-- Fitness's tables, in the schema FITNESS_DATABASE_SCHEMA names, or public.
+-- Apply it with `bun run db:migrate`, which writes that schema in place of
+-- {{schema}}. It is additive and safe to run again.
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_accounts (
   owner_id text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 -- The records contract (X-Fitness-Contract) Fitness stores records up to,
 -- which is also the oldest contract it serves. It has one row. Each
 -- deployment reads it in the same transaction as each load and save, and
--- refuses records while it is newer than the deployment understands. It
--- only goes up.
-CREATE TABLE IF NOT EXISTS fitness_records_contract (
-  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  contract integer NOT NULL CHECK (contract > 0)
-);
-INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;
--- The database's identity, generated once, which /api/contract reports so
--- a deployment's database can be told apart. Nothing changes it.
-ALTER TABLE fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid NOT NULL DEFAULT gen_random_uuid();
--- Records, the save receipts that hold copies of them, and plan proposals,
--- which name exercises, are named for the stored records contract: their
--- own names up to contract 4, then <name>_c<contract>, as
--- src/server/fence.ts describes. This block creates them under the names
--- for the stored contract.
---
+-- refuses records while it is newer than the deployment understands. The
+-- write guard below refuses writes from code that declares an older one.
+-- Only scripts/contract-raise.ts changes it, and only upward.
+-- A new installation starts at contract 4. An existing table without its
+-- row stops the migration: the records it describes may need a newer
+-- contract, so restore the table together with them.
+DO $contract$
+DECLARE
+  stored_floor integer;
+BEGIN
+  IF to_regclass('{{schema}}.fitness_records_contract') IS NULL THEN
+    IF to_regclass('{{schema}}.fitness_records') IS NOT NULL
+      OR to_regclass('{{schema}}.fitness_operations') IS NOT NULL
+      OR to_regclass('{{schema}}.fitness_plan_proposals') IS NOT NULL
+      OR to_regclass('{{schema}}.fitness_health_samples') IS NOT NULL THEN
+      RAISE EXCEPTION 'fitness_records_contract is missing. Restore the table together with the records, then apply schema.sql again.';
+    END IF;
+    CREATE TABLE {{schema}}.fitness_records_contract (
+      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+      contract integer NOT NULL CHECK (contract > 0)
+    );
+    INSERT INTO {{schema}}.fitness_records_contract(singleton, contract) VALUES (true, 4);
+  ELSIF NOT EXISTS (SELECT 1 FROM {{schema}}.fitness_records_contract WHERE singleton) THEN
+    RAISE EXCEPTION 'fitness_records_contract has no row, so Fitness can''t tell which records contract its records use. Restore the table together with the records, then apply schema.sql again.';
+  END IF;
+  -- Keep the last raised minimum outside the contract table so a
+  -- partial restore cannot make an older contract writable.
+  IF to_regprocedure('{{schema}}.fitness_contract_floor()') IS NULL THEN
+    SELECT CASE WHEN contract >= 5 THEN contract ELSE 1 END INTO stored_floor
+    FROM {{schema}}.fitness_records_contract WHERE singleton;
+    EXECUTE format(
+      'CREATE FUNCTION {{schema}}.fitness_contract_floor() RETURNS integer LANGUAGE sql IMMUTABLE RETURN %s',
+      stored_floor
+    );
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM {{schema}}.fitness_records_contract
+    WHERE singleton AND contract < {{schema}}.fitness_contract_floor()
+  ) THEN
+    RAISE EXCEPTION 'The stored records contract is below the last raise. Restore it together with the records.';
+  END IF;
+END
+$contract$;
+
+-- A legacy migration seeds contract 4 with INSERT ON CONFLICT DO NOTHING.
+-- Check actual inserts so a normal migration against an intact row still works.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_check_contract_insert()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.contract < {{schema}}.fitness_contract_floor() THEN
+    RAISE EXCEPTION 'The stored records contract is below the last raise. Restore it together with the records.'
+      USING ERRCODE = 'FC002';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_check_contract_insert
+AFTER INSERT ON {{schema}}.fitness_records_contract
+FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_check_contract_insert();
+-- The database's identity, generated once, so a contract raise can tell
+-- whether production reads the database it raises. Nothing changes it.
+ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid NOT NULL DEFAULT gen_random_uuid();
+-- The TestFlight build a raise named, and when the contract last changed.
+ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS testflight_build integer CHECK (testflight_build > 0);
+ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS raised_at timestamptz NOT NULL DEFAULT now();
+-- A random value each raise run stores first, which production's
+-- /api/contract must then report, so the raise knows production reads
+-- this very database rather than a copy of it. Only the raise writes it.
+ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS raise_nonce uuid;
 -- fitness_records holds each synced record. fitness_operations holds each
 -- save's result by its operation ID, so repeating a save returns it.
 -- fitness_plan_proposals holds training plans assistants propose for the
@@ -28,50 +84,40 @@ ALTER TABLE fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid N
 -- dismisses it, or a newer proposal replaces it; an account has at most
 -- one pending proposal. plan holds the proposal as storedPlanSchema in
 -- @bent/fitness-contracts/proposal describes it.
-DO $fenced$
-DECLARE
-  stored integer := (SELECT contract FROM fitness_records_contract WHERE singleton);
-  suffix text := CASE WHEN stored >= 5 THEN '_c' || stored ELSE '' END;
-  records text := 'fitness_records' || suffix;
-  operations text := 'fitness_operations' || suffix;
-  proposals text := 'fitness_plan_proposals' || suffix;
-BEGIN
-  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
-    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-    id uuid NOT NULL,
-    revision integer NOT NULL CHECK (revision > 0),
-    data jsonb,
-    deleted boolean NOT NULL DEFAULT false,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (owner_id,id),
-    CHECK ((deleted AND data IS NULL) OR (NOT deleted AND data IS NOT NULL))
-  )$sql$, records);
-  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
-    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-    id uuid NOT NULL,
-    fingerprint text NOT NULL,
-    result jsonb NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (owner_id,id)
-  )$sql$, operations);
-  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON %I(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight'$sql$, records);
-  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON %I(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL$sql$, records);
-  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON %I(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection'$sql$, records);
-  EXECUTE format($sql$CREATE TABLE IF NOT EXISTS %I (
-    owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
-    id uuid NOT NULL,
-    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
-    plan jsonb NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    decided_at timestamptz,
-    PRIMARY KEY (owner_id,id),
-    CHECK ((status = 'pending') = (decided_at IS NULL))
-  )$sql$, proposals);
-  EXECUTE format($sql$CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON %I(owner_id) WHERE status = 'pending'$sql$, proposals);
-END
-$fenced$;
-CREATE TABLE IF NOT EXISTS fitness_photos (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_records (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
+  id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision > 0),
+  data jsonb,
+  deleted boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_id,id),
+  CHECK ((deleted AND data IS NULL) OR (NOT deleted AND data IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_operations (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
+  id uuid NOT NULL,
+  fingerprint text NOT NULL,
+  result jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON {{schema}}.fitness_records(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight';
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON {{schema}}.fitness_records(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON {{schema}}.fitness_records(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection';
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
+  id uuid NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
+  plan jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  PRIMARY KEY (owner_id,id),
+  CHECK ((status = 'pending') = (decided_at IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON {{schema}}.fitness_plan_proposals(owner_id) WHERE status = 'pending';
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   id uuid NOT NULL,
   name text NOT NULL,
   content_type text NOT NULL CHECK (content_type IN ('image/jpeg','image/png','image/webp')),
@@ -81,8 +127,8 @@ CREATE TABLE IF NOT EXISTS fitness_photos (
 );
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
 -- that record's date and revision, and a run sample's distance and duration.
-CREATE TABLE IF NOT EXISTS fitness_health_samples (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   sample text NOT NULL,
   record_id uuid NOT NULL,
   record_date date NOT NULL,
@@ -93,7 +139,7 @@ CREATE TABLE IF NOT EXISTS fitness_health_samples (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id,sample)
 );
-CREATE INDEX IF NOT EXISTS fitness_health_sample_record ON fitness_health_samples(owner_id, record_id);
+CREATE INDEX IF NOT EXISTS fitness_health_sample_record ON {{schema}}.fitness_health_samples(owner_id, record_id);
 -- Each enrollment attempt for an iPhone sync device, keyed by the ID Clerk
 -- verified for its one-time OAuth token and by the SHA-256 digest of the
 -- token, so a token issues at most one device key. The attempt ID is also a claim on the key it creates. key_state is
@@ -109,73 +155,73 @@ CREATE INDEX IF NOT EXISTS fitness_health_sample_record ON fitness_health_sample
 -- The table started with fewer columns. The statements below add the later
 -- ones and their constraints in place, keeping the token digests already
 -- recorded, so applying this file again is safe.
-CREATE TABLE IF NOT EXISTS fitness_device_enrollments (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_enrollments (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   token_digest text PRIMARY KEY CHECK (token_digest ~ '^[0-9a-f]{64}$'),
   installation_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 -- The ID Clerk verified for the token, which identifies it however it is
 -- encoded. Rows recorded before it existed keep only the digest.
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS token_id text;
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS attempt_id uuid;
-UPDATE fitness_device_enrollments SET attempt_id = gen_random_uuid() WHERE attempt_id IS NULL;
-ALTER TABLE fitness_device_enrollments ALTER COLUMN attempt_id SET NOT NULL;
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS key_state text NOT NULL DEFAULT 'pending';
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS key_id text;
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT false;
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS charged_at timestamptz;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS token_id text;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS attempt_id uuid;
+UPDATE {{schema}}.fitness_device_enrollments SET attempt_id = gen_random_uuid() WHERE attempt_id IS NULL;
+ALTER TABLE {{schema}}.fitness_device_enrollments ALTER COLUMN attempt_id SET NOT NULL;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS key_state text NOT NULL DEFAULT 'pending';
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS key_id text;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT false;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS charged_at timestamptz;
 -- The keys an attempt's swap replaced, so a read after a lost commit reply
 -- knows which to revoke.
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS replaced_key_ids text[];
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS replaced_key_ids text[];
 -- The app's own count of enrollment attempts for the installation, so an
 -- earlier attempt never replaces a later one's key. Rows recorded before
 -- it existed have none and count lowest.
-ALTER TABLE fitness_device_enrollments ADD COLUMN IF NOT EXISTS enrollment_sequence bigint;
+ALTER TABLE {{schema}}.fitness_device_enrollments ADD COLUMN IF NOT EXISTS enrollment_sequence bigint;
 -- Keys issued before charged_at existed count from when they were recorded.
-UPDATE fitness_device_enrollments SET charged_at = created_at WHERE key_state = 'issued' AND charged_at IS NULL;
+UPDATE {{schema}}.fitness_device_enrollments SET charged_at = created_at WHERE key_state = 'issued' AND charged_at IS NULL;
 -- Earlier versions checked key_state without ambiguous, and the active key
 -- under a generated name.
-ALTER TABLE fitness_device_enrollments DROP CONSTRAINT IF EXISTS fitness_device_enrollments_key_state_check;
-ALTER TABLE fitness_device_enrollments DROP CONSTRAINT IF EXISTS fitness_device_enrollments_check;
+ALTER TABLE {{schema}}.fitness_device_enrollments DROP CONSTRAINT IF EXISTS fitness_device_enrollments_key_state_check;
+ALTER TABLE {{schema}}.fitness_device_enrollments DROP CONSTRAINT IF EXISTS fitness_device_enrollments_check;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollments_token_id_key') THEN
-    ALTER TABLE fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollments_token_id_key UNIQUE (token_id);
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollments_token_id_key') THEN
+    ALTER TABLE {{schema}}.fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollments_token_id_key UNIQUE (token_id);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollments_attempt_id_key') THEN
-    ALTER TABLE fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollments_attempt_id_key UNIQUE (attempt_id);
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollments_attempt_id_key') THEN
+    ALTER TABLE {{schema}}.fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollments_attempt_id_key UNIQUE (attempt_id);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollment_key_state') THEN
-    ALTER TABLE fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollment_key_state CHECK (key_state IN ('pending','issued','ambiguous','failed'));
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollment_key_state') THEN
+    ALTER TABLE {{schema}}.fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollment_key_state CHECK (key_state IN ('pending','issued','ambiguous','failed'));
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollment_active_key') THEN
-    ALTER TABLE fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollment_active_key CHECK (NOT active OR (key_state = 'issued' AND key_id IS NOT NULL));
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_device_enrollments'::regclass AND conname = 'fitness_device_enrollment_active_key') THEN
+    ALTER TABLE {{schema}}.fitness_device_enrollments ADD CONSTRAINT fitness_device_enrollment_active_key CHECK (NOT active OR (key_state = 'issued' AND key_id IS NOT NULL));
   END IF;
 END $$;
-DROP INDEX IF EXISTS fitness_device_enrollment_pending;
-CREATE INDEX IF NOT EXISTS fitness_device_enrollment_created ON fitness_device_enrollments(created_at);
-CREATE INDEX IF NOT EXISTS fitness_device_enrollment_owner ON fitness_device_enrollments(owner_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_device_enrollment_active ON fitness_device_enrollments(owner_id, installation_id) WHERE active;
+DROP INDEX IF EXISTS {{schema}}.fitness_device_enrollment_pending;
+CREATE INDEX IF NOT EXISTS fitness_device_enrollment_created ON {{schema}}.fitness_device_enrollments(created_at);
+CREATE INDEX IF NOT EXISTS fitness_device_enrollment_owner ON {{schema}}.fitness_device_enrollments(owner_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_device_enrollment_active ON {{schema}}.fitness_device_enrollments(owner_id, installation_id) WHERE active;
 -- Unused. Earlier versions issued device keys one at a time per owner under
 -- a lease row here. Enrollment now serializes on the account row, and the
 -- table is kept so existing databases need no destructive change.
-CREATE TABLE IF NOT EXISTS fitness_device_issuance_leases (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_issuance_leases (
   owner_id text PRIMARY KEY,
   holder uuid NOT NULL,
   expires_at timestamptz NOT NULL
 );
 -- Enrollment attempts across all servers, per one-minute window, counted
 -- before any Clerk call. Enrollment removes windows older than an hour.
-CREATE TABLE IF NOT EXISTS fitness_device_attempt_windows (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_attempt_windows (
   window_start timestamptz PRIMARY KEY,
   attempts integer NOT NULL
 );
 -- The highest enrollment sequence each installation's app has sent, kept
 -- whatever became of that attempt, so an earlier attempt never takes over
 -- from a later one, even a later one that failed.
-CREATE TABLE IF NOT EXISTS fitness_device_sequences (
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_sequences (
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   installation_id uuid NOT NULL,
   max_seen bigint NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -187,7 +233,7 @@ CREATE TABLE IF NOT EXISTS fitness_device_sequences (
 -- type and movement pattern, how many accepted plans added it and the UTC
 -- dates of the first and latest. Rows hold no account. A name made of
 -- anything but common exercise words is stored as 'other'.
-CREATE TABLE IF NOT EXISTS fitness_custom_exercise_demand (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_custom_exercise_demand (
   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
   equipment text NOT NULL,
   load text NOT NULL,
@@ -204,9 +250,9 @@ CREATE TABLE IF NOT EXISTS fitness_custom_exercise_demand (
 -- scripts/illustration-reports.ts. Each account has at most one open report
 -- per sheet revision; reporting that sheet again replaces its reason and
 -- note.
-CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_illustration_reports (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  owner_id text NOT NULL REFERENCES fitness_accounts(owner_id),
+  owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   exercise text NOT NULL CHECK (exercise ~ '^[a-z0-9-]{1,80}$'),
   revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{10}$'),
   reason text NOT NULL CHECK (reason IN ('video','body','equipment','labels','other')),
@@ -217,16 +263,16 @@ CREATE TABLE IF NOT EXISTS fitness_illustration_reports (
   resolved_at timestamptz,
   CHECK ((status = 'open') = (resolved_at IS NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
-CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON fitness_illustration_reports(status, exercise, revision);
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_illustration_report_open ON {{schema}}.fitness_illustration_reports(owner_id, exercise, revision) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS fitness_illustration_report_status ON {{schema}}.fitness_illustration_reports(status, exercise, revision);
 
 -- Keep a digest after erasure so a save authorised before deletion cannot
 -- recreate the account. New sign-ups get a different Clerk user ID.
-CREATE TABLE IF NOT EXISTS fitness_account_deletions (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_account_deletions (
   owner_digest bytea PRIMARY KEY CHECK (octet_length(owner_digest) = 32)
 );
 
-CREATE OR REPLACE FUNCTION fitness_prevent_deleted_account_insert()
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_prevent_deleted_account_insert()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path FROM CURRENT
@@ -234,7 +280,7 @@ AS $$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.owner_id, 171141942));
   IF EXISTS (
-    SELECT 1 FROM fitness_account_deletions
+    SELECT 1 FROM {{schema}}.fitness_account_deletions
     WHERE owner_digest = sha256(convert_to(NEW.owner_id, 'UTF8'))
   ) THEN
     RAISE EXCEPTION 'This Fitness account has been deleted.' USING ERRCODE = '23514';
@@ -243,23 +289,120 @@ BEGIN
 END;
 $$;
 CREATE OR REPLACE TRIGGER fitness_prevent_deleted_account_insert
-  BEFORE INSERT ON fitness_accounts
-  FOR EACH ROW EXECUTE FUNCTION fitness_prevent_deleted_account_insert();
+  BEFORE INSERT ON {{schema}}.fitness_accounts
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_prevent_deleted_account_insert();
 
 -- Clerk requests can fail after Fitness data is erased. Retain the ID only
 -- until Clerk confirms deletion so a scheduled retry can finish the request.
-CREATE TABLE IF NOT EXISTS fitness_pending_clerk_deletions (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_clerk_deletions (
   owner_id text PRIMARY KEY,
   retry_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
-  ON fitness_pending_clerk_deletions (retry_at, owner_id);
+  ON {{schema}}.fitness_pending_clerk_deletions (retry_at, owner_id);
 
 -- A short-lived bearer receipt lets the browser recover a lost delete response
 -- after Clerk has removed the session. Keep only digests.
-CREATE TABLE IF NOT EXISTS fitness_account_deletion_receipts (
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_account_deletion_receipts (
   state_digest bytea NOT NULL CHECK (octet_length(state_digest) = 32),
   owner_digest bytea NOT NULL CHECK (octet_length(owner_digest) = 32),
   expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',
   PRIMARY KEY (state_digest, owner_digest)
 );
+
+-- The write guard. Each Fitness transaction declares the records contract
+-- its code understands in fitness.contract, for that transaction only.
+-- Code that declares none counts as contract 4. Every insert, update,
+-- delete or truncate on the tables a records contract shapes, listed in
+-- src/server/tables.ts, fails with SQLSTATE FC001 while the declared
+-- contract is older than the stored one, even when it changes no rows,
+-- and with FC002 while the stored contract's row is missing. At stored
+-- contract 4 it refuses nothing.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_require_contract()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  declared integer := coalesce(nullif(current_setting('fitness.contract', true), '')::integer, 4);
+  stored integer;
+BEGIN
+  -- Lock the version row so an older repeatable-read snapshot fails
+  -- with a serialization error after a concurrent raise.
+  SELECT contract INTO stored FROM {{schema}}.fitness_records_contract WHERE singleton FOR SHARE;
+  IF stored IS NULL THEN
+    RAISE EXCEPTION 'fitness_records_contract has no row, so Fitness can''t change its records. Restore the table together with the records.'
+      USING ERRCODE = 'FC002';
+  END IF;
+  IF stored < {{schema}}.fitness_contract_floor() THEN
+    RAISE EXCEPTION 'The stored records contract is below the last raise. Restore it together with the records.'
+      USING ERRCODE = 'FC002';
+  END IF;
+  IF declared < stored THEN
+    RAISE EXCEPTION 'Fitness stores records contract %, and this code declares %, so it can''t change Fitness''s records. Release the current version of Fitness.', stored, declared
+      USING ERRCODE = 'FC001';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DO $guard$
+DECLARE
+  guarded text;
+BEGIN
+  FOREACH guarded IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals', 'fitness_health_samples'] LOOP
+    EXECUTE format(
+      'CREATE OR REPLACE TRIGGER fitness_require_contract BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON {{schema}}.%I FOR EACH STATEMENT EXECUTE FUNCTION {{schema}}.fitness_require_contract()',
+      guarded
+    );
+  END LOOP;
+END
+$guard$;
+
+-- Code from main between contract 4 and this release named the records,
+-- receipts and plan proposals <name>_c<contract> once the stored contract
+-- reached 5, and its schema.sql created tables under those names. Each of
+-- those names, for every contract from 5 to the stored one, holds a view
+-- here whose reads and writes fail with SQLSTATE FC001, so that code and
+-- its schema.sql can neither read nor save records. A raise reserves the
+-- names for its target the same way.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_refuse_renamed()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = {{schema}}, pg_catalog
+AS $$
+BEGIN
+  RAISE EXCEPTION 'Fitness no longer uses this table. Release the current version of Fitness.'
+    USING ERRCODE = 'FC001';
+END;
+$$;
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_reserve_renamed(upto integer)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = {{schema}}, pg_catalog
+AS $$
+DECLARE
+  base text;
+  version integer;
+  name text;
+BEGIN
+  FOR version IN 5..greatest(upto, 5) LOOP
+    FOREACH base IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals'] LOOP
+      name := base || '_c' || version;
+      EXECUTE format(
+        'CREATE OR REPLACE FUNCTION {{schema}}.%I() RETURNS SETOF {{schema}}.%I LANGUAGE plpgsql SET search_path = {{schema}}, pg_catalog AS $read$ BEGIN RAISE EXCEPTION %L USING ERRCODE = %L; END $read$',
+        name || '_refuse', base,
+        'Fitness no longer uses this table. Release the current version of Fitness.', 'FC001'
+      );
+      EXECUTE format('CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT * FROM {{schema}}.%I()', name, name || '_refuse');
+      EXECUTE format(
+        'CREATE OR REPLACE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON {{schema}}.%I FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_refuse_renamed()',
+        name
+      );
+    END LOOP;
+  END LOOP;
+END;
+$$;
+SELECT {{schema}}.fitness_reserve_renamed(contract) FROM {{schema}}.fitness_records_contract WHERE singleton;

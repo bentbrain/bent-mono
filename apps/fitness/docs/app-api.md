@@ -8,7 +8,16 @@ Send an OAuth access token as `Authorization: Bearer <token>`. The token must na
 
 ## Contract version
 
-Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5. Fitness serves the records version its database stores and up; it stores 4. `GET /api/contract`, which needs no token, reports the highest version the deployment understands, the minimum it serves, the Vercel deployment that answered and the identity of the database it reads as `{"highest", "minimum", "deployment", "database"}`.
+Each request sends `X-Fitness-Contract` with the highest records version the build can read. The current app sends 5. Fitness serves the records version its database stores and up, 4 until the contract raise in the [release steps](../README.md#records-contract) stores 5. `GET /api/contract`, which needs no token, answers `{"highest", "minimum", "deployment", "database", "nonce", "schema"}`:
+
+- `highest`: the highest version the deployment understands.
+- `minimum`: the minimum it serves now, the version the database stores and at least 4.
+- `deployment`: the Vercel deployment that answered, `dpl_…`, or `null` outside Vercel.
+- `database`: the identity of the database it reads, a UUID `schema.sql` generates once.
+- `nonce`: the UUID the last contract raise run stored in that database, or `null`.
+- `schema`: the schema that holds Fitness's tables, which the deployment is configured to read with `FITNESS_DATABASE_SCHEMA` (`public` when unset).
+
+It answers `503` with `{"error"}` when the database holds no stored contract, holds one newer than the deployment understands, or the role it connects as lacks a privilege loads and saves need, and until `schema.sql` adds every column it reads, `database_id` and `raise_nonce` included.
 
 | Version | Adds                                                                                                                               |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,7 +26,7 @@ Each request sends `X-Fitness-Contract` with the highest records version the bui
 | 4       | Exercises an assistant wrote for the account (`customExercises`) and those switched to the catalogue (`exerciseLinks`) in settings |
 | 5       | Routines, dated plans, links and workouts that use the 20 barbell, machine, cable and bodyweight exercises in the catalogue        |
 
-A request without the header counts as version 1. An older build gets `426` asking to update the app, and keeps its queued changes. Fitness refuses any save, from any client, that would need a version newer than the minimum it serves, so every stored record stays readable. Each load and save reads the minimum in the same transaction as the records, so a change to it applies between requests, never part way through one.
+A request without the header counts as version 1. An older build gets `426` asking to update the app, and keeps its queued changes. Fitness refuses any save, from any client, that would need a version newer than the minimum it serves, so every stored record stays readable. Each load and save reads the minimum in the same transaction as the records, so a raise applies between requests, never part way through one.
 
 ## Routes
 

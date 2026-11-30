@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { database } from "../src/server/db";
 import { loadRecords, saveRecord } from "../src/server/store";
@@ -17,9 +18,7 @@ if (configured)
 beforeAll(async () => {
   if (configured) {
     const sql = database();
-    await sql.unsafe(
-      await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-    );
+    await applySchema(sql);
   }
 });
 const ownerA = "integration:" + crypto.randomUUID(),

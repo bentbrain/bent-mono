@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 /**
  * The server half of the iPhone app's contract round trip. The Swift
  * encoder writes requests to `$FITNESS_IOS_WIRE_DIR/requests`; this test
@@ -45,9 +46,7 @@ const installation = "3b0f6a52-8c1d-4e7f-9a2b-5c6d7e8f9a0b";
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await isolated
-    .pool()
-    .unsafe(await Bun.file(new URL("../schema.sql", import.meta.url)).text());
+  await applySchema(isolated.pool());
   fake.reset();
   devices.setEnrollmentBudget(1000, 1000);
   devices.setSharedEnrollmentLimit(100_000);

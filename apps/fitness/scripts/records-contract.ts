@@ -14,13 +14,18 @@ export function declaredContract(source: string) {
 
 /**
  * What `/api/contract` reports: the contracts a deployment serves, the
- * deployment, and the identity of the database it reads.
+ * deployment, the identity of the database it reads, the nonce the last
+ * raise run stored there and the schema it reads. Deployments from before
+ * the last two report neither, which reads as null.
  */
 export type ContractRange = {
   highest: number;
   minimum: number;
   deployment: string | null;
   database: string;
+  nonce: string | null;
+  /** The schema the deployment is configured to read. */
+  schema: string | null;
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A Vercel deployment ID, as `/api/contract` reports it. */
@@ -37,8 +42,9 @@ export type ContractSample =
  * The range a reply reports, or null unless it is `{highest, minimum,
  * deployment, database}` with whole numbers `1 <= minimum <= highest`,
  * `deployment` present as a Vercel deployment ID (`dpl_…`) or null, as
- * scripts/release-vercel.mjs requires of a staged deployment's reply, and
- * `database` a UUID.
+ * scripts/release-vercel.mjs requires of a staged deployment's reply,
+ * `database` a UUID, and, when present, `nonce` a UUID or null and
+ * `schema` a schema name.
  */
 export function contractRange(body: unknown): ContractRange | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
@@ -46,6 +52,8 @@ export function contractRange(body: unknown): ContractRange | null {
   const minimum: unknown = Reflect.get(body, "minimum");
   const deployment: unknown = Reflect.get(body, "deployment");
   const database: unknown = Reflect.get(body, "database");
+  const nonce: unknown = Reflect.get(body, "nonce") ?? null;
+  const schema: unknown = Reflect.get(body, "schema") ?? null;
   if (
     typeof highest !== "number" ||
     typeof minimum !== "number" ||
@@ -57,10 +65,13 @@ export function contractRange(body: unknown): ContractRange | null {
     (deployment !== null &&
       (typeof deployment !== "string" || !deploymentId.test(deployment))) ||
     typeof database !== "string" ||
-    !uuid.test(database)
+    !uuid.test(database) ||
+    (nonce !== null && (typeof nonce !== "string" || !uuid.test(nonce))) ||
+    (schema !== null &&
+      (typeof schema !== "string" || schema.length < 1 || schema.length > 63))
   )
     return null;
-  return { highest, minimum, deployment, database };
+  return { highest, minimum, deployment, database, nonce, schema };
 }
 
 /**

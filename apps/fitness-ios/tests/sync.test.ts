@@ -754,7 +754,7 @@ describe("sync engine", () => {
     expect(device.pending.get(owner)).toEqual([]);
   });
 
-  test("a replay once Fitness stores contract 5 doesn't copy its records for older builds", async () => {
+  test("a replay after a raise doesn't copy contract 5 records for older builds", async () => {
     const fitness = fakeFitness([settingsRecord]);
     const device = legacyDevice([]);
     // Fitness stores contract 4 when the iPhone loads.

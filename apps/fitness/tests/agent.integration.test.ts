@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -32,9 +33,7 @@ const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 beforeAll(async () => {
   if (!configured) return;
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
   await saveRecord(ownerA, {
     operationId: crypto.randomUUID(),
     id: settingsId,

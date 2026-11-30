@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireOwner } from "../server/auth";
-import { exportResponse } from "../server/export";
+import { browserExport } from "../server/export";
 export const Route = createFileRoute("/api/export")({
   server: {
     handlers: {
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/api/export")({
             { status: 403, headers: { "Cache-Control": "no-store" } },
           );
         }
-        return await exportResponse(owner);
+        return await browserExport(owner);
       },
     },
   },

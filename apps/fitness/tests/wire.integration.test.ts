@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 /**
  * Real handler replies for the iPhone sync app's wire fixtures. The test
  * sends deterministic synthetic requests with a fixed clock, writes each
@@ -68,9 +69,7 @@ async function clean() {
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
   await clean();
   fake.reset();
   Object.assign(process.env, environment);

@@ -29,6 +29,12 @@ import {
 import type { DeviceEntry } from "./health-export";
 import { checkDeviceReply } from "./device-reply";
 import { BatchConflict, StoreRuleError, changeHealth } from "./store";
+import {
+  ContractAhead,
+  ContractUnavailable,
+  ReaderOutdated,
+  appOutdatedMessage,
+} from "./contract-errors";
 import { readBodyUpTo } from "./body";
 import type { DeviceKeyClaims, HealthChange, HealthLink } from "./store";
 
@@ -507,6 +513,12 @@ async function deviceImport(
         "import_conflict",
         409,
       );
+    // As the records API replies: builds update, with only the message
+    // earlier builds show, and a database without a contract is unavailable.
+    if (error instanceof ReaderOutdated)
+      return json({ error: appOutdatedMessage }, 426);
+    if (error instanceof ContractUnavailable)
+      return failure(error.message, "server_error", 503);
     console.error("fitness.health.device_import_failed", {
       name: error instanceof Error ? error.name : typeof error,
     });
@@ -568,6 +580,10 @@ export async function handleHealthImport(
         { error: "An entry changed while saving. Send the export again." },
         409,
       );
+    // This deployment is older than the records Fitness stores, or the
+    // database holds no contract: nothing was saved, so send it again later.
+    if (error instanceof ContractAhead || error instanceof ContractUnavailable)
+      return json({ error: error.message }, 503);
     console.error("fitness.health.import_failed", {
       name: error instanceof Error ? error.name : typeof error,
     });

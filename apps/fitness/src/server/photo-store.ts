@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { PhotoUpload } from "@bent/fitness-contracts";
 import type { PhotoSummary } from "@bent/fitness-contracts";
-import { database } from "./db";
+import { relation, transaction } from "./db";
 const photoRow = z.object({
   id: z.string(),
   name: z.string(),
@@ -13,8 +13,10 @@ export class PhotoRuleError extends Error {}
 
 /** The owner's equipment photos, oldest first. */
 export async function photoList(owner: string): Promise<PhotoSummary[]> {
-  const rows =
-    await database()`SELECT id,name,content_type FROM fitness_photos WHERE owner_id=${owner} ORDER BY created_at`;
+  const rows = await transaction(
+    (sql) =>
+      sql`SELECT id,name,content_type FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} ORDER BY created_at`,
+  );
   return rows.map((r) => {
     const row = photoRow.parse(r);
     return { id: row.id, name: row.name, type: row.content_type };
@@ -44,32 +46,38 @@ export async function photoSave(owner: string, input: PhotoUpload) {
         : webp)
   )
     throw new PhotoRuleError("Choose a JPEG, PNG or WebP photo under 2 MB.");
-  await database().begin(async (sql) => {
-    await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
-    await sql`SELECT owner_id FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE`;
+  await transaction(async (sql) => {
+    await sql`INSERT INTO ${relation(sql, "fitness_accounts")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    await sql`SELECT owner_id FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
     const [existing] =
-      await sql`SELECT id FROM fitness_photos WHERE owner_id=${owner} AND id=${data.id}`;
+      await sql`SELECT id FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${data.id}`;
     if (existing) return;
     const [count] =
-      await sql`SELECT count(*)::integer AS total FROM fitness_photos WHERE owner_id=${owner}`;
+      await sql`SELECT count(*)::integer AS total FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner}`;
     if (!count || z.number().parse(count.total) >= maxPhotos)
       throw new PhotoRuleError(
         "Keep up to 20 equipment photos. Remove a photo before adding another.",
       );
-    await sql`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes) VALUES(${owner},${data.id},${data.name},${data.type},${bytes})`;
+    await sql`INSERT INTO ${relation(sql, "fitness_photos")}(owner_id,id,name,content_type,bytes) VALUES(${owner},${data.id},${data.name},${data.type},${bytes})`;
   });
   return { saved: true as const };
 }
 
 export async function photoRemove(owner: string, id: string) {
-  await database()`DELETE FROM fitness_photos WHERE owner_id=${owner} AND id=${z.uuid().parse(id)}`;
+  const photo = z.uuid().parse(id);
+  await transaction(
+    (sql) =>
+      sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${photo}`,
+  );
   return { deleted: true as const };
 }
 
 /** A photo's bytes as a response that never renders as a document. */
 export async function photoResponse(owner: string, id: string) {
-  const [row] =
-    await database()`SELECT content_type,bytes FROM fitness_photos WHERE owner_id=${owner} AND id=${id}`;
+  const [row] = await transaction(
+    (sql) =>
+      sql`SELECT content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id}`,
+  );
   if (!row)
     return new Response("Photo not found.", {
       status: 404,

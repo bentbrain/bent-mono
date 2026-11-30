@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 import {
   afterAll,
   beforeAll,
@@ -91,9 +92,7 @@ async function clean() {
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
 });
 afterAll(async () => {
   if (configured) await isolated.drop();

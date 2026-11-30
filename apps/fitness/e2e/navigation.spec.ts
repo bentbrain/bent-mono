@@ -7,11 +7,12 @@ import {
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
 import {
-  storeContractForChecks,
+  removeAccounts,
   testDatabase,
-  testTables,
   withTestDatabase,
 } from "./test-database";
+import { raiseStored } from "../scripts/contract-raise";
+import { relationName } from "../src/server/db";
 import { z } from "zod";
 import { appContract } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
@@ -43,15 +44,20 @@ test.afterEach(async ({ context }) => {
 });
 test.beforeAll(async () => {
   // The configuration check runs before anything reads or changes a row.
-  await withTestDatabase(async (sql) => {
-    // These checks save exercises from the newest records contract, so
-    // the test database stores it.
-    const [{ ready }] =
-      await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
+  // These checks save exercises from the newest records contract, so the
+  // test database stores it, raised as the raise command raises it.
+  const pool = await testDatabase();
+  try {
+    const [{ ready }] = await pool.transaction(
+      (sql) =>
+        sql`SELECT to_regclass(${relationName(sql, "fitness_records_contract")}) IS NOT NULL AS ready`,
+    );
     if (!ready)
       throw Error("Run bun run db:migrate on the test database first");
-    await storeContractForChecks(sql, appContract);
-  });
+    await raiseStored(pool, appContract, null);
+  } finally {
+    await pool.end();
+  }
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });
 /**
@@ -59,50 +65,33 @@ test.beforeAll(async () => {
  * mid-test leaves none behind for other runs' account cleanup.
  */
 async function removeIllustrationReports() {
-  const sql = await testDatabase();
-  try {
-    const response = await fetch(
-      "https://api.clerk.com/v1/users?email_address=" +
-        encodeURIComponent(email),
-      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
-    );
-    if (!response.ok) throw Error("Synthetic account lookup failed");
-    const users = z
-      .array(z.object({ id: z.string() }))
-      .parse(await response.json());
+  const response = await fetch(
+    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
+    { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+  );
+  if (!response.ok) throw Error("Synthetic account lookup failed");
+  const users = z
+    .array(z.object({ id: z.string() }))
+    .parse(await response.json());
+  await withTestDatabase(async (sql, t) => {
     for (const user of users)
-      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
-  } finally {
-    await sql.end();
-  }
+      await sql`DELETE FROM ${t.reports} WHERE owner_id=${user.id}`;
+  });
 }
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
   page.setDefaultTimeout(10000);
-  const sql = await testDatabase();
-  try {
-    const response = await fetch(
-      "https://api.clerk.com/v1/users?email_address=" +
-        encodeURIComponent(email),
-      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
-    );
-    if (!response.ok) throw Error("Synthetic account lookup failed");
-    const users = z
-      .array(z.object({ id: z.string() }))
-      .parse(await response.json());
-    // Plan proposals and illustration reports reference the account.
-    const t = await testTables(sql);
-    for (const user of users) {
-      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
-    }
-  } finally {
-    await sql.end();
-  }
+  // The configuration and marker checks run before any lookup or change.
+  await (await testDatabase()).end();
+  const response = await fetch(
+    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
+    { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+  );
+  if (!response.ok) throw Error("Synthetic account lookup failed");
+  const users = z
+    .array(z.object({ id: z.string() }))
+    .parse(await response.json());
+  await removeAccounts(users.map((user) => user.id));
   await setupClerkTestingToken({ page });
   await page.goto("/");
   await clerk.signIn({ page, emailAddress: email });

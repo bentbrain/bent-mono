@@ -1,5 +1,5 @@
-import postgres from "postgres";
-import { fencedName, fencedTables } from "../src/server/fence";
+import postgres, { type TransactionSql } from "postgres";
+import { Pool, relation } from "../src/server/db";
 
 /**
  * The database comment that marks a database as one the provider checks
@@ -28,72 +28,74 @@ export async function testDatabase() {
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(
     new URL(url).hostname,
   );
-  const sql = postgres(url, {
-    ssl: local ? false : "verify-full",
-    max: 1,
-    prepare: false,
-    onnotice: () => undefined,
-  });
+  // The pool the website uses: every query runs in a transaction pinned
+  // to Fitness's schema, FITNESS_DATABASE_SCHEMA or public.
+  const pool = new Pool(
+    postgres(url, {
+      ssl: local ? false : "verify-full",
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+    }),
+  );
   try {
-    const [row] =
-      await sql`SELECT shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') AS marked`;
+    const [row] = await pool.transaction(
+      (sql) =>
+        sql`SELECT shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') AS marked`,
+    );
     if (row?.marked !== marker)
       throw Error(
         `DATABASE_URL names a database that isn't kept for provider checks. Use one set aside for them, marked with COMMENT ON DATABASE <name> IS '${marker}'.`,
       );
-    return sql;
+    return pool;
   } catch (error) {
-    await sql.end();
+    await pool.end();
     throw error;
   }
 }
 
-/**
- * The records, receipts and plan proposals tables, as identifiers, under
- * their names for the records contract the database stores.
- */
-export async function testTables(sql: postgres.Sql) {
-  const [row] =
-    await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
-  const stored = typeof row?.contract === "number" ? row.contract : 4;
+/** Fitness's tables the checks read and change, qualified with its schema. */
+function testTables(sql: TransactionSql) {
   return {
-    records: sql(fencedName("fitness_records", stored)),
-    operations: sql(fencedName("fitness_operations", stored)),
-    proposals: sql(fencedName("fitness_plan_proposals", stored)),
+    accounts: relation(sql, "fitness_accounts"),
+    records: relation(sql, "fitness_records"),
+    operations: relation(sql, "fitness_operations"),
+    proposals: relation(sql, "fitness_plan_proposals"),
+    photos: relation(sql, "fitness_photos"),
+    reports: relation(sql, "fitness_illustration_reports"),
   };
 }
-export type TestTables = Awaited<ReturnType<typeof testTables>>;
+export type TestTables = ReturnType<typeof testTables>;
 
 /**
- * Stores records contract `contract` in the provider checks' database, with
- * the tables under their names for it, unless it stores that or newer.
+ * Runs `work` in one transaction on the provider checks' database, with
+ * its tables' names, then closes it.
  */
-export async function storeContractForChecks(
-  sql: postgres.Sql,
-  contract: number,
-) {
-  await sql.begin(async (tx) => {
-    const [row] =
-      await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE`;
-    const stored = typeof row?.contract === "number" ? row.contract : 4;
-    if (stored >= contract) return;
-    for (const table of fencedTables)
-      await tx`ALTER TABLE ${tx(fencedName(table, stored))} RENAME TO ${tx(fencedName(table, contract))}`;
-    await tx`UPDATE fitness_records_contract SET contract=${contract} WHERE singleton`;
-  });
+export async function withTestDatabase<T>(
+  work: (sql: TransactionSql, tables: TestTables) => Promise<T>,
+): Promise<T> {
+  const pool = await testDatabase();
+  try {
+    return await pool.transaction((sql) => work(sql, testTables(sql)));
+  } finally {
+    await pool.end();
+  }
 }
 
 /**
- * Runs `work` against the provider checks' database, with its tables'
- * names, then closes it.
+ * Removes everything the provider checks store for these accounts: plan
+ * proposals and illustration reports first, since they reference the
+ * account, then photos, receipts, records and the account.
  */
-export async function withTestDatabase<T>(
-  work: (sql: postgres.Sql, tables: TestTables) => Promise<T>,
-): Promise<T> {
-  const sql = await testDatabase();
-  try {
-    return await work(sql, await testTables(sql));
-  } finally {
-    await sql.end();
-  }
+export async function removeAccounts(owners: readonly string[]) {
+  await withTestDatabase(async (sql, t) => {
+    for (const owner of owners) {
+      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${owner}`;
+      await sql`DELETE FROM ${t.reports} WHERE owner_id=${owner}`;
+      await sql`DELETE FROM ${t.photos} WHERE owner_id=${owner}`;
+      await sql`DELETE FROM ${t.operations} WHERE owner_id=${owner}`;
+      await sql`DELETE FROM ${t.records} WHERE owner_id=${owner}`;
+      await sql`DELETE FROM ${t.accounts} WHERE owner_id=${owner}`;
+    }
+  });
 }

@@ -18,6 +18,7 @@ import {
   leastAppContract,
   minimumAppContract,
 } from "./contract";
+import { appOutdatedMessage } from "./contract-errors";
 import { exportResponse } from "./export";
 import {
   ReportRuleError,
@@ -101,8 +102,7 @@ const unavailable = () =>
 const outdated = () =>
   json(
     {
-      error:
-        "Update bent Fitness to the latest version to keep syncing. Changes on this iPhone stay queued until then.",
+      error: appOutdatedMessage,
     },
     426,
   );

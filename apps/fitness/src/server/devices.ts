@@ -249,7 +249,7 @@ export function forgetEnrollmentReadiness() {
  * for 5, so a migration shows soon.
  */
 export async function deviceEnrollmentReady(
-  sql?: Parameters<typeof enrollmentTableReady>[0],
+  pool?: Parameters<typeof enrollmentTableReady>[0],
 ) {
   if (
     !deviceEnrollmentEnabled() ||
@@ -259,7 +259,7 @@ export async function deviceEnrollmentReady(
     !mcpResource()
   )
     return false;
-  if (sql) return enrollmentTableReady(sql).catch(() => false);
+  if (pool) return enrollmentTableReady(pool).catch(() => false);
   if (
     readiness &&
     performance.now() - readiness.at <
