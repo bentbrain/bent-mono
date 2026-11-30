@@ -6,13 +6,10 @@ CREATE TABLE IF NOT EXISTS fitness_accounts (
 -- which is also the oldest contract it serves. It has one row. Each
 -- deployment reads it in the same transaction as each load and save, and
 -- refuses records while it is newer than the deployment understands. It
--- only goes up. testflight_build is the number of the TestFlight build
--- that declares it.
+-- only goes up.
 CREATE TABLE IF NOT EXISTS fitness_records_contract (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  contract integer NOT NULL CHECK (contract > 0),
-  testflight_build integer CHECK (testflight_build > 0),
-  raised_at timestamptz NOT NULL DEFAULT now()
+  contract integer NOT NULL CHECK (contract > 0)
 );
 INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;
 -- The database's identity, generated once, which /api/contract reports so
