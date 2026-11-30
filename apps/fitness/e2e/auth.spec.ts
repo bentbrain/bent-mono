@@ -549,6 +549,8 @@ test("changes one account queued aren't sent once another signs in, and send whe
   };
   await weighIn("2026-01-05", "70");
   await expect.poll(() => held).toBe(1);
+  // The form is ready for the next weigh-in.
+  await expect(page.getByLabel("Weight · kg", { exact: true })).toHaveValue("");
   // A second weigh-in waits behind that save.
   await weighIn("2026-01-06", "71");
   const pending = () =>

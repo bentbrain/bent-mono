@@ -223,15 +223,18 @@ export function useSync(owner: string, transport: Transport) {
     restore();
     opening.current = true;
     cameOnline.current = false;
+    // A load this view no longer shows leaves everything to the one that
+    // replaced it.
     void reload()
       .then(() => {
+        if (!active) return;
         opening.current = false;
         loaded.current = true;
-        if (active) setReady(true);
+        setReady(true);
       })
       .catch((e) => {
-        opening.current = false;
         if (!active || e instanceof LaneClosed) return;
+        opening.current = false;
         setError(
           e instanceof Error
             ? e.message
