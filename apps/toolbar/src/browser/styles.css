@@ -5,7 +5,7 @@
 @source "./**/*.{ts,tsx}";
 @source not '../../README.md';
 @source not '../../LICENSE';
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *):not(:where([data-theme-scope][data-mode='light'], [data-theme-scope][data-mode='light'] *)));
 @theme inline {
   --font-sans: 'Geist Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: var(--bent-font-mono);
@@ -36,6 +36,17 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 :root,
+[data-mode='light'],
+[data-mode='dark'] {
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+:root,
 [data-mode='light'] {
   font-family: var(--font-sans);
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
@@ -57,7 +68,7 @@
   --accent-foreground: #171717;
   --destructive: #cf222e;
   --border: #e5e5e5;
-  --input: #d4d4d8;
+  --input: #8c8c94;
   --ring: var(--primary);
   --radius: 10px;
 }
@@ -80,7 +91,7 @@
   --accent-foreground: #ededed;
   --destructive: #f87171;
   --border: #262626;
-  --input: #303036;
+  --input: #686870;
   --ring: var(--primary);
 }
 @layer base {

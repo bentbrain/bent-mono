@@ -667,7 +667,18 @@ function Toolbar() {
     (auth && screen === 'selecting' && selectionUnavailable
       ? 'This element cannot be identified reliably. Select a containing element.'
       : '');
-  const pillShape = appliedTheme.radius === 'square' ? 'rounded-none' : 'rounded-full';
+  const dockShape =
+    appliedTheme.radius === 'square'
+      ? 'rounded-none'
+      : appliedTheme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-lg';
+  const dockControlShape =
+    appliedTheme.radius === 'square'
+      ? 'rounded-none'
+      : appliedTheme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-md';
   return (
     <TooltipProvider>
       <Toaster position="top-center" theme={appliedTheme.mode} />
@@ -697,7 +708,7 @@ function Toolbar() {
         </section>
       ) : !expanded ? (
         <div
-          className={`m-1 flex h-12 items-center border border-border bg-card shadow-sm ${pillShape} ${mini ? 'justify-center' : 'justify-between gap-0.5 px-1.5'}`}
+          className={`m-1 flex h-12 items-center border border-border bg-card shadow-sm ${dockShape} ${mini ? 'justify-center' : 'justify-between gap-0.5 px-1.5'}`}
         >
           {mini ? (
             <IconAction
@@ -708,7 +719,7 @@ function Toolbar() {
               }}
             >
               <span
-                className={`grid size-6 place-items-center bg-primary text-primary-foreground ${pillShape}`}
+                className={`grid size-6 place-items-center bg-primary text-primary-foreground ${dockControlShape}`}
               >
                 <MessageCircle className="size-3.5" />
               </span>
@@ -721,10 +732,10 @@ function Toolbar() {
                 onClick={() => {
                   setExpanded(true);
                 }}
-                className={`gap-2 pl-1.5 pr-2 text-[13px] font-medium ${pillShape}`}
+                className={`gap-2 pl-1.5 pr-2 text-[13px] font-medium ${dockControlShape}`}
               >
                 <span
-                  className={`grid size-6 shrink-0 place-items-center bg-primary text-primary-foreground ${pillShape}`}
+                  className={`grid size-6 shrink-0 place-items-center bg-primary text-primary-foreground ${dockControlShape}`}
                 >
                   <MessageCircle className="size-3.5" />
                 </span>

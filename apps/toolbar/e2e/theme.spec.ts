@@ -363,12 +363,49 @@ test('embed script attributes customize radius, density, and accent overrides', 
   page,
 }) => {
   const project = await projectFixture(page, 'light');
-  const frame = await openToolbar(page, project.id, undefined, true, {
-    radius: 'round',
-    density: 'compact',
-    accent: '#0070f3',
-  });
-  await expect(frame.locator('html')).toHaveCSS('--radius', '16px');
-  await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
-  await expect(frame.locator('html')).toHaveCSS('--primary', '#0070f3');
+  const radii: { radius: Theme['radius']; token: string }[] = [
+    { radius: 'square', token: '0px' },
+    { radius: 'soft', token: '10px' },
+    { radius: 'round', token: '16px' },
+  ];
+  for (const { radius, token } of radii) {
+    const frame = await openToolbar(page, project.id, undefined, true, {
+      radius,
+      density: 'compact',
+      accent: '#0070f3',
+    });
+    await expect(frame.locator('html')).toHaveCSS('--radius', token);
+    await expect(frame.locator('html')).toHaveAttribute('data-density', 'compact');
+    await expect(frame.locator('html')).toHaveCSS('--primary', '#0070f3');
+    const dock = frame.getByRole('button', { name: 'Feedback', exact: false }).locator('..');
+    if (radius === 'round') {
+      const value = await dock.evaluate((element) =>
+        parseFloat(getComputedStyle(element).borderRadius),
+      );
+      expect(value).toBeGreaterThanOrEqual(24);
+    } else {
+      await expect(dock).toHaveCSS('border-radius', token);
+    }
+  }
+});
+
+test('appearance preview scopes radius and light controls inside a dark dashboard', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await projectFixture(page);
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Appearance', exact: true }).click();
+  await page.getByRole('tab', { name: 'light', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Corners', exact: true }).click();
+  await page.getByRole('option', { name: 'Square', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Example close button', exact: true })).toHaveCSS(
+    'border-radius',
+    '0px',
+  );
+  await expect(page.getByRole('button', { name: '👍 2', exact: true })).toHaveCSS(
+    'border-color',
+    'rgb(140, 140, 148)',
+  );
 });

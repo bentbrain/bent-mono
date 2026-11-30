@@ -16,7 +16,7 @@ import { Choice, PageHeading, Person, Section } from '../../components/common.js
 import type { ProjectWithRole } from '../models.js';
 import { useProject } from '../project-layout.js';
 
-const accentPresets = [
+const accentPresets: readonly { color: string; label: string }[] = [
   { color: '#171717', label: 'Neutral' },
   { color: '#0070f3', label: 'Blue' },
   { color: '#6d28d9', label: 'Violet' },
@@ -24,7 +24,7 @@ const accentPresets = [
   { color: '#be123c', label: 'Rose' },
   { color: '#b45309', label: 'Amber' },
   { color: '#0647ff', label: 'Cobalt' },
-] as const;
+];
 
 function ToolbarPreview({ theme, name }: { theme: Theme; name: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -39,9 +39,20 @@ function ToolbarPreview({ theme, name }: { theme: Theme; name: string }) {
       media.removeEventListener('change', update);
     };
   }, [theme]);
-  const pillShape = theme.radius === 'square' ? 'rounded-none' : 'rounded-full';
+  const dockShape =
+    theme.radius === 'square'
+      ? 'rounded-none'
+      : theme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-lg';
+  const dockControlShape =
+    theme.radius === 'square'
+      ? 'rounded-none'
+      : theme.radius === 'round'
+        ? 'rounded-full'
+        : 'rounded-md';
   return (
-    <div ref={ref} className="grid w-full max-w-[356px] gap-4">
+    <div ref={ref} data-theme-scope="" className="grid w-full max-w-[356px] gap-4">
       <Card className="gap-0 overflow-hidden rounded-xl border border-border bg-card py-0 shadow-lg shadow-black/10">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -119,13 +130,13 @@ function ToolbarPreview({ theme, name }: { theme: Theme; name: string }) {
           aria-hidden="true"
           className={cn(
             'inline-flex h-11 items-center gap-1.5 border border-border bg-card px-2 text-card-foreground shadow-md shadow-black/10',
-            pillShape,
+            dockShape,
           )}
         >
           <span
             className={cn(
               'grid size-6 place-items-center bg-primary text-primary-foreground',
-              pillShape,
+              dockControlShape,
             )}
           >
             <MessageCircle className="size-3.5" />

@@ -72,21 +72,31 @@ const compiler = await compile(await readFile('src/browser/styles.css', 'utf8'),
   },
 });
 const scanner = new Scanner({ sources: compiler.sources });
-const [sansRegular, sansMedium, sansSemibold, monoRegular, fontLicense] = await Promise.all([
-  readFile(
-    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2')),
-  ),
-  readFile(
-    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2')),
-  ),
-  readFile(
-    new URL(import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2')),
-  ),
-  readFile(
-    new URL(import.meta.resolve('@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2')),
-  ),
-  readFile(new URL(import.meta.resolve('@fontsource/geist-sans/LICENSE')), 'utf8'),
-]);
+const [sansRegular, sansMedium, sansSemibold, monoRegular, sansLicense, monoLicense] =
+  await Promise.all([
+    readFile(
+      new URL(
+        import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2'),
+      ),
+    ),
+    readFile(
+      new URL(
+        import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2'),
+      ),
+    ),
+    readFile(
+      new URL(
+        import.meta.resolve('@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2'),
+      ),
+    ),
+    readFile(
+      new URL(
+        import.meta.resolve('@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2'),
+      ),
+    ),
+    readFile(new URL(import.meta.resolve('@fontsource/geist-sans/LICENSE')), 'utf8'),
+    readFile(new URL(import.meta.resolve('@fontsource/geist-mono/LICENSE')), 'utf8'),
+  ]);
 const fontFace = [
   `@font-face{font-family:'Geist Sans';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${sansRegular.toString('base64')}) format('woff2');}`,
   `@font-face{font-family:'Geist Sans';font-style:normal;font-weight:500;font-display:swap;src:url(data:font/woff2;base64,${sansMedium.toString('base64')}) format('woff2');}`,
@@ -95,7 +105,7 @@ const fontFace = [
 ].join('');
 await writeFile(
   'dist/styles.css',
-  `/*! ${fontLicense} */\n${optimize(`${fontFace}${compiler.build(scanner.scan())}`, { minify: true }).code}`,
+  `/*! ${sansLicense} */\n/*! ${monoLicense} */\n${optimize(`${fontFace}${compiler.build(scanner.scan())}`, { minify: true }).code}`,
 );
 await writeFile('dist/server.js', "import './server/main.js';\n");
 await writeFile('dist/cli.js', "#!/usr/bin/env node\nimport './cli/main.js';\n", { mode: 0o755 });
