@@ -1,3 +1,4 @@
+import { PageTitle } from "./page-title";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -533,7 +534,7 @@ export function ExercisesScreen({
   return (
     <section data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <h1>Exercises</h1>
+        <PageTitle>Exercises</PageTitle>
       </header>
       <ul className="exercise-grid">
         {order.map((id) => {

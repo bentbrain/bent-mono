@@ -1,3 +1,4 @@
+import { PageTitle } from "./page-title";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import {
@@ -252,7 +253,7 @@ export function ProgressScreen() {
   return (
     <section data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <h1>Progress</h1>
+        <PageTitle>Progress</PageTitle>
       </header>
       <ProgressTabs />
       <section className="panel" aria-labelledby="consistency">

@@ -3607,16 +3607,6 @@ legend {
   height: 100%;
   touch-action: pan-y;
 }
-.ket-day-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.ket-day-heading > h2 {
-  margin: 0;
-}
-
 .setup-actions {
   display: flex;
   flex-wrap: wrap;

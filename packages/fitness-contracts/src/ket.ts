@@ -3,7 +3,7 @@ export type KetExpression =
 
 export const workoutCompletedTitle = "Workout completed";
 
-/** The expression for the same plan state on the day card and Today widget. */
+/** The expression for the same plan state in Your week and the Today widget. */
 export function dayKet(
   state: "planned" | "inProgress" | "rest" | "done" | "missed",
 ): KetExpression {

@@ -1,3 +1,4 @@
+import { PageTitle } from "./page-title";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -182,7 +183,7 @@ export function Nutrition({
   return (
     <section className="food-screen" data-feedback-redact data-feedback-private>
       <header className="page-head">
-        <h1>Food</h1>
+        <PageTitle>Food</PageTitle>
       </header>
       <DateBar path="/food" step />
       <div

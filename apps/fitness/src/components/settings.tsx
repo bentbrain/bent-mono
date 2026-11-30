@@ -1,3 +1,4 @@
+import { PageTitle } from "./page-title";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -300,7 +301,7 @@ export function SettingsEditor({
         </header>
       ) : (
         <header className="page-head">
-          <h1>Settings</h1>
+          <PageTitle>Settings</PageTitle>
           <ul className="settings-links">
             <li>
               <Button render={<Link to="/schedule" search={{}} />}>
