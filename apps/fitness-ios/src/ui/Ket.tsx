@@ -22,10 +22,12 @@ export function Ket({
   expression = "default",
   size = 28,
   motion = false,
+  continuous = false,
 }: {
   expression?: KetExpression;
   size?: number;
   motion?: boolean;
+  continuous?: boolean;
 }) {
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
@@ -58,7 +60,7 @@ export function Ket({
     />
   );
   return motion && allowed ? (
-    <LiveKet expression={expression} size={size}>
+    <LiveKet expression={expression} size={size} continuous={continuous}>
       {image}
     </LiveKet>
   ) : (
@@ -66,7 +68,17 @@ export function Ket({
   );
 }
 
-function LiveKet({ expression, size, children }: { expression: KetExpression; size: number; children: ReactNode }) {
+function LiveKet({
+  expression,
+  size,
+  continuous,
+  children,
+}: {
+  expression: KetExpression;
+  size: number;
+  continuous: boolean;
+  children: ReactNode;
+}) {
   const navigation = useContext(NavigationContext);
   const surface = useRef<GLView>(null);
   const look = useRef({ x: 0, y: 0 });
@@ -78,7 +90,7 @@ function LiveKet({ expression, size, children }: { expression: KetExpression; si
     const gl = context;
     let renderer: ReturnType<typeof createKetRenderer>;
     try {
-      renderer = createKetRenderer(gl, expression, { exclusiveContext: true });
+      renderer = createKetRenderer(gl, expression, { exclusiveContext: true, continuous });
     } catch {
       setReady(false);
       return;
@@ -126,7 +138,7 @@ function LiveKet({ expression, size, children }: { expression: KetExpression; si
       blur?.();
       if (surface.current) renderer.dispose();
     };
-  }, [context, expression, navigation]);
+  }, [context, expression, continuous, navigation]);
 
   return (
     <View
