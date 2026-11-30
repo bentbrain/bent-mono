@@ -40,7 +40,12 @@ final class ScreenTourTests: XCTestCase {
   ) -> XCUIElement {
     let header = app.navigationBars.containing(.any, identifier: identifier).firstMatch
     let control = header.descendants(matching: .any)[identifier].firstMatch
-    XCTAssertTrue(control.waitForExistence(timeout: 5), "The \(identifier) control is missing from the navigation bar.", file: file, line: line)
+    XCTAssertTrue(
+      control.waitForExistence(timeout: 5),
+      "The \(identifier) control is missing from the navigation bar.",
+      file: file,
+      line: line
+    )
     let art = header.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
     XCTAssertFalse(art.exists, "Ket appears in the navigation bar.", file: file, line: line)
