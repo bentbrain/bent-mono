@@ -1,16 +1,27 @@
 import { z } from "zod";
-import type { Sql, TransactionSql } from "postgres";
+import type { TransactionSql } from "postgres";
 import { appContract } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
-import { database } from "./db";
-import { fencedName, fencedTables } from "./fence";
+import {
+  databaseSchema,
+  relation,
+  relationName,
+  schemaIn,
+  transaction,
+} from "./db";
+import {
+  ContractAhead,
+  ContractUnavailable,
+  ReaderOutdated,
+} from "./contract-errors";
 import { pageOutdatedMessage } from "../page-outdated";
 /**
  * The oldest records contract (`X-Fitness-Contract`) Fitness serves. It is
  * held in the database (`fitness_records_contract`), so every deployment
- * that shares it serves the same records. Fitness stores contract 4.
- * Saves that need a newer contract than the stored one are refused, so
- * every stored record stays readable by the builds Fitness serves. It
+ * that shares it serves the same records. Raise it when stored data starts
+ * using a shape that older iPhone builds refuse, once a build that reads it
+ * is available. Until then, saves that need a newer contract are refused,
+ * so every stored record stays readable by the builds Fitness serves. It
  * never goes down: records saved under a higher minimum may need it. A
  * deployment refuses records while the stored contract is newer than it
  * understands, or while the database holds none.
@@ -27,9 +38,17 @@ import { pageOutdatedMessage } from "../page-outdated";
  * apps keep those exercises out of the routine editor and out of the
  * switch from a written exercise, and assistants aren't offered them.
  *
- * Each transaction here names the tables for the contract it reads, as
- * src/server/fence.ts describes, so a deployment of this code serves
- * contract 4 and reads and saves records correctly at contract 5.
+ * To raise the contract to 5, follow "Raising the records contract" in
+ * apps/fitness/README.md: release the website that understands 5 and the
+ * iPhone build that declares it, then run
+ * `bun run contract:raise 5 --testflight-build <number>`.
+ *
+ * Every transaction declares the contract its code understands, and the
+ * write guard in schema.sql refuses writes to the tables a contract shapes
+ * (src/server/tables.ts lists them) from code that declares an older
+ * contract than the stored one, or declares none, which counts as 4. Code
+ * that doesn't support the stored contract can't change those records;
+ * deployments that support it keep serving.
  */
 /** The highest records contract this deployment understands. */
 export const highestAppContract = appContract;
@@ -39,25 +58,7 @@ export const highestAppContract = appContract;
  */
 const lowestAppContract = 4;
 let override: number | undefined;
-/** Thrown inside a load or save for a reader older than the minimum contract. */
-export class ReaderOutdated extends Error {}
-/**
- * Thrown inside a load or save when Fitness stores a newer records
- * contract than this deployment understands. Its records may use fields
- * this deployment would drop, so pages reload, iPhone builds update and
- * assistants try again once a newer deployment serves them.
- */
-export class ContractAhead extends ReaderOutdated {
-  constructor() {
-    super("Fitness is being updated. Try again shortly.");
-  }
-}
-/** Thrown when the database holds no records contract, before schema.sql. */
-export class ContractUnavailable extends Error {
-  constructor() {
-    super("Fitness can't read its records contract. Try again shortly.");
-  }
-}
+export { ContractAhead, ContractUnavailable, ReaderOutdated };
 /**
  * The minimum this deployment serves for a stored contract: at least the
  * lowest it handles. Refuses a stored contract newer than it understands.
@@ -67,41 +68,24 @@ export function servedContract(stored: number) {
   return Math.max(lowestAppContract, stored);
 }
 const storedRow = z.object({ contract: z.number().int().positive() });
-/** The stored records contract, the minimum served and the tables' names. */
-export type Stored = {
-  stored: number;
-  minimum: number;
-  tables: Record<"records" | "operations" | "proposals", string>;
-};
+/** The stored records contract and the minimum served. */
+export type Stored = { stored: number; minimum: number };
 const readInTransaction = new WeakMap<TransactionSql, Promise<Stored>>();
-async function readStored(
-  sql: Sql | TransactionSql,
-  lock = true,
-): Promise<Stored> {
+async function readStored(sql: TransactionSql, lock = true): Promise<Stored> {
   const [row] = lock
-    ? await sql`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE`
-    : await sql`SELECT contract FROM fitness_records_contract WHERE singleton`;
+    ? await sql`SELECT contract FROM ${relation(sql, "fitness_records_contract")} WHERE singleton AND contract >= ${relation(sql, "fitness_contract_floor")}() FOR SHARE`
+    : await sql`SELECT contract FROM ${relation(sql, "fitness_records_contract")} WHERE singleton AND contract >= ${relation(sql, "fitness_contract_floor")}()`;
   if (!row) throw new ContractUnavailable();
   const stored = storedRow.parse(row).contract;
   const served = servedContract(stored);
-  return {
-    stored,
-    minimum: override ?? served,
-    tables: {
-      records: fencedName("fitness_records", stored),
-      operations: fencedName("fitness_operations", stored),
-      proposals: fencedName("fitness_plan_proposals", stored),
-    },
-  };
+  return { stored, minimum: override ?? served };
 }
 /**
- * The stored records contract, read once per transaction. In a transaction
- * it holds a shared lock on the stored value until the transaction ends,
- * so a change to it waits for every load and save that read the value
- * before it, and none of them sees one part way through. The tables are named for
- * the stored contract, so queries use `tables` through identifiers. Refuses
- * when the database holds no contract, or a newer one than this deployment
- * understands.
+ * The stored records contract, read once per transaction. It holds a
+ * shared lock on the stored value until the transaction ends, so a raise
+ * waits for every load and save that read the value before it, and none of
+ * them sees a raise part way through. Refuses when the database holds no
+ * contract, or a newer one than this deployment understands.
  */
 export function storedContract(sql: TransactionSql): Promise<Stored> {
   let read = readInTransaction.get(sql);
@@ -113,26 +97,24 @@ export function storedContract(sql: TransactionSql): Promise<Stored> {
 }
 /**
  * The stored records contract in a read-only transaction, which can't take
- * the shared lock.
+ * the shared lock and writes nothing.
  */
 export function storedContractReadOnly(sql: TransactionSql) {
   return readStored(sql, false);
 }
 /**
  * The oldest records contract Fitness serves now. In a transaction it is
- * read as `storedContract` reads it. Outside one it is a plain read that
- * takes no lock, so it answers at once while a transaction holds the
- * stored contract. Callers outside a transaction use it only to answer
+ * read as `storedContract` reads it. Without one it is read in a read-only
+ * transaction of its own that takes no lock, so it answers at once while a
+ * raise holds the stored contract, with the value from before the raise
+ * until it commits. Callers without a transaction use it only to answer
  * early: every load and save reads the stored contract again under its
  * lock.
  */
-export async function minimumAppContract(
-  sql: Sql | TransactionSql = database(),
-) {
-  const stored =
-    "savepoint" in sql
-      ? await storedContract(sql)
-      : await readStored(sql, false);
+export async function minimumAppContract(sql?: TransactionSql) {
+  const stored = sql
+    ? await storedContract(sql)
+    : await transaction((tx) => readStored(tx, false), { mode: "read only" });
   return stored.minimum;
 }
 /**
@@ -235,31 +217,33 @@ export function setMinimumAppContractForTests(value?: number) {
 const statusRow = z.object({
   contract: z.number().int().positive(),
   database_id: z.uuid(),
+  raise_nonce: z.uuid().nullable(),
 });
 /**
  * Whether the role Fitness connects as has every privilege loads and saves
- * need while Fitness stores `contract`, checked without taking a lock:
- * reading the stored contract `FOR SHARE`, which needs UPDATE, locking the
- * account `FOR UPDATE` after adding it, and reading and writing the
- * records, receipts and plan proposals under their names for `contract`.
+ * need, checked without taking a lock: using Fitness's schema, reading the
+ * stored contract `FOR SHARE`, which needs UPDATE, locking the account
+ * `FOR UPDATE` after adding it, and reading and writing the records,
+ * receipts and plan proposals.
  */
-async function loadsAndSavesGranted(contract: number) {
+async function loadsAndSavesGranted(sql: TransactionSql) {
+  const all = ["SELECT", "INSERT", "UPDATE", "DELETE"];
   const needed: [string, string[]][] = [
     ["fitness_records_contract", ["SELECT", "UPDATE"]],
     ["fitness_accounts", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_account_deletions", ["SELECT"]],
     ["fitness_pending_clerk_deletions", ["SELECT"]],
-    ...fencedTables.map((table): [string, string[]] => [
-      fencedName(table, contract),
-      ["SELECT", "INSERT", "UPDATE", "DELETE"],
-    ]),
+    ["fitness_records", all],
+    ["fitness_operations", all],
+    ["fitness_plan_proposals", all],
   ];
   const tables = needed.flatMap(([table, privileges]) =>
-    privileges.map(() => table),
+    privileges.map(() => relationName(sql, table)),
   );
   const privileges = needed.flatMap(([, privileges]) => privileges);
-  const [row] = await database()`
-    SELECT bool_and(has_table_privilege(current_user, t.name, t.privilege)) AS granted
+  const [row] = await sql`
+    SELECT has_schema_privilege(current_user, ${schemaIn(sql)}, 'USAGE')
+      AND bool_and(has_table_privilege(current_user, t.name, t.privilege)) AS granted
     FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
   return row?.granted === true;
 }
@@ -271,34 +255,43 @@ function deploymentId() {
 /**
  * `GET /api/contract`: the highest records contract this deployment
  * understands, the minimum it serves now, the Vercel deployment that
- * answered and the identity of the database it reads, `database_id`.
- * Only this reply reads that column, so loads and saves keep working on
- * a database whose schema.sql predates it. Anyone can read it. It reads
- * the stored contract without a lock, so it answers while a transaction
- * holds it. It answers 503 when the database holds no stored contract, or
- * one newer than this deployment understands, and, with the same message,
- * when the role it connects as lacks a privilege loads and saves need.
+ * answered, the identity of the database it reads (`database_id`), the
+ * nonce the last raise run stored there and the schema it is configured to
+ * read (FITNESS_DATABASE_SCHEMA). Only this reply reads those columns, so loads and saves keep working on a database whose
+ * schema.sql predates them. Anyone can read it. It reads
+ * the stored contract without a lock, so the contract raise can check it
+ * while it holds the stored contract, before it commits. It answers 503
+ * when the database holds no stored contract, or one newer than this
+ * deployment understands, and, with the same message, when the role it
+ * connects as lacks a privilege loads and saves need.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
   try {
-    // One plain read, without a lock, of the contract and the identity.
-    const [row] =
-      await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
-    if (!row) throw new ContractUnavailable();
-    const stored = statusRow.parse(row);
-    const minimum = override ?? servedContract(stored.contract);
-    if (!(await loadsAndSavesGranted(stored.contract)))
-      throw new ContractUnavailable();
-    return Response.json(
-      {
-        highest: highestAppContract,
-        minimum,
-        deployment: deploymentId(),
-        database: stored.database_id,
+    // A read-only transaction in Fitness's schema, as every load and save.
+    const schema = databaseSchema();
+    const body = await transaction(
+      async (tx) => {
+        const [row] = await tx`
+        SELECT contract, database_id, raise_nonce
+        FROM ${relation(tx, "fitness_records_contract")}
+        WHERE singleton AND contract >= ${relation(tx, "fitness_contract_floor")}()`;
+        if (!row) throw new ContractUnavailable();
+        const stored = statusRow.parse(row);
+        const minimum = override ?? servedContract(stored.contract);
+        if (!(await loadsAndSavesGranted(tx))) throw new ContractUnavailable();
+        return {
+          highest: highestAppContract,
+          minimum,
+          deployment: deploymentId(),
+          database: stored.database_id,
+          nonce: stored.raise_nonce,
+          schema,
+        };
       },
-      { headers },
+      { mode: "read only" },
     );
+    return Response.json(body, { headers });
   } catch (error) {
     return Response.json(
       {

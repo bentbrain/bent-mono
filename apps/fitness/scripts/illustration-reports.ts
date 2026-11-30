@@ -13,7 +13,7 @@
  * people reported.
  */
 import { illustrationReportReasons } from "@bent/fitness-contracts/reports";
-import { database } from "../src/server/db";
+import { processPool } from "../src/server/db";
 import {
   openIllustrationReports,
   printable,
@@ -45,7 +45,7 @@ function reasonsText(sheet: ReportedSheet) {
     .join(", ");
 }
 
-const sql = database();
+const pool = processPool();
 try {
   if (resolving) {
     const match = /^([a-z0-9-]{1,80})(?::([0-9a-f]{10}))?$/.exec(resolving);
@@ -71,5 +71,5 @@ try {
       }
   }
 } finally {
-  await sql.end();
+  await pool.end();
 }

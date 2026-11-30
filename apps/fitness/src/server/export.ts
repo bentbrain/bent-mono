@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { recordSchema } from "@bent/fitness-contracts/domain";
-import { database } from "./db";
+import { relation, transaction } from "./db";
 import { proposalOf } from "./store";
 import { requireReader, storedContractReadOnly } from "./contract";
+import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
+import { pageOutdatedMessage } from "../page-outdated";
 
 /** Thrown inside an export's snapshot once the client stops the download. */
 class ExportCancelled extends Error {}
@@ -49,9 +51,9 @@ export async function exportResponse(owner: string, reader?: number) {
     ready = resolve;
     refuse = reject;
   });
-  void database()
-    .begin("isolation level repeatable read read only", async (sql) => {
-      const { tables, minimum } = await storedContractReadOnly(sql);
+  void transaction(
+    async (sql) => {
+      const { minimum } = await storedContractReadOnly(sql);
       requireReader(reader, minimum);
       ready();
       push(
@@ -62,7 +64,7 @@ export async function exportResponse(owner: string, reader?: number) {
         ),
       );
       let separator = "";
-      for await (const rows of sql`SELECT id,revision,data,updated_at FROM ${sql(tables.records)} WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at`.cursor(
+      for await (const rows of sql`SELECT id,revision,data,updated_at FROM ${relation(sql, "fitness_records")} WHERE owner_id=${owner} AND deleted=false ORDER BY updated_at`.cursor(
         25,
       )) {
         for (const row of rows) {
@@ -78,7 +80,7 @@ export async function exportResponse(owner: string, reader?: number) {
       // synced records.
       push(encoder.encode('],"planProposals":['));
       separator = "";
-      for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM ${sql(tables.proposals)} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+      for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         25,
       )) {
         for (const row of rows) {
@@ -89,7 +91,7 @@ export async function exportResponse(owner: string, reader?: number) {
       // Reports the owner sent about exercise illustrations.
       push(encoder.encode('],"illustrationReports":['));
       separator = "";
-      for await (const rows of sql`SELECT exercise,revision,reason,note,status,created_at,updated_at,resolved_at FROM fitness_illustration_reports WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+      for await (const rows of sql`SELECT exercise,revision,reason,note,status,created_at,updated_at,resolved_at FROM ${relation(sql, "fitness_illustration_reports")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         25,
       )) {
         for (const row of rows) {
@@ -114,7 +116,7 @@ export async function exportResponse(owner: string, reader?: number) {
       }
       push(encoder.encode('],"photos":['));
       separator = "";
-      for await (const rows of sql`SELECT id,name,content_type,bytes FROM fitness_photos WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+      for await (const rows of sql`SELECT id,name,content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         1,
       )) {
         for (const row of rows) {
@@ -141,7 +143,9 @@ export async function exportResponse(owner: string, reader?: number) {
         }
       }
       push(encoder.encode("]}"));
-    })
+    },
+    { mode: "isolation level repeatable read read only" },
+  )
     .then(
       () => {
         if (!cancelled) controller.close();
@@ -163,4 +167,23 @@ export async function exportResponse(owner: string, reader?: number) {
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+/**
+ * The export a signed-in page downloads. When this deployment is older
+ * than the records Fitness stores it answers 409 with the message pages
+ * show to reload, and when the database holds no contract 503, before any
+ * record is sent.
+ */
+export async function browserExport(owner: string) {
+  try {
+    return await exportResponse(owner);
+  } catch (error) {
+    const headers = { "Cache-Control": "no-store" };
+    if (error instanceof ReaderOutdated)
+      return new Response(pageOutdatedMessage, { status: 409, headers });
+    if (error instanceof ContractUnavailable)
+      return new Response(error.message, { status: 503, headers });
+    throw error;
+  }
 }

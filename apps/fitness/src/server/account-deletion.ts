@@ -3,39 +3,37 @@ import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { reverificationError } from "@clerk/shared/authorization-errors";
 import { clerkNotFound } from "./auth";
 import { storedContract } from "./contract";
-import { fencedName, fencedTables } from "./fence";
-import { database } from "./db";
+import { relation, transaction } from "./db";
+import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
+
+/** What the deletion page shows when a newer Fitness release stores the records. */
+const deletionOutdatedMessage =
+  "Fitness has been updated. Reload this page, then delete your account again.";
 
 async function eraseFitnessData(owner: string, state?: string) {
-  await database().begin(async (sql) => {
+  await transaction(async (sql) => {
     await sql`SET LOCAL lock_timeout = '5s'`;
     await sql`SET LOCAL statement_timeout = '15s'`;
     // The account INSERT trigger takes the same lock, so a write either
     // finishes before erasure or sees the digest and cannot recreate data.
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
-    await sql`INSERT INTO fitness_account_deletions(owner_digest) VALUES(sha256(convert_to(${owner}, 'UTF8'))) ON CONFLICT DO NOTHING`;
-    await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_device_sequences WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_device_enrollments WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_device_issuance_leases WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_health_samples WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
-    // A records cutover cannot rename these tables during erasure. Remove
-    // data in the current contract and any earlier tables still present.
-    const { stored } = await storedContract(sql);
-    for (let version = 4; version <= Math.max(4, stored); version++) {
-      for (const table of fencedTables) {
-        const name = fencedName(table, version);
-        const [row] =
-          await sql`SELECT to_regclass(${name}) IS NOT NULL AS present`;
-        if (row?.present === true)
-          await sql`DELETE FROM ${sql(name)} WHERE owner_id=${owner}`;
-      }
-    }
-    await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
-    await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    await sql`INSERT INTO ${relation(sql, "fitness_account_deletions")}(owner_digest) VALUES(sha256(convert_to(${owner}, 'UTF8'))) ON CONFLICT DO NOTHING`;
+    await sql`DELETE FROM ${relation(sql, "fitness_illustration_reports")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_device_sequences")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_device_issuance_leases")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner}`;
+    // Read under a shared lock, so a raise waits for erasure to finish, and
+    // erasure refuses a stored contract newer than this code understands.
+    await storedContract(sql);
+    await sql`DELETE FROM ${relation(sql, "fitness_records")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_operations")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner}`;
+    await sql`DELETE FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner}`;
+    await sql`INSERT INTO ${relation(sql, "fitness_pending_clerk_deletions")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
     if (state) {
-      await sql`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest)
+      await sql`INSERT INTO ${relation(sql, "fitness_account_deletion_receipts")}(state_digest, owner_digest)
         VALUES(sha256(convert_to(${state}, 'UTF8')), sha256(convert_to(${owner}, 'UTF8')))
         ON CONFLICT DO NOTHING`;
     }
@@ -53,6 +51,11 @@ export async function deleteFitnessAccount(owner: string, state?: string) {
   try {
     await eraseFitnessData(userId, state);
   } catch (error) {
+    // Nothing was erased: this deployment is older than the records
+    // Fitness stores, or the database holds no contract.
+    if (error instanceof ReaderOutdated)
+      return { error: deletionOutdatedMessage };
+    if (error instanceof ContractUnavailable) return { error: error.message };
     console.error("fitness.account.erase_failed", {
       name: error instanceof Error ? error.name : typeof error,
     });
@@ -66,20 +69,24 @@ export async function deleteFitnessAccount(owner: string, state?: string) {
 }
 
 export async function hasPendingDeletion(owner: string) {
-  const [row] =
-    await database()`SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  const [row] = await transaction(
+    (sql) =>
+      sql`SELECT 1 FROM ${relation(sql, "fitness_pending_clerk_deletions")} WHERE owner_id=${owner}`,
+  );
   return row !== undefined;
 }
 
 /** Called after a reload, even when Clerk has already removed the session. */
 export async function recoverDeletion(owner: string, state: string) {
-  const [receipt] = await database()`SELECT EXISTS(
-      SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}
-    ) AS pending
-    FROM fitness_account_deletion_receipts
-    WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
-      AND owner_digest=sha256(convert_to(${owner}, 'UTF8'))
-      AND expires_at > now()`;
+  const [receipt] = await transaction(
+    (sql) => sql`SELECT EXISTS(
+        SELECT 1 FROM ${relation(sql, "fitness_pending_clerk_deletions")} WHERE owner_id=${owner}
+      ) AS pending
+      FROM ${relation(sql, "fitness_account_deletion_receipts")}
+      WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
+        AND owner_digest=sha256(convert_to(${owner}, 'UTF8'))
+        AND expires_at > now()`,
+  );
   return receipt ? { complete: receipt.pending === false } : null;
 }
 
@@ -94,24 +101,32 @@ async function finishClerkDeletion(owner: string) {
       return false;
     }
   }
-  await database()`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  await transaction(
+    (sql) =>
+      sql`DELETE FROM ${relation(sql, "fitness_pending_clerk_deletions")} WHERE owner_id=${owner}`,
+  );
   return true;
 }
 
 /** Claims a bounded batch. Expired claims can run again if a worker stops. */
 async function retryPendingDeletions() {
-  await database()`DELETE FROM fitness_account_deletion_receipts WHERE expires_at <= now()`;
-  const batch = await database()<{ owner_id: string }[]>`
-    WITH due AS (
-      SELECT owner_id FROM fitness_pending_clerk_deletions
-      WHERE retry_at <= now()
-      ORDER BY retry_at, owner_id
-      LIMIT 10 FOR UPDATE SKIP LOCKED
-    )
-    UPDATE fitness_pending_clerk_deletions AS pending
-      SET retry_at = now() + interval '15 minutes'
-      FROM due WHERE pending.owner_id = due.owner_id
-      RETURNING pending.owner_id`;
+  await transaction(
+    (sql) =>
+      sql`DELETE FROM ${relation(sql, "fitness_account_deletion_receipts")} WHERE expires_at <= now()`,
+  );
+  const batch = await transaction(
+    (sql) => sql<{ owner_id: string }[]>`
+      WITH due AS (
+        SELECT owner_id FROM ${relation(sql, "fitness_pending_clerk_deletions")}
+        WHERE retry_at <= now()
+        ORDER BY retry_at, owner_id
+        LIMIT 10 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${relation(sql, "fitness_pending_clerk_deletions")} AS pending
+        SET retry_at = now() + interval '15 minutes'
+        FROM due WHERE pending.owner_id = due.owner_id
+        RETURNING pending.owner_id`,
+  );
   const results = await Promise.allSettled(
     batch.map(({ owner_id }) => finishClerkDeletion(owner_id)),
   );

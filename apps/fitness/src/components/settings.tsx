@@ -1029,6 +1029,12 @@ export function SettingsEditor({
                 setError("");
                 try {
                   const response = await fetch("/api/export");
+                  // A newer Fitness release stores the records, or none
+                  // can be read: the reply says what to do.
+                  if (response.status === 409 || response.status === 503) {
+                    showError(await response.text());
+                    return;
+                  }
                   if (!response.ok)
                     throw Error(
                       "Export could not be loaded. Check your connection and retry.",

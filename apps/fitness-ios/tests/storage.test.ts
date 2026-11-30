@@ -275,7 +275,7 @@ describe("device storage", () => {
     expect(olderSnapshot(sqlite)).toBeNull();
   });
 
-  test("an older build installed once Fitness stores contract 5 opens with the snapshot it can read", () => {
+  test("an older build installed after a raise opens with the snapshot it can read", () => {
     const { sqlite, db } = device();
     olderBuild(sqlite, []);
     openTables(db);

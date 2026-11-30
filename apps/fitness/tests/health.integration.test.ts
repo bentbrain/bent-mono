@@ -1,5 +1,6 @@
+import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { database } from "../src/server/db";
+import { Pool, database } from "../src/server/db";
 import { importHealth, readImportBody } from "../src/server/health";
 import { healthChange, loadRecords, saveRecord } from "../src/server/store";
 import {
@@ -24,9 +25,7 @@ const both = { read: true, write: true, targets: false, plan: false };
 
 beforeAll(async () => {
   if (!configured) return;
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
   await saveRecord(owner, {
     operationId: crypto.randomUUID(),
     id: settingsId,
@@ -617,7 +616,7 @@ test.skipIf(!configured)(
   "reads link dates as ISO dates under any DateStyle",
   async () => {
     const sample = "weight:datestyle-" + crypto.randomUUID();
-    const links = await database().begin(async (sql) => {
+    const links = await new Pool(database()).transaction(async (sql) => {
       await sql`SET LOCAL DateStyle = 'SQL, MDY'`;
       const change = healthChange(sql, owner);
       await change.link([

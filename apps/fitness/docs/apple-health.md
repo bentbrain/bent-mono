@@ -43,11 +43,12 @@ Fitness remembers every sample it has seen, so resending days never creates dupl
 
 With `fitness:read`, the reply lists each weigh-in date and run as `added` or `kept` with a reason, and lists future or out-of-range samples under `skipped`. A write-only key gets counts, such as `{"received": {"weights": 3, "runs": 1}}`.
 
-| Reply                  | Meaning                                                 | What to do                        |
-| ---------------------- | ------------------------------------------------------- | --------------------------------- |
-| `401 unauthorized`     | Any other authentication failure, such as a missing key | Send a valid API key              |
-| `401 key_invalid`      | Clerk reports the key unknown, revoked or expired       | Create a new key, or reconnect    |
-| `503 auth_unavailable` | Fitness couldn't check the key with Clerk               | Send the same request again later |
+| Reply                  | Meaning                                                                         | What to do                        |
+| ---------------------- | ------------------------------------------------------------------------------- | --------------------------------- |
+| `401 unauthorized`     | Any other authentication failure, such as a missing key                         | Send a valid API key              |
+| `401 key_invalid`      | Clerk reports the key unknown, revoked or expired                               | Create a new key, or reconnect    |
+| `503 auth_unavailable` | Fitness couldn't check the key with Clerk                                       | Send the same request again later |
+| `503`                  | Fitness is being updated, or can't read its records contract; nothing was saved | Send the same request again later |
 
 ## Device keys
 
@@ -60,7 +61,7 @@ Device requests use the same format with stricter rules:
 - Timestamps are ISO 8601 with seconds and an offset, such as `2026-11-20T06:10:00+10:00`. A run needs a duration or an end time.
 - `expectedTimezone`, next to `data`, is the timezone a backfill grouped its days in. If the account uses another one, the request fails with `409 timezone_changed` and the current `accountTimezone`, and saves nothing. Regroup the days in that timezone and send them again.
 
-A missing, malformed or repeated ref, an unsupported type or an unreadable value fails the whole request with `400 invalid_device_request`. Otherwise every ref gets one outcome, in order:
+A missing, malformed or repeated ref, an unsupported type or an unreadable value fails the whole request with `400 invalid_device_request`. When Fitness stores a newer records contract than the deployment that answered understands, the request fails with `426` and only the message asking to update the app, and while Fitness can't read its records contract it fails with `503 server_error`; neither saves anything. Otherwise every ref gets one outcome, in order:
 
 ```json
 {

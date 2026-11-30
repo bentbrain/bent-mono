@@ -1,7 +1,10 @@
+import { applySchema } from "./apply-schema";
 import postgres from "postgres";
-import { setDatabaseForTests } from "../src/server/db";
-import { storeContractForTests } from "./stored-contract";
-import { fencedName, fencedTables } from "../src/server/fence";
+import { Pool, setDatabaseForTests } from "../src/server/db";
+import {
+  forgetContractForTests,
+  storeContractForTests,
+} from "./stored-contract";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { appContract } from "@bent/fitness-contracts";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
@@ -25,10 +28,18 @@ const { handleRecordsLoad, handleRecordSave } =
   await import("../src/server/app-api");
 const { joinBeta } = await import("../src/server/beta");
 const { saveRecord } = await import("../src/server/store");
+const { raiseStored } = await import("../scripts/contract-raise");
+const { handleContractStatus } = await import("../src/server/contract");
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
   throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
-const isolated = isolatedSchema("fitness_deletion");
+const isolated = isolatedSchema("fitness_deletion", { database: true });
+/** The tables a records contract shapes that seed() fills. */
+const recordTables = [
+  "fitness_records",
+  "fitness_operations",
+  "fitness_plan_proposals",
+];
 const tables = [
   "fitness_accounts",
   "fitness_records",
@@ -45,9 +56,7 @@ const tables = [
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await isolated
-    .pool()
-    .unsafe(await Bun.file(new URL("../schema.sql", import.meta.url)).text());
+  await applySchema(isolated.pool());
 });
 
 afterAll(async () => {
@@ -57,9 +66,8 @@ afterAll(async () => {
 
 beforeEach(() => fake.reset());
 
-async function seed(owner: string) {
+async function seed(owner: string, sql = isolated.pool()) {
   fake.users.set(owner, { email: owner + "@example.com", verified: true });
-  const sql = isolated.pool();
   const id = crypto.randomUUID();
   await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner})`;
   await sql`INSERT INTO fitness_records(owner_id, id, revision, data) VALUES(${owner}, ${id}, 1, '{}'::jsonb)`;
@@ -73,8 +81,11 @@ async function seed(owner: string) {
   await sql`INSERT INTO fitness_illustration_reports(owner_id, exercise, revision, reason) VALUES(${owner}, 'squat', '0000000000', 'labels')`;
 }
 
-async function expectStoredRows(owner: string, count: number) {
-  const sql = isolated.pool();
+async function expectStoredRows(
+  owner: string,
+  count: number,
+  sql = isolated.pool(),
+) {
   for (const table of tables) {
     const rows = await sql`SELECT 1 FROM ${sql(table)} WHERE owner_id=${owner}`;
     expect(rows.length).toBe(count);
@@ -172,6 +183,124 @@ test.skipIf(!configured)(
     } finally {
       fake.users.delete(owner);
       fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "erasure, its receipt and the Clerk retry use Fitness's schema, whatever the connection's search_path or temporary tables",
+  async () => {
+    const owner = "user_deletion_shadowed";
+    const state = "9a".repeat(24);
+    const suite = isolated.schema;
+    const shadow = "fitness_shadow_" + crypto.randomUUID().replaceAll("-", "");
+    const url = isolated.databaseUrl;
+    const connect = (search_path: string) =>
+      postgres(url, {
+        max: 1,
+        prepare: false,
+        onnotice: () => undefined,
+        connection: { search_path },
+      });
+    await isolated.pool().unsafe(`CREATE SCHEMA ${shadow}`);
+    // A whole Fitness installation, holding the same account, earlier on
+    // the runtime's search_path, and temporary tables for the deletion
+    // digest, the pending Clerk deletions and the records, which Postgres
+    // searches first unless the path puts them last.
+    const installation = connect(shadow);
+    const runtime = connect(`${shadow}, ${suite}`);
+    try {
+      await applySchema(installation);
+      await seed(owner, installation);
+      await seed(owner);
+      await runtime.unsafe(`
+        CREATE TEMP TABLE fitness_account_deletions (LIKE ${suite}.fitness_account_deletions INCLUDING ALL);
+        CREATE TEMP TABLE fitness_pending_clerk_deletions (LIKE ${suite}.fitness_pending_clerk_deletions INCLUDING ALL);
+        CREATE TEMP TABLE fitness_records (LIKE ${suite}.fitness_records INCLUDING ALL)`);
+      setDatabaseForTests(runtime, suite);
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      expect(await hasPendingDeletion(owner)).toBe(true);
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      fake.userDeletionFails = false;
+      const previousSecret = process.env.CRON_SECRET;
+      process.env.CRON_SECRET = "test-deletion-cron-secret";
+      try {
+        const retry = await handleDeletionCron(
+          new Request("http://localhost", {
+            headers: { authorization: "Bearer test-deletion-cron-secret" },
+          }),
+        );
+        expect(await retry.json()).toEqual({ completed: 1 });
+      } finally {
+        if (previousSecret === undefined) delete process.env.CRON_SECRET;
+        else process.env.CRON_SECRET = previousSecret;
+      }
+      expect(await hasPendingDeletion(owner)).toBe(false);
+      setDatabaseForTests(isolated.pool());
+      await expectStoredRows(owner, 0);
+      const [digest] = await isolated.pool()`
+        SELECT count(*)::int AS rows FROM fitness_account_deletions
+        WHERE owner_digest = sha256(convert_to(${owner}, 'UTF8'))`;
+      expect(digest?.rows).toBe(1);
+      // The other installation and the temporary tables are untouched.
+      await expectStoredRows(owner, 1, installation);
+      for (const table of [
+        "fitness_account_deletions",
+        "fitness_account_deletion_receipts",
+        "fitness_pending_clerk_deletions",
+      ]) {
+        const [row] =
+          await installation`SELECT count(*)::int AS rows FROM ${installation(table)}`;
+        expect(row?.rows).toBe(0);
+      }
+      for (const table of [
+        "fitness_account_deletions",
+        "fitness_pending_clerk_deletions",
+        "fitness_records",
+      ]) {
+        const [row] = await runtime.unsafe(
+          `SELECT count(*)::int AS rows FROM pg_temp.${table}`,
+        );
+        expect(row?.rows).toBe(0);
+      }
+    } finally {
+      setDatabaseForTests(isolated.pool());
+      fake.users.delete(owner);
+      await runtime.end();
+      await installation.end();
+      await isolated.pool().unsafe(`DROP SCHEMA ${shadow} CASCADE`);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "deletion refuses, erasing nothing, while a newer release stores the records or the database holds no contract",
+  async () => {
+    const owner = "user_deletion_contract";
+    await seed(owner);
+    fake.browserUser = owner;
+    fake.browserRecentlyVerified = true;
+    try {
+      await storeContractForTests(6);
+      expect(await deleteFitnessAccount(owner)).toEqual({
+        error:
+          "Fitness has been updated. Reload this page, then delete your account again.",
+      });
+      await expectStoredRows(owner, 1);
+      await forgetContractForTests();
+      expect(await deleteFitnessAccount(owner)).toEqual({
+        error: "Fitness can't read its records contract. Try again shortly.",
+      });
+      await expectStoredRows(owner, 1);
+      expect(fake.deletedUsers.has(owner)).toBe(false);
+    } finally {
+      await storeContractForTests(4);
+      fake.users.delete(owner);
     }
   },
 );
@@ -295,9 +424,9 @@ test.skipIf(!configured)(
       await storeContractForTests(5);
       expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
       const sql = isolated.pool();
-      for (const table of fencedTables) {
+      for (const table of recordTables) {
         const rows =
-          await sql`SELECT owner_id FROM ${sql(fencedName(table, 5))} WHERE owner_id IN (${owner}, ${other})`;
+          await sql`SELECT owner_id FROM ${sql(table)} WHERE owner_id IN (${owner}, ${other})`;
         expect(rows.map((row) => row.owner_id)).toEqual([other]);
       }
     } finally {
@@ -374,6 +503,86 @@ test.skipIf(!configured)(
       else process.env.CRON_SECRET = previousSecret;
       fake.users.delete(owner);
       fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "a restricted runtime role erases accounts and retries Clerk deletion before and after a raise",
+  async () => {
+    const before = "user_raised_before";
+    const after = "user_raised_after";
+    const other = "user_raised_untouched";
+    const admin = isolated.pool();
+    const url = new URL(isolated.url);
+    const schema = isolated.schema;
+    const role = "fitness_raised_" + crypto.randomUUID().replaceAll("-", "");
+    for (const owner of [before, after, other]) await seed(owner);
+    await admin`CREATE ROLE ${admin(role)} LOGIN PASSWORD 'synthetic'`;
+    url.username = role;
+    url.password = "synthetic";
+    const runtime = postgres(url.href, { max: 2, prepare: false });
+    const previousSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-deletion-cron-secret";
+    const cron = async () =>
+      (await (
+        await handleDeletionCron(
+          new Request("http://localhost", {
+            headers: { authorization: "Bearer test-deletion-cron-secret" },
+          }),
+        )
+      ).json()) as unknown;
+    const remaining = async (owner: string) => {
+      const found: string[] = [];
+      for (const table of [...recordTables, "fitness_accounts"]) {
+        const [row] =
+          await admin`SELECT count(*)::int AS rows FROM ${admin(table)} WHERE owner_id=${owner}`;
+        if (row?.rows) found.push(table);
+      }
+      return found;
+    };
+    try {
+      // The documented grants, made while Fitness stores contract 4.
+      await admin`GRANT USAGE ON SCHEMA ${admin(schema)} TO ${admin(role)}`;
+      await admin`GRANT SELECT, UPDATE ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_accounts, fitness_records, fitness_operations, fitness_plan_proposals TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT ON fitness_account_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples, fitness_device_enrollments,
+      fitness_device_sequences, fitness_device_issuance_leases, fitness_illustration_reports TO ${admin(role)}`;
+      setDatabaseForTests(runtime);
+      // Before the raise: erased, with Clerk's deletion left to the retry.
+      fake.browserUser = before;
+      fake.browserRecentlyVerified = true;
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(before)).toEqual({ pending: true });
+      expect(await remaining(before)).toEqual([]);
+      fake.userDeletionFails = false;
+      expect(await raiseStored(new Pool(admin), 5, 15)).toEqual({
+        before: 4,
+        after: 5,
+      });
+      expect((await handleContractStatus()).status).toBe(200);
+      // After it: the retry finishes, and a new deletion erases at once.
+      expect(await cron()).toEqual({ completed: 1 });
+      expect(await hasPendingDeletion(before)).toBe(false);
+      fake.browserUser = after;
+      expect(await deleteFitnessAccount(after)).toEqual({ deleted: true });
+      expect(await remaining(after)).toEqual([]);
+      expect(await remaining(other)).toEqual([
+        ...recordTables,
+        "fitness_accounts",
+      ]);
+    } finally {
+      if (previousSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previousSecret;
+      setDatabaseForTests(admin);
+      await runtime.end();
+      await storeContractForTests(4);
+      await admin`DROP OWNED BY ${admin(role)}`;
+      await admin`DROP ROLE ${admin(role)}`;
+      for (const owner of [before, after, other]) fake.users.delete(owner);
     }
   },
 );

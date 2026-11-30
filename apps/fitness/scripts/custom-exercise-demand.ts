@@ -5,7 +5,7 @@
  *   bun run demand:custom-exercises 50
  */
 import { z } from "zod";
-import { database } from "../src/server/db";
+import { processPool, relation } from "../src/server/db";
 
 if (!process.env.DATABASE_URL)
   throw new Error("Set the dedicated fitness database URL.");
@@ -25,12 +25,16 @@ const row = z.object({
   last_requested: z.coerce.date(),
 });
 const day = (date: Date) => date.toISOString().slice(0, 10);
-const sql = database();
+const pool = processPool();
 try {
   const rows = z
     .array(row)
     .parse(
-      await sql`SELECT name, equipment, load, pattern, requests, first_requested, last_requested FROM fitness_custom_exercise_demand ORDER BY requests DESC, last_requested DESC, name LIMIT ${limit}`,
+      await pool.transaction(
+        (sql) =>
+          sql`SELECT name, equipment, load, pattern, requests, first_requested, last_requested FROM ${relation(sql, "fitness_custom_exercise_demand")} ORDER BY requests DESC, last_requested DESC, name LIMIT ${limit}`,
+        "read only",
+      ),
     );
   if (!rows.length) console.log("No custom exercises recorded yet.");
   else
@@ -46,5 +50,5 @@ try {
       })),
     );
 } finally {
-  await sql.end();
+  await pool.end();
 }

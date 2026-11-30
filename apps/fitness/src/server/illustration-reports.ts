@@ -10,7 +10,7 @@ import type {
   IllustrationReportReply,
 } from "@bent/fitness-contracts/reports";
 import manifest from "../../public/exercise-guides/manifest.json";
-import { database } from "./db";
+import { relation, transaction } from "./db";
 
 /** A report Fitness refused. The message is safe to show. */
 export class ReportRuleError extends Error {}
@@ -62,9 +62,9 @@ export async function saveIllustrationReport(
     throw new ReportRuleError(reportCopy.unknownExercise);
   if (!sheets.has(`${report.exercise}-${report.revision}`))
     throw new ReportRuleError(reportCopy.unknownRevision);
-  const [row] = await database().begin(async (sql) => {
-    await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
-    return sql`INSERT INTO fitness_illustration_reports(owner_id,exercise,revision,reason,note) VALUES(${owner},${report.exercise},${report.revision},${report.reason},${report.note}) ON CONFLICT (owner_id,exercise,revision) WHERE status='open' DO UPDATE SET reason=EXCLUDED.reason, note=EXCLUDED.note, updated_at=now() RETURNING (xmax = 0) AS inserted`;
+  const [row] = await transaction(async (sql) => {
+    await sql`INSERT INTO ${relation(sql, "fitness_accounts")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    return sql`INSERT INTO ${relation(sql, "fitness_illustration_reports")}(owner_id,exercise,revision,reason,note) VALUES(${owner},${report.exercise},${report.revision},${report.reason},${report.note}) ON CONFLICT (owner_id,exercise,revision) WHERE status='open' DO UPDATE SET reason=EXCLUDED.reason, note=EXCLUDED.note, updated_at=now() RETURNING (xmax = 0) AS inserted`;
   });
   return {
     status: z.object({ inserted: z.boolean() }).parse(row).inserted
@@ -104,7 +104,10 @@ export async function openIllustrationReports(): Promise<ReportedSheet[]> {
   const rows = z
     .array(openRow)
     .parse(
-      await database()`SELECT exercise, revision, reason, note, created_at, updated_at FROM fitness_illustration_reports WHERE status='open' ORDER BY exercise, revision, updated_at`,
+      await transaction(
+        (sql) =>
+          sql`SELECT exercise, revision, reason, note, created_at, updated_at FROM ${relation(sql, "fitness_illustration_reports")} WHERE status='open' ORDER BY exercise, revision, updated_at`,
+      ),
     );
   const current = new Map(guides.map((guide) => [guide.id, guide.revision]));
   const groups = new Map<string, ReportedSheet>();
@@ -158,8 +161,10 @@ export async function resolveIllustrationReports(
   exercise: string,
   revision: string | null,
 ) {
-  const rows = revision
-    ? await database()`UPDATE fitness_illustration_reports SET status='resolved', resolved_at=now() WHERE status='open' AND exercise=${exercise} AND revision=${revision} RETURNING id`
-    : await database()`UPDATE fitness_illustration_reports SET status='resolved', resolved_at=now() WHERE status='open' AND exercise=${exercise} RETURNING id`;
+  const rows = await transaction((sql) =>
+    revision
+      ? sql`UPDATE ${relation(sql, "fitness_illustration_reports")} SET status='resolved', resolved_at=now() WHERE status='open' AND exercise=${exercise} AND revision=${revision} RETURNING id`
+      : sql`UPDATE ${relation(sql, "fitness_illustration_reports")} SET status='resolved', resolved_at=now() WHERE status='open' AND exercise=${exercise} RETURNING id`,
+  );
   return rows.length;
 }

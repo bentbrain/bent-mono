@@ -82,6 +82,9 @@ test("production must serve the records contract the build declares", async () =
     { highest: 5, minimum: 4, deployment: "", database },
     { highest: 5, minimum: 4, deployment: "production", database },
     { highest: 5, minimum: 4, deployment: "dpl_a b", database },
+    { highest: 5, minimum: 4, deployment: null, database, nonce: "x" },
+    { highest: 5, minimum: 4, deployment: null, database, schema: "" },
+    { highest: 5, minimum: 4, deployment: null, database, schema: 5 },
     [5, 4],
   ])
     expect(await check(answer(200, body))).toBe(
@@ -103,9 +106,28 @@ test("a sample is one 200 reply with a valid range, answered in time", async () 
     ),
   ).toEqual({
     ok: true,
-    range: { highest: 5, minimum: 4, deployment: "dpl_a", database },
+    range: {
+      highest: 5,
+      minimum: 4,
+      deployment: "dpl_a",
+      database,
+      nonce: null,
+      schema: null,
+    },
   });
-  // Outside Vercel the deployment is null; a reply without one reads as null.
+  // A deployment that reports the raise nonce and its schema.
+  expect(
+    contractRange({
+      highest: 5,
+      minimum: 4,
+      deployment: null,
+      database,
+      nonce: database,
+      schema: "public",
+    }),
+  ).toMatchObject({ nonce: database, schema: "public" });
+  // Outside Vercel the deployment is null. A deployment from before the
+  // raise nonce reports neither it nor its schema.
   expect(
     contractRange({ highest: 5, minimum: 5, deployment: null, database }),
   ).toEqual({
@@ -113,6 +135,8 @@ test("a sample is one 200 reply with a valid range, answered in time", async () 
     minimum: 5,
     deployment: null,
     database,
+    nonce: null,
+    schema: null,
   });
   const silent = (_url: string, init: RequestInit) =>
     new Promise<Response>((_resolve, reject) =>

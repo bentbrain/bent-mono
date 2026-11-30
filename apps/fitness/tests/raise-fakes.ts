@@ -1,0 +1,88 @@
+/** Synthetic GitHub and Vercel replies for the contract raise's checks. */
+
+export const sha = (digit: string) => digit.repeat(40);
+
+/** A Deploy Fitness iOS job log, in GitHub's format, that built `build`. */
+export function releaseLog(build: string) {
+  return [
+    "2026-11-29T08:48:33.5085710Z ##[group]Run node apps/fitness-ios/scripts/release-ios.mjs verify-archive --archive app.ipa",
+    "2026-11-29T08:48:33.5086000Z ##[endgroup]",
+    `2026-11-29T08:48:34.5038660Z {"status":"built","version":"1.0.0","buildNumber":"${build}"}`,
+    "2026-11-29T08:49:02.1798250Z ##[group]Run node apps/fitness-ios/scripts/release-ios.mjs summary --status submitted",
+  ].join("\n");
+}
+
+/** A Deploy Fitness iOS workflow run of `head`. */
+export const run = (head: string, id: number) => ({
+  id,
+  head_sha: head,
+  head_branch: "main",
+  event: "workflow_dispatch",
+  status: "completed",
+  conclusion: "success",
+  html_url: `https://github.com/bentbrain/bent-mono/actions/runs/${id}`,
+});
+
+type Commit = {
+  contract: number;
+  build: string;
+  compare?: string;
+  submitted?: boolean;
+};
+
+/** `gh api` over the listed runs, by the commit each built. */
+export function github(
+  runs: ReturnType<typeof run>[],
+  commits: Record<string, Commit>,
+) {
+  const calls: string[] = [];
+  const byId = new Map(runs.map((item) => [item.id, item]));
+  const commitOf = (id: number) => commits[byId.get(id)?.head_sha ?? ""];
+  const gh = (path: string, raw = false) => {
+    calls.push(path);
+    if (path.includes("/actions/workflows/deploy-fitness-ios.yml/runs?"))
+      return Promise.resolve(JSON.stringify({ workflow_runs: runs }));
+    const source =
+      /contents\/packages\/fitness-contracts\/src\/app\.ts\?ref=([0-9a-f]{40})$/.exec(
+        path,
+      );
+    if (source?.[1] && raw)
+      return Promise.resolve(
+        `export const appContract = ${commits[source[1]]?.contract ?? 4};\n`,
+      );
+    const compared = /compare\/([0-9a-f]{40})\.\.\.main$/.exec(path);
+    if (compared?.[1])
+      return Promise.resolve(
+        JSON.stringify({ status: commits[compared[1]]?.compare ?? "ahead" }),
+      );
+    const jobs = /actions\/runs\/(\d+)\/jobs$/.exec(path);
+    if (jobs?.[1]) {
+      const id = Number(jobs[1]);
+      const submitted = commitOf(id)?.submitted !== false;
+      return Promise.resolve(
+        JSON.stringify({
+          jobs: [
+            {
+              id: id * 10,
+              name: "release",
+              conclusion: "success",
+              steps: [
+                {
+                  name: "Submit the build to TestFlight",
+                  conclusion: submitted ? "success" : "skipped",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    }
+    const logs = /actions\/jobs\/(\d+)\/logs$/.exec(path);
+    if (logs?.[1] && raw)
+      return Promise.resolve(
+        releaseLog(commitOf(Number(logs[1]) / 10)?.build ?? ""),
+      );
+    return Promise.reject(new Error(`Unexpected call ${path}`));
+  };
+  return { gh, calls };
+}

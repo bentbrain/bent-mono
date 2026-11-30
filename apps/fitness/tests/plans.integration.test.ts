@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -60,9 +61,7 @@ function settings(): Settings {
 }
 beforeAll(async () => {
   if (!configured) return;
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
   for (const owner of [planner, decider, dismisser, profiler, refused, writer])
     await saveRecord(owner, {
       operationId: crypto.randomUUID(),

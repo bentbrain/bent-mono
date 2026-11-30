@@ -6,7 +6,7 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import { testDatabase, testTables } from "./test-database";
+import { removeAccounts, testDatabase } from "./test-database";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
 import { guideImagePath } from "@bent/fitness-contracts/guides";
@@ -32,33 +32,19 @@ async function openBodyweight(page: Page) {
     .click();
 }
 test.beforeEach(async () => {
-  const sql = await testDatabase();
-  try {
-    for (const email of syntheticEmails) {
-      const r = await fetch(
-        "https://api.clerk.com/v1/users?email_address=" +
-          encodeURIComponent(email),
-        {
-          headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` },
-        },
-      );
-      if (!r.ok) throw new Error("Could not load synthetic users.");
-      const users = z.array(z.object({ id: z.string() })).parse(await r.json());
-      for (const user of users) {
-        // Plan proposals and illustration reports reference the account.
-        // Databases that haven't had those tables applied yet have none to
-        // remove.
-        const t = await testTables(sql);
-        await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
-        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
-        await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-        await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
-        await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
-        await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
-      }
-    }
-  } finally {
-    await sql.end();
+  // The configuration and marker checks run before any lookup or change.
+  await (await testDatabase()).end();
+  for (const email of syntheticEmails) {
+    const r = await fetch(
+      "https://api.clerk.com/v1/users?email_address=" +
+        encodeURIComponent(email),
+      {
+        headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` },
+      },
+    );
+    if (!r.ok) throw new Error("Could not load synthetic users.");
+    const users = z.array(z.object({ id: z.string() })).parse(await r.json());
+    await removeAccounts(users.map((user) => user.id));
   }
 });
 test.afterEach(async ({ context }) => {

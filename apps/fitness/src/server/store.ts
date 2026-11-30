@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { requiredContract } from "@bent/fitness-contracts";
 import { requireReader, storedContract } from "./contract";
-import { database } from "./db";
+import { relation, relationName, schemaIn, transaction, type Pool } from "./db";
 import {
   mutationSchema,
   recordSchema,
@@ -29,7 +29,7 @@ import type {
 import { demandExerciseName } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
-import type { Sql, TransactionSql } from "postgres";
+import type { TransactionSql } from "postgres";
 const rowSchema = z.object({
   id: z.string(),
   revision: z.number(),
@@ -41,15 +41,16 @@ function entry(row: unknown) {
   return recordSchema.parse({ ...r, updatedAt: r.updated_at.toISOString() });
 }
 /**
- * The tables named for the records contract Fitness stores, as identifiers,
- * read with a shared lock held until the transaction ends.
+ * The records, receipts and plan proposals tables, as identifiers, once
+ * the stored records contract is read with a shared lock held until the
+ * transaction ends.
  */
 async function tablesIn(sql: TransactionSql) {
-  const { tables } = await storedContract(sql);
+  await storedContract(sql);
   return {
-    records: sql(tables.records),
-    operations: sql(tables.operations),
-    proposals: sql(tables.proposals),
+    records: relation(sql, "fitness_records"),
+    operations: relation(sql, "fitness_operations"),
+    proposals: relation(sql, "fitness_plan_proposals"),
   };
 }
 /** Runs `work` in `sql`'s transaction, or in a transaction of its own. */
@@ -57,7 +58,7 @@ function within<T>(
   sql: TransactionSql | undefined,
   work: (sql: TransactionSql) => Promise<T>,
 ): Promise<T> {
-  return sql ? work(sql) : database().begin((tx) => work(tx));
+  return sql ? work(sql) : transaction(work);
 }
 /**
  * The account's records, read with the stored records contract in one
@@ -81,7 +82,7 @@ export async function loadRecords(
  * `ReaderOutdated` when the reader is older than the minimum.
  */
 export async function loadServed(owner: string, reader: number) {
-  return database().begin(async (sql) => {
+  return transaction(async (sql) => {
     const contract = (await storedContract(sql)).minimum;
     requireReader(reader, contract);
     return { records: await loadRecords(owner, sql), contract };
@@ -98,7 +99,7 @@ export async function saveRecord(
   reader?: number,
 ): Promise<SaveResult> {
   const request = mutationSchema.parse(input);
-  return database().begin(async (sql) => {
+  return transaction(async (sql) => {
     await lockAccount(sql, owner);
     const result = await saveWithin(sql, owner, request, reader);
     // The contract the reply's records belong to, from this transaction.
@@ -143,7 +144,7 @@ export function proposalOf(row: unknown): PlanProposalRecord {
     decidedAt: r.decided_at?.toISOString() ?? null,
   });
 }
-const proposalColumns = (sql: Sql | TransactionSql) =>
+const proposalColumns = (sql: TransactionSql) =>
   sql`id, status, plan, created_at, decided_at`;
 function planProposals(sql: TransactionSql, owner: string): PlanProposals {
   return {
@@ -167,7 +168,7 @@ function planProposals(sql: TransactionSql, owner: string): PlanProposals {
  * transaction for a reader built for contract `reader`, like `loadServed`.
  */
 export async function proposalServed(owner: string, reader: number) {
-  return database().begin(async (sql) => {
+  return transaction(async (sql) => {
     requireReader(reader, (await storedContract(sql)).minimum);
     const proposal = await pendingProposal(owner, sql);
     return {
@@ -221,7 +222,7 @@ export async function decideProposal(
     { status: "accepted"; reviewedRevision: number } | { status: "dismissed" },
   reader?: number,
 ): Promise<PlanProposalRecord> {
-  return database().begin(async (sql) => {
+  return transaction(async (sql) => {
     await lockAccount(sql, owner);
     requireReader(reader, (await storedContract(sql)).minimum);
     const t = await tablesIn(sql);
@@ -310,7 +311,7 @@ async function recordCustomExerciseDemand(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([, row]) => row);
   for (const { name, equipment, load, pattern } of ordered)
-    await sql`INSERT INTO fitness_custom_exercise_demand(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=fitness_custom_exercise_demand.requests+1, last_requested=current_date`;
+    await sql`INSERT INTO ${relation(sql, "fitness_custom_exercise_demand")}(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=${relation(sql, "fitness_custom_exercise_demand")}.requests+1, last_requested=current_date`;
 }
 /**
  * An Apple Health sample and the record it became, or matched when one
@@ -383,7 +384,7 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
     async links(samples) {
       if (!samples.length) return new Map();
       const rows =
-        await sql`SELECT ${columns} FROM fitness_health_samples WHERE owner_id=${owner} AND sample IN ${sql(samples)}`;
+        await sql`SELECT ${columns} FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner} AND sample IN ${sql(samples)}`;
       return new Map(
         rows.map((row) => {
           const link = linkOf(row);
@@ -394,7 +395,7 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
     async linksTo(ids) {
       if (!ids.length) return [];
       const rows =
-        await sql`SELECT ${columns} FROM fitness_health_samples WHERE owner_id=${owner} AND record_id IN ${sql(ids)}`;
+        await sql`SELECT ${columns} FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner} AND record_id IN ${sql(ids)}`;
       return rows.map(linkOf);
     },
     async link(links) {
@@ -409,16 +410,16 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
         distance_km: l.distanceKm,
         minutes: l.minutes,
       }));
-      await sql`INSERT INTO fitness_health_samples ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes")} ON CONFLICT DO NOTHING`;
+      await sql`INSERT INTO ${relation(sql, "fitness_health_samples")} ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes")} ON CONFLICT DO NOTHING`;
     },
     async holdDeviceKey(key) {
       const rows =
-        await sql`SELECT 1 FROM fitness_device_enrollments WHERE ${activeKeyRow(sql, key)} FOR SHARE`;
+        await sql`SELECT 1 FROM ${relation(sql, "fitness_device_enrollments")} WHERE ${activeKeyRow(sql, key)} FOR SHARE`;
       return rows.length === 1;
     },
     async relink(links) {
       for (const l of links)
-        await sql`UPDATE fitness_health_samples SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision} WHERE owner_id=${owner} AND sample=${l.sample}`;
+        await sql`UPDATE ${relation(sql, "fitness_health_samples")} SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision} WHERE owner_id=${owner} AND sample=${l.sample}`;
     },
   };
 }
@@ -430,7 +431,7 @@ export async function changeHealth<T>(
   owner: string,
   work: (change: HealthChange) => Promise<T>,
 ): Promise<T> {
-  const result = await database().begin(async (sql) => {
+  const result = await transaction(async (sql) => {
     await lockAccount(sql, owner);
     return { value: await work(healthChange(sql, owner)) };
   });
@@ -447,7 +448,7 @@ export async function changeOnce(
   receipt: { id: string; fingerprint: string },
   work: (change: AccountChange) => Promise<object>,
 ): Promise<z.infer<typeof storedResult>> {
-  return database().begin(async (sql) => {
+  return transaction(async (sql) => {
     await lockAccount(sql, owner);
     const t = await tablesIn(sql);
     const [previous] =
@@ -518,7 +519,7 @@ async function underAccount<T>(
 ): Promise<T> {
   let committing = false;
   try {
-    const result = await database().begin(async (tx) => {
+    const result = await transaction(async (tx) => {
       await tx`SELECT set_config('statement_timeout', ${String(enrollmentWaitMs)}, true)`;
       await tx`SELECT set_config('lock_timeout', ${String(enrollmentWaitMs)}, true)`;
       await lockAccount(tx, owner);
@@ -550,10 +551,7 @@ export function forgetFullAttemptWindow() {
  * arrive together. The first attempt in a window removes windows older
  * than an hour.
  */
-export async function countEnrollmentAttempt(
-  cap: number,
-  sql: Sql = database(),
-) {
+export async function countEnrollmentAttempt(cap: number, pool?: Pool) {
   const now = Date.now();
   const minute = Math.floor(now / 60_000);
   const wait = Math.max(1, 60 - Math.floor((now / 1000) % 60));
@@ -562,16 +560,21 @@ export async function countEnrollmentAttempt(
     return { allowed: false, wait };
   };
   if (cap < 1 || fullMinute === minute) return { allowed: false, wait };
-  const [current] =
-    await sql`SELECT attempts FROM fitness_device_attempt_windows WHERE window_start = date_trunc('minute', now())`;
-  if (current && Number(current.attempts) >= cap) return full();
-  const rows =
-    await sql`INSERT INTO fitness_device_attempt_windows(window_start, attempts) VALUES(date_trunc('minute', now()), 1) ON CONFLICT (window_start) DO UPDATE SET attempts = fitness_device_attempt_windows.attempts + 1 WHERE fitness_device_attempt_windows.attempts < ${cap} RETURNING attempts`;
-  const [row] = rows;
-  if (!row) return full();
-  if (row.attempts === 1)
-    await sql`DELETE FROM fitness_device_attempt_windows WHERE window_start < now() - interval '1 hour'`;
-  return { allowed: true, wait };
+  return transaction(
+    async (sql) => {
+      const [current] =
+        await sql`SELECT attempts FROM ${relation(sql, "fitness_device_attempt_windows")} WHERE window_start = date_trunc('minute', now())`;
+      if (current && Number(current.attempts) >= cap) return full();
+      const rows =
+        await sql`INSERT INTO ${relation(sql, "fitness_device_attempt_windows")}(window_start, attempts) VALUES(date_trunc('minute', now()), 1) ON CONFLICT (window_start) DO UPDATE SET attempts = ${relation(sql, "fitness_device_attempt_windows")}.attempts + 1 WHERE ${relation(sql, "fitness_device_attempt_windows")}.attempts < ${cap} RETURNING attempts`;
+      const [row] = rows;
+      if (!row) return full();
+      if (row.attempts === 1)
+        await sql`DELETE FROM ${relation(sql, "fitness_device_attempt_windows")} WHERE window_start < now() - interval '1 hour'`;
+      return { allowed: true, wait };
+    },
+    { pool },
+  );
 }
 /**
  * Records that the app sent this enrollment sequence for the installation,
@@ -591,10 +594,10 @@ export async function claimSequence(
 ) {
   return underAccount(owner, async (tx) => {
     const [seen] =
-      await tx`SELECT coalesce(max(enrollment_sequence), 0) AS recorded FROM fitness_device_enrollments WHERE owner_id=${owner} AND installation_id=${installationId}`;
+      await tx`SELECT coalesce(max(enrollment_sequence), 0) AS recorded FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND installation_id=${installationId}`;
     if (Number(seen?.recorded ?? 0) >= sequence) return false;
     const rows =
-      await tx`INSERT INTO fitness_device_sequences(owner_id, installation_id, max_seen) VALUES(${owner}, ${installationId}, ${sequence}) ON CONFLICT (owner_id, installation_id) DO UPDATE SET max_seen=EXCLUDED.max_seen, updated_at=now() WHERE fitness_device_sequences.max_seen < EXCLUDED.max_seen RETURNING 1`;
+      await tx`INSERT INTO ${relation(tx, "fitness_device_sequences")}(owner_id, installation_id, max_seen) VALUES(${owner}, ${installationId}, ${sequence}) ON CONFLICT (owner_id, installation_id) DO UPDATE SET max_seen=EXCLUDED.max_seen, updated_at=now() WHERE ${relation(tx, "fitness_device_sequences")}.max_seen < EXCLUDED.max_seen RETURNING 1`;
     return rows.length === 1;
   });
 }
@@ -654,14 +657,14 @@ export async function recordEnrollment(
 ): Promise<EnrollmentRefusal | null> {
   try {
     await underAccount(owner, async (tx) => {
-      await tx`DELETE FROM fitness_device_enrollments WHERE NOT active AND created_at < now() - interval '2 days'`;
+      await tx`DELETE FROM ${relation(tx, "fitness_device_enrollments")} WHERE NOT active AND created_at < now() - interval '2 days'`;
       const used =
-        await tx`SELECT 1 FROM fitness_device_enrollments WHERE token_id=${attempt.tokenId} OR token_digest=${attempt.digest}`;
+        await tx`SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} WHERE token_id=${attempt.tokenId} OR token_digest=${attempt.digest}`;
       if (used.length) throw new Refused({ reason: "token_used" });
       // The app has started a later attempt since this one claimed its
       // sequence, so this one can never keep a key.
       const later =
-        await tx`SELECT 1 FROM fitness_device_sequences WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND max_seen > ${attempt.enrollmentSequence}`;
+        await tx`SELECT 1 FROM ${relation(tx, "fitness_device_sequences")} WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND max_seen > ${attempt.enrollmentSequence}`;
       if (later.length) throw new Refused({ reason: "stale" });
       const charges = await hourlyCharges(tx, owner);
       if (charges.length + 1 > limits.perHour) {
@@ -675,12 +678,12 @@ export async function recordEnrollment(
       // an attempt still being issued, so attempts for new installations
       // that overlap cannot pass the limit together.
       const [others] =
-        await tx`SELECT count(DISTINCT installation_id)::int AS installations FROM fitness_device_enrollments WHERE owner_id=${owner} AND installation_id<>${attempt.installationId} AND (active OR (key_state='pending' AND created_at > now() - make_interval(mins => ${pendingGraceMinutes})))`;
+        await tx`SELECT count(DISTINCT installation_id)::int AS installations FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND installation_id<>${attempt.installationId} AND (active OR (key_state='pending' AND created_at > now() - make_interval(mins => ${pendingGraceMinutes})))`;
       if (Number(others?.installations ?? 0) + 1 > limits.installations)
         throw new Refused({ reason: "device_limit" });
       // Either identity recorded meanwhile means the token was used.
       const inserted =
-        await tx`INSERT INTO fitness_device_enrollments(owner_id,token_id,token_digest,attempt_id,installation_id,enrollment_sequence) VALUES(${owner},${attempt.tokenId},${attempt.digest},${attempt.attemptId},${attempt.installationId},${attempt.enrollmentSequence}) ON CONFLICT DO NOTHING RETURNING 1`;
+        await tx`INSERT INTO ${relation(tx, "fitness_device_enrollments")}(owner_id,token_id,token_digest,attempt_id,installation_id,enrollment_sequence) VALUES(${owner},${attempt.tokenId},${attempt.digest},${attempt.attemptId},${attempt.installationId},${attempt.enrollmentSequence}) ON CONFLICT DO NOTHING RETURNING 1`;
       if (!inserted.length) throw new Refused({ reason: "token_used" });
     });
     return null;
@@ -706,7 +709,7 @@ export async function settleEnrollment(
   await underAccount(
     owner,
     (tx) =>
-      tx`UPDATE fitness_device_enrollments SET key_state=CASE WHEN key_state='pending' THEN ${state} ELSE key_state END, charged_at=coalesce(charged_at, ${createdAt}) WHERE owner_id=${owner} AND attempt_id=${attemptId} AND NOT active`,
+      tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET key_state=CASE WHEN key_state='pending' THEN ${state} ELSE key_state END, charged_at=coalesce(charged_at, ${createdAt}) WHERE owner_id=${owner} AND attempt_id=${attemptId} AND NOT active`,
   );
 }
 /**
@@ -722,7 +725,7 @@ export async function chargeAmbiguousEnrollment(
   await underAccount(
     owner,
     (tx) =>
-      tx`UPDATE fitness_device_enrollments SET charged_at=${createdAt} WHERE owner_id=${owner} AND attempt_id=${attemptId} AND key_state IN ('ambiguous','failed') AND charged_at IS NULL`,
+      tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET charged_at=${createdAt} WHERE owner_id=${owner} AND attempt_id=${attemptId} AND key_state IN ('ambiguous','failed') AND charged_at IS NULL`,
   );
 }
 /**
@@ -739,9 +742,9 @@ const ambiguousChargeHours = 24;
  * creation. An attempt whose creation is unconfirmed, pending or
  * ambiguous, counts from when it was recorded, for `ambiguousChargeHours`.
  */
-async function hourlyCharges(sql: Sql | TransactionSql, owner: string) {
+async function hourlyCharges(sql: TransactionSql, owner: string) {
   const rows =
-    await sql`SELECT extract(epoch FROM (CASE WHEN charged_at IS NOT NULL THEN charged_at + interval '1 hour' ELSE created_at + make_interval(hours => ${ambiguousChargeHours}) END) - now())::float8 AS remaining FROM fitness_device_enrollments WHERE owner_id=${owner} AND ((charged_at IS NOT NULL AND charged_at > now() - interval '1 hour') OR (charged_at IS NULL AND key_state IN ('pending','ambiguous') AND created_at > now() - make_interval(hours => ${ambiguousChargeHours}))) ORDER BY remaining`;
+    await sql`SELECT extract(epoch FROM (CASE WHEN charged_at IS NOT NULL THEN charged_at + interval '1 hour' ELSE created_at + make_interval(hours => ${ambiguousChargeHours}) END) - now())::float8 AS remaining FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner} AND ((charged_at IS NOT NULL AND charged_at > now() - interval '1 hour') OR (charged_at IS NULL AND key_state IN ('pending','ambiguous') AND created_at > now() - make_interval(hours => ${ambiguousChargeHours}))) ORDER BY remaining`;
   return rows.map((row) => z.number().parse(row.remaining));
 }
 const activeRow = z.object({
@@ -751,8 +754,10 @@ const activeRow = z.object({
 });
 /** The owner's active device keys, one per installation. */
 export async function activeDevices(owner: string) {
-  const rows =
-    await database()`SELECT attempt_id, installation_id, key_id FROM fitness_device_enrollments WHERE owner_id=${owner} AND active`;
+  const rows = await transaction(
+    (sql) =>
+      sql`SELECT attempt_id, installation_id, key_id FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner} AND active`,
+  );
   return rows.map((row) => {
     const r = activeRow.parse(row);
     return {
@@ -767,8 +772,10 @@ export async function activeDevices(owner: string) {
  * no charge from a found key yet.
  */
 export async function unchargedUnissued(owner: string) {
-  const rows =
-    await database()`SELECT attempt_id FROM fitness_device_enrollments WHERE owner_id=${owner} AND key_state IN ('ambiguous','failed') AND charged_at IS NULL`;
+  const rows = await transaction(
+    (sql) =>
+      sql`SELECT attempt_id FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner} AND key_state IN ('ambiguous','failed') AND charged_at IS NULL`,
+  );
   return rows.map((row) => z.string().parse(row.attempt_id));
 }
 /**
@@ -795,14 +802,14 @@ export async function unneededKeys(
   ];
   const rows = await underAccount(owner, async (tx) => {
     const expired =
-      await tx`UPDATE fitness_device_enrollments SET key_state='ambiguous' WHERE owner_id=${owner} AND key_state='pending' AND created_at <= now() - make_interval(mins => ${pendingGraceMinutes}) RETURNING attempt_id`;
+      await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET key_state='ambiguous' WHERE owner_id=${owner} AND key_state='pending' AND created_at <= now() - make_interval(mins => ${pendingGraceMinutes}) RETURNING attempt_id`;
     for (const row of expired) {
       const key = keys.find((k) => k.enrollment === String(row.attempt_id));
       if (key)
-        await tx`UPDATE fitness_device_enrollments SET charged_at=coalesce(charged_at, ${new Date(key.createdAt)}) WHERE owner_id=${owner} AND attempt_id=${row.attempt_id}`;
+        await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET charged_at=coalesce(charged_at, ${new Date(key.createdAt)}) WHERE owner_id=${owner} AND attempt_id=${row.attempt_id}`;
     }
     return attempts.length
-      ? tx`SELECT attempt_id, active, key_id, key_state = 'pending' AS working FROM fitness_device_enrollments WHERE owner_id=${owner} AND attempt_id::text IN ${tx(attempts)}`
+      ? tx`SELECT attempt_id, active, key_id, key_state = 'pending' AS working FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND attempt_id::text IN ${tx(attempts)}`
       : [];
   });
   const byAttempt = new Map(rows.map((row) => [String(row.attempt_id), row]));
@@ -821,8 +828,10 @@ export async function unneededKeys(
  * abandoned and its place in the hourly limit is still held.
  */
 export async function attemptUsable(owner: string, attemptId: string) {
-  const [row] =
-    await database()`SELECT key_state='pending' AND created_at > now() - make_interval(mins => ${pendingGraceMinutes}) AS usable FROM fitness_device_enrollments WHERE owner_id=${owner} AND attempt_id=${attemptId}`;
+  const [row] = await transaction(
+    (sql) =>
+      sql`SELECT key_state='pending' AND created_at > now() - make_interval(mins => ${pendingGraceMinutes}) AS usable FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner} AND attempt_id=${attemptId}`,
+  );
   return row?.usable === true;
 }
 /** Stops these keys importing. */
@@ -831,7 +840,7 @@ export async function deactivateKeys(owner: string, keyIds: string[]) {
   await underAccount(
     owner,
     (tx) =>
-      tx`UPDATE fitness_device_enrollments SET active=false WHERE owner_id=${owner} AND active AND key_id IN ${tx(keyIds)}`,
+      tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET active=false WHERE owner_id=${owner} AND active AND key_id IN ${tx(keyIds)}`,
   );
 }
 /** The swap would not activate this attempt; nothing changes. */
@@ -875,16 +884,16 @@ export async function swapEnrollment(
 ) {
   try {
     return await underAccount(owner, async (tx) => {
-      await tx`SELECT 1 FROM fitness_device_enrollments WHERE owner_id=${owner} AND ((installation_id=${attempt.installationId} AND active) OR attempt_id=${attempt.attemptId}) FOR UPDATE`;
+      await tx`SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND ((installation_id=${attempt.installationId} AND active) OR attempt_id=${attempt.attemptId}) FOR UPDATE`;
       // With the rows locked, the attempt must still be pending and within
       // the grace on the database clock. One that has aged out was
       // abandoned: it becomes ambiguous, keeps its charge, and the current
       // key stays.
       const [own] =
-        await tx`SELECT key_state, coalesce(enrollment_sequence, 0) AS sequence, created_at > clock_timestamp() - make_interval(mins => ${pendingGraceMinutes}) AS fresh FROM fitness_device_enrollments WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
+        await tx`SELECT key_state, coalesce(enrollment_sequence, 0) AS sequence, created_at > clock_timestamp() - make_interval(mins => ${pendingGraceMinutes}) AS fresh FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
       if (own?.key_state !== "pending") throw new NotActivated("not_pending");
       if (own.fresh !== true) {
-        await tx`UPDATE fitness_device_enrollments SET key_state='ambiguous', charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}) WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
+        await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET key_state='ambiguous', charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}) WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
         return {
           activated: false,
           replaced: [] as string[],
@@ -897,16 +906,16 @@ export async function swapEnrollment(
       // one never replaces it. Those
       // rows are locked too, so none changes while this decides.
       const newer =
-        await tx`SELECT 1 FROM fitness_device_enrollments WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND attempt_id<>${attempt.attemptId} AND coalesce(enrollment_sequence, 0) >= ${own.sequence} AND (active OR key_state='issued' OR (key_state='pending' AND created_at > clock_timestamp() - make_interval(mins => ${pendingGraceMinutes}))) FOR UPDATE`;
+        await tx`SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND attempt_id<>${attempt.attemptId} AND coalesce(enrollment_sequence, 0) >= ${own.sequence} AND (active OR key_state='issued' OR (key_state='pending' AND created_at > clock_timestamp() - make_interval(mins => ${pendingGraceMinutes}))) FOR UPDATE`;
       // Nor does it once the app has sent a higher sequence at all, even
       // for an attempt that then failed or was refused. So a success only
       // ever comes from an attempt that swapped before every higher
       // sequence was sent, and a later success replaces it; the app keeps
       // the successful reply with the highest sequence it has received.
       const [mark] =
-        await tx`SELECT max_seen FROM fitness_device_sequences WHERE owner_id=${owner} AND installation_id=${attempt.installationId}`;
+        await tx`SELECT max_seen FROM ${relation(tx, "fitness_device_sequences")} WHERE owner_id=${owner} AND installation_id=${attempt.installationId}`;
       if (newer.length || Number(mark?.max_seen ?? 0) > Number(own.sequence)) {
-        await tx`UPDATE fitness_device_enrollments SET key_state='failed', charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}) WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
+        await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET key_state='failed', charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}) WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId}`;
         return {
           activated: false,
           replaced: [] as string[],
@@ -914,12 +923,12 @@ export async function swapEnrollment(
         };
       }
       const old =
-        await tx`UPDATE fitness_device_enrollments SET active=false WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND active AND attempt_id<>${attempt.attemptId} RETURNING key_id`;
+        await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET active=false WHERE owner_id=${owner} AND installation_id=${attempt.installationId} AND active AND attempt_id<>${attempt.attemptId} RETURNING key_id`;
       const activated =
-        await tx`UPDATE fitness_device_enrollments SET key_state='issued', key_id=${attempt.keyId}, active=true, charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}, greatest(created_at, now())), replaced_key_ids=${old.map((row) => z.string().parse(row.key_id))}::text[] WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId} AND key_state='pending' RETURNING 1`;
+        await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET key_state='issued', key_id=${attempt.keyId}, active=true, charged_at=coalesce(charged_at, ${attempt.createdAt ?? null}, greatest(created_at, now())), replaced_key_ids=${old.map((row) => z.string().parse(row.key_id))}::text[] WHERE owner_id=${owner} AND attempt_id=${attempt.attemptId} AND key_state='pending' RETURNING 1`;
       if (!activated.length) throw new NotActivated("not_pending");
       const [others] =
-        await tx`SELECT count(DISTINCT installation_id)::int AS installations FROM fitness_device_enrollments WHERE owner_id=${owner} AND active AND installation_id<>${attempt.installationId}`;
+        await tx`SELECT count(DISTINCT installation_id)::int AS installations FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND active AND installation_id<>${attempt.installationId}`;
       if (Number(others?.installations ?? 0) + 1 > limits.installations)
         throw new NotActivated("device_limit");
       return {
@@ -958,13 +967,13 @@ export async function swapOutcome(attempt: {
   keyId: string;
   previousKeyIds: string[];
 }) {
-  return database().begin(async (tx) => {
+  return transaction(async (tx) => {
     await tx`SELECT set_config('lock_timeout', '5s', true)`;
     await tx`SELECT set_config('statement_timeout', '5s', true)`;
     const [row] =
-      await tx`SELECT key_state, active, key_id, replaced_key_ids FROM fitness_device_enrollments WHERE attempt_id=${attempt.attemptId} FOR SHARE`;
+      await tx`SELECT key_state, active, key_id, replaced_key_ids FROM ${relation(tx, "fitness_device_enrollments")} WHERE attempt_id=${attempt.attemptId} FOR SHARE`;
     const previous = attempt.previousKeyIds.length
-      ? await tx`SELECT key_id FROM fitness_device_enrollments WHERE owner_id=${attempt.owner} AND installation_id=${attempt.installationId} AND active AND key_id IN ${tx(attempt.previousKeyIds)} FOR SHARE`
+      ? await tx`SELECT key_id FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${attempt.owner} AND installation_id=${attempt.installationId} AND active AND key_id IN ${tx(attempt.previousKeyIds)} FOR SHARE`
       : [];
     if (
       row?.key_state === "issued" &&
@@ -992,7 +1001,7 @@ export type DeviceKeyClaims = {
   enrollment: string;
   installationId: string;
 };
-function activeKeyRow(sql: Sql | TransactionSql, key: DeviceKeyClaims) {
+function activeKeyRow(sql: TransactionSql, key: DeviceKeyClaims) {
   return sql`attempt_id=${key.enrollment} AND owner_id=${key.owner} AND installation_id=${key.installationId} AND key_state='issued' AND active AND key_id=${key.keyId}`;
 }
 /**
@@ -1000,12 +1009,11 @@ function activeKeyRow(sql: Sql | TransactionSql, key: DeviceKeyClaims) {
  * belongs to the owner and installation, is issued and active, and
  * recorded this key ID.
  */
-export async function deviceKeyActive(
-  key: DeviceKeyClaims,
-  sql: Sql = database(),
-) {
-  const rows =
-    await sql`SELECT 1 FROM fitness_device_enrollments WHERE ${activeKeyRow(sql, key)}`;
+export async function deviceKeyActive(key: DeviceKeyClaims) {
+  const rows = await transaction(
+    (sql) =>
+      sql`SELECT 1 FROM ${relation(sql, "fitness_device_enrollments")} WHERE ${activeKeyRow(sql, key)}`,
+  );
   return rows.length === 1;
 }
 /**
@@ -1016,9 +1024,9 @@ export async function deviceKeyActive(
  */
 export async function deactivateDeviceKey(key: DeviceKeyClaims) {
   return underAccount(key.owner, async (tx) => {
-    await tx`SELECT 1 FROM fitness_device_enrollments WHERE ${activeKeyRow(tx, key)} FOR UPDATE`;
+    await tx`SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} WHERE ${activeKeyRow(tx, key)} FOR UPDATE`;
     const changed =
-      await tx`UPDATE fitness_device_enrollments SET active=false WHERE ${activeKeyRow(tx, key)} RETURNING 1`;
+      await tx`UPDATE ${relation(tx, "fitness_device_enrollments")} SET active=false WHERE ${activeKeyRow(tx, key)} RETURNING 1`;
     return changed.length === 1;
   });
 }
@@ -1045,47 +1053,55 @@ const sequenceColumns = [
 ];
 /**
  * Whether enrollment can use its tables, in one query: each table and its
- * columns are in the connection's schema, and the database user may read,
+ * columns are in Fitness's schema, and the database user may read,
  * add, change and remove their rows, and add and lock accounts (SELECT ...
  * FOR UPDATE needs UPDATE). Nothing is written.
  * has_table_privilege is true when any listed privilege is held, so each
  * one is checked on its own, and only for tables that exist.
  */
-export async function enrollmentTableReady(sql: Sql = database()) {
-  const grants = (table: string) =>
-    sql`has_table_privilege(current_user, ${table}, 'SELECT') AND has_table_privilege(current_user, ${table}, 'INSERT') AND has_table_privilege(current_user, ${table}, 'UPDATE') AND has_table_privilege(current_user, ${table}, 'DELETE')`;
-  const [row] = await sql`
-    SELECT
-      (SELECT count(*)::int FROM information_schema.columns
-        WHERE table_schema = current_schema() AND (
-          (table_name = 'fitness_device_enrollments' AND column_name IN ${sql(enrollmentColumns)})
-          OR (table_name = 'fitness_device_attempt_windows' AND column_name IN ${sql(windowColumns)})
-          OR (table_name = 'fitness_device_sequences' AND column_name IN ${sql(sequenceColumns)}))) AS columns,
-      CASE
-        WHEN to_regclass('fitness_device_enrollments') IS NULL
-          OR to_regclass('fitness_device_attempt_windows') IS NULL
-          OR to_regclass('fitness_device_sequences') IS NULL
-          OR to_regclass('fitness_accounts') IS NULL THEN false
-        ELSE ${grants("fitness_device_enrollments")}
-          AND ${grants("fitness_device_attempt_windows")}
-          AND has_table_privilege(current_user, 'fitness_device_sequences', 'SELECT')
-          AND has_table_privilege(current_user, 'fitness_device_sequences', 'INSERT')
-          AND has_table_privilege(current_user, 'fitness_device_sequences', 'UPDATE')
-          AND has_table_privilege(current_user, 'fitness_accounts', 'SELECT')
-          AND has_table_privilege(current_user, 'fitness_accounts', 'INSERT')
-          AND has_table_privilege(current_user, 'fitness_accounts', 'UPDATE')
-      END AS granted`;
-  return (
-    row?.columns ===
-      enrollmentColumns.length +
-        windowColumns.length +
-        sequenceColumns.length && row.granted === true
+export async function enrollmentTableReady(pool?: Pool) {
+  return transaction(
+    async (sql) => {
+      const all = ["SELECT", "INSERT", "UPDATE", "DELETE"];
+      const needed: [string, string[]][] = [
+        ["fitness_device_enrollments", all],
+        ["fitness_device_attempt_windows", all],
+        ["fitness_device_sequences", ["SELECT", "INSERT", "UPDATE"]],
+        ["fitness_accounts", ["SELECT", "INSERT", "UPDATE"]],
+      ];
+      const names = needed.flatMap(([table, privileges]) =>
+        privileges.map(() => relationName(sql, table)),
+      );
+      const privileges = needed.flatMap(([, privileges]) => privileges);
+      const missing = needed
+        .map(([table]) => sql`to_regclass(${relationName(sql, table)}) IS NULL`)
+        .reduce((either, each) => sql`${either} OR ${each}`);
+      const [row] = await sql`
+        SELECT
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = ${schemaIn(sql)} AND (
+              (table_name = ${"fitness_device_enrollments"} AND column_name IN ${sql(enrollmentColumns)})
+              OR (table_name = ${"fitness_device_attempt_windows"} AND column_name IN ${sql(windowColumns)})
+              OR (table_name = ${"fitness_device_sequences"} AND column_name IN ${sql(sequenceColumns)}))) AS columns,
+          CASE
+            WHEN ${missing} THEN false
+            ELSE (SELECT bool_and(has_table_privilege(current_user, t.name, t.privilege))
+              FROM unnest(${names}::text[], ${privileges}::text[]) AS t(name, privilege))
+          END AS granted`;
+      return (
+        row?.columns ===
+          enrollmentColumns.length +
+            windowColumns.length +
+            sequenceColumns.length && row.granted === true
+      );
+    },
+    { pool },
   );
 }
 async function lockAccount(sql: TransactionSql, owner: string) {
-  await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+  await sql`INSERT INTO ${relation(sql, "fitness_accounts")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
   // All account writes share this lock. Receipts and record updates commit together.
-  await sql`SELECT owner_id FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE`;
+  await sql`SELECT owner_id FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
 }
 async function saveWithin(
   sql: TransactionSql,

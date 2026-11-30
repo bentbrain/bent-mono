@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 import {
   afterAll,
   beforeAll,
@@ -27,8 +28,9 @@ if (configured) configure(process.env.FITNESS_TEST_DATABASE_URL ?? "");
 const environment = { ...process.env };
 const { default: postgres } = await import("postgres");
 const { commitCutProxy } = await import("./commit-cut-proxy");
-const { setDatabaseForTests } = await import("../src/server/db");
+const { Pool, setDatabaseForTests } = await import("../src/server/db");
 const { database } = await import("../src/server/db");
+const { appOutdatedMessage } = await import("../src/server/contract-errors");
 const devices = await import("../src/server/devices");
 const { handleHealthImport } = await import("../src/server/health");
 const reply = await import("../src/server/device-reply");
@@ -61,9 +63,7 @@ async function clean() {
 beforeAll(async () => {
   if (!configured) return;
   await isolated.create();
-  await database().unsafe(
-    await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-  );
+  await applySchema(database());
   await clean();
   await saveRecord(owner, {
     operationId: crypto.randomUUID(),
@@ -2023,29 +2023,39 @@ describe("device enrollment", () => {
       const admin = connect();
       const limited = connect(role);
       try {
-        expect(await devices.deviceEnrollmentReady(admin)).toBe(false);
-        await admin.unsafe(
-          await Bun.file(new URL("../schema.sql", import.meta.url)).text(),
-        );
-        expect(await devices.deviceEnrollmentReady(admin)).toBe(true);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(admin, schema)),
+        ).toBe(false);
+        await applySchema(admin);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(admin, schema)),
+        ).toBe(true);
         await admin.unsafe(
           `GRANT USAGE ON SCHEMA ${schema} TO ${role}; GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO ${role}`,
         );
-        expect(await devices.deviceEnrollmentReady(limited)).toBe(false);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(limited, schema)),
+        ).toBe(false);
         await admin.unsafe(
           `GRANT INSERT, UPDATE, DELETE ON ${schema}.fitness_device_enrollments TO ${role}; GRANT INSERT, UPDATE ON ${schema}.fitness_device_attempt_windows, ${schema}.fitness_device_sequences TO ${role}; GRANT INSERT ON ${schema}.fitness_accounts TO ${role}`,
         );
         // Pruning old attempt windows needs DELETE too.
-        expect(await devices.deviceEnrollmentReady(limited)).toBe(false);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(limited, schema)),
+        ).toBe(false);
         await admin.unsafe(
           `GRANT DELETE ON ${schema}.fitness_device_attempt_windows TO ${role}`,
         );
         // Locking the account with SELECT ... FOR UPDATE needs UPDATE.
-        expect(await devices.deviceEnrollmentReady(limited)).toBe(false);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(limited, schema)),
+        ).toBe(false);
         await admin.unsafe(
           `GRANT UPDATE ON ${schema}.fitness_accounts TO ${role}`,
         );
-        expect(await devices.deviceEnrollmentReady(limited)).toBe(true);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(limited, schema)),
+        ).toBe(true);
         // A role readiness accepts can record and swap in a key.
         const attemptId = crypto.randomUUID();
         setDatabaseForTests(limited);
@@ -2078,7 +2088,9 @@ describe("device enrollment", () => {
           setDatabaseForTests(isolated.pool());
         }
         await admin`DROP TABLE fitness_device_enrollments CASCADE`;
-        expect(await devices.deviceEnrollmentReady(admin)).toBe(false);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(admin, schema)),
+        ).toBe(false);
       } finally {
         await limited.end();
         await admin.end();
@@ -2105,7 +2117,7 @@ describe("device attempt windows and contention", () => {
       try {
         const results = [];
         for (const sql of [a, b, a, b, a])
-          results.push(await store.countEnrollmentAttempt(3, sql));
+          results.push(await store.countEnrollmentAttempt(3, new Pool(sql)));
         const windows =
           await database()`SELECT attempts FROM fitness_device_attempt_windows`;
         // Unless the minute turned over between calls.
@@ -2256,8 +2268,17 @@ describe("device attempt windows and contention", () => {
       },
     });
     try {
-      expect(await devices.deviceEnrollmentReady(counted)).toBe(true);
-      expect(queries).toHaveLength(1);
+      expect(await devices.deviceEnrollmentReady(new Pool(counted))).toBe(true);
+      // Besides the transaction's own statements, its search_path and its
+      // records contract.
+      expect(
+        queries.filter(
+          (query) =>
+            !/^(begin|commit|SET LOCAL search_path|SELECT set_config\('fitness\.contract')/i.test(
+              query,
+            ),
+        ),
+      ).toHaveLength(1);
     } finally {
       await counted.end();
     }
@@ -2453,11 +2474,8 @@ ${EARLIER_ENROLLMENTS}`);
         const digest = "a".repeat(64);
         await isolated`INSERT INTO fitness_accounts(owner_id) VALUES(${owner})`;
         await isolated`INSERT INTO fitness_device_enrollments(owner_id,token_digest,attempt_id,installation_id,key_state) VALUES(${owner},${digest},${crypto.randomUUID()},${installation},'issued')`;
-        const current = await Bun.file(
-          new URL("../schema.sql", import.meta.url),
-        ).text();
-        await isolated.unsafe(current);
-        await isolated.unsafe(current);
+        await applySchema(isolated);
+        await applySchema(isolated);
         const kept =
           await isolated`SELECT token_digest, key_state, active, charged_at = created_at AS charged FROM fitness_device_enrollments`;
         // An issued key counts toward the hourly limit from when it was recorded.
@@ -2469,7 +2487,9 @@ ${EARLIER_ENROLLMENTS}`);
             charged: true,
           },
         ]);
-        expect(await devices.deviceEnrollmentReady(isolated)).toBe(true);
+        expect(
+          await devices.deviceEnrollmentReady(new Pool(isolated, schema)),
+        ).toBe(true);
         // The upgraded table takes the new state and enforces its rules.
         await isolated`UPDATE fitness_device_enrollments SET key_state='ambiguous'`;
         await expect(
@@ -2565,6 +2585,42 @@ describe("device import", () => {
     date,
     qty,
   });
+
+  test.skipIf(!configured)(
+    "answers a stored contract newer than this deployment, or none, with the update and unavailable replies, and saves nothing",
+    async () => {
+      fake.addKey({ secret: "ak_contract" });
+      const device = await deviceKey();
+      const sql = database();
+      const body = (n: number) =>
+        weighIns([weighIn(n, "2026-09-15T06:00:00+10:00")]);
+      const before = (await loadRecords(owner)).length;
+      try {
+        await sql`UPDATE fitness_records_contract SET contract = 6 WHERE singleton`;
+        // iPhone builds update; the reply carries only the message.
+        const updating = await post(device, body(1));
+        expect(updating.status).toBe(426);
+        expect(await updating.json()).toEqual({ error: appOutdatedMessage });
+        // Other importers try again later.
+        const later = await post("ak_contract", body(2));
+        expect(later.status).toBe(503);
+        expect(await later.json()).toEqual({
+          error: "Fitness is being updated. Try again shortly.",
+        });
+        await sql`DELETE FROM fitness_records_contract`;
+        const missing = await post(device, body(3));
+        expect(missing.status).toBe(503);
+        expect(await missing.json()).toEqual({
+          error: "Fitness can't read its records contract. Try again shortly.",
+          code: "server_error",
+        });
+        expect((await post("ak_contract", body(4))).status).toBe(503);
+      } finally {
+        await sql`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT (singleton) DO UPDATE SET contract = 4`;
+      }
+      expect(await loadRecords(owner)).toHaveLength(before);
+    },
+  );
 
   test.skipIf(!configured)(
     "replies to each key class with its own reply",

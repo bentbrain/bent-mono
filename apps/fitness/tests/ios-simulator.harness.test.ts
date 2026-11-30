@@ -1,3 +1,4 @@
+import { applySchema } from "./apply-schema";
 /**
  * A local server for the iPhone app's Simulator flows. It serves the real
  * Fitness device and import handlers against Postgres, with Clerk replaced
@@ -159,9 +160,7 @@ async function seed() {
 
 async function prepare() {
   await isolated.create();
-  await isolated
-    .pool()
-    .unsafe(await Bun.file(new URL("../schema.sql", import.meta.url)).text());
+  await applySchema(isolated.pool());
   fake.reset();
   devices.setEnrollmentBudget(1000, 1000);
   devices.setSharedEnrollmentLimit(100_000);

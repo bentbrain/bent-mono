@@ -5,7 +5,7 @@ import {
   clerkSetup,
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
-import { testDatabase, testTables } from "./test-database";
+import { removeAccounts, testDatabase } from "./test-database";
 import { z } from "zod";
 import { settleWrites, trackWrites } from "./quiescence";
 
@@ -94,32 +94,17 @@ test.beforeAll(async () => {
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
   page.setDefaultTimeout(10000);
-  const sql = await testDatabase();
-  try {
-    const response = await fetch(
-      "https://api.clerk.com/v1/users?email_address=" +
-        encodeURIComponent(email),
-      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
-    );
-    if (!response.ok) throw Error("Synthetic account lookup failed");
-    const users = z
-      .array(z.object({ id: z.string() }))
-      .parse(await response.json());
-    // Plan proposals and illustration reports reference the account.
-    // Databases that haven't had those tables applied yet have none to
-    // remove.
-    const t = await testTables(sql);
-    for (const user of users) {
-      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
-    }
-  } finally {
-    await sql.end();
-  }
+  // The configuration and marker checks run before any lookup or change.
+  await (await testDatabase()).end();
+  const response = await fetch(
+    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
+    { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+  );
+  if (!response.ok) throw Error("Synthetic account lookup failed");
+  const users = z
+    .array(z.object({ id: z.string() }))
+    .parse(await response.json());
+  await removeAccounts(users.map((user) => user.id));
   await installModelContext(page);
   await setupClerkTestingToken({ page });
   await page.goto("/");
