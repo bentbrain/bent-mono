@@ -585,3 +585,62 @@ test("changes one account queued aren't sent once another signs in, and send whe
     '"date":"2026-01-05","kg":70',
   );
 });
+
+test("a save Fitness kept while the account switched, and one queued behind it, both settle once it returns", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await signInAs(page, syntheticEmails[0] ?? "");
+  await openBodyweight(page);
+  // Fitness keeps the first weigh-in; its reply waits until the test lets it.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const name = serverFn(route.request().url()) ?? "";
+    if (!name.startsWith("save_") || held > 0) return route.continue();
+    held += 1;
+    const response = await route.fetch();
+    const body = await response.text();
+    await released;
+    await route.fulfill({ response, body }).catch(() => undefined);
+  });
+  const weighIn = async (date: string, kg: string) => {
+    await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
+    await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
+    await page.getByRole("button", { name: "Save weigh-in" }).click();
+  };
+  await weighIn("2026-01-05", "70");
+  await expect.poll(() => held).toBe(1);
+  await expect(page.getByLabel("Weight · kg", { exact: true })).toHaveValue("");
+  await weighIn("2026-01-06", "71");
+  const pending = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("fitness:pending:v2:"))
+        .sort(),
+    );
+  await expect.poll(pending).toHaveLength(2);
+  const queued = await pending();
+  await clerk.signOut({ page });
+  await clerk.signIn({ page, emailAddress: syntheticEmails[1] ?? "" });
+  await expect(
+    page.getByRole("button", { name: "Set up my plan" }),
+  ).toBeVisible();
+  release();
+  // Both of A's changes stay in the browser, the kept one too.
+  await page.waitForTimeout(2000);
+  expect(await weighIns(page)).toEqual([]);
+  expect(await pending()).toEqual(queued);
+  await page.unroute("**/_serverFn/**");
+
+  // Back in A, the kept change settles as Fitness has it and the other
+  // saves, each once.
+  await clerk.signOut({ page });
+  await signInAs(page, syntheticEmails[0] ?? "");
+  await expect.poll(pending).toEqual([]);
+  await expect.poll(async () => (await weighIns(page)).length).toBe(2);
+  const saved = JSON.stringify(await weighIns(page));
+  expect(saved).toContain('"date":"2026-01-05","kg":70');
+  expect(saved).toContain('"date":"2026-01-06","kg":71');
+});

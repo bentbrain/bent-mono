@@ -3795,6 +3795,90 @@ test("a load Fitness doesn't answer fails after its deadline, and the next one r
   await page.unroute("**/_serverFn/**");
 });
 
+test("the account opens, saves and retries without AbortSignal.any or AbortSignal.timeout", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "timeout");
+  });
+  // The first load fails once, so Retry connection shows.
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url()) || failed > 0) return route.fallback();
+    failed += 1;
+    await route.abort();
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      ["any", "timeout"].some((name) => name in AbortSignal),
+    ),
+  ).toBe(false);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.unroute("**/_serverFn/**");
+  await openBodyweight(page);
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+  expect(errors).toEqual([]);
+});
+
+test("a save Fitness kept but whose reply was lost is sent again with its operation and keeps a newer edit", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Fitness saves the weigh-in, and its reply never arrives.
+  const sent: string[] = [];
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (!isSave(request.url())) return route.fallback();
+    sent.push(request.postData() ?? "");
+    if (sent.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  const [key] = await q.pendingKeys();
+  const operationId = key?.split(":").at(-1) ?? "";
+  expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
+  const saved = (await records(page)).filter(
+    (r) => r.data?.kind === "weight" && r.data.date === "2026-01-05",
+  );
+  expect(saved).toHaveLength(1);
+  // Another device changes it to 82 kg before the page tries again.
+  await changeElsewhere(saved[0]?.id ?? "", 82);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  // The same operation went out twice, and Fitness kept one weigh-in.
+  expect(sent).toHaveLength(2);
+  for (const body of sent) expect(body).toContain(operationId);
+  expect(
+    (await records(page)).filter(
+      (r) => r.data?.kind === "weight" && r.data.date === "2026-01-05",
+    ),
+  ).toHaveLength(1);
+  await page.unroute("**/_serverFn/**");
+});
+
 const outdated =
   "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
 
@@ -3903,14 +3987,14 @@ async function showRetry(page: Page) {
   const owner = await ownerId(page);
   const other = await page.context().newPage();
   await other.goto("/privacy");
-  await other.evaluate((key) => {
-    localStorage.setItem(key, "{");
-    localStorage.removeItem(key);
-  }, `fitness:pending:v2:${owner}:unreadable`);
-  await other.close();
+  const key = `fitness:pending:v2:${owner}:unreadable`;
+  await other.evaluate((key) => localStorage.setItem(key, "{"), key);
+  // The Fitness tab reads the entry before it goes.
   await expect(
     page.getByRole("button", { name: "Retry connection" }),
   ).toBeVisible();
+  await other.evaluate((key) => localStorage.removeItem(key), key);
+  await other.close();
 }
 
 test("a replayed save's reply can't undo a newer load that started while it was in flight", async ({
