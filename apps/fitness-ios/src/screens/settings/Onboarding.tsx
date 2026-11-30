@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { View } from "react-native";
-import { openBrowserAsync } from "expo-web-browser";
+import { Alert, View } from "react-native";
 import { defaultSettings, localDate, settingsId } from "@bent/fitness-contracts/domain";
 import { displayUnits, firstPlan, planSummary, setupCopy } from "@bent/fitness-contracts/onboarding";
-import { fitnessOrigin, useAccount } from "../../account/AccountProvider";
+import { useAccount } from "../../account/AccountProvider";
+import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from "../../account/website";
+import { signOutMessage } from "./rules";
 import { useSetupAvailability } from "../../account/setup";
 import { Button } from "../../ui/Button";
 import { Field, Segmented, TextField } from "../../ui/Form";
@@ -14,7 +15,7 @@ import { AppText } from "../../ui/Text";
 
 /** Creates the account's first settings after the user chooses how to start. */
 export function Onboarding({ onContinueWithAssistant }: { onContinueWithAssistant: () => void }) {
-  const { sync } = useAccount();
+  const { owner, sync } = useAccount();
   const { assistantSetup } = useSetupAvailability();
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [starter] = useState(() => defaultSettings(localDate(timezone), timezone));
@@ -103,17 +104,27 @@ export function Onboarding({ onContinueWithAssistant }: { onContinueWithAssistan
         tone="danger"
         onPress={() => {
           setOpenError("");
-          void openBrowserAsync(`${fitnessOrigin}/delete-account`).catch(() =>
+          void openAccountDeletion(owner, sync).catch(() =>
             setOpenError("Fitness could not open the website. Try again."),
           );
         }}
+      />
+      <Button
+        label="Sign out"
+        tone="plain"
+        onPress={() =>
+          Alert.alert("Sign out of bent Fitness?", signOutMessage(sync.unsaved()), [
+            { text: "Cancel", style: "cancel" },
+            { text: "Sign out", style: "destructive", onPress: () => void signOutAndClearAccount(owner, sync) },
+          ])
+        }
       />
     </Screen>
   );
 }
 
 export function AssistantHandoff({ onDone }: { onDone: () => void }) {
-  const { sync } = useAccount();
+  const { owner, sync } = useAccount();
   const [error, setError] = useState("");
 
   return (
@@ -133,9 +144,7 @@ export function AssistantHandoff({ onDone }: { onDone: () => void }) {
         disabled={sync.pending > 0}
         onPress={() => {
           setError("");
-          void openBrowserAsync(`${fitnessOrigin}/setup-assistant`).catch(() =>
-            setError("Fitness could not open the website. Try again."),
-          );
+          void openAssistantSetup(owner).catch(() => setError("Fitness could not open the website. Try again."));
         }}
       />
       {sync.pending > 0 && !sync.saving && !sync.conflict && !sync.rejected ? (

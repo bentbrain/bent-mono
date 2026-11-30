@@ -24,6 +24,7 @@ import { download } from "./fields";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
 import { SettingsEditor } from "./settings";
+import { AccountHandoffMismatch } from "./account-handoff";
 import { Onboarding } from "./onboarding";
 import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { History } from "./history";
@@ -39,6 +40,17 @@ const transport = {
 };
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
+  const location = useLocation();
+  const assistantSetup =
+    location.pathname.replace(/\/$/, "") === "/setup-assistant";
+  const assistantAccount = assistantSetup
+    ? new URLSearchParams(location.searchStr).get("owner")
+    : null;
+  const returnPath = assistantAccount
+    ? "/setup-assistant?" + new URLSearchParams({ owner: assistantAccount })
+    : assistantSetup
+      ? "/setup-assistant"
+      : "/";
   if (!isLoaded)
     return (
       <p className="loading ket-row">
@@ -46,16 +58,18 @@ export function AuthenticatedApp() {
         Loading account…
       </p>
     );
-  return userId ? <Account key={userId} owner={userId} /> : <Welcome />;
+  if (userId && assistantAccount && userId !== assistantAccount)
+    return <AccountHandoffMismatch returnPath={returnPath} />;
+  return userId ? (
+    <Account key={userId} owner={userId} />
+  ) : (
+    <Welcome afterSignIn={returnPath} />
+  );
 }
-function Welcome() {
+function Welcome({ afterSignIn }: { afterSignIn: string }) {
   const { assistantEndpoint, betaOpen, publicSignup } = useLoaderData({
     from: "__root__",
   });
-  const assistantSetup = useLocation({
-    select: (location) => location.pathname === "/setup-assistant",
-  });
-  const afterSignIn = assistantSetup ? "/setup-assistant" : "/";
   return (
     <main className="landing">
       <Ket motion size={148} />

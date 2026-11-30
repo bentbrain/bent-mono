@@ -40,7 +40,10 @@ export function routePath(pathname: string) {
 const sessions = createMiddleware().server((context) => {
   const server = clerk.options.server;
   const path = routePath(new URL(context.request.url).pathname);
-  return bearerOnlyPath(path) || isPublicPage(path) || !server
+  return bearerOnlyPath(path) ||
+    isPublicPage(path) ||
+    path === "/api/cron/fitness-account-deletion" ||
+    !server
     ? context.next()
     : server(context);
 });

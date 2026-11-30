@@ -1,3 +1,4 @@
+import { hasPendingDeletion } from "./account-deletion";
 import { requireOwner } from "./auth";
 import { testFlightInvite } from "./config";
 
@@ -10,7 +11,12 @@ export async function joinBeta() {
       headers,
     });
   try {
-    await requireOwner();
+    const owner = await requireOwner();
+    if (await hasPendingDeletion(owner))
+      return new Response(null, {
+        status: 302,
+        headers: { ...headers, Location: "/delete-account" },
+      });
   } catch {
     return new Response(
       "Sign in with an eligible Fitness account and verify your primary email to join.",

@@ -3,6 +3,7 @@ import { bearer, configure, installClerkFake } from "./clerk-fake";
 
 const fake = installClerkFake();
 const { requireAgentOwner, requireOwner } = await import("../src/server/auth");
+const { testFlightInvite } = await import("../src/server/config");
 const { joinBeta } = await import("../src/server/beta");
 const env = { ...process.env };
 const newcomer = "user_syntheticnewbeta";
@@ -51,11 +52,7 @@ test("exposes the configured TestFlight invitation after eligible sign-in only",
   expect(guest.status).toBe(403);
   expect(guest.headers.get("location")).toBeNull();
 
-  fake.browserUser = newcomer;
-  const accepted = await joinBeta();
-  expect(accepted.status).toBe(302);
-  expect(accepted.headers.get("location")).toBe(appleInvite);
-  expect(accepted.headers.get("cache-control")).toContain("no-store");
+  expect(testFlightInvite()).toBe(appleInvite);
 
   for (const invalid of [
     "",

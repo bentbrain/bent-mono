@@ -44,7 +44,7 @@ function AssistantSetup() {
       {assistantEndpoint ? (
         <>
           <p>{setupCopy.assistantDescription}</p>
-          {sync.pending > 0 && <p role="status">{setupCopy.sync}</p>}
+
           <ChoiceField
             label="AI assistant"
             value={client}
@@ -85,19 +85,28 @@ function AssistantSetup() {
             </li>
             <li>
               <h2>Start the conversation</h2>
-              <p>
-                Paste this prompt in your assistant after connecting. Share only
-                the details you want your assistant to use.
-              </p>
-              <blockquote>{prompt}</blockquote>
-              <Button appearance="outline" onClick={() => void copy(prompt)}>
-                Copy setup prompt
-              </Button>
+              {sync.profilePending ? (
+                <p role="status">{setupCopy.sync}</p>
+              ) : (
+                <>
+                  <p>
+                    Paste this prompt in your assistant after connecting. Share
+                    only the details you want your assistant to use.
+                  </p>
+                  <blockquote>{prompt}</blockquote>
+                  <Button
+                    appearance="outline"
+                    onClick={() => void copy(prompt)}
+                  >
+                    Copy setup prompt
+                  </Button>
+                </>
+              )}
             </li>
             <li>
               <h2>Review your plan</h2>
               <p>
-                Open the proposal after your assistant sends it. Your starter
+                Open the proposal after your assistant sends it. Your current
                 plan stays in place until you accept a proposal.
               </p>
               <Button

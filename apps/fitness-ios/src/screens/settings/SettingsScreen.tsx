@@ -1,21 +1,18 @@
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
-import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { useState } from "react";
 import { ActivityIndicator, Alert } from "react-native";
-import { fitnessOrigin, session, useConfiguredAccount } from "../../account/AccountProvider";
+import { fitnessOrigin, useConfiguredAccount } from "../../account/AccountProvider";
+import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from "../../account/website";
 import { useSetupAvailability } from "../../account/setup";
 import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { useReminderSettings } from "../../data/reminders";
-import { forgetAccount } from "../../data/storage";
-import { widget } from "../../data/widget";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
 import { haptic } from "../../ui/haptics";
 import { Notice, Screen } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
-import { clearPickerCopies } from "./pickerFiles";
 import { signOutMessage } from "./rules";
 import { shareJson } from "./share";
 
@@ -63,20 +60,7 @@ export function SettingsScreen() {
       {
         text: "Sign out",
         style: "destructive" as const,
-        onPress: async () => {
-          // Stop syncing, then sign out: the session refuses requests and
-          // clears the Keychain first, then this account's data on the iPhone
-          // is deleted, and only then does the sign-in screen show.
-          sync.stop();
-          await session.signOut(async () => {
-            forgetAccount(owner);
-            clearPickerCopies();
-            await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
-            // The session cleared the widget when it closed; this waits for that and reports a failure.
-            if ((await widget.signOut(session.generation())) === "failed")
-              throw new Error("The widget still shows this account.");
-          });
-        },
+        onPress: () => void signOutAndClearAccount(owner, sync),
       },
     ]);
   }
@@ -123,9 +107,7 @@ export function SettingsScreen() {
             navigates
             onPress={() => {
               setError("");
-              void openBrowserAsync(`${fitnessOrigin}/setup-assistant`).catch(() =>
-                setError("Fitness could not open the website. Try again."),
-              );
+              void openAssistantSetup(owner).catch(() => setError("Fitness could not open the website. Try again."));
             }}
           />
         ) : null}
@@ -213,7 +195,7 @@ export function SettingsScreen() {
           tone="danger"
           onPress={() => {
             setError("");
-            void openBrowserAsync(`${fitnessOrigin}/delete-account`).catch(() =>
+            void openAccountDeletion(owner, sync).catch(() =>
               setError("Fitness could not open the website. Try again."),
             );
           }}

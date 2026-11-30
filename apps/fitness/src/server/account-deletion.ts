@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { reverificationError } from "@clerk/shared/authorization-errors";
 import { clerkNotFound } from "./auth";
@@ -21,6 +22,7 @@ async function eraseFitnessData(owner: string) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
+    await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
   });
 }
 
@@ -43,17 +45,62 @@ export async function deleteFitnessAccount(owner: string) {
     };
   }
 
+  const deleted = await finishClerkDeletion(userId).catch(() => false);
+  return deleted ? { deleted: true } : { pending: true };
+}
+
+export async function hasPendingDeletion(owner: string) {
+  const [row] =
+    await database()`SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  return row !== undefined;
+}
+
+async function finishClerkDeletion(owner: string) {
   try {
-    await clerkClient().users.deleteUser(userId);
-    return { deleted: true };
+    await clerkClient().users.deleteUser(owner);
   } catch (error) {
-    if (clerkNotFound(error)) return { deleted: true };
-    console.error("fitness.account.clerk_delete_failed", {
-      name: error instanceof Error ? error.name : typeof error,
-    });
+    if (!clerkNotFound(error)) {
+      console.error("fitness.account.clerk_delete_failed", {
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      return false;
+    }
   }
-  return {
-    error:
-      "Your Fitness data was deleted. Try again to finish deleting your sign-in.",
-  };
+  await database()`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  return true;
+}
+
+/** Claims a bounded batch. Expired claims can run again if a worker stops. */
+async function retryPendingDeletions() {
+  const batch = await database()<{ owner_id: string }[]>`
+    WITH due AS (
+      SELECT owner_id FROM fitness_pending_clerk_deletions
+      WHERE retry_at <= now()
+      ORDER BY retry_at, owner_id
+      LIMIT 10 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE fitness_pending_clerk_deletions AS pending
+      SET retry_at = now() + interval '15 minutes'
+      FROM due WHERE pending.owner_id = due.owner_id
+      RETURNING pending.owner_id`;
+  const results = await Promise.allSettled(
+    batch.map(({ owner_id }) => finishClerkDeletion(owner_id)),
+  );
+  return results.filter(
+    (result) => result.status === "fulfilled" && result.value,
+  ).length;
+}
+
+export async function handleDeletionCron(request: Request) {
+  const secret = process.env.CRON_SECRET;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  if (
+    !secret ||
+    !timingSafeEqual(
+      digest(request.headers.get("authorization") ?? ""),
+      digest(`Bearer ${secret}`),
+    )
+  )
+    return new Response("Unauthorized", { status: 401 });
+  return Response.json({ completed: await retryPendingDeletions() });
 }

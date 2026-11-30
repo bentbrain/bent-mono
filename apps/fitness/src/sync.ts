@@ -269,6 +269,7 @@ export function useSync(owner: string, transport: Transport) {
     error,
     conflict,
     pending: pending.length,
+    profilePending: pending.some((item) => item.request.id === settingsId),
     saving,
     online,
     put,

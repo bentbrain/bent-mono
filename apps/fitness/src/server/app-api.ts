@@ -8,6 +8,7 @@ import type { ApiErrorCode } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { z } from "zod";
+import { hasPendingDeletion } from "./account-deletion";
 import { eligibleEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
 import { accountAccessMessage, deviceClientIds } from "./config";
@@ -218,13 +219,19 @@ async function guarded(work: () => Promise<Response>) {
 export async function handleRecordsLoad(request: Request) {
   const auth = await authenticateApp(request, ["read"]);
   if (!auth.ok) return auth.response;
-  return guarded(async () =>
-    json({
+  return guarded(async () => {
+    if (await hasPendingDeletion(auth.owner))
+      return failure(
+        "Your Fitness account deletion is in progress.",
+        "not_invited",
+        403,
+      );
+    return json({
       owner: auth.owner,
       records: await loadRecords(auth.owner),
       contract: minimumAppContract(),
-    }),
-  );
+    });
+  });
 }
 
 /**

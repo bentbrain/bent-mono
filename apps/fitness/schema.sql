@@ -214,3 +214,12 @@ $$;
 CREATE OR REPLACE TRIGGER fitness_prevent_deleted_account_insert
   BEFORE INSERT ON fitness_accounts
   FOR EACH ROW EXECUTE FUNCTION fitness_prevent_deleted_account_insert();
+
+-- Clerk requests can fail after Fitness data is erased. Retain the ID only
+-- until Clerk confirms deletion so a scheduled retry can finish the request.
+CREATE TABLE IF NOT EXISTS fitness_pending_clerk_deletions (
+  owner_id text PRIMARY KEY,
+  retry_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
+  ON fitness_pending_clerk_deletions (retry_at, owner_id);

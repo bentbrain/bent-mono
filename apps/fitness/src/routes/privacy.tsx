@@ -174,8 +174,9 @@ function Privacy() {
           In Settings, choose <Link to="/delete-account">Delete account</Link>
           to permanently remove your sign-in and the data stored for your
           account. Fitness keeps a one-way digest of the old account ID to
-          prevent queued sync from recreating the account. Sign out on your
-          devices before deletion to remove their offline copies.
+          prevent queued sync from recreating the account. To remove offline
+          copies, sign out of the iPhone app and clear Fitness site data in
+          other browsers.
         </li>
       </ul>
     </main>

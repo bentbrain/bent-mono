@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
-import { installClerkFake } from "./clerk-fake";
+import { configure, installClerkFake } from "./clerk-fake";
 import { isolatedSchema } from "./isolated-schema";
 
 const fake = installClerkFake();
-const { deleteFitnessAccount } = await import("../src/server/account-deletion");
+const { deleteFitnessAccount, handleDeletionCron, hasPendingDeletion } =
+  await import("../src/server/account-deletion");
+const { joinBeta } = await import("../src/server/beta");
 const { saveRecord } = await import("../src/server/store");
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -100,10 +102,7 @@ test.skipIf(!configured)(
     fake.userDeletionFails = true;
 
     try {
-      expect(await deleteFitnessAccount(owner)).toMatchObject({
-        error:
-          "Your Fitness data was deleted. Try again to finish deleting your sign-in.",
-      });
+      expect(await deleteFitnessAccount(owner)).toEqual({ pending: true });
       expect(fake.users.has(owner)).toBe(true);
       await expectStoredRows(owner, 0);
       await expectStoredRows(other, 1);
@@ -117,8 +116,27 @@ test.skipIf(!configured)(
         }),
       ).rejects.toThrow("This Fitness account has been deleted.");
 
+      expect(await hasPendingDeletion(owner)).toBe(true);
       fake.userDeletionFails = false;
-      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+      const previousSecret = process.env.CRON_SECRET;
+      process.env.CRON_SECRET = "test-deletion-cron-secret";
+      try {
+        const noSecret = await handleDeletionCron(
+          new Request("http://localhost"),
+        );
+        expect(noSecret.status).toBe(401);
+        expect(await hasPendingDeletion(owner)).toBe(true);
+        const retry = await handleDeletionCron(
+          new Request("http://localhost", {
+            headers: { authorization: "Bearer test-deletion-cron-secret" },
+          }),
+        );
+        expect(await retry.json()).toEqual({ completed: 1 });
+      } finally {
+        if (previousSecret === undefined) delete process.env.CRON_SECRET;
+        else process.env.CRON_SECRET = previousSecret;
+      }
+      expect(await hasPendingDeletion(owner)).toBe(false);
       expect(fake.deletedUsers).toEqual(new Set([owner]));
       expect(fake.users.has(other)).toBe(true);
       expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
@@ -126,6 +144,38 @@ test.skipIf(!configured)(
     } finally {
       fake.users.delete(owner);
       fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "routes a pending beta account to its deletion status",
+  async () => {
+    const owner = "user_deletion_beta_fixture";
+    const previous = { ...process.env };
+    await seed(owner);
+    try {
+      configure(isolated.url);
+      process.env.FITNESS_PUBLIC_SIGNUP = "enabled";
+      process.env.FITNESS_TESTFLIGHT_URL =
+        "https://testflight.apple.com/join/Synthetic123";
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      const join = await joinBeta();
+      expect(join.headers.get("location")).toBe(
+        process.env.FITNESS_TESTFLIGHT_URL,
+      );
+      fake.userDeletionFails = true;
+      expect(await deleteFitnessAccount(owner)).toEqual({ pending: true });
+      const redirect = await joinBeta();
+      expect(redirect.headers.get("location")).toBe("/delete-account");
+      fake.userDeletionFails = false;
+      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+    } finally {
+      for (const key of Object.keys(process.env))
+        if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+      fake.users.delete(owner);
     }
   },
 );
