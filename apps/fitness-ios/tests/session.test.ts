@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { runDeletionHandoff } from "../src/account/deletion-handoff";
+import { clearDeletionCopy, runDeletionHandoff } from "../src/account/deletion-handoff";
 import type { DeletionHandoff } from "../src/account/deletion-handoff";
 import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
+import { WidgetPublisher } from "../src/logic/widget";
 import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
 
 function memorySecrets(initial: Record<string, string> = {}) {
@@ -359,7 +360,8 @@ test("recovers the deleted account after the browser is dismissed and Clerk ends
   const session = new Session(oauth, secrets.store);
   await session.restore();
   const localCopies = new Set([owner, "user_other"]);
-  const handoffs = new Map<string, DeletionHandoff>();
+  const older = { owner: "user_other", state: "cd".repeat(24) };
+  const handoffs = new Map([[older.owner, older]]);
   const store = {
     read: (id: string) => handoffs.get(id) ?? null,
     save: (handoff: DeletionHandoff) => void handoffs.set(handoff.owner, handoff),
@@ -387,7 +389,16 @@ test("recovers the deleted account after the browser is dismissed and Clerk ends
   await relaunched.restore();
   expect(relaunched.getState().status).toBe("signedOut");
 
-  const resume = (canClear: boolean) =>
+  let widgetUnavailable = true;
+  const widget = new WidgetPublisher({
+    async save() {
+      if (widgetUnavailable) throw new Error("Cannot replace the widget snapshot.");
+    },
+    async clear() {
+      if (widgetUnavailable) throw new Error("Cannot remove the widget snapshot.");
+    },
+  });
+  const resume = () =>
     runDeletionHandoff(owner, {
       store,
       newState: () => {
@@ -396,14 +407,19 @@ test("recovers the deleted account after the browser is dismissed and Clerk ends
       async confirm(handoff) {
         return handoff.owner === owner && handoff.state === committedState;
       },
-      async clear(id) {
-        if (canClear) localCopies.delete(id);
-        return canClear;
-      },
+      clear: (id) =>
+        clearDeletionCopy(
+          async () => {
+            localCopies.delete(id);
+          },
+          () => widget.signOut(relaunched.generation()),
+        ),
     });
-  await resume(false);
+  await expect(resume()).rejects.toThrow("The widget still shows account data.");
   expect(handoffs.get(owner)).toEqual({ owner, state });
-  await resume(true);
-  expect(handoffs.has(owner)).toBe(false);
+  expect(handoffs.get(older.owner)).toEqual(older);
+  widgetUnavailable = false;
+  await resume();
+  expect([...handoffs.values()]).toEqual([older]);
   expect(localCopies).toEqual(new Set(["user_other"]));
 });

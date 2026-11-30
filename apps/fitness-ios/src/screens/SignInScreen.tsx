@@ -1,5 +1,6 @@
 import { openBrowserAsync } from "expo-web-browser";
 import { clearSignedOutCopy, openAccountDeletion } from "../account/website";
+import type { DeletionHandoff } from "../account/deletion-handoff";
 import { deletionHandoffs } from "../data/storage";
 import { useSetupAvailability } from "../account/setup";
 import { Ket } from "../ui/Ket";
@@ -36,16 +37,16 @@ export function SignInScreen({ message }: { message?: string }) {
   const { publicSignup } = useSetupAvailability();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [deletion, setDeletion] = useState(() => deletionHandoffs.first());
+  const [deletions, setDeletions] = useState(() => deletionHandoffs.list());
   useEffect(() => {
-    const refresh = () => setDeletion(deletionHandoffs.first());
+    const refresh = () => setDeletions(deletionHandoffs.list());
     const unsubscribe = deletionHandoffs.subscribe(refresh);
     refresh();
     return unsubscribe;
   }, []);
 
-  async function recoverDeletion(clearOnly: boolean) {
-    if (!deletion || busy) return;
+  async function recoverDeletion(deletion: DeletionHandoff, clearOnly: boolean) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -110,30 +111,44 @@ export function SignInScreen({ message }: { message?: string }) {
               Sign-in is not set up in this build.
             </Notice>
           )}
-          {deletion ? (
-            <View className="gap-2">
+          {deletions.length > 0 ? (
+            <View className="gap-3">
               <AppText tone="secondary">You opened account deletion on this iPhone.</AppText>
-              <Button
-                label="Resume account deletion"
-                tone="secondary"
-                disabled={busy}
-                onPress={() => void recoverDeletion(false)}
-              />
-              <Button
-                label="Clear the offline copy"
-                tone="plain"
-                disabled={busy}
-                onPress={() =>
-                  Alert.alert(
-                    "Clear the offline copy?",
-                    "This removes the account's saved data and unsynced changes from this iPhone. You can manage the online account on the Fitness website.",
-                    [
-                      { text: "Cancel", style: "cancel" },
-                      { text: "Clear offline copy", style: "destructive", onPress: () => void recoverDeletion(true) },
-                    ],
-                  )
-                }
-              />
+              {deletions.map((deletion) => {
+                const account = `Account ID ending in ${deletion.owner.slice(-8)}`;
+                return (
+                  <View key={deletion.owner} className="gap-2">
+                    {deletions.length > 1 ? <AppText tone="secondary">{account}</AppText> : null}
+                    <Button
+                      label="Resume account deletion"
+                      accessibilityLabel={`Resume account deletion for ${account}`}
+                      tone="secondary"
+                      disabled={busy}
+                      onPress={() => void recoverDeletion(deletion, false)}
+                    />
+                    <Button
+                      label="Clear the offline copy"
+                      accessibilityLabel={`Clear the offline copy for ${account}`}
+                      tone="plain"
+                      disabled={busy}
+                      onPress={() =>
+                        Alert.alert(
+                          "Clear the offline copy?",
+                          `${account}. This removes its saved data and unsynced changes from this iPhone. You can manage the online account on the Fitness website.`,
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Clear offline copy",
+                              style: "destructive",
+                              onPress: () => void recoverDeletion(deletion, true),
+                            },
+                          ],
+                        )
+                      }
+                    />
+                  </View>
+                );
+              })}
             </View>
           ) : null}
           <Button

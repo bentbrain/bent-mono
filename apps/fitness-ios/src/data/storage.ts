@@ -148,10 +148,8 @@ export const deletionHandoffs = {
       owner,
     );
   },
-  first() {
-    return database().getFirstSync<DeletionHandoff>(
-      "SELECT owner, state FROM deletion_handoffs ORDER BY rowid LIMIT 1",
-    );
+  list() {
+    return database().getAllSync<DeletionHandoff>("SELECT owner, state FROM deletion_handoffs ORDER BY rowid DESC");
   },
   save({ owner, state }: DeletionHandoff) {
     database().runSync("INSERT INTO deletion_handoffs (owner, state) VALUES (?, ?)", owner, state);

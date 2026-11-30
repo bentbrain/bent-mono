@@ -6,7 +6,7 @@ import { deletionHandoffs, forgetAccount } from "../data/storage";
 import { widget } from "../data/widget";
 import { clearPickerCopies } from "../screens/settings/pickerFiles";
 import { fitnessOrigin, session } from "./AccountProvider";
-import { runDeletionHandoff } from "./deletion-handoff";
+import { clearDeletionCopy, runDeletionHandoff } from "./deletion-handoff";
 import type { DeletionHandoff } from "./deletion-handoff";
 import type { Sync } from "./AccountProvider";
 
@@ -22,14 +22,18 @@ async function removeLocalCopy(owner: string) {
   await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
 }
 
+function clearPhone(owner: string) {
+  return clearDeletionCopy(
+    () => removeLocalCopy(owner),
+    () => widget.signOut(session.generation()),
+  );
+}
+
 export async function signOutAndClearAccount(owner: string, sync: Sync) {
   sync.stop();
   let cleared = false;
   await session.signOut(async () => {
-    await removeLocalCopy(owner);
-    if ((await widget.signOut(session.generation())) === "failed")
-      throw new Error("The widget still shows this account.");
-    cleared = true;
+    cleared = await clearPhone(owner);
   });
   return cleared;
 }
@@ -37,7 +41,7 @@ export async function signOutAndClearAccount(owner: string, sync: Sync) {
 export async function clearSignedOutCopy(handoff: DeletionHandoff) {
   if (session.getState().status !== "signedOut")
     throw new Error("Sign out before clearing this iPhone's offline copy.");
-  await removeLocalCopy(handoff.owner);
+  await clearPhone(handoff.owner);
   deletionHandoffs.remove(handoff);
 }
 
@@ -67,12 +71,9 @@ export async function openAccountDeletion(owner: string, sync?: Sync) {
       const current = session.getState();
       if (sync && generation === session.generation() && current.status === "signedIn" && current.owner === owner)
         return signOutAndClearAccount(owner, sync);
-      if (current.status === "signedIn" && (!current.owner || current.owner === owner)) return false;
+      if (current.status !== "signedOut") return false;
       sync?.stop();
-      if (current.status === "signedOut") await removeLocalCopy(owner);
-      else if (current.status === "signedIn") forgetAccount(owner);
-      else return false;
-      return true;
+      return clearPhone(owner);
     },
   });
 }
