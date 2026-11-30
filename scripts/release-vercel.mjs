@@ -37,8 +37,7 @@ function productionId(project) {
 
 /**
  * The bent-mono commit of the deployment production serves now, or null
- * before a first release. Release qualification checks every pull request
- * merged after it, and stops when there is none.
+ * when the project has no production deployment.
  */
 async function productionCommit(vercel, project) {
   const current = productionId(project);
@@ -376,9 +375,15 @@ export async function releaseVercel(
   await checkout(sha);
   const project = await vercel(`/v9/projects/${config.projectId}`);
   // Both qualifications check the pull requests since this production commit.
-  // Admission below fails if production changes before the mutation.
+  // Admission below fails if production changes before the mutation. Only a
+  // first release of a project with no production deployment checks just the
+  // PR merged as the release commit.
   const previous = await productionCommit(vercel, project);
-  const quality = await qualify(sha, previous);
+  if (config.firstRelease === true && previous !== null)
+    fail("First release requires a project with no production deployment.");
+  const since =
+    config.firstRelease === true ? { firstRelease: true } : { previous };
+  const quality = await qualify(sha, since);
   if (action === "stage") {
     if (
       project.id !== config.projectId ||
@@ -444,7 +449,7 @@ export async function releaseVercel(
   // page is checked again below, so a build created while paging is not missed.
   const inventory = await deploymentInventory(vercel, config.projectId);
   await checkout(sha);
-  const finalQuality = await qualify(sha, previous);
+  const finalQuality = await qualify(sha, since);
   if (canonical(finalQuality) !== canonical(quality))
     fail("Quality qualification changed during admission.");
   // GitHub admission performs several asynchronous reads. Refresh provider
@@ -673,8 +678,7 @@ if (
         },
         {
           vercel: vercelApi,
-          qualify: (sha, previous) =>
-            requireReleaseChecks(sha, githubApi, { previous }),
+          qualify: (sha, since) => requireReleaseChecks(sha, githubApi, since),
           checkout,
         },
       ),

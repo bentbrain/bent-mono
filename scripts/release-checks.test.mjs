@@ -1717,3 +1717,70 @@ test("each deploy workflow names the job and step its previous release is read f
       );
   }
 });
+
+test("a first release checks only the PR merged as the release commit", async () => {
+  const api = fixture((d) => {
+    // Earlier commits on main are never read for a first release.
+    addPull(d, { number: 150, commit: one, prHead: headOne, reviewed: false });
+  });
+  assert.deepEqual(
+    await requireReleaseChecks(sha, api, { firstRelease: true }),
+    {
+      sha,
+      qualityRunId: 23,
+      qualityAttempt: 2,
+      pullRequest: 2,
+      previous: null,
+      pullRequests: [2],
+    },
+  );
+  assert.ok(!api.paths.some((path) => path.includes("/compare/")));
+  assert.ok(!api.paths.some((path) => path.includes("/pulls/150/")));
+  assert.deepEqual(
+    (
+      await requireReleaseChecks(sha, fixture(), {
+        firstRelease: true,
+        previous: null,
+      })
+    ).pullRequests,
+    [2],
+  );
+  // The release PR still needs its review and CodeQL check.
+  await assert.rejects(
+    requireReleaseChecks(
+      sha,
+      fixture((d) => {
+        d.statuses = [];
+      }),
+      { firstRelease: true },
+    ),
+    {
+      message: [
+        "The first release includes changes that have not met the review rule:",
+        "- PR #2: The pull request lacks its exact-head independent review evidence.",
+      ].join("\n"),
+    },
+  );
+  // A first release refuses a production commit, and the flag must be a boolean.
+  for (const previous of [base, sha]) {
+    const refused = fixture();
+    await assert.rejects(
+      requireReleaseChecks(sha, refused, { firstRelease: true, previous }),
+      { message: "A first release must have no production commit." },
+    );
+    assert.deepEqual(refused.paths, []);
+  }
+  for (const firstRelease of ["true", 1, null])
+    await assert.rejects(
+      requireReleaseChecks(sha, fixture(), { firstRelease, previous: base }),
+      { message: "The first-release flag must be true or false." },
+    );
+  // Without the flag, a missing previous commit still stops the release.
+  await assert.rejects(
+    requireReleaseChecks(sha, fixture(), { firstRelease: false }),
+    {
+      message:
+        "The previous release commit is unknown, so the commits in this release can't be checked.",
+    },
+  );
+});

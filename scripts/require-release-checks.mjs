@@ -428,7 +428,9 @@ async function releaseRange(previous, sha, api) {
  */
 async function requireReviewedRange({ sha, previous, release }, api) {
   const prefix = `/repos/${REPOSITORY}`;
-  const commits = await releaseRange(previous, sha, api);
+  // A first release has no previous commit and checks only its own PR.
+  const commits =
+    previous === null ? [] : await releaseRange(previous, sha, api);
   const pullRequests = new Map();
   const problems = [];
   for (const commit of commits) {
@@ -472,7 +474,9 @@ async function requireReviewedRange({ sha, previous, release }, api) {
   if (problems.length)
     fail(
       [
-        `The release includes changes that have not met the review rule since previous release commit ${short(previous)}:`,
+        previous === null
+          ? "The first release includes changes that have not met the review rule:"
+          : `The release includes changes that have not met the review rule since previous release commit ${short(previous)}:`,
         ...problems.map((problem) => `- ${problem}`),
       ].join("\n"),
     );
@@ -482,14 +486,26 @@ async function requireReviewedRange({ sha, previous, release }, api) {
 /**
  * Qualifies `sha` for release. `previous` is the commit production currently
  * runs; every pull request and commit after it must meet the review rule.
+ * A first release, with nothing in production, passes `firstRelease: true`
+ * and no previous commit, and checks only the PR merged as `sha`.
  */
-export async function requireReleaseChecks(sha, api, { previous } = {}) {
+export async function requireReleaseChecks(
+  sha,
+  api,
+  { previous, firstRelease = false } = {},
+) {
   if (!SHA.test(sha)) fail("Release source must be a full commit SHA.");
-  if (previous === undefined || previous === null)
+  if (typeof firstRelease !== "boolean")
+    fail("The first-release flag must be true or false.");
+  if (firstRelease) {
+    if (previous !== undefined && previous !== null)
+      fail("A first release must have no production commit.");
+    previous = null;
+  } else if (previous === undefined || previous === null)
     fail(
       "The previous release commit is unknown, so the commits in this release can't be checked.",
     );
-  if (typeof previous !== "string" || !SHA.test(previous))
+  else if (typeof previous !== "string" || !SHA.test(previous))
     fail("The previous release commit must be a full commit SHA.");
   const prefix = `/repos/${REPOSITORY}`;
   const main = await api(`${prefix}/git/ref/heads/main`, "the main branch");

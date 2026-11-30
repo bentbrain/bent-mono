@@ -373,23 +373,66 @@ test("both qualifications check the pull requests since the commit production se
       () => {},
       async (f, options) => {
         await releaseVercel(options, f);
+        const since = { previous };
         assert.deepEqual(
           f.state.qualifiedSince,
-          action === "inspect" ? [previous] : [previous, previous],
+          action === "inspect" ? [since] : [since, since],
         );
       },
     );
-  // Before a first release production serves nothing, so the shared gate
-  // receives no previous commit and stops the release.
-  await trial(
-    "stage",
-    () => {},
-    async (f, options) => {
-      firstRelease(f, options);
-      await releaseVercel(options, f);
-      assert.deepEqual(f.state.qualifiedSince, [null, null]);
-    },
-  );
+  // Without a first-release configuration, a project with no production
+  // deployment gives the shared gate no previous commit, which stops it.
+  for (const action of ["inspect", "stage", "promote"])
+    await trial(
+      action,
+      () => {},
+      async (f, options) => {
+        f.state.project.targets = {};
+        await assert.rejects(releaseVercel(options, f));
+        assert.deepEqual(f.state.qualifiedSince, [{ previous: null }]);
+        assert.equal(f.state.posts.length, 0);
+      },
+    );
+});
+
+test("a first release with no production deployment checks only the release PR", async () => {
+  for (const action of ["stage", "promote"])
+    await trial(
+      action,
+      () => {},
+      async (f, options) => {
+        firstRelease(f, options);
+        if (action === "promote")
+          f.state.inventory = [
+            { uid: "dpl_candidate", created: 10, state: "READY" },
+          ];
+        await releaseVercel(options, f);
+        assert.deepEqual(f.state.qualifiedSince, [
+          { firstRelease: true },
+          { firstRelease: true },
+        ]);
+      },
+    );
+});
+
+test("a first release stops before qualification when the project has a production deployment", async () => {
+  for (const action of ["inspect", "stage", "promote"])
+    for (const production of ["dpl_original", "dpl_candidate"])
+      await trial(
+        action,
+        () => {},
+        async (f, options) => {
+          firstRelease(f, options);
+          f.state.project.targets = { production: { id: production } };
+          f.state.production.id = production;
+          await assert.rejects(releaseVercel(options, f), {
+            message:
+              "First release requires a project with no production deployment.",
+          });
+          assert.equal(f.state.qualifications, 0);
+          assert.equal(f.state.posts.length, 0);
+        },
+      );
 });
 
 test("a production deployment without its bent-mono commit stops the release before qualification", async () => {
