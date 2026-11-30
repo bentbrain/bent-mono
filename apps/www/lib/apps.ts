@@ -66,12 +66,12 @@ export const apps: readonly ShowcaseApp[] = [
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: `${sourceRoot}/apps/fitness`,
     description:
-      "Fitness is a bring-your-own-AI (BYOAI) fitness app. Connect ChatGPT, Claude or another MCP client, and your assistant asks about your goals, time, equipment and injuries, then proposes a week of strength sessions, runs and rest days. Review the plan in Fitness and accept it. From the same chat, your assistant can log meals, weigh-ins and runs, adjust your calorie and protein targets, and write exercises for equipment the catalogue doesn't cover. In the gym, log each set with a rest timer, and Fitness suggests when to go heavier. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
+      "Fitness is a bring-your-own-AI (BYOAI) fitness app. Connect ChatGPT, Claude or another MCP client, choose Set up with an assistant and paste the setup prompt. Your assistant asks about your goals, time, equipment and injuries, then proposes a week of strength sessions, runs and rest days. Review the plan in Fitness and accept it. From the same chat, your assistant can log meals, weigh-ins and runs, adjust your calorie and protein targets, and write custom exercises when nothing in the catalogue fits. In the gym, log each set with a rest timer, and Fitness suggests when to go heavier. The bent Fitness iPhone app uses the same account, syncs weigh-ins and runs from Apple Health and works offline.",
     highlights: [
       "Connects to ChatGPT, Claude and other MCP clients",
       "Your assistant interviews you and proposes a training plan for you to review and accept",
-      "Tell your assistant what you ate, what you weighed or how far you ran, and it logs it",
-      "Assistant-written exercises, with setup and steps, when the catalogue has nothing for your equipment",
+      "Tell your assistant what you ate, what you weighed, or how far and how long you ran, and it logs it",
+      "Assistant-written exercises, with setup and steps, when no catalogue exercise fits",
       "Weekly schedule you can drag to reorganise, with video guides for 30 catalogue exercises",
       "Strength history, bodyweight trend and data export",
       "iPhone reminders, a Today widget and a Live Activity during workouts",
