@@ -9,7 +9,11 @@ import { WorkoutScreen } from "./workout/WorkoutScreen";
 export const weekScreens = {
   Week: { screen: WeekScreen, options: rootRoute("Your week") },
   Plan: { screen: PlanScreen, options: pageRoute("Workout plan") },
-  Workout: { screen: WorkoutScreen, options: pageRoute("Workout") },
+  Workout: {
+    screen: WorkoutScreen,
+    // Keep the sticky timer below the native navigation bar.
+    options: { ...pageRoute("Workout"), headerTransparent: false, headerBlurEffect: undefined },
+  },
   Run: { screen: RunScreen, options: pageRoute("Run") },
   Schedule: { screen: PlanSettingsScreen, options: pageRoute("Repeating week") },
 };
