@@ -8,6 +8,7 @@ import {
 } from "../scripts/records-contract";
 
 const origin = "https://fitness.bent.build";
+const database = "0b6d2c8e-5f1a-4c3b-9d7e-2a1f0e9c8b7a";
 const answer =
   (status: number, body: unknown = {}) =>
   (url: string, init: RequestInit) => {
@@ -30,22 +31,32 @@ test("production must serve the records contract the build declares", async () =
     fetcher: Parameters<typeof recordsContractProblem>[0]["fetcher"],
   ) => recordsContractProblem({ origin, declared: 5, fetcher });
   expect(
-    await check(answer(200, { highest: 5, minimum: 4, deployment: null })),
+    await check(
+      answer(200, { highest: 5, minimum: 4, deployment: null, database }),
+    ),
   ).toBeNull();
   expect(
-    await check(answer(200, { highest: 6, minimum: 5, deployment: null })),
+    await check(
+      answer(200, { highest: 6, minimum: 5, deployment: null, database }),
+    ),
   ).toBeNull();
   expect(
-    await check(answer(200, { highest: 5, minimum: 5, deployment: null })),
+    await check(
+      answer(200, { highest: 5, minimum: 5, deployment: null, database }),
+    ),
   ).toBeNull();
   // After a later raise, Fitness refuses this build's loads and saves.
   expect(
-    await check(answer(200, { highest: 6, minimum: 6, deployment: null })),
+    await check(
+      answer(200, { highest: 6, minimum: 6, deployment: null, database }),
+    ),
   ).toBe(
     "https://fitness.bent.build/api/contract serves records contract 6 and later, and this build declares 5. Build from a commit that declares 6 or later.",
   );
   expect(
-    await check(answer(200, { highest: 4, minimum: 4, deployment: null })),
+    await check(
+      answer(200, { highest: 4, minimum: 4, deployment: null, database }),
+    ),
   ).toBe(
     "https://fitness.bent.build/api/contract understands records contract 4, and this build declares 5. Release the website that understands it first.",
   );
@@ -62,10 +73,12 @@ test("production must serve the records contract the build declares", async () =
     { highest: "5", minimum: 4 },
     { highest: 5 },
     { highest: 5, minimum: 4.5 },
-    { highest: 4, minimum: 5, deployment: null },
-    { highest: 5, minimum: 0, deployment: null },
+    { highest: 4, minimum: 5, deployment: null, database },
+    { highest: 5, minimum: 0, deployment: null, database },
     { highest: 5, minimum: 4, deployment: 7 },
-    { highest: 5, minimum: 4 },
+    { highest: 5, minimum: 4, database },
+    { highest: 5, minimum: 4, deployment: null },
+    { highest: 5, minimum: 4, deployment: null, database: "production" },
     [5, 4],
   ])
     expect(await check(answer(200, body))).toBe(
@@ -83,17 +96,20 @@ test("a sample is one 200 reply with a valid range, answered in time", async () 
   expect(
     await sampleContract(
       origin,
-      answer(200, { highest: 5, minimum: 4, deployment: "dpl_a" }),
+      answer(200, { highest: 5, minimum: 4, deployment: "dpl_a", database }),
     ),
   ).toEqual({
     ok: true,
-    range: { highest: 5, minimum: 4, deployment: "dpl_a" },
+    range: { highest: 5, minimum: 4, deployment: "dpl_a", database },
   });
   // Outside Vercel the deployment is null; a reply without one reads as null.
-  expect(contractRange({ highest: 5, minimum: 5, deployment: null })).toEqual({
+  expect(
+    contractRange({ highest: 5, minimum: 5, deployment: null, database }),
+  ).toEqual({
     highest: 5,
     minimum: 5,
     deployment: null,
+    database,
   });
   const silent = (_url: string, init: RequestInit) =>
     new Promise<Response>((_resolve, reject) =>

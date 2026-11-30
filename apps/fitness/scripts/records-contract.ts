@@ -13,12 +13,17 @@ export function declaredContract(source: string) {
   return match ? Number(match[1]) : undefined;
 }
 
-/** What `/api/contract` reports: the contracts a deployment serves. */
+/**
+ * What `/api/contract` reports: the contracts a deployment serves, the
+ * deployment, and the identity of the database it reads.
+ */
 export type ContractRange = {
   highest: number;
   minimum: number;
   deployment: string | null;
+  database: string;
 };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * One sample of a deployment's `/api/contract`: its range, or the fact
@@ -29,15 +34,17 @@ export type ContractSample =
 
 /**
  * The range a reply reports, or null unless it is `{highest, minimum,
- * deployment}` with whole numbers `1 <= minimum <= highest` and
+ * deployment, database}` with whole numbers `1 <= minimum <= highest`,
  * `deployment` present as a deployment ID or null, as
- * scripts/release-vercel.mjs requires of a staged deployment's reply.
+ * scripts/release-vercel.mjs requires of a staged deployment's reply, and
+ * `database` a UUID.
  */
 export function contractRange(body: unknown): ContractRange | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const highest: unknown = Reflect.get(body, "highest");
   const minimum: unknown = Reflect.get(body, "minimum");
   const deployment: unknown = Reflect.get(body, "deployment");
+  const database: unknown = Reflect.get(body, "database");
   if (
     typeof highest !== "number" ||
     typeof minimum !== "number" ||
@@ -46,10 +53,12 @@ export function contractRange(body: unknown): ContractRange | null {
     minimum < 1 ||
     minimum > highest ||
     !Reflect.has(body, "deployment") ||
-    (deployment !== null && typeof deployment !== "string")
+    (deployment !== null && typeof deployment !== "string") ||
+    typeof database !== "string" ||
+    !uuid.test(database)
   )
     return null;
-  return { highest, minimum, deployment };
+  return { highest, minimum, deployment, database };
 }
 
 /**

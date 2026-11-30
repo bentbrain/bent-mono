@@ -122,11 +122,14 @@ test.skipIf(!configured)(
     expect(await minimumAppContract()).toBe(5);
     const reply = await handleContractStatus();
     expect(reply.headers.get("cache-control")).toBe("no-store");
+    // It names the database it reads.
     expect(await reply.json()).toEqual({
       highest: 5,
       minimum: 5,
       deployment: null,
+      database: await databaseId(),
     });
+    expect(await databaseId()).toMatch(/^[0-9a-f-]{36}$/);
   },
 );
 
@@ -172,6 +175,24 @@ test.skipIf(!configured)(
     expect(await reply.json()).toEqual({
       error: "Fitness can't read its records contract. Try again shortly.",
     });
+  },
+);
+
+test.skipIf(!configured)(
+  "before schema.sql adds the database's identity, loads and saves work and only /api/contract refuses",
+  async () => {
+    await database()`ALTER TABLE fitness_records_contract DROP COLUMN database_id`;
+    try {
+      await saveRecord(
+        owner,
+        change(0, defaultSettings("2026-11-01", timezone)),
+      );
+      expect((await loadRecords(owner)).map((r) => r.id)).toEqual([settingsId]);
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await database().unsafe(await Bun.file(currentSchema).text());
+    }
+    expect((await handleContractStatus()).status).toBe(200);
   },
 );
 
@@ -389,7 +410,12 @@ test.skipIf(!configured)(
         {
           get: () =>
             Promise.resolve(
-              Response.json({ highest: 6, minimum: 4, deployment: null }),
+              Response.json({
+                highest: 6,
+                minimum: 4,
+                deployment: null,
+                database: crypto.randomUUID(),
+              }),
             ),
           gh: () => Promise.reject(new Error("Not checked")),
           retry,
@@ -397,17 +423,19 @@ test.skipIf(!configured)(
         (line) => void lines.push(line),
       ),
     ).toBe(1);
+    // Without the stored contract, no sample can be from this database.
     expect(lines).toEqual([
       "The stored contract or the records tables stayed in use through 2 attempts. Nothing changed.",
       "The stored records contract couldn't be read.",
-      "https://fitness.bent.build/api/contract reports minimum 4 and highest 6.",
+      "Production uses a different database.",
+      "The stored records contract couldn't be read.",
       nextSteps,
     ]);
     await expect(raiseStored(sql, 5, 15, retry)).rejects.toThrow(
       "stayed in use through 2 attempts",
     );
     expect(performance.now() - started).toBeLessThan(5000);
-    expect(pauses).toHaveLength(3);
+    expect(pauses).toHaveLength(4);
     holding.release();
     await hold;
     expect(await raiseStored(sql, 5, 15, { lockTimeoutMs: 100 })).toEqual({
@@ -761,6 +789,28 @@ const relkind = async (table: string) =>
   (
     await database()`SELECT relkind FROM pg_class WHERE oid = to_regclass(${table})`
   )[0]?.relkind;
+/** The identity of the database the command raises. */
+const databaseId = async () =>
+  String(
+    (await database()`SELECT database_id FROM fitness_records_contract`)[0]
+      ?.database_id,
+  );
+/** A production reply with a valid range, from this database unless `id` says otherwise. */
+const range = async (highest: number, minimum: number, id?: string) =>
+  Response.json({
+    highest,
+    minimum,
+    deployment: null,
+    database: id ?? (await databaseId()),
+  });
+/** The facts every run ends with: two reads of the stored contract around one sample. */
+const ending = (stored: number, sample = reports(stored), after = stored) => [
+  `Fitness stores records contract ${stored}.`,
+  sample,
+  `After that sample, Fitness stores records contract ${after}.`,
+  nextSteps,
+];
+const elsewhere = "Production uses a different database.";
 
 test.skipIf(!configured)(
   "a raise samples production with every lock held, says each fact in order, and exits 0 once production serves the new contract",
@@ -774,6 +824,7 @@ test.skipIf(!configured)(
       onnotice: () => undefined,
     });
     let held = false;
+    const identity = await databaseId();
     const result = await raiseWith(frozen(), async (call) => {
       if (call === 3) {
         const busy =
@@ -786,6 +837,10 @@ test.skipIf(!configured)(
     });
     await other.end();
     expect(held).toBe(true);
+    // The raise, and schema.sql applied again, keep the database's identity.
+    expect(await databaseId()).toBe(identity);
+    await database().unsafe(await Bun.file(currentSchema).text());
+    expect(await databaseId()).toBe(identity);
     expect(result).toEqual({
       code: 0,
       calls: 4,
@@ -796,9 +851,7 @@ test.skipIf(!configured)(
         reports(4),
         reports(4),
         "Raised the stored records contract from 4 to 5.",
-        "Fitness stores records contract 5.",
-        reports(5),
-        nextSteps,
+        ...ending(5),
       ],
     });
     expect(await relkind("fitness_records")).toBe("v");
@@ -811,9 +864,7 @@ test.skipIf(!configured)(
       lines: [
         "Fitness stores records contract 5.",
         "Nothing changed.",
-        "Fitness stores records contract 5.",
-        reports(5),
-        nextSteps,
+        ...ending(5),
       ],
     });
     // A lower target changes nothing either, and the stored contract isn't it.
@@ -824,60 +875,83 @@ test.skipIf(!configured)(
 test.skipIf(!configured)(
   "a failed sample before the lock, after GitHub or before the commit leaves everything as it was and exits 1",
   async () => {
-    for (const [failing, stopped] of [
+    const before = [
+      "Fitness stores records contract 4.",
+      reports(4),
+      testflightLine,
+      reports(4),
+    ];
+    for (const [failing, answer, stopped] of [
       [
         1,
-        [
-          "Fitness stores records contract 4.",
-          `${contractUrl} answered 503.`,
-          "Nothing changed.",
-        ],
+        () => answered(503),
+        [before[0], `${contractUrl} answered 503.`, "Nothing changed."],
       ],
       [
         2,
+        () => answered(503),
         [
-          "Fitness stores records contract 4.",
-          reports(4),
-          testflightLine,
+          ...before.slice(0, 3),
           `${contractUrl} answered 503.`,
           "Nothing changed.",
         ],
       ],
       [
         3,
+        () => answered(503),
         [
-          "Fitness stores records contract 4.",
-          reports(4),
-          testflightLine,
-          reports(4),
+          ...before,
           `${contractUrl} answered 503.`,
+          "That sample was taken with the raise ready to commit. Nothing changed.",
+        ],
+      ],
+      // Production serving another minimum than the stored contract, before
+      // the lock and with the raise ready to commit.
+      [
+        1,
+        () => range(5, 5),
+        [
+          before[0],
+          reports(5),
+          "Production's minimum isn't the stored records contract 4.",
+          "Nothing changed.",
+        ],
+      ],
+      [
+        3,
+        () => range(5, 5),
+        [
+          ...before,
+          reports(5),
+          "Production's minimum isn't the stored records contract 4.",
           "That sample was taken with the raise ready to commit. Nothing changed.",
         ],
       ],
     ] as const) {
       await storeContractForTests(4);
       const result = await raiseWith(frozen(), (call) =>
-        call === failing ? answered(503) : real(),
+        call === failing ? answer() : real(),
       );
       expect(result).toEqual({
         code: 1,
         calls: failing + 1,
-        lines: [
-          ...stopped,
-          "Fitness stores records contract 4.",
-          reports(4),
-          nextSteps,
-        ],
+        lines: [...stopped, ...ending(4)],
       });
       expect(await minimumAppContract()).toBe(4);
       expect(await relkind("fitness_records")).toBe("r");
       expect(await relkind("fitness_records_c5")).toBeUndefined();
     }
     // A reply whose minimum is above its highest isn't a valid sample.
+    const id = await databaseId();
     expect(
       await raiseWith(frozen(), (call) =>
         call === 1
-          ? answered(200, { highest: 4, minimum: 5, deployment: null })
+          ? answered(200, {
+              highest: 4,
+              minimum: 5,
+              deployment: null,
+              database: id,
+            })
           : real(),
       ),
     ).toEqual({
@@ -887,25 +961,15 @@ test.skipIf(!configured)(
         "Fitness stores records contract 4.",
         `${contractUrl} didn't report a valid records contract range.`,
         "Nothing changed.",
-        "Fitness stores records contract 4.",
-        reports(4),
-        nextSteps,
+        ...ending(4),
       ],
     });
     // Production that doesn't understand the target, and no TestFlight run.
-    expect(
-      (
-        await raiseWith(frozen(), () =>
-          answered(200, { highest: 4, minimum: 4, deployment: null }),
-        )
-      ).lines,
-    ).toEqual([
+    expect((await raiseWith(frozen(), () => range(4, 4))).lines).toEqual([
       "Fitness stores records contract 4.",
       reports(4, 4),
       "Nothing changed.",
-      "Fitness stores records contract 4.",
-      reports(4, 4),
-      nextSteps,
+      ...ending(4, reports(4, 4)),
     ]);
     const unreleased = await raiseWith(frozen(), real, {
       gh: github([], {}).gh,
@@ -921,6 +985,36 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "a raise whose DATABASE_URL isn't production's database renames nothing and exits 1",
+  async () => {
+    // The command's database stores 4, and production serves 5 from
+    // another database.
+    const other = crypto.randomUUID();
+    expect(await raiseWith(frozen(), () => range(5, 5, other))).toEqual({
+      code: 1,
+      calls: 2,
+      lines: [
+        "Fitness stores records contract 4.",
+        elsewhere,
+        "Nothing changed.",
+        ...ending(4, elsewhere),
+      ],
+    });
+    expect(await relkind("fitness_records")).toBe("r");
+    expect(await relkind("fitness_records_c5")).toBeUndefined();
+    // Raised, but the final sample comes from another database.
+    const raised = await raiseWith(frozen(), (call) =>
+      call === 4 ? range(5, 5, other) : real(),
+    );
+    expect(raised.code).toBe(1);
+    expect(raised.lines.slice(-5)).toEqual([
+      "Raised the stored records contract from 4 to 5.",
+      ...ending(5, elsewhere),
+    ]);
+  },
+);
+
+test.skipIf(!configured)(
   "a raise exits 1 when its final sample, or its arguments or database, fail",
   async () => {
     // Raised, but the final sample answers 503.
@@ -928,21 +1022,19 @@ test.skipIf(!configured)(
       call === 4 ? answered(503) : real(),
     );
     expect(raised.code).toBe(1);
-    expect(raised.lines.slice(-4)).toEqual([
+    expect(raised.lines.slice(-5)).toEqual([
       "Raised the stored records contract from 4 to 5.",
-      "Fitness stores records contract 5.",
-      `${contractUrl} answered 503.`,
-      nextSteps,
+      ...ending(5, `${contractUrl} answered 503.`),
     ]);
     expect(await minimumAppContract()).toBe(5);
     // Production answering with a lower minimum or highest afterwards.
-    for (const body of [
-      { highest: 5, minimum: 4, deployment: null },
-      { highest: 4, minimum: 4, deployment: null },
-    ]) {
-      const result = await raiseWith(frozen(), () => answered(200, body));
+    for (const [highest, minimum] of [
+      [5, 4],
+      [4, 4],
+    ] as const) {
+      const result = await raiseWith(frozen(), () => range(highest, minimum));
       expect(result.code).toBe(1);
-      expect(result.lines.at(-2)).toBe(reports(body.minimum, body.highest));
+      expect(result.lines.at(-3)).toBe(reports(minimum, highest));
     }
     // Arguments are checked before anything else.
     expect(await raiseWith(["5", "--testflight-build", "15"], real)).toEqual({
@@ -965,6 +1057,58 @@ test.skipIf(!configured)(
     expect(offline.lines[0]).toStartWith("The raise stopped with an error:");
     expect(offline.lines[1]).toBe(nextSteps);
     await unreachable.end();
+  },
+);
+
+test.skipIf(!configured)(
+  "a run that ends while another raise holds the stored contract says so and exits 1",
+  async () => {
+    // One raise pauses with the stored contract held, just before it
+    // commits.
+    const committing = gate();
+    const first = raiseWith(frozen(), async (call) => {
+      if (call === 3) {
+        committing.reached();
+        await committing.held;
+      }
+      return real();
+    });
+    await committing.at;
+    // A run refused meanwhile still reads 4 and sees minimum 4.
+    const refused = await raiseWith(frozen(), real, { gh: github([], {}).gh });
+    expect(refused).toEqual({
+      code: 1,
+      calls: 1,
+      lines: [
+        "Fitness stores records contract 4.",
+        reports(4),
+        "GitHub has no successful Deploy Fitness iOS run of a main commit that declares records contract 5.",
+        "Fitness stores records contract 4.",
+        "Another raise holds the stored records contract.",
+        nextSteps,
+      ],
+    });
+    committing.release();
+    expect((await first).code).toBe(0);
+  },
+);
+
+test.skipIf(!configured)(
+  "the final decision reads the stored contract on both sides of its sample",
+  async () => {
+    // The final sample answers late, from before another raise stored a
+    // higher contract.
+    const result = await raiseWith(frozen(), async (call) => {
+      if (call !== 4) return real();
+      const stale = await range(5, 5);
+      await storeContractForTests(6);
+      return stale;
+    });
+    expect(result.code).toBe(1);
+    expect(result.lines.slice(-5)).toEqual([
+      "Raised the stored records contract from 4 to 5.",
+      ...ending(5, reports(5), 6),
+    ]);
   },
 );
 
@@ -1018,12 +1162,7 @@ test.skipIf(!configured)(
     expect(all).toContain(
       "Fitness already stored records contract 5. Nothing changed.",
     );
-    for (const { lines } of results)
-      expect(lines.slice(-3)).toEqual([
-        "Fitness stores records contract 5.",
-        reports(5),
-        nextSteps,
-      ]);
+    for (const { lines } of results) expect(lines.slice(-4)).toEqual(ending(5));
     expect(await relkind("fitness_records")).toBe("v");
     expect(await relkind("fitness_records_c5")).toBe("r");
     expect(await minimumAppContract()).toBe(5);
@@ -1031,8 +1170,10 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "a raise keeps no session state outside its transactions, so it works through a transaction-mode pooler",
+  "a raise's SQL statements set nothing outside a transaction",
   async () => {
+    // Every statement the raise sends, by connection: none sets session
+    // state, and SET LOCAL appears only inside a transaction.
     const statements: { connection: number; query: string }[] = [];
     const sql = postgres(isolated.url, {
       max: 3,
@@ -1049,11 +1190,9 @@ test.skipIf(!configured)(
     for (const { connection, query } of statements) {
       const lower = query.toLowerCase();
       if (lower === "begin") open.set(connection, true);
-      // No session-level settings, locks, listeners or prepared statements.
       expect(lower).not.toMatch(
         /^(set (?!local)|reset|listen|prepare|discard)|pg_advisory/,
       );
-      // SET LOCAL only inside a transaction on the same connection.
       if (lower.startsWith("set local"))
         expect(open.get(connection)).toBe(true);
       if (lower === "commit" || lower === "rollback")

@@ -213,6 +213,10 @@ export const pageDecision = z.discriminatedUnion("decision", [
 export function setMinimumAppContractForTests(value?: number) {
   override = value;
 }
+const statusRow = z.object({
+  contract: z.number().int().positive(),
+  database_id: z.uuid(),
+});
 /** The Vercel deployment serving this request, when Vercel says. */
 function deploymentId() {
   const id = process.env.VERCEL_DEPLOYMENT_ID;
@@ -220,8 +224,10 @@ function deploymentId() {
 }
 /**
  * `GET /api/contract`: the highest records contract this deployment
- * understands, the minimum it serves now and the Vercel deployment that
- * answered. Anyone can read it. It reads the stored contract without a
+ * understands, the minimum it serves now, the Vercel deployment that
+ * answered and the identity of the database it reads, `database_id`.
+ * Only this reply reads that column, so loads and saves keep working on
+ * a database whose schema.sql predates it. Anyone can read it. It reads the stored contract without a
  * lock, so the contract raise can check it while it holds the stored
  * contract, before it commits. It answers 503 when the database holds no
  * stored contract, or one newer than this deployment understands.
@@ -229,11 +235,17 @@ function deploymentId() {
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
   try {
+    // One plain read, without a lock, of the contract and the identity.
+    const [row] =
+      await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
+    if (!row) throw new ContractUnavailable();
+    const stored = statusRow.parse(row);
     return Response.json(
       {
         highest: highestAppContract,
-        minimum: await minimumAppContract(),
+        minimum: override ?? servedContract(stored.contract),
         deployment: deploymentId(),
+        database: stored.database_id,
       },
       { headers },
     );

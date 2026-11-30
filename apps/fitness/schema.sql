@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS fitness_records_contract (
   raised_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT DO NOTHING;
+-- The database's identity, generated once, so a contract raise can tell
+-- whether production reads the database it raises. Nothing changes it.
+ALTER TABLE fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid NOT NULL DEFAULT gen_random_uuid();
 -- Records, the save receipts that hold copies of them, and plan proposals,
 -- which name exercises, are named for the stored records contract: their
 -- own names up to contract 4, then <name>_c<contract>, as

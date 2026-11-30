@@ -10,12 +10,15 @@
  *
  * It never lowers the stored contract: the raise transaction takes the
  * stored contract with FOR UPDATE NOWAIT and decides from the value it
- * reads under that lock, so concurrent runs rename the tables once. Before raising it, it samples production's /api/contract and
- * checks that GitHub has a successful Deploy Fitness iOS run of a main
- * commit whose app declares the contract and that submitted
- * `--testflight-build`. It samples production again after that and as the
- * last step before it commits, with every lock held, and rolls back when a
- * sample shows production doesn't understand the target.
+ * reads under that lock, so concurrent runs rename the tables once. Before
+ * raising it, it samples production's /api/contract and checks that GitHub
+ * has a successful Deploy Fitness iOS run of a main commit whose app
+ * declares the contract and that submitted `--testflight-build`. It samples
+ * production again after that and as the last step before it commits, with
+ * every lock held. A sample counts only when production reads this
+ * database, by the identity `database_id` the contract row holds,
+ * understands the target and serves the stored contract as its minimum;
+ * otherwise the raise rolls back.
  *
  * In one transaction, under the lock on the stored contract, it moves the
  * records, receipts and plan proposals to the names for the new contract,
@@ -24,10 +27,12 @@
  * or build, then fails with "Fitness has been updated…" instead of reading
  * or saving records.
  *
- * It exits 0 only when, at the end, a fresh read of the stored contract is
- * the target and a fresh sample of production, taken after all database
- * work, shows that minimum. Running it again with the stored contract as the target changes
- * nothing and takes that sample.
+ * After all database work it reads the stored contract, checks that no
+ * other raise holds it, samples production and reads the stored contract
+ * again. It exits 0 only when both reads are the target and the sample
+ * reads this database and reports the target as its minimum. Running it
+ * again with the stored contract as the target changes nothing and takes
+ * those reads and that sample.
  */
 import { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
@@ -229,7 +234,10 @@ async function githubApi(path: string, raw = false) {
   return out;
 }
 
-const storedRow = z.object({ contract: z.number().int().positive() });
+const storedRow = z.object({
+  contract: z.number().int().positive(),
+  database_id: z.string(),
+});
 
 /** The stored records contract. Refuses when schema.sql hasn't been applied. */
 type RaiseRetry = {
@@ -272,19 +280,42 @@ async function withLockRetry<T>(
   }
 }
 
-/** The stored records contract. Refuses when schema.sql hasn't been applied. */
+/**
+ * The stored records contract and the database's identity. Refuses when
+ * schema.sql hasn't been applied.
+ */
 export async function storedContract(sql: Sql, retry: RaiseRetry = {}) {
   return withLockRetry(
     sql,
     async (tx) => {
       const [row] =
-        await tx`SELECT contract FROM fitness_records_contract WHERE singleton`;
+        await tx`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
       if (!row)
         throw new RaiseRefused("The database has no stored records contract.");
-      return storedRow.parse(row).contract;
+      const parsed = storedRow.parse(row);
+      return { contract: parsed.contract, database: parsed.database_id };
     },
     retry,
   );
+}
+
+/**
+ * Whether a transaction holds the stored contract for update, as a raise
+ * does until it commits: taking it to share fails at once.
+ */
+async function contractHeld(sql: Sql, retry: RaiseRetry = {}) {
+  try {
+    await sql.begin(async (tx) => {
+      await tx.unsafe(
+        `SET LOCAL lock_timeout = '${Math.max(1, Math.floor(retry.lockTimeoutMs ?? 2000))}ms'`,
+      );
+      await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR SHARE NOWAIT`;
+    });
+    return false;
+  } catch (error) {
+    if (lockBusy(error)) return true;
+    throw error;
+  }
 }
 
 /**
@@ -296,15 +327,16 @@ export async function storedContract(sql: Sql, retry: RaiseRetry = {}) {
  * and writes the new contract. Every statement waits at most
  * `lockTimeoutMs` for a lock; while the stored contract or the tables stay
  * busy, the transaction rolls back and runs again after a growing pause,
- * up to `attempts` times. With every lock held, `beforeCommit` runs last;
- * when it throws, the transaction rolls back with nothing changed.
+ * up to `attempts` times. With every lock held, `beforeCommit` runs last,
+ * with the contract read under the lock; when it throws, the transaction
+ * rolls back with nothing changed.
  */
 export async function raiseStored(
   sql: Sql,
   target: number,
   testflightBuild: number | null,
   retry: RaiseRetry = {},
-  beforeCommit: () => Promise<unknown> = () => Promise.resolve(),
+  beforeCommit: (stored: number) => Promise<unknown> = () => Promise.resolve(),
 ) {
   return withLockRetry(
     sql,
@@ -315,11 +347,13 @@ export async function raiseStored(
         await tx`SELECT contract FROM fitness_records_contract WHERE singleton FOR UPDATE NOWAIT`;
       if (!row)
         throw new RaiseRefused("The database has no stored records contract.");
-      const before = storedRow.parse(row).contract;
+      const before = z
+        .object({ contract: z.number().int().positive() })
+        .parse(row).contract;
       if (before >= target) return { before, after: before };
       await fenceTables(tx, before, target);
       await tx`UPDATE fitness_records_contract SET contract=${target}, testflight_build=${testflightBuild}, raised_at=now() WHERE singleton AND contract < ${target}`;
-      await beforeCommit();
+      await beforeCommit(before);
       return { before, after: target };
     },
     retry,
@@ -330,14 +364,22 @@ export async function raiseStored(
 export const nextSteps =
   "See apps/fitness/README.md, Raising the records contract, for what to do next.";
 
+/**
+ * One sample of production, which fails unless production reads the
+ * database with identity `database`.
+ */
+async function sampleFor(database: string | undefined, get?: Fetch) {
+  const sample = await sampleContract(production, get);
+  return sample.ok && sample.range.database !== database
+    ? ({ ok: false, fact: "Production uses a different database." } as const)
+    : sample;
+}
 /** What a sample of production showed, as a fact. */
 function sampled(sample: ContractSample) {
   return sample.ok
     ? `${production}/api/contract reports minimum ${sample.range.minimum} and highest ${sample.range.highest}.`
     : sample.fact;
 }
-const understands = (sample: ContractSample, target: number) =>
-  sample.ok && sample.range.highest >= target;
 
 type Checks = { get?: Fetch; gh?: Gh; retry?: RaiseRetry };
 
@@ -354,26 +396,31 @@ async function raiseChecked(
   say: (line: string) => void,
 ) {
   const stored = await storedContract(sql, checks.retry);
-  say(`Fitness stores records contract ${stored}.`);
-  if (stored >= target) return say("Nothing changed.");
-  const sample = async () => {
-    const result = await sampleContract(production, checks.get);
+  say(`Fitness stores records contract ${stored.contract}.`);
+  if (stored.contract >= target) return say("Nothing changed.");
+  // A sample counts when production reads this database, understands the
+  // target and serves the contract stored before the raise.
+  const sample = async (minimum: number) => {
+    const result = await sampleFor(stored.database, checks.get);
     say(sampled(result));
-    return understands(result, target);
+    if (!result.ok || result.range.highest < target) return false;
+    if (result.range.minimum === minimum) return true;
+    say(`Production's minimum isn't the stored records contract ${minimum}.`);
+    return false;
   };
-  if (!(await sample())) return say("Nothing changed.");
+  if (!(await sample(stored.contract))) return say("Nothing changed.");
   const build = await checkTestFlight(target, testflightBuild, checks.gh);
   say(
     `TestFlight build ${testflightBuild} comes from ${build.sha} (${build.url}).`,
   );
-  if (!(await sample())) return say("Nothing changed.");
+  if (!(await sample(stored.contract))) return say("Nothing changed.");
   const raised = await raiseStored(
     sql,
     target,
     testflightBuild,
     checks.retry,
-    async () => {
-      if (!(await sample()))
+    async (locked) => {
+      if (!(await sample(locked)))
         throw new RaiseRefused(
           "That sample was taken with the raise ready to commit. Nothing changed.",
         );
@@ -388,11 +435,12 @@ async function raiseChecked(
 
 /**
  * Runs the raise, saying each fact it observes in order, then `nextSteps`.
- * Returns the exit code: 0 only when, at the end, a fresh read of the
- * stored contract is the target and a fresh sample of production, taken
- * after all database work, shows that minimum. Every statement outside a
- * transaction stands alone, and `SET LOCAL` runs only inside one, so the
- * raise works through a transaction-mode connection pooler.
+ * After all database work it reads the stored contract, checks that no
+ * other raise holds it, samples production and reads the stored contract
+ * again. Returns the exit code: 0 only when both reads are the target, the
+ * sample reads this database and reports the target as its minimum. Every
+ * statement outside a transaction stands alone, and `SET LOCAL` runs only
+ * inside one.
  */
 export async function runRaise(
   sql: Sql,
@@ -433,18 +481,35 @@ async function raiseRun(
     if (!(error instanceof RaiseRefused)) throw error;
     say(error.message);
   }
-  // Every database step is done; this read and sample alone decide the
-  // exit code.
-  let stored: number | undefined;
-  try {
-    stored = await storedContract(sql, checks.retry);
-    say(`Fitness stores records contract ${stored}.`);
-  } catch {
-    say("The stored records contract couldn't be read.");
+  // Every database step is done; these reads and this sample alone decide
+  // the exit code.
+  const read = async (fact: (contract: number) => string) => {
+    try {
+      const stored = await storedContract(sql, checks.retry);
+      say(fact(stored.contract));
+      return stored;
+    } catch {
+      say("The stored records contract couldn't be read.");
+      return undefined;
+    }
+  };
+  const before = await read((n) => `Fitness stores records contract ${n}.`);
+  if (before && (await contractHeld(sql, checks.retry))) {
+    say("Another raise holds the stored records contract.");
+    return 1;
   }
-  const last = await sampleContract(production, checks.get);
+  const last = await sampleFor(before?.database, checks.get);
   say(sampled(last));
-  return stored === target && last.ok && last.range.minimum === target ? 0 : 1;
+  const after = await read(
+    (n) => `After that sample, Fitness stores records contract ${n}.`,
+  );
+  return before?.contract === target &&
+    after?.contract === target &&
+    after.database === before.database &&
+    last.ok &&
+    last.range.minimum === target
+    ? 0
+    : 1;
 }
 
 if (import.meta.main) {
