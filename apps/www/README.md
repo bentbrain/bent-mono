@@ -2,7 +2,7 @@
 
 The Next.js landing website for [bent.build](https://bent.build) and `www.bent.build`.
 
-- Lists every application on the bent.build subdomains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots, a description, access notes, a link to the live site and, for apps in this repository, their GitHub folder.
+- Lists apps built by bent.build, on bent.build subdomains and other domains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots, a description, access notes, a link to the live site and, when its source is public, a link to the code on GitHub.
 - Stores each app's metadata, screenshots and source URL in [`lib/apps.ts`](lib/apps.ts), rendered by `components/showcase`.
 - Bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 

@@ -16,7 +16,7 @@ const geistMono = localFont({
 
 export const metadata: Metadata = {
   title: "bent.build",
-  description: "Apps and services on bent.build subdomains.",
+  description: "Websites, tools and games built by bent.build.",
 };
 
 export default function RootLayout({

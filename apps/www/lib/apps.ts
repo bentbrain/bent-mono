@@ -9,6 +9,8 @@ import homeDesktop from "@/assets/screenshots/home-desktop.webp";
 import homeMobile from "@/assets/screenshots/home-mobile.webp";
 import jpDesktop from "@/assets/screenshots/jp-desktop.webp";
 import jpMobile from "@/assets/screenshots/jp-mobile.webp";
+import rockbustersDesktop from "@/assets/screenshots/rockbusters-desktop.webp";
+import rockbustersMobile from "@/assets/screenshots/rockbusters-mobile.webp";
 import shopDesktop from "@/assets/screenshots/shop-desktop.webp";
 import shopMobile from "@/assets/screenshots/shop-mobile.webp";
 import stayDesktop from "@/assets/screenshots/stay-desktop.webp";
@@ -22,6 +24,7 @@ export type AppId =
   | "fitness"
   | "trackmap"
   | "shop"
+  | "rockbusters"
   | "home"
   | "jp"
   | "stay"
@@ -47,7 +50,7 @@ export type ShowcaseApp = Readonly<{
   access: string;
   description: string;
   highlights: readonly string[];
-  /** Public source code location, for apps published in the bent-mono repository. */
+  /** Public source code location, when the app's source is published. */
   source?: string;
   desktop: Screenshot;
   mobile: PhoneScreenshot;
@@ -103,6 +106,30 @@ export const apps: readonly ShowcaseApp[] = [
     mobile: {
       image: shopMobile,
       alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
+    },
+  },
+  {
+    id: "rockbusters",
+    name: "Rockbusters",
+    tagline: "Daily band-guessing game based on Karl Pilkington's clues.",
+    domain: "rockbusters.lol",
+    access: "Open to everyone",
+    source: "https://github.com/bentbrain/rockbusters",
+    description:
+      "Each day brings one cryptic clue from Karl Pilkington's Rockbusters quiz on XFM, with the band's initials and an optional audio clip. Name the artist or band in five guesses, then share your result without giving away the answer.",
+    highlights: [
+      "A new clue every day",
+      "Five guesses, with forgiving answer matching",
+      "Audio clip of the original clue",
+      "Shareable results without spoilers",
+    ],
+    desktop: {
+      image: rockbustersDesktop,
+      alt: "Rockbusters on desktop with the day's clue, an audio player, letter boxes for the initials G and K, and a countdown to the next clue.",
+    },
+    mobile: {
+      image: rockbustersMobile,
+      alt: "Rockbusters on a phone with the day's clue, an audio player and letter boxes for the initials G and K.",
     },
   },
   {
