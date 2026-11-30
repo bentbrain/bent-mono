@@ -79,6 +79,9 @@ test("production must serve the records contract the build declares", async () =
     { highest: 5, minimum: 4, database },
     { highest: 5, minimum: 4, deployment: null },
     { highest: 5, minimum: 4, deployment: null, database: "production" },
+    { highest: 5, minimum: 4, deployment: "", database },
+    { highest: 5, minimum: 4, deployment: "production", database },
+    { highest: 5, minimum: 4, deployment: "dpl_a b", database },
     [5, 4],
   ])
     expect(await check(answer(200, body))).toBe(

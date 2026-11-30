@@ -2,8 +2,7 @@
  * Reading a Fitness deployment's `/api/contract`. The iPhone release checks
  * production with it before building and again before submitting, since a
  * build can sync only while its contract is between the minimum the
- * deployment serves and the highest it understands. The contract raise
- * samples production with it too.
+ * deployment serves and the highest it understands.
  */
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -24,6 +23,8 @@ export type ContractRange = {
   database: string;
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A Vercel deployment ID, as `/api/contract` reports it. */
+const deploymentId = /^dpl_[A-Za-z0-9]+$/;
 
 /**
  * One sample of a deployment's `/api/contract`: its range, or the fact
@@ -35,7 +36,7 @@ export type ContractSample =
 /**
  * The range a reply reports, or null unless it is `{highest, minimum,
  * deployment, database}` with whole numbers `1 <= minimum <= highest`,
- * `deployment` present as a deployment ID or null, as
+ * `deployment` present as a Vercel deployment ID (`dpl_…`) or null, as
  * scripts/release-vercel.mjs requires of a staged deployment's reply, and
  * `database` a UUID.
  */
@@ -53,7 +54,8 @@ export function contractRange(body: unknown): ContractRange | null {
     minimum < 1 ||
     minimum > highest ||
     !Reflect.has(body, "deployment") ||
-    (deployment !== null && typeof deployment !== "string") ||
+    (deployment !== null &&
+      (typeof deployment !== "string" || !deploymentId.test(deployment))) ||
     typeof database !== "string" ||
     !uuid.test(database)
   )
