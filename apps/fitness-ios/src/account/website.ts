@@ -1,13 +1,12 @@
 import { applicationId } from "expo-application";
 import { getRandomBytes } from "expo-crypto";
-import { Image } from "expo-image";
 import { openAuthSessionAsync, openBrowserAsync } from "expo-web-browser";
-import { deletionHandoffs, forgetAccount } from "../data/storage";
-import { widget } from "../data/widget";
-import { clearPickerCopies } from "../screens/settings/pickerFiles";
+import { deletionHandoffs } from "../data/storage";
 import { fitnessOrigin, session } from "./AccountProvider";
-import { clearDeletionCopy, runDeletionHandoff } from "./deletion-handoff";
+import { runDeletionHandoff } from "./deletion-handoff";
 import type { DeletionHandoff } from "./deletion-handoff";
+import { deviceCleanup } from "./device-cleanup";
+import { forgetDeviceAccount, signOutAndForget } from "./sign-out";
 import type { Sync } from "./AccountProvider";
 
 export function openAssistantSetup(owner: string) {
@@ -16,32 +15,27 @@ export function openAssistantSetup(owner: string) {
   return openBrowserAsync(url.href);
 }
 
-async function removeLocalCopy(owner: string) {
-  forgetAccount(owner);
-  clearPickerCopies();
-  await Promise.all([Image.clearMemoryCache(), Image.clearDiskCache()]);
+const cleanup = deviceCleanup(session);
+
+export function signOutAndClearAccount(owner: string, sync: Sync) {
+  return signOutAndForget(session, owner, cleanup, sync.stop);
 }
 
-function clearPhone(owner: string) {
-  return clearDeletionCopy(
-    () => removeLocalCopy(owner),
-    () => widget.signOut(session.generation()),
-  );
-}
-
-export async function signOutAndClearAccount(owner: string, sync: Sync) {
-  sync.stop();
-  let cleared = false;
-  await session.signOut(async () => {
-    cleared = await clearPhone(owner);
+function forgetSignedOutAccount(owner: string) {
+  const generation = session.generation();
+  return forgetDeviceAccount(owner, {
+    ...cleanup,
+    clearWidget: () =>
+      session.generation() === generation && session.getState().status === "signedOut"
+        ? cleanup.clearWidget()
+        : Promise.resolve("failed"),
   });
-  return cleared;
 }
 
 export async function clearSignedOutCopy(handoff: DeletionHandoff) {
   if (session.getState().status !== "signedOut")
     throw new Error("Sign out before clearing this iPhone's offline copy.");
-  await clearPhone(handoff.owner);
+  await forgetSignedOutAccount(handoff.owner);
   deletionHandoffs.remove(handoff);
 }
 
@@ -73,7 +67,7 @@ export async function openAccountDeletion(owner: string, sync?: Sync) {
         return signOutAndClearAccount(owner, sync);
       if (current.status !== "signedOut") return false;
       sync?.stop();
-      return clearPhone(owner);
+      return forgetSignedOutAccount(owner);
     },
   });
 }

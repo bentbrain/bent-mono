@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { auth, clerkClient } from "@clerk/tanstack-react-start/server";
 import { reverificationError } from "@clerk/shared/authorization-errors";
 import { clerkNotFound } from "./auth";
+import { storedContract } from "./contract";
+import { fencedName, fencedTables } from "./fence";
 import { database } from "./db";
 
 async function eraseFitnessData(owner: string, state?: string) {
@@ -13,14 +15,23 @@ async function eraseFitnessData(owner: string, state?: string) {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
     await sql`INSERT INTO fitness_account_deletions(owner_digest) VALUES(sha256(convert_to(${owner}, 'UTF8'))) ON CONFLICT DO NOTHING`;
     await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_device_sequences WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_device_enrollments WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_device_issuance_leases WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_health_samples WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
-    await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
+    // A records cutover cannot rename these tables during erasure. Remove
+    // data in the current contract and any earlier tables still present.
+    const { stored } = await storedContract(sql);
+    for (let version = 4; version <= Math.max(4, stored); version++) {
+      for (const table of fencedTables) {
+        const name = fencedName(table, version);
+        const [row] =
+          await sql`SELECT to_regclass(${name}) IS NOT NULL AS present`;
+        if (row?.present === true)
+          await sql`DELETE FROM ${sql(name)} WHERE owner_id=${owner}`;
+      }
+    }
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
     await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
     if (state) {

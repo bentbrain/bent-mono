@@ -17,6 +17,7 @@ import {
   withNutrient,
 } from "@bent/fitness-contracts/domain";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
+import { storedExercises } from "@bent/fitness-contracts";
 import { libraryExercises } from "@bent/fitness-contracts/custom";
 import type { Nutrient, Settings } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
@@ -210,6 +211,8 @@ export function SettingsEditor({
   const form = useRef<HTMLFormElement>(null);
   const [exporting, setExporting] = useState(false);
   const summary = useRef<HTMLDivElement>(null);
+  // Exercises a newer records contract added wait until Fitness stores it.
+  const library = storedExercises(libraryExercises(draft), sync.storedContract);
   const dirty =
     JSON.stringify(draft) !== JSON.stringify(savedDraft) ||
     dumbbellText !== formatDumbbells(savedDraft.dumbbellsKg, savedDraft.units);
@@ -817,9 +820,7 @@ export function SettingsEditor({
                   })}
                   <Menu
                     onAction={(value) => {
-                      const ex = libraryExercises(draft).find(
-                        (v) => v.id === value,
-                      );
+                      const ex = library.find((v) => v.id === value);
                       if (
                         ex &&
                         !routine.exercises.some((item) => item.id === ex.id)
@@ -838,7 +839,7 @@ export function SettingsEditor({
                       data-feedback-private
                       data-feedback-redact
                     >
-                      {libraryExercises(draft).map((ex) => {
+                      {library.map((ex) => {
                         const added = routine.exercises.some(
                           (item) => item.id === ex.id,
                         );

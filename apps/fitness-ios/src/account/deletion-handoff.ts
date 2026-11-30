@@ -28,13 +28,3 @@ export async function runDeletionHandoff(
   }
   if ((await confirm(handoff)) && (await clear(owner))) store.remove(handoff);
 }
-
-/** Keeps recovery available when any part of clearing the iPhone fails. */
-export async function clearDeletionCopy(
-  removeLocal: () => Promise<void>,
-  removeWidget: () => Promise<"saved" | "cleared" | "unchanged" | "failed">,
-) {
-  const [widget] = await Promise.all([removeWidget(), removeLocal()]);
-  if (widget === "failed") throw new Error("The widget still shows account data. Try again.");
-  return true;
-}

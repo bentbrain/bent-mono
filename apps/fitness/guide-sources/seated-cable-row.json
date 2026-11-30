@@ -1,0 +1,44 @@
+{
+  "id": "seated-cable-row",
+  "video": {
+    "id": "GZbfZ033f74",
+    "title": "How To: Seated Low Row (LF Cable)",
+    "channel": "Scott Herman Fitness",
+    "demo": [44, 108]
+  },
+  "variation": {
+    "title": "Seated cable row",
+    "summary": "Seated low cable row with a close neutral-grip V-handle. The lifter keeps the torso upright and still, pulling the handle from extended arms to the lower torso.",
+    "equipment": "A long low bench, exactly two angled footplates at its front end (one under each shoe), and a close-grip V-handle with two grips angled inward and a centre clip. Between the two footplates stands one short post carrying a single pulley wheel whose top is at the same height as the handle, so one continuous taut cable runs perfectly level from the top of the wheel to the handle's centre clip. Nothing else is drawn: no tower, upright frame or weight stack.",
+    "position": "Sitting on the bench facing the pulley, feet braced on the footplates, legs mostly extended with soft knees. Torso upright at about 90 degrees to the bench, neutral spine, chest out, shoulders down.",
+    "grip": "Close neutral grip on the V-handle's two inward-angled grips, one in each hand, palms facing each other.",
+    "range": "Start: arms reaching forward almost straight at lower-chest height, torso upright. Finish: handle touching the lower torso just above the belly button, elbows past the torso close to the sides, shoulder blades squeezed together. The cable runs level from the pulley.",
+    "views": ["SIDE VIEW", "REAR THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at seated chest height directly from the side, framed on the lifter, bench and footplates, showing the upright torso, bent knees on the footplates and the cable running level forward from the handle.",
+      "Camera behind and to one side at shoulder height, framed on the lifter, bench and footplates, showing the elbows tucked along the sides and the shoulder blades squeezing together."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Seated upright, knees slightly bent, arms reaching forward to the handle."
+      },
+      {
+        "label": "2 · ROW",
+        "pose": "Handle at the lower torso, elbows behind the body close to the sides, shoulder blades squeezed, torso upright. Arrow points back toward the body."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Handle halfway between the lower torso and the straight-arm position, elbows bent about 90 degrees beside the ribs, torso still upright. Arrow points forward toward the footplates, away from the lifter."
+      }
+    ],
+    "footer": ["Sit tall", "Elbows close", "Handle to lower torso"],
+    "fixed": "the bench, the two footplates, the post and pulley wheel between them, both feet on the footplates, the mostly straight legs, the upright torso and the V-handle with its two angled grips"
+  },
+  "checksums": {
+    "guide": "c005a71a23efaf763698a0db54a39e11d290dc4ff12edfdc3c1e1c619a1e7fc8",
+    "source": "886dc460407525d2488457b6be763edc8f6eddf33412f0f19feb303dd7a18e57",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

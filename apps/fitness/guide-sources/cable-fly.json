@@ -1,0 +1,48 @@
+{
+  "id": "cable-fly",
+  "video": {
+    "id": "WEM9FCIPlxQ",
+    "title": "How To: Middle Cable Chest Fly",
+    "channel": "Scott Herman Fitness",
+    "demo": [40, 90]
+  },
+  "variation": {
+    "title": "Cable chest fly",
+    "summary": "Standing cable chest fly between two pulleys set at hip height. The lifter stands in a staggered stance and brings the handles from wide open arms together just below the chest with slightly bent elbows.",
+    "equipment": "Two plain upright posts, one each side of the lifter and a step behind them. Each post carries a small closed pulley housing (a rounded grey block) at about hip height, and a single taut cable comes straight out of a slot in the housing's front, running in one straight line up to its own D-handle. The posts carry no weight stacks, exposed wheels or crossbars.",
+    "position": "Standing in the middle between the two pulleys, a step in front of them, in a staggered stance: front knee bent, back leg straight with the heel raised. Torso leans slightly forward, chest lifted, spine neutral.",
+    "grip": "One D-handle in each hand, palms facing forward at the open position and facing each other as the hands meet, elbows slightly bent.",
+    "range": "Open: arms wide out to the sides with hands about chest height, elbows slightly bent, chest stretched. Closed: hands meeting just below the chest. The cables run up and in from the hip-height pulleys to the hands. The elbow bend does not change.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera at chest height directly in front, framed on the lifter and both posts, showing the cables rising from the hip-height pulleys, the arms opening wide and the hands meeting just below the chest.",
+      "Camera at hip height directly from the side, framed on the lifter and the hip-height pulleys behind them, showing the staggered stance, the slight forward lean and the slightly bent elbow."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Staggered stance between the pulleys, arms open wide on a slight downward diagonal with soft elbows, hands a little below shoulder height."
+      },
+      {
+        "label": "2 · FLY",
+        "pose": "Hands meeting just below the chest, out in front of the body, elbows still slightly bent exactly as in SET, chest lifted. Arrows curve inward."
+      },
+      {
+        "label": "3 · OPEN",
+        "pose": "Both arms opening halfway back out toward the pulleys under control, hands about a shoulder width apart in front, same slight elbow bend. Arrows curve outward, back toward the pulleys."
+      }
+    ],
+    "footer": [
+      "Pulleys at hip height",
+      "Soft elbows",
+      "Hands meet below chest"
+    ],
+    "fixed": "both posts and their hip-height pulley housings, the staggered feet, the legs, the torso lean and the same slight elbow bend in both arms"
+  },
+  "checksums": {
+    "guide": "bf4e606eb6802369b920fac84a0f94b992b8ffd3ff30ca60d1e6511d2c869bb7",
+    "source": "4ce4ae3ab42322e3bc7daf677ea841d49caa563e234d5d76d9422f855d70ee4b",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

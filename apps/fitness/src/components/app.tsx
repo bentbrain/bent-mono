@@ -18,9 +18,11 @@ import {
 import { Button } from "@bent/ui/sdk/button";
 import { AgentBridge } from "./agent";
 import { ConfirmDialog } from "./confirm";
+import { appContract } from "@bent/fitness-contracts";
 import { localDate, settingsId } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
 import { useSync } from "../sync";
+import type { Transport } from "../sync";
 import { download } from "./fields";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
@@ -155,11 +157,13 @@ function browserTimezone() {
 function Account({ owner }: { owner: string }) {
   const loadCloud = useServerFn(load);
   const saveCloud = useServerFn(save);
-  const transport = useMemo(
+  // Requests carry the page's records contract. Saves also carry the owner
+  // they were queued for, in case the sign-in changes before sending.
+  const transport = useMemo<Transport>(
     () => ({
-      load: loadCloud,
-      save: (data: Parameters<typeof saveCloud>[0]["data"]) =>
-        saveCloud({ data }),
+      load: (signal) => loadCloud({ data: { contract: appContract }, signal }),
+      save: (request, owner, signal) =>
+        saveCloud({ data: { request, contract: appContract, owner }, signal }),
     }),
     [loadCloud, saveCloud],
   );

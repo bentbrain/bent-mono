@@ -1,0 +1,455 @@
+import { Database as SQLite } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
+import type { RecordEntry } from "@bent/fitness-contracts/domain";
+import {
+  forgetAccountIn,
+  openTables,
+  preparedDatabase,
+  recordsMarker,
+  tableDrafts,
+  tableStorage,
+} from "../src/data/tables";
+import type { Database } from "../src/data/tables";
+import type { Pending } from "../src/data/sync-engine";
+import { SyncEngine as OlderEngine } from "./fixtures/contract-4/sync-engine";
+import type { SyncStorage as OlderStorage } from "./fixtures/contract-4/sync-engine";
+
+const owner = "user_synthetic";
+const other = "user_other";
+const records: RecordEntry[] = [
+  {
+    id: settingsId,
+    revision: 3,
+    data: defaultSettings("2026-11-02", "Australia/Brisbane"),
+    updatedAt: "2026-11-20T00:00:00.000Z",
+  },
+];
+const change = (operationId: string, at: number): Pending => ({
+  request: {
+    operationId,
+    id: "00000000-0000-4000-8000-0000000000b1",
+    revision: 0,
+    data: { kind: "weight", date: "2026-11-20", kg: 80 },
+  },
+  at,
+});
+const operation = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+/** expo-sqlite's synchronous calls over an in-memory bun:sqlite database. */
+function device() {
+  const sqlite = new SQLite(":memory:");
+  const db: Database = {
+    execSync: (source) => void sqlite.exec(source),
+    runSync: (source, ...params) => sqlite.query(source).run(...params),
+    getFirstSync: (source, ...params) => sqlite.query(source).get(...params) ?? null,
+    getAllSync: (source, ...params) => sqlite.query(source).all(...params),
+    withTransactionSync: (task) => sqlite.transaction(task)(),
+  };
+  const rows = (table: string) => sqlite.query(`SELECT * FROM ${table} ORDER BY 1`).all();
+  return { sqlite, db, rows };
+}
+
+/** The tables a build before records contract 5 keeps, with its rows. */
+function olderBuild(sqlite: SQLite, queued: Pending[], snapshot = records) {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pending (
+      operation_id TEXT PRIMARY KEY NOT NULL,
+      owner TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      item TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
+    CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+  `);
+  sqlite.query("INSERT OR REPLACE INTO snapshots (owner, records) VALUES (?, ?)").run(owner, JSON.stringify(snapshot));
+  for (const item of queued)
+    sqlite
+      .query("INSERT INTO pending (operation_id, owner, at, item) VALUES (?, ?, ?, ?)")
+      .run(item.request.operationId, owner, item.at, JSON.stringify(item));
+  sqlite.query("INSERT OR REPLACE INTO drafts (owner, key, value) VALUES (?, ?, ?)").run(owner, "typed", "12");
+  sqlite.query("INSERT OR REPLACE INTO device (key, value) VALUES (?, ?)").run("reminders", "on");
+}
+
+/** The snapshot an older build reads, with its own query; none without its table. */
+function olderSnapshot(sqlite: SQLite) {
+  if (!sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'snapshots'").get()) return null;
+  const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null;
+  return row ? (JSON.parse(row.records) as unknown) : null;
+}
+
+describe("device storage", () => {
+  test("a fresh install keeps records, queued changes and the stored contract in its own tables", () => {
+    const { db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readContract(owner)).toBeNull();
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(2), 2));
+    storage.addPending(owner, change(operation(1), 1));
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readContract(owner)).toBe(5);
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
+    storage.acknowledge(owner, operation(1), []);
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(storage.readPending(owner)).toHaveLength(1);
+    storage.removePending(owner, operation(2));
+    expect(storage.readPending(owner)).toEqual([]);
+    // Nothing goes where builds before contract 5 look.
+    const tables = rows("sqlite_master").map((row) => (row as { name: string }).name);
+    expect(tables).not.toContain("snapshots");
+    expect(tables).not.toContain("pending");
+  });
+
+  test("opening copies an older build's snapshot and moves its queue in", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1), change(operation(2), 2)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(1), operation(2)]);
+    // The older build keeps a snapshot it can open with, and nothing to send.
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    expect(rows("pending")).toEqual([]);
+    // Drafts and this iPhone's settings stay where every build reads them,
+    // with the marker that this build keeps the account's records.
+    expect(rows("drafts").map((row) => (row as { key: string }).key)).toEqual([recordsMarker, "typed"]);
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
+    expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
+  });
+
+  test("an older build's snapshot never replaces this build's, and its queue still moves", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, [], 5);
+    storage.acknowledge(owner, operation(1), []);
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(storage.readPending(owner)).toEqual([]);
+
+    // An older build installed over this one loads other records and
+    // queues a change, then this build is installed again.
+    const other = [{ ...records[0], revision: 4 }] as RecordEntry[];
+    olderBuild(sqlite, [change(operation(3), 3)], other);
+    openTables(db);
+    // Its change reaches this build; its snapshot waits for the next load.
+    expect(storage.readPending(owner).map((p) => p.request.operationId)).toEqual([operation(3)]);
+    expect(storage.readSnapshot(owner)).toEqual([]);
+    expect(olderSnapshot(sqlite)).toEqual(other);
+    expect(rows("pending")).toEqual([]);
+  });
+
+  test("while Fitness stores a contract below 5, each snapshot is kept for older builds too", () => {
+    // A fresh install, with no table of an older build's yet.
+    const { sqlite, db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(olderSnapshot(sqlite)).toBeNull();
+    storage.writeSnapshot(owner, records, 4);
+    // An older build's own query finds it.
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    // Saves acknowledged under contract 4 keep it current too.
+    const saved = [{ ...records[0], revision: 2 }] as RecordEntry[];
+    storage.addPending(owner, change(operation(1), 1));
+    storage.acknowledge(owner, operation(1), saved);
+    expect(olderSnapshot(sqlite)).toEqual(saved);
+
+    // From contract 5 on, the copy stops and the last one stays.
+    const raised = [{ ...records[0], revision: 3 }] as RecordEntry[];
+    storage.writeSnapshot(owner, raised, 5);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+    expect(olderSnapshot(sqlite)).toEqual(saved);
+    storage.addPending(owner, change(operation(2), 2));
+    storage.acknowledge(owner, operation(2), [{ ...records[0], revision: 4 }] as RecordEntry[]);
+    expect(olderSnapshot(sqlite)).toEqual(saved);
+    // Signing out deletes it.
+    forgetAccountIn(db, owner);
+    expect(olderSnapshot(sqlite)).toBeNull();
+  });
+
+  test("a saved change's copy for older builds follows the contract its reply names", () => {
+    const { sqlite, db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    // Loaded while Fitness stores contract 4.
+    storage.writeSnapshot(owner, records, 4);
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    // Then raised: the reply carries records stored under contract 5.
+    const raised = [{ ...records[0], revision: 7 }] as RecordEntry[];
+    storage.addPending(owner, change(operation(1), 1));
+    storage.acknowledge(owner, operation(1), raised, 5);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+    expect(storage.readContract(owner)).toBe(5);
+    expect(olderSnapshot(sqlite)).toEqual(records);
+    // A reply naming contract 4, or none, from a release before the field,
+    // keeps the copy current.
+    const other = device();
+    openTables(other.db);
+    const otherStorage = tableStorage(() => other.db);
+    otherStorage.writeSnapshot(owner, records, 4);
+    for (const contract of [4, undefined]) {
+      const saved = [{ ...records[0], revision: contract ?? 9 }] as RecordEntry[];
+      otherStorage.addPending(owner, change(operation(2), 2));
+      otherStorage.acknowledge(owner, operation(2), saved, contract);
+      expect(olderSnapshot(other.sqlite)).toEqual(saved);
+    }
+    expect(otherStorage.readContract(owner)).toBe(4);
+  });
+
+  test("an older build installed over this one opens with the copy, or shows its update message, never a spinner", async () => {
+    // Builds before contract 5, with their own storage queries and engine,
+    // against a Fitness that asks them to update.
+    const older = (sqlite: SQLite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pending (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+      `);
+      const storage: OlderStorage = {
+        readSnapshot: (o) => {
+          const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(o) as {
+            records: string;
+          } | null;
+          return row ? (JSON.parse(row.records) as RecordEntry[]) : null;
+        },
+        writeSnapshot: () => undefined,
+        readPending: () => [],
+        addPending: () => undefined,
+        removePending: () => undefined,
+        acknowledge: () => undefined,
+      };
+      return new OlderEngine({
+        owner,
+        storage,
+        transport: {
+          load: async () => {
+            throw new Error(
+              "Update bent Fitness to the latest version to keep syncing. Changes on this iPhone stay queued until then.",
+            );
+          },
+          save: async () => {
+            throw new Error("Update bent Fitness to the latest version to keep syncing.");
+          },
+        },
+      });
+    };
+    // What the older build shows, as its App decides it.
+    const screen = (state: ReturnType<OlderEngine["getState"]>) => {
+      if (!state.ready) return state.error || !state.online ? "update message" : "opening";
+      if (!state.settings) return state.loaded || !state.online ? "onboarding" : "spinner";
+      return "plan";
+    };
+
+    // Set up before the raise: the copy holds the settings, so it opens.
+    const set = device();
+    openTables(set.db);
+    tableStorage(() => set.db).writeSnapshot(owner, records, 4);
+    const opened = older(set.sqlite);
+    await opened.start();
+    expect(screen(opened.getState())).toBe("plan");
+
+    // A snapshot without settings, as before onboarding, leaves no copy.
+    const empty = device();
+    openTables(empty.db);
+    const storage = tableStorage(() => empty.db);
+    storage.writeSnapshot(owner, records, 4);
+    storage.writeSnapshot(owner, [], 4);
+    expect(olderSnapshot(empty.sqlite)).toBeNull();
+    const updating = older(empty.sqlite);
+    await updating.start();
+    expect(screen(updating.getState())).toBe("update message");
+    // A copy of `[]` would have kept it on the spinner.
+    empty.sqlite.query("INSERT INTO snapshots (owner, records) VALUES (?, '[]')").run(owner);
+    const trapped = older(empty.sqlite);
+    await trapped.start();
+    expect(screen(trapped.getState())).toBe("spinner");
+  });
+
+  test("an account first used after the raise leaves older builds no snapshot", () => {
+    const { sqlite, db } = device();
+    openTables(db);
+    tableStorage(() => db).writeSnapshot(owner, records, 5);
+    expect(olderSnapshot(sqlite)).toBeNull();
+  });
+
+  test("an older build installed once Fitness stores contract 5 opens with the snapshot it can read", () => {
+    const { sqlite, db } = device();
+    olderBuild(sqlite, []);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    // This build loads records that use contract 5.
+    const raised = [{ ...records[0], revision: 9 }] as RecordEntry[];
+    storage.writeSnapshot(owner, raised, 5);
+    // The older build reads its own table, as builds before contract 5 do,
+    // and finds its snapshot, so it opens and reaches Settings.
+    const row = sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null;
+    expect(row ? JSON.parse(row.records) : null).toEqual(records);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+  });
+
+  test("signing out deletes the account's snapshot, queue, drafts and contract", () => {
+    const { sqlite, db, rows } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.writeSnapshot(other, records, 4);
+    storage.addPending(other, change(operation(2), 2));
+    forgetAccountIn(db, owner);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    // The older build's snapshot copy goes too.
+    expect(olderSnapshot(sqlite)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    expect(rows("drafts").map((row) => (row as { owner: string }).owner)).toEqual([other]);
+    // Other accounts and this iPhone's settings stay.
+    expect(storage.readSnapshot(other)).toEqual(records);
+    expect(storage.readPending(other)).toHaveLength(1);
+    expect(storage.readContract(other)).toBe(4);
+    expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
+  });
+
+  test("an older build signing out deletes this build's records for the account", () => {
+    const { sqlite, db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(1), 1));
+    storage.writeSnapshot(other, records, 4);
+    tableDrafts(() => db).set(owner, "typed", "12");
+    // An older build's sign-out, as builds before records contract 5 run it.
+    olderBuild(sqlite, []);
+    sqlite.transaction(() => {
+      for (const table of ["snapshots", "pending", "drafts"])
+        sqlite.query(`DELETE FROM ${table} WHERE owner = ?`).run(owner);
+    })();
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    // Other accounts keep theirs.
+    expect(storage.readSnapshot(other)).toEqual(records);
+    expect(storage.readContract(other)).toBe(4);
+    expect(rows("drafts")).toEqual([{ owner: other, key: recordsMarker, value: expect.any(String) }]);
+  });
+
+  test("opening deletes records kept for an account whose marker is gone, and keeps newer drafts", () => {
+    const { sqlite, db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 5);
+    storage.addPending(owner, change(operation(1), 1));
+    // The marker went without its trigger, as in a database copied without it.
+    sqlite.exec("DROP TRIGGER forget_records_v2");
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    tableDrafts(() => db).set(owner, "typed", "12");
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(storage.readContract(owner)).toBeNull();
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
+    // The trigger is back for the next sign-out.
+    storage.writeSnapshot(owner, records, 5);
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    expect(storage.readSnapshot(owner)).toBeNull();
+  });
+
+  test("an older build's export of pending changes includes the changes this build queued", () => {
+    const { sqlite, db } = device();
+    olderBuild(sqlite, [change(operation(1), 1)]);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.addPending(owner, change(operation(2), 2));
+    storage.addPending(owner, change(operation(3), 3));
+    storage.acknowledge(owner, operation(2), records);
+    storage.addPending(owner, change(operation(4), 4));
+    storage.removePending(owner, operation(4));
+    // An older build's export, as builds before records contract 5 make it:
+    // its own queue, which is empty here, and every draft.
+    const typed = Object.fromEntries(
+      sqlite
+        .query("SELECT key, value FROM drafts WHERE owner = ? ORDER BY key")
+        .all(owner)
+        .map((row) => {
+          const { key, value } = row as { key: string; value: string };
+          return [key, value];
+        }),
+    );
+    const exported = JSON.parse(JSON.stringify({ format: "fitness-pending-v1", pending: [], typed }, null, 2)) as {
+      typed: Record<string, string>;
+    };
+    expect(Object.keys(exported.typed)).toEqual([recordsMarker, "typed"]);
+    const marker = JSON.parse(exported.typed[recordsMarker] ?? "") as { note: string; pending: Pending[] };
+    expect(marker.note).toBe("Changes a newer bent Fitness build had not saved yet.");
+    expect(marker.pending).toEqual([change(operation(1), 1), change(operation(3), 3)]);
+    expect(marker.pending).toEqual(storage.readPending(owner));
+    // This build never counts or exports the marker as a typed value.
+    expect(tableDrafts(() => db).all(owner)).toEqual({ typed: "12" });
+  });
+
+  test("a change waiting for a load is kept in the queue and the marker, and the load removes it with its snapshot", () => {
+    const { db } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.addPending(owner, change(operation(1), 1));
+    storage.addPending(owner, change(operation(2), 2));
+    const held = { ...change(operation(1), 1), acknowledgedAt: 50 };
+    storage.updatePending(owner, held);
+    expect(storage.readPending(owner)).toEqual([held, change(operation(2), 2)]);
+    const marker = () =>
+      (
+        JSON.parse(
+          (
+            db.getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, recordsMarker) as {
+              value: string;
+            }
+          ).value,
+        ) as { pending: Pending[] }
+      ).pending;
+    expect(marker()).toEqual([held, change(operation(2), 2)]);
+    storage.writeSnapshot(owner, records, 5, [operation(1)]);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readPending(owner)).toEqual([change(operation(2), 2)]);
+    expect(marker()).toEqual([change(operation(2), 2)]);
+  });
+
+  test("this build's drafts leave out the marker and can't remove it", () => {
+    const { db, rows } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    const drafts = tableDrafts(() => db);
+    storage.addPending(owner, change(operation(1), 1));
+    drafts.set(owner, "typed", "12");
+    expect(drafts.get(owner, "typed")).toBe("12");
+    expect(drafts.all(owner)).toEqual({ typed: "12" });
+    drafts.remove(owner, "typed");
+    drafts.remove(owner, recordsMarker);
+    expect(drafts.all(owner)).toEqual({});
+    expect(rows("drafts").map((row) => (row as { key: string }).key)).toEqual([recordsMarker]);
+    expect(storage.readPending(owner)).toHaveLength(1);
+  });
+
+  test("the database is kept only once its tables are set up, and set up again after a failure", () => {
+    const opened: string[] = [];
+    let fail = true;
+    const database = preparedDatabase(
+      () => {
+        const name = `handle-${opened.length + 1}`;
+        opened.push(name);
+        return name;
+      },
+      () => {
+        if (fail) throw new Error("disk I/O error");
+      },
+      (db) => opened.push(`closed ${db}`),
+    );
+    expect(() => database()).toThrow("disk I/O error");
+    expect(opened).toEqual(["handle-1", "closed handle-1"]);
+    fail = false;
+    expect(database()).toBe("handle-3");
+    expect(database()).toBe("handle-3");
+    expect(opened).toEqual(["handle-1", "closed handle-1", "handle-3"]);
+  });
+});

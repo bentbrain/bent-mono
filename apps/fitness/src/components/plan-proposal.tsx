@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
+import { appContract } from "@bent/fitness-contracts";
 import {
   formatDate,
   localDate,
@@ -37,7 +38,7 @@ function usePendingProposal() {
   const [loads, setLoads] = useState(0);
   useEffect(() => {
     let active = true;
-    planProposal()
+    planProposal({ data: { contract: appContract } })
       .then((value) => {
         if (active) setReview(value);
       })
@@ -108,7 +109,9 @@ export function ProposalScreen() {
     request: Parameters<typeof decidePlanProposal>[0]["data"],
   ) {
     try {
-      const result = await decidePlanProposal({ data: request });
+      const result = await decidePlanProposal({
+        data: { ...request, contract: appContract },
+      });
       if (result.error) {
         setError(result.error);
         // The settings changed since the review loaded: show it afresh.
@@ -226,11 +229,10 @@ export function ProposalScreen() {
         <section className="proposal-written">
           <h2 className="section-label">{writtenLabel}</h2>
           <p className="subtitle">
-            The catalogue has no guide for{" "}
-            {written.length === 1 ? "this exercise" : "these exercises"}, so
-            your assistant wrote the steps. Accepting adds{" "}
-            {written.length === 1 ? "it" : "them"} to Exercises, without
-            pictures.
+            Your assistant wrote the steps for{" "}
+            {written.length === 1 ? "this exercise" : "these exercises"}.
+            Accepting adds {written.length === 1 ? "it" : "them"} to Exercises
+            with the written guide.
           </p>
           {written.map((exercise) => (
             <Disclosure

@@ -28,10 +28,11 @@ export const helpTitle = (
   prescription?: Exercise,
 ) => titleFor(guideExerciseId(settings, id), settings, prescription);
 
-/** The full illustration for a guide, served by Fitness and cached on the iPhone. */
-export const guideImage = (id: string) => `${origin}${guideImagePath(id)}`;
-/** The middle frames of the illustration, as a small picture. */
-export const guideThumb = (id: string) => `${origin}${guideThumbPath(id)}`;
+const served = (path: string | undefined) => (path ? `${origin}${path}` : undefined);
+/** The full illustration for a guide, served by Fitness and cached on the iPhone, when it has one. */
+export const guideImage = (id: string) => served(guideImagePath(id));
+/** The middle frames of the illustration, as a small picture, when it has one. */
+export const guideThumb = (id: string) => served(guideThumbPath(id));
 
 /** "3 × 8–12 reps each side · 2:00 rest" */
 export function prescriptionText(exercise: Exercise) {
@@ -60,9 +61,10 @@ export function recordingNotes(exercise: Exercise) {
     : `${note} Log the reps you completed with control.`;
 }
 
-/** A small illustration of an exercise, or a dumbbell when it has no guide. */
+/** A small illustration of an exercise, or a dumbbell when it has none. */
 export function ExerciseThumb({ id, width = 88, className }: { id: string; width?: number; className?: string }) {
   const height = Math.round((width * 206) / 512);
+  const thumb = guideThumb(id);
   return (
     <View
       className={cn("items-center justify-center overflow-hidden rounded-[10px] bg-card-alt", className)}
@@ -70,9 +72,9 @@ export function ExerciseThumb({ id, width = 88, className }: { id: string; width
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {guideFor(id) ? (
+      {thumb ? (
         <Image
-          source={{ uri: guideThumb(id) }}
+          source={{ uri: thumb }}
           style={{ width, height }}
           contentFit="cover"
           cachePolicy="memory-disk"

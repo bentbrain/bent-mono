@@ -1,0 +1,44 @@
+{
+  "id": "pallof-press",
+  "video": {
+    "id": "_2xWmYNnFS8",
+    "title": "How to Do the Pallof Press (Perfect Form for a Stronger Core)",
+    "channel": "Colossus Fitness",
+    "demo": [45, 125]
+  },
+  "variation": {
+    "title": "Cable Pallof press",
+    "summary": "Standing anti-rotation press. The lifter stands side-on to a chest-height pulley and presses a single handle straight out from the chest with both hands, resisting the cable's pull to turn the torso.",
+    "equipment": "A single D-handle held in both hands, with a taut cable running level from the handle to a pulley wheel at the frame's side edge, at chest height. Nothing else is drawn: no cable column, tower or weight stack; the pulley wheel sits at the frame's side edge.",
+    "position": "Standing side-on to the pulley, two or three small steps away from it, feet a little wider than shoulder width, knees softly bent, hips and shoulders square to the front. The cable runs level from the pulley across to the hands at the middle of the chest.",
+    "grip": "Both hands on the single handle, one hand wrapped around it and the other over the top, held at the middle of the chest.",
+    "range": "Start: hands at the chest, elbows bent. Finish: arms straight out in front of the chest, hands on the body's midline. The hips, shoulders and head stay facing forward; only the arms move.",
+    "views": ["FRONT VIEW", "SIDE VIEW"],
+    "viewDetails": [
+      "Camera at chest height directly in front of the lifter, framed on the lifter, with the cable running level from the side edge of the frame into the hands; the arms press toward the camera.",
+      "Camera at chest height directly from the side, on the side away from the pulley, with the lifter facing the side edge of the frame. The pulley and cable are hidden behind the lifter, so neither is drawn in this view. Shows the square upright torso, soft knees and the arms pressing straight forward from the chest to full reach and back."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Side-on to the pulley, feet wide, knees soft, handle held at the middle of the chest."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Arms straight out in front of the chest on the body's midline, torso square to the front, cable pulling sideways. Arrow beside the hands points straight forward along the arms: in the side view a flat arrow pointing ahead of the lifter; in the front view a foreshortened arrow coming out of the picture toward the viewer (head larger than tail), never pointing up or sideways."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Handle halfway between the chest and the straight-arm position, on the midline of the chest, both hands still clasped on it, elbows bent about 90 degrees, torso still square. Arrow beside the hands points back toward the chest: in the side view a flat arrow pointing back toward the chest; in the front view a foreshortened arrow going into the picture toward the chest (head smaller than tail), never pointing up or sideways."
+      }
+    ],
+    "footer": ["Side-on to the cable", "Press straight out", "Do not turn"],
+    "fixed": "both feet, the legs, the hips and the square torso facing forward"
+  },
+  "checksums": {
+    "guide": "786acba7bf6dc808a8bc497fd2ee80dca0d6c6d6a5f43de9c8637cd91ad58952",
+    "source": "72c17dfa04cdc7870f7b92d919f0293935fe341655afd97bc2fa4d739bd1a758",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

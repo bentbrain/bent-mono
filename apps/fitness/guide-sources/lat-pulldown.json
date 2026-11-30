@@ -1,0 +1,55 @@
+{
+  "id": "lat-pulldown",
+  "video": {
+    "id": "rpkWBC1gCcE",
+    "title": "Beginner’s Guide: Lat Pull-Down (Step-by-Step Exercise Tutorial)",
+    "channel": "Tim Bullici",
+    "demo": [120, 150]
+  },
+  "variation": {
+    "title": "Lat pulldown",
+    "summary": "Wide-grip overhand lat pulldown on a cable pulldown station. The lifter sits with thighs under the knee pad and pulls a long bar with short downturned ends from straight arms to the upper chest with a slight lean back.",
+    "equipment": "The padded seat of a lat pulldown station on one short post from the floor, with a padded knee roller held on a short upright arm fixed to the front of the seat, pressing down on the tops of the thighs, and a long pulldown bar with a straight middle and short downturned ends. One taut cable rises straight up from the centre of the bar to the top edge of the frame. Nothing else is drawn: no machine tower, upright frame, weight stack or pulley housing; the cable simply leaves the top edge of the frame.",
+    "position": "Sitting with feet flat on the floor and thighs locked under the knee pad. Torso leans back slightly from upright, chest lifted, back flat. The bar is directly above or slightly in front of the face.",
+    "grip": "Overhand grip, palms facing forward, hands well wider than the shoulders on the straight middle section of the bar.",
+    "range": "Top: arms straight overhead holding the bar. Bottom: bar at the upper chest just below the chin, elbows pointing down and slightly back beside the ribs, shoulder blades pulled down and together. The torso keeps the same slight lean throughout.",
+    "views": ["SIDE VIEW", "REAR VIEW"],
+    "viewDetails": [
+      "Camera at seat height in a true side profile (the lifter faces the side edge of the frame), framed on the lifter, seat and knee roller, with the cable running straight up from the bar to the top edge. The bar is seen end-on, so it appears short and both hands overlap. Shows the slight lean back and the bar moving down in front of the face to the upper chest.",
+      "Camera behind the lifter at shoulder height, framed on the lifter, seat and bar, with the cable running straight up from the centre of the bar to the top edge. Shows the wide grip, both elbows driving down toward the sides and the shoulder blades moving down and together."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Seated under the knee pad, arms straight overhead on the wide bar, chest up, slight lean back."
+      },
+      {
+        "label": "2 · PULL",
+        "pose": "Bar at the upper chest, elbows down and back beside the ribs, shoulder blades squeezed. Arrow points down."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Bar halfway between the upper chest and the straight-arm position: about level with the top of the head and in front of the face, elbows bent about 90 degrees, rising under control. Arrow points up."
+      }
+    ],
+    "footer": [
+      "Thighs under the pad",
+      "Bar to upper chest",
+      "Elbows down and back"
+    ],
+    "fixed": "the seat and its post, the knee pad, the thighs under the pad, the feet, the slight lean back of the torso, and the cable running straight up from the centre of the bar, the bar's length and the wide grip on it"
+  },
+  "checksums": {
+    "guide": "781b2af9c64fe9bef2b010e4184e2a34d157f6da395c9eb875e34c4637a06047",
+    "source": "dccdcfde753ecd3ecdc029f89c043df335b84aa0aa5bbbdd6270a224b284d2d5",
+    "illustration": "caa12e6ed29bef6a36542950b84ff029cbccd91d7b64dca0854c8d2ba12322b1",
+    "thumbnail": "1a51f036881fcd3aff8e6cdcab9ad7e769fe3c23550ad921b377ca7dab842d4b"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 8,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "id": "barbell-bench-press",
+  "video": {
+    "id": "lWFknlOTbyM",
+    "title": "How to do the BARBELL BENCH PRESS! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [58, 106]
+  },
+  "variation": {
+    "title": "Barbell bench press",
+    "summary": "Flat barbell bench press from a bench with built-in rack uprights. The lifter lies on the bench, unracks the bar, lowers it to touch the bottom of the breastbone and presses it back over the shoulders.",
+    "equipment": "One loaded Olympic barbell. A flat bench with two upright rack hooks at the head end holding the bar above the lifter's eyes.",
+    "position": "Lying face up on the flat bench, eyes directly under the racked bar. Head, upper back and glutes stay on the bench. Shoulder blades squeezed back and down, a small natural arch in the lower back. Feet flat on the floor, wider than the hips, heels just behind the knees.",
+    "grip": "Overhand grip with thumbs wrapped around the bar, hands a little wider than shoulder width, knuckles stacked over straight wrists.",
+    "range": "Top: arms straight, bar directly above the shoulders. Bottom: bar touching the lower chest at the bottom of the breastbone, forearms vertical, elbows about 45 degrees out from the torso. The bar travels slightly down and forward on the way down and up and back on the way up.",
+    "views": ["SIDE VIEW", "HEAD-END VIEW"],
+    "viewDetails": [
+      "Camera at bench height from the side, showing the bar path between shoulders and lower chest, the vertical forearm at the bottom, the arch and the planted feet. Rack uprights at the head end.",
+      "Camera behind the head end of the bench, slightly raised, looking down the lifter's body. Shows grip width, both elbows tucked about 45 degrees and the bar level across the chest."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Bar held above the shoulders with arms straight, shoulder blades pinned, feet planted."
+      },
+      {
+        "label": "2 · LOWER",
+        "pose": "Bar touching the bottom of the breastbone, forearms vertical, elbows about 45 degrees from the body. Arrow points down."
+      },
+      {
+        "label": "3 · PRESS",
+        "pose": "Pressing halfway back up and slightly back toward the shoulders, hips and head on the bench. Arrow points up."
+      }
+    ],
+    "footer": [
+      "Eyes under the bar",
+      "Touch lower chest",
+      "Elbows at 45 degrees"
+    ],
+    "fixed": "the bench, the rack uprights and hooks, the head, upper back and glutes on the bench with the small lower-back arch, both feet planted, and the grip on the bar"
+  },
+  "checksums": {
+    "guide": "f797cd6fc54f0a42c2ec92cf1878ee26c12cfbe94272b02338f1f1bae19e138f",
+    "source": "c9fa9699e25130a430027c5d9e3b0901ce1f82f3be429304d11fdb1f64012419",
+    "illustration": "abdf0f964a2bd776d02ebd6e7cdf8f2f43d4646567be0f5951128e133c186303",
+    "thumbnail": "328560183fcac2293bfa10b79c97f1c2d8640eb13d2c0cc8913e83551ec0d322"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 4,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

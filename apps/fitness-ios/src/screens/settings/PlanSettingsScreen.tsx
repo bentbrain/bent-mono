@@ -9,6 +9,7 @@ import { EditorIntro, NumberInput, SaveBar, useDiscardGuard, useFieldFocus, useS
 import { RotationPreview } from "./RotationPreview";
 import { RoutineEditor } from "./RoutineEditor";
 import { newRoutine, weekdayNames, weekdays } from "./rules";
+import { storedExercises } from "@bent/fitness-contracts";
 import { libraryExercises } from "@bent/fitness-contracts/custom";
 
 type Day = "strength" | "run" | "rest";
@@ -111,7 +112,8 @@ function PlanEditor() {
             onChange={(next) => update({ routines: draft.routines.map((item, i) => (i === ri ? next : item)) })}
             onRemove={() => update({ routines: draft.routines.filter((_, i) => i !== ri) })}
             register={fields.register}
-            library={libraryExercises(draft)}
+            // Exercises a newer records contract added wait until Fitness stores it.
+            library={storedExercises(libraryExercises(draft), editor.sync.storedContract)}
           />
         ))}
         <Button

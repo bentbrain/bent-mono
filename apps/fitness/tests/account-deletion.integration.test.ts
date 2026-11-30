@@ -1,3 +1,5 @@
+import { storeContractForTests } from "./stored-contract";
+import { fencedName, fencedTables } from "../src/server/fence";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { appContract } from "@bent/fitness-contracts";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
@@ -274,6 +276,32 @@ test.skipIf(!configured)(
       releaseRow.resolve();
       await Promise.allSettled([olderTransaction, deleting]);
       fake.users.delete(owner);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "erases the owner after migration to records contract 5",
+  async () => {
+    const owner = "user_contract_five_deleted";
+    const other = "user_contract_five_untouched";
+    await seed(owner);
+    await seed(other);
+    fake.browserUser = owner;
+    fake.browserRecentlyVerified = true;
+    try {
+      await storeContractForTests(5);
+      expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
+      const sql = isolated.pool();
+      for (const table of fencedTables) {
+        const rows =
+          await sql`SELECT owner_id FROM ${sql(fencedName(table, 5))} WHERE owner_id IN (${owner}, ${other})`;
+        expect(rows.map((row) => row.owner_id)).toEqual([other]);
+      }
+    } finally {
+      await storeContractForTests(4);
+      fake.users.delete(owner);
+      fake.users.delete(other);
     }
   },
 );

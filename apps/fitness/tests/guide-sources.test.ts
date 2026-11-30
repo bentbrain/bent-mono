@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import {
+  guideIllustrated,
   guideImagePath,
   guides,
   guideThumbPath,
@@ -22,7 +23,8 @@ import { readFileSync } from "node:fs";
 // A guide's text, video, variation, sheet and thumbnail were reviewed
 // together against the video's demonstration. Changing any of them needs a
 // new review and `bun scripts/guides.ts approve` and `install`, which record
-// new checksums and the guide's revision.
+// new checksums and the guide's revision. A guide without a sheet is
+// recorded with `record`.
 
 test("every catalogue exercise has a guide and a reviewed source", () => {
   const sources = readdirSync(sourcesDirectory)
@@ -33,7 +35,7 @@ test("every catalogue exercise has a guide and a reviewed source", () => {
   expect(catalogue.map((entry) => entry.id).sort()).toEqual(sources);
 });
 
-for (const guide of guides)
+for (const guide of guides.filter((item) => item.revision))
   test(`the ${guide.id} guide, source, sheet and thumbnail match their review`, () => {
     const source = readCommittedSource(guide.id);
     expect(source.video.id).toBe(guide.video);
@@ -49,14 +51,35 @@ for (const guide of guides)
         source.checksums.thumbnail,
       ),
     );
+    expect(guideIllustrated(guide.id)).toBe(true);
     expect(guideImagePath(guide.id)).toBe(
       `/exercise-guides/${guide.id}-${guide.revision}.png`,
     );
     expect(guideThumbPath(guide.id)).toBe(
       `/exercise-guides/thumbs/${guide.id}-${guide.revision}.jpg`,
     );
-    expect(source.review.reviewed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(source.review.approved).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(source.review?.reviewed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(source.review?.approved).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const [start, end] = source.video.demo;
+    expect(end).toBeGreaterThan(start);
+  });
+
+// A guide without an illustration shows its text and video. Its record
+// covers both, so they can't change without a new record either.
+for (const guide of guides.filter((item) => !item.revision))
+  test(`the ${guide.id} guide and source match their record and have no sheet`, () => {
+    const source = readCommittedSource(guide.id);
+    expect(source.video.id).toBe(guide.video);
+    expect(source.checksums).toEqual({
+      guide: guideChecksum(guide),
+      source: sourceChecksum(source),
+      illustration: "",
+      thumbnail: "",
+    });
+    expect(source.review).toBeUndefined();
+    expect(guideIllustrated(guide.id)).toBe(false);
+    expect(guideImagePath(guide.id)).toBeUndefined();
+    expect(guideThumbPath(guide.id)).toBeUndefined();
     const [start, end] = source.video.demo;
     expect(end).toBeGreaterThan(start);
   });

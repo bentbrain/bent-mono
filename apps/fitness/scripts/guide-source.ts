@@ -58,6 +58,7 @@ const guideSource = z
         thumbnail: sha,
       })
       .strict(),
+    /** The sheet's review. A guide without an illustration has none yet. */
     review: z
       .object({
         reviewer: z.string(),
@@ -72,7 +73,8 @@ const guideSource = z
         /** The date the owner approved the sheet. */
         approved: z.string(),
       })
-      .strict(),
+      .strict()
+      .optional(),
   })
   .strict();
 export type GuideSource = z.infer<typeof guideSource>;

@@ -12,7 +12,12 @@ import { hasPendingDeletion } from "./account-deletion";
 import { eligibleEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
 import { accountAccessMessage, deviceClientIds } from "./config";
-import { minimumAppContract } from "./contract";
+import {
+  ContractUnavailable,
+  ReaderOutdated,
+  leastAppContract,
+  minimumAppContract,
+} from "./contract";
 import { exportResponse } from "./export";
 import {
   ReportRuleError,
@@ -25,7 +30,7 @@ import {
   photoResponse,
   photoSave,
 } from "./photo-store";
-import { StoreRuleError, loadRecords, saveRecord } from "./store";
+import { StoreRuleError, loadServed, saveRecord } from "./store";
 
 /**
  * The bent Fitness iPhone app's API under `/api/app`. Each request carries
@@ -88,28 +93,36 @@ const unavailable = () =>
     503,
   );
 
-/** The owner of the request's app token, or the reply that refuses it. */
+/**
+ * Older builds would fail to read newer records, or save settings without
+ * fields they don't know. Builds that predate a code read an unknown one as
+ * a failed reply, so this refusal carries only the message they show.
+ */
+const outdated = () =>
+  json(
+    {
+      error:
+        "Update bent Fitness to the latest version to keep syncing. Changes on this iPhone stay queued until then.",
+    },
+    426,
+  );
+
+/**
+ * The owner of the request's app token and the records contract the
+ * build declares, or the reply that refuses it. Record loads and saves check
+ * the contract again in their own transaction.
+ */
 async function authenticateApp(
   request: Request,
   needs: Need[],
-): Promise<{ ok: true; owner: string } | { ok: false; response: Response }> {
+): Promise<
+  | { ok: true; owner: string; reader: number }
+  | { ok: false; response: Response }
+> {
   const refuse = (response: Response) => ({ ok: false as const, response });
-  // Older builds would fail to read newer records, or save settings without
-  // fields they don't know. Builds that predate a code read an unknown one
-  // as a failed reply, so this refusal carries only the message they show.
-  if (
-    requestContract(request.headers.get(appContractHeader)) <
-    minimumAppContract()
-  )
-    return refuse(
-      json(
-        {
-          error:
-            "Update bent Fitness to the latest version to keep syncing. Changes on this iPhone stay queued until then.",
-        },
-        426,
-      ),
-    );
+  const reader = requestContract(request.headers.get(appContractHeader));
+  // Builds older than any minimum this deployment serves update first.
+  if (reader < leastAppContract()) return refuse(outdated());
   const deadline = performance.now() + timing.authMs;
   const check = await verifyBearer(request, ["oauth_token"], {
     timeoutMs: timing.authMs,
@@ -156,7 +169,14 @@ async function authenticateApp(
   }
   if (!email)
     return refuse(failure(accountAccessMessage(), "not_invited", 403));
-  return { ok: true, owner: bearer.userId };
+  let minimum: number;
+  try {
+    minimum = await minimumAppContract();
+  } catch (error) {
+    return refuse(contractFailure(error) ?? serverError(error));
+  }
+  if (reader < minimum) return refuse(outdated());
+  return { ok: true, owner: bearer.userId, reader };
 }
 
 /** A JSON body up to `limit` bytes, parsed with `schema`. */
@@ -198,21 +218,37 @@ async function guarded(work: () => Promise<Response>) {
   try {
     return await work();
   } catch (error) {
+    const refused = contractFailure(error);
+    if (refused) return refused;
     if (
       error instanceof StoreRuleError ||
       error instanceof PhotoRuleError ||
       error instanceof ReportRuleError
     )
       return failure(error.message, "invalid_request", 422);
-    console.error("fitness.app.failed", {
-      name: error instanceof Error ? error.name : typeof error,
-    });
-    return failure(
-      "Fitness had a problem. Try again shortly.",
-      "server_error",
-      500,
-    );
+    return serverError(error);
   }
+}
+/**
+ * The reply for a records contract this build or deployment can't serve:
+ * builds older than the minimum, or a deployment older than the stored
+ * contract, ask to update; a database without one is unavailable.
+ */
+function contractFailure(error: unknown) {
+  if (error instanceof ReaderOutdated) return outdated();
+  if (error instanceof ContractUnavailable)
+    return failure(error.message, "server_error", 503);
+  return undefined;
+}
+function serverError(error: unknown) {
+  console.error("fitness.app.failed", {
+    name: error instanceof Error ? error.name : typeof error,
+  });
+  return failure(
+    "Fitness had a problem. Try again shortly.",
+    "server_error",
+    500,
+  );
 }
 
 function deletionInProgress() {
@@ -229,11 +265,9 @@ export async function handleRecordsLoad(request: Request) {
   if (!auth.ok) return auth.response;
   return guarded(async () => {
     if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
-    return json({
-      owner: auth.owner,
-      records: await loadRecords(auth.owner),
-      contract: minimumAppContract(),
-    });
+    // The records and the contract they're served under are read together.
+    const served = await loadServed(auth.owner, auth.reader);
+    return json({ owner: auth.owner, ...served });
   });
 }
 
@@ -249,7 +283,7 @@ export async function handleRecordSave(request: Request) {
   if (!body.ok) return body.response;
   return guarded(async () => {
     if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
-    return json(await saveRecord(auth.owner, body.value));
+    return json(await saveRecord(auth.owner, body.value, auth.reader));
   });
 }
 
@@ -310,5 +344,6 @@ export async function handleIllustrationReport(request: Request) {
 export async function handleExport(request: Request) {
   const auth = await authenticateApp(request, ["read"]);
   if (!auth.ok) return auth.response;
-  return guarded(async () => exportResponse(auth.owner));
+  // The export checks the build's contract against the one it reads.
+  return guarded(() => exportResponse(auth.owner, auth.reader));
 }

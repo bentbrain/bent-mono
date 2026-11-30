@@ -134,3 +134,20 @@ test("keeps a TestFlight invitation private and serves setup availability withou
   });
   expect(setup.headers()["x-clerk-auth-status"]).toBeUndefined();
 });
+
+test("reports the records contract without a session handshake", async ({
+  request,
+}) => {
+  const response = await request.get("/api/contract", {
+    headers: browser,
+    maxRedirects: 0,
+  });
+  expect(response.headers()["x-clerk-auth-status"]).toBeUndefined();
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  // This server's database is a closed port, so it can't read the stored
+  // contract and says so in JSON.
+  expect(response.status()).toBe(503);
+  expect(await response.json()).toEqual({
+    error: "Fitness can't read its records contract. Try again shortly.",
+  });
+});

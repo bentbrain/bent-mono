@@ -1,5 +1,5 @@
-export function pendingPrefix(owner: string) {
-  return `fitness:pending:v1:${owner}:`;
+export function pendingPrefix(owner: string, version: 1 | 2) {
+  return `fitness:pending:v${version}:${owner}:`;
 }
 
 function workoutPrefix(owner: string, version: 1 | 2) {
@@ -17,7 +17,8 @@ export function legacyWorkoutInputKey(owner: string, workoutId: string) {
 
 export function clearAccountDrafts(storage: Storage, owner: string) {
   const prefixes = [
-    pendingPrefix(owner),
+    pendingPrefix(owner, 1),
+    pendingPrefix(owner, 2),
     workoutPrefix(owner, 1),
     workoutPrefix(owner, 2),
   ];

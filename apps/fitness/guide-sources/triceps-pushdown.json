@@ -1,0 +1,51 @@
+{
+  "id": "triceps-pushdown",
+  "video": {
+    "id": "-zLyUAo1gMw",
+    "title": "How to do the CABLE TRICEP PUSHDOWN! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [45, 105]
+  },
+  "variation": {
+    "title": "Cable triceps pushdown",
+    "summary": "Standing cable triceps pushdown with a short angled bar on a high pulley. The lifter leans slightly forward with elbows pinned to the sides and pushes the bar from chest height down to straight arms.",
+    "equipment": "A cambered EZ bar attachment with extended ends, hanging from one central clip on one continuous taut cable that runs from the clip up and slightly forward to one fixed point at the top edge of the frame, in front of the lifter's head and centred in line with the lifter. Nothing else is drawn: no cable column, tower or weight stack.",
+    "position": "Standing facing the pulley a few steps away from it, feet about hip width, knees slightly bent, hips hinged so the torso leans a little forward. Back flat, shoulders back and down, eyes forward.",
+    "grip": "Overhand grip on the EZ bar, palms facing down, hands at shoulder width or narrower on the same angled grip points throughout the rep.",
+    "range": "Start: elbows fully bent beside the ribs, hands at chest height. Bottom: arms straight, hands in front of the thighs. Upper arms stay against the sides throughout.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at chest height directly from the side, framed on the lifter, with the bar seen end-on (both hands overlap) and the cable angling up and slightly forward from the bar's central clip to one fixed point at the top edge. Shows the slight forward lean, the elbows tucked at the sides and moving only slightly, and the forearm moving from chest height to straight down.",
+      "Camera at chest height directly in front of the lifter, framed on the lifter, with the cable running up from the centre of the bar to the top edge. Shows both elbows tucked to the sides and the grip width."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Leaning slightly forward, elbows at the sides, bar at chest height."
+      },
+      {
+        "label": "2 · PUSH",
+        "pose": "Arms straight, bar in front of the thighs, elbows close to the sides, having shifted slightly back. Arrow points down."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Bar halfway between the thighs and chest height, about level with the belly button, elbows bent about 90 degrees close to the ribs, rising under control. Arrow points up."
+      }
+    ],
+    "footer": ["Elbows pinned", "Push to straight arms", "Slow return"],
+    "fixed": "both feet in the same spots, the legs, the slight forward lean of the torso, the cable's fixed top point, the hands' grip points on the bar, and the elbows close to the ribs, moving only slightly"
+  },
+  "checksums": {
+    "guide": "0ffc53d1eceed092e31fda2003b1706265a51f48e43dcd36a47f88fc7cfefc2b",
+    "source": "90f5a01124727cb3b3f638bc46ec580a3fbe43131962414ec088510296ac2727",
+    "illustration": "08827b54fe66debbfdbeac0e89f4cc9208217444ed6986bfef76988ea0f2cfe4",
+    "thumbnail": "1fa82ea1fad7d437991307dd2b0e353ac5e5b954136f8d462408305a1eedaa8d"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 9,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

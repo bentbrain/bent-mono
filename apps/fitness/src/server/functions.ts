@@ -1,9 +1,15 @@
 import { redirect } from "@tanstack/react-router";
 import { hasPendingDeletion } from "./account-deletion";
 import { createServerFn } from "@tanstack/react-start";
-import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { requireOwner } from "./auth";
-import { loadRecords, saveRecord } from "./store";
+import {
+  forPage,
+  pageContract,
+  pageLoad,
+  pageSave,
+  requireQueuedFor,
+} from "./contract";
+import { loadServed, saveRecord } from "./store";
 import {
   accountServicesConfigured,
   assistantSetupEndpoint,
@@ -33,10 +39,25 @@ async function requireRecordOwner() {
   return owner;
 }
 
-export const load = createServerFn({ method: "GET" }).handler(async () => {
-  const owner = await requireRecordOwner();
-  return { owner, records: await loadRecords(owner) };
-});
+/**
+ * The owner's records and the records contract Fitness stores, which the
+ * page uses to offer only exercises Fitness can save.
+ */
+export const load = createServerFn({ method: "GET" })
+  .validator(pageLoad)
+  .handler(async ({ data }) => {
+    const owner = await requireRecordOwner();
+    const served = await forPage(() =>
+      loadServed(owner, pageContract(data?.contract)),
+    );
+    return { owner, ...served };
+  });
 export const save = createServerFn({ method: "POST" })
-  .validator(mutationSchema)
-  .handler(async ({ data }) => saveRecord(await requireRecordOwner(), data));
+  .validator(pageSave)
+  .handler(async ({ data }) => {
+    const owner = await requireRecordOwner();
+    requireQueuedFor(owner, data.owner);
+    return forPage(() =>
+      saveRecord(owner, data.request, pageContract(data.contract)),
+    );
+  });

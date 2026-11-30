@@ -4,9 +4,12 @@ import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useCSSVariable } from "uniwind";
+import { routineAddition, storedExercises } from "@bent/fitness-contracts";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { catalogueLinkFor, customExerciseFor, linkToCatalogue } from "@bent/fitness-contracts/custom";
 import { settingsId } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Exercise } from "@bent/fitness-contracts/domain";
+import { guideIllustrated } from "@bent/fitness-contracts/guides";
 import type { Guide } from "@bent/fitness-contracts/guides";
 import { reportCopy } from "@bent/fitness-contracts/reports";
 import { useAccount } from "../../account/AccountProvider";
@@ -33,8 +36,9 @@ import { demonstrationUrl, lastResult, measuredExercise, planEntries, tutorialUr
 const thumbRatio = 512 / 206;
 
 /**
- * One exercise's guide: illustration, tutorial, how to record it with the
- * user's prescriptions and last result, setup, steps and what to watch for.
+ * One exercise's guide: illustration when it has one, tutorial, how to
+ * record it with the user's prescriptions and last result, setup, steps and
+ * what to watch for.
  * The Exercise screen shows it in full; the guide sheet shows it compact,
  * with the illustration's middle frames in place of the full picture.
  */
@@ -67,7 +71,7 @@ export function GuideContent({
     );
   return (
     <View className={compact ? "gap-5" : "gap-6"} testID={`exercise-guide-${id}`}>
-      <Illustration guide={guide} compact={compact} />
+      {guideIllustrated(guide.id) ? <Illustration guide={guide} compact={compact} /> : null}
       <YouTubeLink
         url={tutorialUrl(guide.video)}
         title="Watch tutorial"
@@ -123,12 +127,15 @@ function WrittenGuide({
 function CatalogueLinkOffer({ id }: { id: string }) {
   const { settings, sync } = useAccount();
   const navigation = useNavigation();
-  const link = catalogueLinkFor(settings, id);
+  // Switch only to entries Fitness can store, so the save isn't refused.
+  const entries = storedExercises(catalogue, sync.storedContract);
+  const link = catalogueLinkFor(settings, id, entries);
   if (!link) return null;
+  const pictured = guideIllustrated(link.entry.id);
   const relink = () => {
     const latest = sync.latest(settingsId);
     if (latest.data?.kind !== "settings") return;
-    const current = catalogueLinkFor(latest.data, id);
+    const current = catalogueLinkFor(latest.data, id, entries);
     if (!current) return;
     if (sync.put(linkToCatalogue(latest.data, id, current.entry), settingsId, latest.revision)) {
       haptic("success");
@@ -140,12 +147,18 @@ function CatalogueLinkOffer({ id }: { id: string }) {
   };
   return (
     <Card className="gap-3" testID="exercise-catalogue-link">
-      <AppText weight="semibold">A guide with pictures is available</AppText>
-      <AppText tone="secondary">
-        {link.entry.name} has an illustrated guide and a tutorial video. Use it in your routines and planned sessions in
-        place of this one. Workouts you recorded keep their results.
+      <AppText weight="semibold">
+        {pictured ? "A guide with pictures is available" : "A catalogue guide is available"}
       </AppText>
-      <Button label="Use the illustrated guide" onPress={relink} testID="exercise-catalogue-link-accept" />
+      <AppText tone="secondary">
+        {link.entry.name} has {pictured ? "an illustrated" : "a written"} guide and a tutorial video. Use it in your
+        routines and planned sessions in place of this one. Workouts you recorded keep their results.
+      </AppText>
+      <Button
+        label={pictured ? "Use the illustrated guide" : "Use the catalogue guide"}
+        onPress={relink}
+        testID="exercise-catalogue-link-accept"
+      />
     </Card>
   );
 }
@@ -194,6 +207,8 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const navigation = useNavigation();
   const full = guideImage(guide.id);
+  const thumb = guideThumb(guide.id);
+  if (!full || !thumb) return null;
   return (
     <View className="gap-2">
       <Pressable
@@ -209,7 +224,7 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
         style={{ borderRadius: shape.card, borderCurve: "continuous" }}
       >
         <Image
-          source={{ uri: compact ? guideThumb(guide.id) : full }}
+          source={{ uri: compact ? thumb : full }}
           style={{ width: "100%", aspectRatio: compact ? thumbRatio : illustrationRatio }}
           contentFit="cover"
           cachePolicy="memory-disk"
@@ -338,6 +353,7 @@ function Recording({ id, prescription }: { id: string; prescription?: Exercise }
   const measured = prescription ?? measuredExercise(settings, id);
   if (!measured) return null;
   const plan = planEntries(routines, id);
+  const addition = routineAddition(measured.id, sync.storedContract);
   const previous = lastResult(
     sync.records,
     prescription?.id ?? id,
@@ -361,11 +377,16 @@ function Recording({ id, prescription }: { id: string; prescription?: Exercise }
         <ListRow
           icon="calendar.badge.plus"
           label="Not in your routines"
-          description="Add it to a routine from Repeating week."
-          navigates
+          description={addition.text}
           testID="exercise-open-plan"
-          accessibilityHint="Opens Repeating week"
-          onPress={() => navigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "PlanSettings" } })}
+          {...(addition.addable
+            ? {
+                navigates: true,
+                accessibilityHint: "Opens Repeating week",
+                onPress: () =>
+                  navigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "PlanSettings" } }),
+              }
+            : {})}
         />
       )}
       <ListRow

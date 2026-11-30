@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
+import { accountErrorSignOutNote, signOutFromAccountError } from "./account/sign-out";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { signOutMessage } from "./screens/settings/rules";
@@ -119,7 +120,10 @@ function FindAccount() {
       </AppText>
       <Notice tone="danger">{error}</Notice>
       <Button label="Try again" onPress={() => setAttempt((n) => n + 1)} />
-      <Button label="Sign out" tone="plain" onPress={() => void session.signOut()} />
+      <Button label="Sign out" tone="plain" onPress={() => void signOutFromAccountError(session)} />
+      <AppText textRole="footnote" tone="muted">
+        {accountErrorSignOutNote}
+      </AppText>
       <HealthOutsideAccount />
     </View>
   );

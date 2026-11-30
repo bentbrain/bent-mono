@@ -15,6 +15,7 @@ import {
   saveRecord,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
+import { storeContractForTests } from "./stored-contract";
 import { exportResponse } from "../src/server/export";
 import {
   addDays,
@@ -24,6 +25,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
+import { storedExercises } from "@bent/fitness-contracts";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -250,19 +252,40 @@ test.skipIf(!configured)(
   "the catalogue and current plan are available to plan from",
   async () => {
     const { call } = await connect(planner);
-    const listed = await call(
-      "fitness_list_exercises",
-      {},
-      z.object({
-        exercises: z.array(
-          z.object({ id: z.string(), equipment: z.array(z.string()) }),
-        ),
-        equipment: z.array(z.object({ id: z.string(), name: z.string() })),
-      }),
+    const list = () =>
+      call(
+        "fitness_list_exercises",
+        {},
+        z.object({
+          exercises: z.array(
+            z.object({
+              id: z.string(),
+              aliases: z.array(z.string()),
+              illustrated: z.boolean(),
+              equipment: z.array(z.string()),
+            }),
+          ),
+          equipment: z.array(z.object({ id: z.string(), name: z.string() })),
+        }),
+      );
+    // While Fitness stores contract 4, it lists only exercises it can save.
+    const four = await list();
+    expect(four.exercises.map((e) => e.id)).toEqual(
+      storedExercises(catalogue, 4).map((e) => e.id),
     );
+    expect(four.exercises.map((e) => e.id)).not.toContain("leg-press");
+    setMinimumAppContractForTests(5);
+    const listed = await list();
     expect(listed.exercises.map((e) => e.id)).toEqual(
       catalogue.map((e) => e.id),
     );
+    expect(listed.exercises.find((e) => e.id === "squat")).toMatchObject({
+      aliases: ["Dumbbell goblet squat"],
+      illustrated: true,
+    });
+    expect(listed.exercises.find((e) => e.id === "leg-press")).toMatchObject({
+      illustrated: false,
+    });
     expect(listed.equipment.find((e) => e.id === "dumbbells")?.name).toBe(
       "Dumbbells",
     );
@@ -277,6 +300,26 @@ test.skipIf(!configured)(
         profile: {},
       },
     });
+  },
+);
+
+test.skipIf(!configured)(
+  "assistants are refused while Fitness stores a newer contract than this deployment understands",
+  async () => {
+    const { failure } = await connect(planner);
+    await storeContractForTests(6);
+    try {
+      for (const [name, args] of [
+        ["fitness_get_training_plan", {}],
+        ["fitness_list_exercises", {}],
+        ["fitness_propose_plan", { requestId: key(), ...proposal }],
+      ] as const)
+        expect(await failure(name, args)).toBe(
+          "Fitness is being updated. Try again shortly.",
+        );
+    } finally {
+      await storeContractForTests(4);
+    }
   },
 );
 
@@ -469,7 +512,7 @@ test.skipIf(!configured)("dismissing a proposal keeps the plan", async () => {
   );
 
   // The account export includes its proposals with their status.
-  const exported = (await exportResponse(dismisser).json()) as {
+  const exported = (await (await exportResponse(dismisser)).json()) as {
     planProposals: { id: string; status: string }[];
   };
   expect(

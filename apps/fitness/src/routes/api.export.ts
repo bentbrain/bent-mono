@@ -14,7 +14,7 @@ export const Route = createFileRoute("/api/export")({
             { status: 403, headers: { "Cache-Control": "no-store" } },
           );
         }
-        return exportResponse(owner);
+        return await exportResponse(owner);
       },
     },
   },

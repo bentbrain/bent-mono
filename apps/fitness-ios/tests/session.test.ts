@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { clearDeletionCopy, runDeletionHandoff } from "../src/account/deletion-handoff";
+import { runDeletionHandoff } from "../src/account/deletion-handoff";
 import type { DeletionHandoff } from "../src/account/deletion-handoff";
 import { RefreshRejected, Session, SessionExpired } from "../src/account/session";
+import { forgetDeviceAccount } from "../src/account/sign-out";
 import { WidgetPublisher } from "../src/logic/widget";
 import type { OAuthClient, SecretStore, Tokens } from "../src/account/session";
 
@@ -408,12 +409,14 @@ test("recovers the deleted account after the browser is dismissed and Clerk ends
         return handoff.owner === owner && handoff.state === committedState;
       },
       clear: (id) =>
-        clearDeletionCopy(
-          async () => {
+        forgetDeviceAccount(id, {
+          forget: (id) => {
             localCopies.delete(id);
           },
-          () => widget.signOut(relaunched.generation()),
-        ),
+          clearPickerCopies: () => undefined,
+          clearImages: async () => undefined,
+          clearWidget: () => widget.signOut(relaunched.generation()),
+        }),
     });
   await expect(resume()).rejects.toThrow("The widget still shows account data.");
   expect(handoffs.get(owner)).toEqual({ owner, state });
