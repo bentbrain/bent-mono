@@ -2,13 +2,11 @@ import {
   assistantEndpoint,
   publicEndpoint,
   planScopeEnabled,
+  publicSignupEnabled,
   targetsScopeEnabled,
 } from "./config";
 
-const chatGptSetup =
-  "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt";
-const claudeSetup =
-  "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp";
+import { chatGptSetup, claudeSetup } from "../assistant-clients";
 
 /**
  * `/llms.txt`: how an AI assistant connects to Fitness and, when sign-in
@@ -82,7 +80,7 @@ ${inTheBrowser}`;
   return `${intro}
 ## Connecting
 
-1. The person needs a Fitness account. Accounts are by invitation; they sign in at ${origin}.
+1. The person needs a Fitness account. ${publicSignupEnabled() ? "Create an account or sign in" : "Sign in with an invited account"} at ${origin}.
 2. Connect to the Fitness MCP server at \`${resource}\`. It uses Streamable HTTP and OAuth sign-in.
    - ${chatApps}
    - In Claude Code, run \`claude mcp add --transport http fitness ${resource}\`, then sign in through \`/mcp\`.

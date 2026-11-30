@@ -8,9 +8,9 @@ import type { ApiErrorCode } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { z } from "zod";
-import { invitedEmail, verifyBearer } from "./auth";
+import { eligibleEmail, verifyBearer } from "./auth";
 import { readBodyUpTo } from "./body";
-import { deviceClientIds } from "./config";
+import { accountAccessMessage, deviceClientIds } from "./config";
 import { minimumAppContract } from "./contract";
 import { exportResponse } from "./export";
 import {
@@ -87,7 +87,7 @@ const unavailable = () =>
     503,
   );
 
-/** The invited owner of the request's app token, or the reply that refuses it. */
+/** The owner of the request's app token, or the reply that refuses it. */
 async function authenticateApp(
   request: Request,
   needs: Need[],
@@ -149,18 +149,12 @@ async function authenticateApp(
   let email: string | null;
   try {
     const userId = bearer.userId;
-    email = await until(() => invitedEmail(userId), deadline);
+    email = await until(() => eligibleEmail(userId), deadline);
   } catch {
     return refuse(unavailable());
   }
   if (!email)
-    return refuse(
-      failure(
-        "This account needs an invitation. Contact the app owner.",
-        "not_invited",
-        403,
-      ),
-    );
+    return refuse(failure(accountAccessMessage(), "not_invited", 403));
   return { ok: true, owner: bearer.userId };
 }
 

@@ -43,7 +43,7 @@ A token with none of these gets `403 insufficient_scope`. An API key without sco
 
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
 
-Every request checks the token and the invitation list. OAuth tokens must name the MCP endpoint as their audience. Browser cookies don't work here.
+Every request checks the token and the account's verified primary email. In invitation-only mode, that address must be on the invitation list. OAuth tokens must name the MCP endpoint as their audience. Browser cookies don't work here.
 
 ## Clerk setup
 
@@ -60,7 +60,7 @@ Then set `FITNESS_TARGETS_SCOPE=enabled` and `FITNESS_PLAN_SCOPE=enabled`, which
 
 ## `/llms.txt`
 
-`/llms.txt` tells an assistant how to connect and what each scope allows. With `FITNESS_PLAN_SCOPE=enabled` it also walks the assistant through setting up training. When the endpoint is also HTTPS on a public domain name, the signed-out page invites people to send the site to their assistant; for other endpoints the guide points to assistants on the same computer or network. If `FITNESS_MCP_URL` isn't a valid endpoint or account services aren't configured, the guide says the connection isn't set up.
+`/llms.txt` tells an assistant how to connect and what each scope allows. With `FITNESS_PLAN_SCOPE=enabled` it also walks the assistant through setting up training. When the endpoint is also HTTPS on a public domain name, the website offers **Set up with an assistant** during onboarding and in Settings; for other endpoints the guide points to assistants on the same computer or network. If `FITNESS_MCP_URL` isn't a valid endpoint or account services aren't configured, the guide says the connection isn't set up.
 
 ## Plans from an assistant
 

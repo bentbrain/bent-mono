@@ -25,7 +25,7 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "Private tracker for strength sessions, runs, food and bodyweight. Access is by invitation. Instructions for AI assistants are at /llms.txt.",
+          "Private tracker for strength sessions, runs, food and bodyweight. Instructions for AI assistants are at /llms.txt.",
       },
       { name: "theme-color", content: "#0647ff" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -80,7 +80,7 @@ function Root() {
             <h1>Account services need setup.</h1>
             <p>
               The app owner needs to configure authentication, the fitness
-              database and invited email addresses.
+              database and account access.
             </p>
           </main>
         )}

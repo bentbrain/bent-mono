@@ -14,6 +14,7 @@
     "./custom": "./src/custom.ts",
     "./plan": "./src/plan.ts",
     "./proposal": "./src/proposal.ts",
+    "./onboarding": "./src/onboarding.ts",
     "./week": "./src/week.ts",
     "./ket": "./src/ket.ts",
     "./ket-live": "./src/ket-live.ts",

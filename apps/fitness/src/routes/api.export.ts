@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/export")({
           owner = await requireOwner();
         } catch {
           return new Response(
-            "Sign in with an invited account to export your data.",
+            "Sign in with your Fitness account to export your data.",
             { status: 403, headers: { "Cache-Control": "no-store" } },
           );
         }

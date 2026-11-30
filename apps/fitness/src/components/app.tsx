@@ -8,7 +8,12 @@ import {
   useSearch,
 } from "@tanstack/react-router";
 import { AccountContext, useAccount } from "./account-context";
-import { UserButton, SignInButton, useAuth } from "@clerk/tanstack-react-start";
+import {
+  UserButton,
+  SignInButton,
+  SignUpButton,
+  useAuth,
+} from "@clerk/tanstack-react-start";
 import { Button } from "@bent/ui/sdk/button";
 import { AgentBridge } from "./agent";
 import { ConfirmDialog } from "./confirm";
@@ -18,7 +23,9 @@ import { useSync } from "../sync";
 import { download } from "./fields";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
-import { Onboarding, SettingsEditor } from "./settings";
+import { SettingsEditor } from "./settings";
+import { Onboarding } from "./onboarding";
+import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { History } from "./history";
 import { Icon } from "./icons";
 import { Ket } from "./ket";
@@ -42,7 +49,13 @@ export function AuthenticatedApp() {
   return userId ? <Account key={userId} owner={userId} /> : <Welcome />;
 }
 function Welcome() {
-  const { assistantPlans } = useLoaderData({ from: "__root__" });
+  const { assistantEndpoint, betaOpen, publicSignup } = useLoaderData({
+    from: "__root__",
+  });
+  const assistantSetup = useLocation({
+    select: (location) => location.pathname === "/setup-assistant",
+  });
+  const afterSignIn = assistantSetup ? "/setup-assistant" : "/";
   return (
     <main className="landing">
       <Ket motion size={148} />
@@ -50,6 +63,28 @@ function Welcome() {
         bent<span>/</span>fitness
       </div>
       <h1>Track strength sessions, runs, food and bodyweight.</h1>
+      <div className="setup-actions">
+        {publicSignup && (
+          <SignUpButton mode="modal" forceRedirectUrl={afterSignIn}>
+            <Button appearance="primary">Create account</Button>
+          </SignUpButton>
+        )}
+        <SignInButton mode="modal" forceRedirectUrl={afterSignIn}>
+          <Button appearance={publicSignup ? "outline" : "primary"}>
+            Sign in
+          </Button>
+        </SignInButton>
+        {betaOpen && (
+          <Button appearance="outline" render={<Link to="/beta" />}>
+            Join the iPhone beta
+          </Button>
+        )}
+      </div>
+      <p className="muted">
+        {publicSignup
+          ? "Your training and nutrition stay private."
+          : "Access is by invitation."}
+      </p>
       <ul className="landing-jobs">
         <li>
           <strong>Week</strong>
@@ -69,21 +104,14 @@ function Welcome() {
           <strong>Progress</strong>
           Sessions by week, strength by exercise and your bodyweight trend.
         </li>
-        {assistantPlans && (
-          <li>
+        {assistantEndpoint && (
+          <li className="landing-assistant">
             <strong>Your AI assistant</strong>
-            Send this website to an assistant that supports custom connectors,
-            such as Claude or ChatGPT, and ask it to set up your training. It
-            reads how to connect at <a href="/llms.txt">/llms.txt</a>.
+            Set up a training plan with Claude, ChatGPT or another assistant
+            that supports MCP connectors.
           </li>
         )}
       </ul>
-      <SignInButton mode="modal">
-        <Button appearance="primary">Sign in</Button>
-      </SignInButton>
-      <p className="muted">
-        Invited accounts only. Your training and nutrition stay private.
-      </p>
       <p className="install-tip">
         Add this website to your home screen from your browser's share menu.
       </p>
@@ -116,6 +144,7 @@ function browserTimezone() {
 }
 function Account({ owner }: { owner: string }) {
   const sync = useSync(owner, transport);
+  const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const location = useLocation();
   const { date: selectedDate } = useSearch({ from: "/_app" });
   const settings =
@@ -146,7 +175,7 @@ function Account({ owner }: { owner: string }) {
     [router],
   );
   return (
-    <div className="app-shell">
+    <div className={settings ? "app-shell" : "app-shell app-shell--setup"}>
       <AgentBridge />
       <ConfirmDialog />
       <PageRegion
@@ -202,35 +231,43 @@ function Account({ owner }: { owner: string }) {
                         ? "Saved"
                         : "Loading…"}
           </span>
-          <Button
-            className="icon-button"
-            aria-label="Settings"
-            aria-current={
-              location.pathname === "/settings" ? "page" : undefined
-            }
-            render={<Link to="/settings" search={{}} />}
-          >
-            <Icon name="settings" />
-          </Button>
+          {settings && (
+            <Button
+              className="icon-button"
+              aria-label="Settings"
+              aria-current={
+                location.pathname === "/settings" ? "page" : undefined
+              }
+              render={<Link to="/settings" search={{}} />}
+            >
+              <Icon name="settings" />
+            </Button>
+          )}
           <UserButton userProfileMode="navigation" userProfileUrl="/account" />
         </div>
       </PageRegion>
-      <PageRegion className="navigation" aria-label="Main navigation">
-        {navigation.map((item) => (
-          <Button
-            key={item.to}
-            aria-current={
-              item.paths.includes(location.pathname) ? "page" : undefined
-            }
-            render={
-              <Link to={item.to} search={{}} activeOptions={{ exact: true }} />
-            }
-          >
-            <Icon name={item.icon} />
-            {item.name}
-          </Button>
-        ))}
-      </PageRegion>
+      {settings && (
+        <PageRegion className="navigation" aria-label="Main navigation">
+          {navigation.map((item) => (
+            <Button
+              key={item.to}
+              aria-current={
+                item.paths.includes(location.pathname) ? "page" : undefined
+              }
+              render={
+                <Link
+                  to={item.to}
+                  search={{}}
+                  activeOptions={{ exact: true }}
+                />
+              }
+            >
+              <Icon name={item.icon} />
+              {item.name}
+            </Button>
+          ))}
+        </PageRegion>
+      )}
       <main className="content">
         {sync.error && (
           <div className="error" role="alert">
@@ -287,7 +324,11 @@ function Account({ owner }: { owner: string }) {
             </p>
           </div>
         ) : !settings ? (
-          <Onboarding sync={sync} />
+          <Onboarding
+            sync={sync}
+            assistantAvailable={assistantEndpoint !== null}
+            betaOpen={betaOpen}
+          />
         ) : (
           <AccountContext.Provider
             value={{ sync, settings, date, today, owner, setInputPending }}
@@ -312,16 +353,36 @@ export function BodyScreen() {
 }
 export function SettingsScreen() {
   const { sync, settings } = useAccount();
+  const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const revision =
     sync.records.find((record) => record.id === settingsId)?.revision ?? 0;
   return (
-    <SettingsEditor
-      key={sync.editorReset}
-      section="profile"
-      revision={revision}
-      settings={settings}
-      sync={sync}
-    />
+    <>
+      <SettingsEditor
+        key={sync.editorReset}
+        section="profile"
+        revision={revision}
+        settings={settings}
+        sync={sync}
+      />
+      {(assistantEndpoint || betaOpen) && (
+        <div className="setup-actions">
+          {assistantEndpoint && (
+            <Button
+              appearance="outline"
+              render={<Link to="/setup-assistant" search={{}} />}
+            >
+              {setupCopy.assistant}
+            </Button>
+          )}
+          {betaOpen && (
+            <Button appearance="outline" render={<Link to="/beta" />}>
+              Join the iPhone beta
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 export function ScheduleScreen() {

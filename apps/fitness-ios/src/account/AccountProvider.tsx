@@ -14,7 +14,7 @@ import type { SyncState } from "../data/sync-engine";
 import { Session } from "./session";
 import type { OAuthClient } from "./session";
 
-const fitnessOrigin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(
+export const fitnessOrigin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(
   /\/$/,
   "",
 );

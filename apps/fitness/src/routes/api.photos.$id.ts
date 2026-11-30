@@ -11,7 +11,7 @@ export const Route = createFileRoute("/api/photos/$id")({
           return await photoResponse(owner, z.uuid().parse(params.id));
         } catch {
           return new Response(
-            "Sign in with an invited account to view this photo.",
+            "Sign in with your Fitness account to view this photo.",
             { status: 403, headers: { "Cache-Control": "no-store" } },
           );
         }

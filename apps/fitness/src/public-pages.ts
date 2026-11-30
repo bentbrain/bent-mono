@@ -3,7 +3,7 @@
  * outside Clerk, and before the app is configured. `/llms.txt` tells AI
  * assistants how to connect.
  */
-const publicPages = new Set(["/privacy", "/llms.txt"]);
+const publicPages = new Set(["/privacy", "/llms.txt", "/api/setup"]);
 
 /** Whether a location's path is a public page, ignoring trailing slashes. */
 export function isPublicPage(pathname: string) {

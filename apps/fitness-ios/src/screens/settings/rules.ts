@@ -283,15 +283,3 @@ export function signOutMessage(pending: number) {
       : "";
   return `${queued}Your saved data stays in your Fitness account. Apple Health sync stays connected until you disconnect it under Apple Health.`;
 }
-
-/** The starting plan in the words onboarding uses. */
-export function planSummary(plan: Settings) {
-  const strength = plan.schedule.filter((day) => day === "strength").length;
-  const runs = plan.schedule.filter((day) => day === "run").length;
-  return {
-    strength: `${strength} days · ${plan.routines.map((routine) => routine.name).join(" and ")} take turns`,
-    runs: `${runs} easy runs`,
-    food: `${plan.calories} kcal · ${plan.protein} g protein`,
-    introduction: `The first ${plan.introductionWeeks} weeks use up to two sets per exercise. Start light and learn the movements before increasing the load.`,
-  };
-}

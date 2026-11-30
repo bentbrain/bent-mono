@@ -1,3 +1,4 @@
+import { planSummary } from "@bent/fitness-contracts/onboarding";
 import { describe, expect, test } from "bun:test";
 import { defaultSettings, exercises, settingsId, settingsSchema } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
@@ -19,7 +20,6 @@ import {
   photoId,
   photoName,
   photoTypeOf,
-  planSummary,
   queuedNotice,
   rotationPreview,
   saveStatus,

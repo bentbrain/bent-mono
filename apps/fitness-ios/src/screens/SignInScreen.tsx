@@ -1,8 +1,10 @@
+import { openBrowserAsync } from "expo-web-browser";
+import { useSetupAvailability } from "../account/setup";
 import { Ket } from "../ui/Ket";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { session, signInConfigured } from "../account/AccountProvider";
+import { fitnessOrigin, session, signInConfigured } from "../account/AccountProvider";
 import { SignInCancelled } from "../logic/connect";
 import { Button } from "../ui/Button";
 import { HealthOutsideAccount } from "./health/HealthOutsideAccount";
@@ -29,6 +31,7 @@ const jobs: { icon: SFSymbol; title: string; body: string }[] = [
 
 /** The first screen: what the app does, and sign-in. */
 export function SignInScreen({ message }: { message?: string }) {
+  const { publicSignup } = useSetupAvailability();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function signIn() {
@@ -84,15 +87,29 @@ export function SignInScreen({ message }: { message?: string }) {
             </Notice>
           )}
           <Button
-            label="Sign in to Fitness"
+            label="Sign in"
             onPress={() => void signIn()}
             busy={busy}
             disabled={!signInConfigured}
             fullWidth
             testID="sign-in"
           />
+          {publicSignup ? (
+            <Button
+              label="Create account"
+              tone="secondary"
+              disabled={busy}
+              fullWidth
+              onPress={() => {
+                setError(null);
+                void openBrowserAsync(`${fitnessOrigin}/sign-up`).catch(() =>
+                  setError("Fitness could not open the website. Try again."),
+                );
+              }}
+            />
+          ) : null}
           <AppText textRole="footnote" tone="muted" className="text-center">
-            Invited accounts only. Your training and nutrition stay private.
+            Your training and nutrition stay private.
           </AppText>
         </View>
       </ScrollView>

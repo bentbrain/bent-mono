@@ -8,6 +8,9 @@ const configured = {
   CLERK_API_URL: "http://127.0.0.1:9",
   DATABASE_URL: "postgresql://test:test@127.0.0.1:9/fitness",
   FITNESS_ALLOWED_EMAILS: "fitness-a+clerk_test@example.com",
+  FITNESS_PUBLIC_SIGNUP: "",
+  FITNESS_TESTFLIGHT_URL: "https://testflight.apple.com/join/Synthetic123",
+
   FITNESS_MCP_URL: "http://127.0.0.1:3026/api/mcp",
   FITNESS_DEVICE_ENROLLMENT: "",
   FITNESS_DEVICE_CLIENT_IDS: "",

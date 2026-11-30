@@ -7,7 +7,7 @@ import { AccountProvider, api, session, useAccount, useSession } from "./account
 import { ApiError } from "./data/api";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
-import { Onboarding } from "./screens/settings/Onboarding";
+import { AssistantHandoff, Onboarding } from "./screens/settings/Onboarding";
 import { SignInScreen } from "./screens/SignInScreen";
 import { HealthOutsideAccount } from "./screens/health/HealthOutsideAccount";
 import { Button } from "./ui/Button";
@@ -125,6 +125,7 @@ function FindAccount() {
 
 function SignedIn() {
   const { sync, settings } = useAccount();
+  const [showAssistant, setShowAssistant] = useState(false);
   if (!sync.ready) {
     if (sync.error || !sync.online)
       return (
@@ -144,6 +145,12 @@ function SignedIn() {
   }
   // Without saved settings, onboarding sets up the plan. Offline, its save
   // waits in the queue like any other change.
-  if (!settings) return sync.loaded || !sync.online ? <Onboarding /> : <Loading label="Opening your plan" />;
+  if (!settings)
+    return sync.loaded || !sync.online ? (
+      <Onboarding onContinueWithAssistant={() => setShowAssistant(true)} />
+    ) : (
+      <Loading label="Opening your plan" />
+    );
+  if (showAssistant) return <AssistantHandoff onDone={() => setShowAssistant(false)} />;
   return <Navigation />;
 }

@@ -78,6 +78,13 @@ function Privacy() {
         counts, not Health values or entries.
       </p>
       <p>
+        If you connect an AI assistant on the Fitness website, the assistant can
+        access the data covered by the permissions you approve. Plan access can
+        include your goal, routines, equipment and any limitations you recorded.
+        Review the permissions and the assistant provider's privacy policy
+        before connecting.
+      </p>
+      <p>
         When you connect Apple Health in the app's Settings, the app uses your
         sign-in, which includes approval for iPhone sync, to get a device key
         from Fitness. That key can import weigh-ins and runs into your account

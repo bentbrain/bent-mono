@@ -1,10 +1,11 @@
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
-import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { useState } from "react";
 import { ActivityIndicator, Alert } from "react-native";
-import { session, useConfiguredAccount } from "../../account/AccountProvider";
+import { fitnessOrigin, session, useConfiguredAccount } from "../../account/AccountProvider";
+import { useSetupAvailability } from "../../account/setup";
+import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { useReminderSettings } from "../../data/reminders";
 import { forgetAccount } from "../../data/storage";
 import { widget } from "../../data/widget";
@@ -18,13 +19,12 @@ import { clearPickerCopies } from "./pickerFiles";
 import { signOutMessage } from "./rules";
 import { shareJson } from "./share";
 
-const origin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(/\/$/, "");
-
 /** The Settings tab: profile, plan, equipment, reminders, Apple Health, data and the account. */
 export function SettingsScreen() {
   const navigation = useTabNavigation<"SettingsTab">();
   const { owner, sync, settings, api } = useConfiguredAccount();
   const reminder = useReminderSettings();
+  const { assistantSetup } = useSetupAvailability();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
@@ -115,6 +115,20 @@ export function SettingsScreen() {
           onPress={() => navigation.navigate("Equipment")}
           testID="open-equipment"
         />
+        {assistantSetup ? (
+          <ListRow
+            label={setupCopy.assistant}
+            icon="bubble.left.and.bubble.right"
+            iconTile="bg-primary"
+            navigates
+            onPress={() => {
+              setError("");
+              void openBrowserAsync(`${fitnessOrigin}/setup-assistant`).catch(() =>
+                setError("Fitness could not open the website. Try again."),
+              );
+            }}
+          />
+        ) : null}
         <ListRow
           label="Reminders"
           description={
@@ -182,7 +196,7 @@ export function SettingsScreen() {
           description="Profile, email and security"
           icon="person.crop.circle"
           tone="primary"
-          onPress={() => void openBrowserAsync(`${origin}/account`)}
+          onPress={() => void openBrowserAsync(`${fitnessOrigin}/account`)}
           testID="manage-account"
         />
         <ListRow
