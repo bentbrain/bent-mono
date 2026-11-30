@@ -40,7 +40,6 @@ import {
   deviceEnrollmentEnabled,
   mcpResource,
 } from "./config";
-import { database } from "./db";
 import {
   CommitOutcomeUnknown,
   accountTimezone,
@@ -584,7 +583,7 @@ export async function handleDeviceEnroll(request: Request) {
   let timezone: string;
   let keys: DeviceKey[] = [];
   try {
-    timezone = await accountTimezone(database(), userId);
+    timezone = await accountTimezone(userId);
     // Each active key on its own, so a changing list cannot hide one.
     const gone: string[] = [];
     for (const device of await activeDevices(userId))

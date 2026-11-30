@@ -1,0 +1,44 @@
+{
+  "id": "leg-extension",
+  "video": {
+    "id": "0MF2H-T0lyE",
+    "title": "The BEST way to do Leg Extensions | Safe Knees & Big Quads | Beginner’s Guide to Gym Machines",
+    "channel": "Tim Bullici",
+    "demo": [104, 132]
+  },
+  "variation": {
+    "title": "Leg extension",
+    "summary": "Seated leg extension machine. The lifter sits with the back against the pad and straightens both knees against a roller pad on the lower shins.",
+    "equipment": "A leg extension seat: padded seat and upright backrest on a low base, a handle beside each side of the seat, and a rigid straight lever arm of fixed length that turns on a round pivot hub placed exactly on the knee joint's axis, beside the knee at the front edge of the seat, and carries a roller pad across the front of the lower shins. Nothing else is drawn: no upright frame, tower, weight stack or cables behind or beside the seat.",
+    "position": "Sitting upright with the back against the backrest and thighs flat on the seat. The backs of the knees are at the front edge of the seat, lined up with the lever pivot. The roller pad rests on the front of the lower shins just above the ankles. Hands hold the side handles. Both feet hang off the floor in every row; the shoes never touch the floor.",
+    "grip": "Both hands hold the handles beside the hips.",
+    "range": "Start: knees bent to about 90 degrees, feet under the knees. Top: legs straight out in front, level with the seat. The thighs stay on the seat throughout.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at seat height directly from the side, framed on the lifter and the seat, showing the knee lined up with the pivot hub and the lower legs swinging with the lever arm from 90 degrees to straight.",
+      "Camera in front and to one side at knee height, framed on the lifter and the seat, showing both legs together under the roller pad and both hands clearly gripping the side handles beside the hips."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Seated upright, knees bent about 90 degrees, roller pad on the lower shins, hands on the handles."
+      },
+      {
+        "label": "2 · EXTEND",
+        "pose": "Legs straight out in front, roller pad lifted, back on the pad, thighs on the seat. Arrow curves up and forward."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lower legs halfway back down toward 90 degrees, under control. Arrow curves down."
+      }
+    ],
+    "footer": ["Knees at the pivot", "Straighten fully", "Lower with control"],
+    "fixed": "the seat, backrest and base, the torso, the thighs on the seat, the hands on the handles, the pivot hub beside the centre of the knee, and the lever arm's length from the hub to the roller (the lever only turns about the hub)"
+  },
+  "checksums": {
+    "guide": "fd8167db74890831f8e6de2ec10e63a4e05a4e4f8e1a63851dfcffc96febd5eb",
+    "source": "c409f203fc764ee28b4b76cbd60eaf942a8a52be09c0a324213edd5716a562b0",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

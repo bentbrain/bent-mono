@@ -13,6 +13,7 @@
  *   bun scripts/guides.ts approve <id> <round> [--accepted] [--reviewer <name>]
  *                                                    record the owner's approval
  *   bun scripts/guides.ts install <id>                install the approved round
+ *   bun scripts/guides.ts record <id>                 record a guide without a sheet
  *   bun scripts/guides.ts manifest                   rewrite the picture manifest
  *
  * Frames are drawn with OpenAI's image model through `codex exec` and its
@@ -714,6 +715,58 @@ function manifest() {
   console.log("Wrote the picture manifest.");
 }
 
+/**
+ * Records the source of a catalogue guide that has no illustration yet, with
+ * checksums of its guide text and source and none for a sheet. The guide
+ * shows its written steps and tutorial video until `install` adds a sheet.
+ */
+function record(id: string) {
+  const guide = guides.find((item) => item.id === id);
+  if (!guide || !catalogueEntry(id))
+    throw new Error(`Add ${id} to catalogue.ts and guides.ts first.`);
+  // The install lock keeps an install from adding a sheet between the
+  // check below and the write.
+  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
+  try {
+    mkdirSync(lock);
+  } catch {
+    throw new Error(`Another install is running; remove ${lock} if it isn't.`);
+  }
+  try {
+    const contracts = readFileSync(contractGuides, "utf8");
+    const entry = new RegExp(`\n    id: "${id}",\n    revision: "",`);
+    if (guide.revision || !entry.test(contracts))
+      throw new Error(
+        `${id} has an illustration; install a reviewed round to change it.`,
+      );
+    writeRecord(id, guide);
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+function writeRecord(id: string, guide: Guide) {
+  const source = readSource(id);
+  if (guide.video !== source.video.id)
+    throw new Error(
+      `The ${id} guide links video ${guide.video} but its source follows ${source.video.id}.`,
+    );
+  const entry: GuideSource = {
+    id: source.id,
+    video: source.video,
+    variation: source.variation,
+    thumbTop: source.thumbTop,
+    thumbHeight: source.thumbHeight,
+    checksums: {
+      guide: guideChecksum(guide),
+      source: sourceChecksum(source),
+      illustration: "",
+      thumbnail: "",
+    },
+  };
+  writeFileSync(new URL(`${id}.json`, sourcesDirectory), json(entry));
+  console.log(`Recorded ${id} without an illustration.`);
+}
+
 /** Installs through a scratch folder that is removed whatever happens. */
 function install(id: string) {
   const staging = mkdtempSync(join(tmpdir(), "guide-"));
@@ -958,5 +1011,6 @@ else {
   else if (command === "snapshot") snapshot(exercise, round());
   else if (command === "approve") approve(exercise, round());
   else if (command === "install") install(exercise);
+  else if (command === "record") record(exercise);
   else throw new Error(`Unknown command ${command ?? "(none)"}.`);
 }

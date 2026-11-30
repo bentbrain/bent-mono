@@ -1,0 +1,44 @@
+{
+  "id": "lying-leg-curl",
+  "video": {
+    "id": "i6m3Vp9H40Y",
+    "title": "Build Your Legs | Lying Hamstring Curl Tutorial | Beginner's Guide to Gym Machines",
+    "channel": "Tim Bullici",
+    "demo": [135, 170]
+  },
+  "variation": {
+    "title": "Lying leg curl",
+    "summary": "Prone leg curl on a lying leg curl bench with an angled pad. The lifter lies face down and curls the roller pad from nearly straight legs toward the glutes.",
+    "equipment": "A lying leg curl bench on a low frame: a torso pad and a separate thigh pad that meet at a shallow peak under the hips, each sloping down away from that seam (the torso pad down toward the head, the thigh pad down toward the knees), the thigh pad ending just before the knees, a lower front pad and handles for the forearms, and a roller pad on a rigid straight lever arm of fixed length behind the lower legs that turns on a round pivot hub placed exactly on the knee joints' axis, beside the knees just beyond the end of the thigh pad. Nothing else is drawn: no upright frame, tower, weight stack or cables behind or beside the bench.",
+    "position": "Lying face down, chest on the raised front of the bench, forearms resting on the front pad, hips pressed into the bench. Knees just off the end of the bench, lined up with the lever pivot. The roller pad sits on the lower calves just above the heels.",
+    "grip": "Both hands hold the handles at the front of the bench.",
+    "range": "Start: legs almost straight behind the body. Top: knees bent so the lower legs point up past vertical, heels moving toward the glutes. Hips stay on the bench throughout.",
+    "views": ["SIDE VIEW", "REAR THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at bench height directly from the side, framed on the lifter and the bench, showing the angled bench, the knees lined up with the pivot hub and the lever arm swinging up with the lower legs.",
+      "Camera behind and to one side at bench height, looking along the body toward the head, framed on the lifter and the bench, showing both legs together under the roller pad and the hips pressed into the bench."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Lying face down, legs almost straight, roller pad above the heels, hands on the front handles."
+      },
+      {
+        "label": "2 · CURL",
+        "pose": "Top: knees bent well past 90 degrees so the lower legs tilt past vertical toward the head and the heels travel over the backs of the thighs toward the glutes; hips still pressed into the bench. Arrow curves up and toward the head."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Lower legs halfway back down, about 45 degrees up from the line of the thighs, roller still on the lower calves, lowering under control. Arrow curves down and back toward the straight-leg position."
+      }
+    ],
+    "footer": ["Knees at the pivot", "Hips on the bench", "Lower slowly"],
+    "fixed": "the bench, its pads and frame, the torso, hips and thighs on the bench, the forearms on the front pad, the pivot hub beside the knee, and the lever arm's length from the hub to the roller (the lever only turns about the hub)"
+  },
+  "checksums": {
+    "guide": "d5d1764db6970922f0561ddae27a7e6fa3e57dac146903c88fb7893d20731d29",
+    "source": "81523bc665e8dbbb287047a39a94aa95494c8328c385df8349045c9ef1c7a523",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

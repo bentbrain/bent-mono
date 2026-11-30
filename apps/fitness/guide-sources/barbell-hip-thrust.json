@@ -1,0 +1,48 @@
+{
+  "id": "barbell-hip-thrust",
+  "video": {
+    "id": "pBH7pKHn-dI",
+    "title": "How to Perform Barbell Hip Thrusts | Glutes Exercise Tutorial",
+    "channel": "Buff Dudes",
+    "demo": [18, 48]
+  },
+  "variation": {
+    "title": "Barbell hip thrust",
+    "summary": "Barbell hip thrust with the upper back on the long side of a flat bench and a loaded barbell across the hips. The hips rise from near the floor until the torso and thighs form a straight line.",
+    "equipment": "One loaded Olympic barbell with full-size plates, and a flat bench placed side-on behind the lifter.",
+    "position": "Shoulder blades rest on the edge of the bench, the bench running across the back. Bar across the front of the hips. Knees bent, feet flat on the floor about shoulder width, toes turned slightly out. Chin tucked toward the chest throughout.",
+    "grip": "Both hands hold the bar just outside the hips with an overhand grip to keep it in place.",
+    "range": "Bottom: glutes just above the floor, hips folded, upper back on the bench. Top: hips lifted until shoulders, hips and knees form a straight line, shins close to vertical, ribs down. The upper back pivots on the bench edge.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at bench height directly from the side, showing the upper back pivoting on the bench edge, the bar over the hips and the straight line from shoulders to knees at the top.",
+      "Camera at the feet end and to one side at knee height, showing feet about shoulder width, both hands on the bar and the plates on either side."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Upper back on the bench edge, bar over the hips, glutes near the floor, knees bent, feet flat."
+      },
+      {
+        "label": "2 · THRUST",
+        "pose": "Top: hips lifted so shoulders, hips and knees form a straight line, shins near vertical, chin tucked. Arrow points up from the hips."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Hips lowered halfway toward the floor under control. Arrow points down."
+      }
+    ],
+    "footer": [
+      "Upper back on bench",
+      "Drive through heels",
+      "Straight line at top"
+    ],
+    "fixed": "the bench, the upper back resting on the bench edge, both feet flat in the same spots, the pad on the bar, and the plate size"
+  },
+  "checksums": {
+    "guide": "3546d2251d46ab2340d1f769e094881ce50695c35182342b28f23d8d0841dd44",
+    "source": "e2e09b4c54539eadaa2956e039150e0545366473d1d934c402b8503d5319938e",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

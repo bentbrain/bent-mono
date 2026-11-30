@@ -14,6 +14,7 @@ import { guides } from "../src/guides";
 import {
   appContract,
   exerciseContract,
+  routineAddition,
   storedExercises,
   requestContract,
   requiredContract,
@@ -500,8 +501,9 @@ describe("plan check", () => {
 
 describe("app contract", () => {
   test("reads the declared contract and treats a missing one as 1", () => {
-    // Builds declare 4 only once their screens show custom exercises.
-    expect(appContract).toBe(4);
+    // Builds declare 5 only once their screens show the catalogue exercises
+    // contract 5 added, including guides without an illustration.
+    expect(appContract).toBe(5);
     expect(requestContract(null)).toBe(1);
     expect(requestContract("2")).toBe(2);
     expect(requestContract("two")).toBe(1);
@@ -584,6 +586,20 @@ describe("app contract", () => {
         id,
         contract: original.includes(id) ? 1 : 5,
       });
+    // Guides point to Repeating week only for exercises routines can hold.
+    for (const { id } of catalogue) {
+      const added = !original.includes(id);
+      expect(routineAddition(id, 4)).toEqual(
+        added
+          ? {
+              addable: false,
+              text: "This exercise isn't available in routines yet.",
+            }
+          : { addable: true, text: "Add it to a routine from Repeating week." },
+      );
+      expect(routineAddition(id, 5).addable).toBe(true);
+    }
+    expect(routineAddition("custom-face-pull", 4).addable).toBe(true);
     const settings = base();
     const routine = present(settings.routines[0], "routines");
     const backSquat = {

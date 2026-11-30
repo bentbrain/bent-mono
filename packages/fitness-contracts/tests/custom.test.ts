@@ -31,7 +31,7 @@ import type {
   RecordEntry,
   Settings,
 } from "../src/domain";
-import { requiredContract } from "../src/app";
+import { requiredContract, storedExercises } from "../src/app";
 import { checkPlan } from "../src/plan";
 import { reviewPlan, storePlan } from "../src/proposal";
 import type { PlanProposal } from "../src/proposal";
@@ -259,6 +259,29 @@ describe("catalogue links", () => {
     expect(catalogueMatch({ ...goblet, side: true })).toBeUndefined();
     expect(catalogueMatch(highRow)).toBeUndefined();
   });
+  test("a leg press by its general name doesn't match the seated machine", () => {
+    // A 45-degree sled leg press uses the same equipment type and load.
+    const sled = {
+      name: "Leg press",
+      equipment: ["leg-press" as const],
+      mode: "reps" as const,
+      side: false,
+      load: "machine" as const,
+    };
+    expect(catalogueMatch(sled)).toBeUndefined();
+    expect(
+      catalogueMatch({ ...sled, name: "Machine leg press" }),
+    ).toBeUndefined();
+    expect(
+      catalogueMatch({ ...sled, name: "45-degree leg press" }),
+    ).toBeUndefined();
+    expect(catalogueMatch({ ...sled, name: "Seated leg press" })?.id).toBe(
+      "leg-press",
+    );
+    expect(
+      catalogueMatch({ ...sled, name: "Seated leg press machine" })?.id,
+    ).toBe("leg-press");
+  });
   test("an entry that needs equipment the exercise doesn't use doesn't match", () => {
     // The seated press needs a bench; a press done standing doesn't.
     const press = {
@@ -466,6 +489,61 @@ describe("proposals with custom exercises", () => {
         "Goblet squats is in the exercise catalogue as squat. Use that id instead of writing it.",
         "Cable high row: give each custom exercise its own id.",
       ]);
+  });
+  test("a stored proposal keeps a custom exercise the catalogue added later", () => {
+    // Stored before the catalogue had the face pull; the owner can accept it
+    // and switch to the catalogue entry afterwards.
+    const facePull = { ...highRow, id: "custom-face-pull", name: "Face pull" };
+    const plan = storePlan(
+      {
+        ...proposal,
+        customExercises: [facePull],
+        routines: [
+          {
+            name: "Upper",
+            exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+          },
+        ],
+      },
+      ids,
+    );
+    const settings = defaultSettings("2026-11-02", "UTC");
+    expect(reviewPlan(settings, plan, today).ok).toBe(false);
+    const stored = reviewPlan(settings, plan, today, [], { stored: true });
+    if (!stored.ok) throw new Error(JSON.stringify(stored.errors));
+    expect(stored.settings.customExercises).toEqual([facePull]);
+    expect(catalogueLinkFor(stored.settings, facePull.id)?.entry.id).toBe(
+      "face-pull",
+    );
+  });
+  test("a custom exercise may repeat a catalogue entry Fitness can't save yet", () => {
+    // While Fitness stores contract 4, the catalogue's face pull can't be
+    // saved, so an assistant can write one.
+    const facePull = { ...highRow, id: "custom-face-pull", name: "Face pull" };
+    const plan = storePlan(
+      {
+        ...proposal,
+        customExercises: [facePull],
+        routines: [
+          {
+            name: "Upper",
+            exercises: [{ id: facePull.id, sets: 3, min: 12, max: 15 }],
+          },
+        ],
+      },
+      ids,
+    );
+    const settings = defaultSettings("2026-11-02", "UTC");
+    const four = reviewPlan(settings, plan, today, [], {
+      entries: storedExercises(catalogue, 4),
+    });
+    if (!four.ok) throw new Error(JSON.stringify(four.errors));
+    expect(four.settings.customExercises).toEqual([facePull]);
+    expect(
+      reviewPlan(settings, plan, today, [], {
+        entries: storedExercises(catalogue, 5),
+      }).ok,
+    ).toBe(false);
   });
   test("an unknown custom id is an error", () => {
     const check = reviewPlan(

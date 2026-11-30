@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   configurationHash,
+  fitnessRecordsContract,
   protectedJson,
   releaseVercel,
   validateRuntime,
@@ -834,6 +836,101 @@ test("release inputs reject symlinks and broadly readable files", async () => {
     await assert.rejects(protectedJson(join(directory, "link.json")));
     await chmod(path, 0o644);
     await assert.rejects(protectedJson(path), /private files/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const fitnessApp = {
+  name: "fitness",
+  directory: "apps/fitness",
+  project: "fitness",
+  platform: "vercel",
+};
+function fitnessReceipt(f, recordsContract) {
+  f.state.project.name = fitnessApp.project;
+  f.state.project.rootDirectory = fitnessApp.directory;
+  f.state.deployment.name = fitnessApp.project;
+  f.receipt.app = "fitness";
+  f.receipt.configurationSha256 = configurationHash(
+    f.state.project,
+    f.state.definitions,
+  );
+  f.receipt.checks = {
+    applicationSmoke: true,
+    recordsContract,
+  };
+}
+const contractReply = (body = {}) => ({
+  status: 200,
+  body: { highest: 5, minimum: 4, deployment: "dpl_candidate", ...body },
+});
+
+test("Fitness promotion requires the staged deployment's records contract reply", async () => {
+  for (const [check, accepted] of [
+    [contractReply(), true],
+    [contractReply({ minimum: 5 }), true],
+    [undefined, false],
+    // Without schema.sql the endpoint can't read the stored contract.
+    [{ status: 503, body: { error: "unavailable" } }, false],
+    // Another deployment answered.
+    [contractReply({ deployment: "dpl_original" }), false],
+    // The deployment doesn't understand the contract its source declares.
+    [contractReply({ highest: 4 }), false],
+    [contractReply({ minimum: 6 }), false],
+    [contractReply({ minimum: 0 }), false],
+  ])
+    await trial(
+      "promote",
+      (state, receipt) =>
+        fitnessReceipt({ state, receipt }, structuredClone(check)),
+      async (f, options) => {
+        options.app = fitnessApp;
+        options.recordsContract = 5;
+        if (accepted) {
+          const result = await releaseVercel(options, f);
+          assert.equal(result.status, "accepted-readback-required");
+          assert.equal(f.state.posts.length, 1);
+        } else {
+          await assert.rejects(
+            releaseVercel(options, f),
+            /Fitness runtime qualification must record the staged deployment's \/api\/contract reply/,
+          );
+          assert.equal(f.state.posts.length, 0);
+        }
+      },
+    );
+  // The generic smoke check is still required.
+  await trial(
+    "promote",
+    (state, receipt) => {
+      fitnessReceipt({ state, receipt }, contractReply());
+      receipt.checks.applicationSmoke = false;
+    },
+    async (f, options) => {
+      options.app = fitnessApp;
+      options.recordsContract = 5;
+      await assert.rejects(releaseVercel(options, f), /runtime checks/);
+    },
+  );
+});
+
+test("the Fitness records contract comes from the checkout's source", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bent-release-contract-"));
+  try {
+    const source = join(directory, "packages/fitness-contracts/src");
+    await mkdir(source, { recursive: true });
+    await writeFile(
+      join(source, "app.ts"),
+      "/** The contract. */\nexport const appContract = 5;\n",
+    );
+    assert.equal(await fitnessRecordsContract(directory), 5);
+    await writeFile(join(source, "app.ts"), "export const appContract = n;\n");
+    await assert.rejects(
+      fitnessRecordsContract(directory),
+      /declares no records contract/,
+    );
+    assert.equal(Number.isSafeInteger(await fitnessRecordsContract()), true);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

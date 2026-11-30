@@ -1,0 +1,50 @@
+{
+  "id": "dip",
+  "video": {
+    "id": "TrJVszDm7ik",
+    "title": "How to do the BODYWEIGHT DIP! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [44, 100]
+  },
+  "variation": {
+    "title": "Parallel bar dip",
+    "summary": "Bodyweight dip on parallel bars with a slight forward torso tilt. The lifter lowers from straight-arm support until the upper arms are about parallel to the floor and presses back up.",
+    "equipment": "A dip station with two parallel bars at about hip height, slightly wider than the shoulders.",
+    "position": "Supported between the bars on straight arms, shoulders pushed down. Knees bent with feet together or crossed behind, knees kept under the hips. Torso tilted slightly forward, spine neutral, head tilted slightly down.",
+    "grip": "Neutral grip on the parallel bars, palms facing in toward the body, hands just wider than shoulder width.",
+    "range": "Top: arms straight, body supported above the bars. Bottom: elbows bent to about 90 degrees, upper arms about level with the bars, elbows tucked back rather than flared. The torso tilt stays the same throughout.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at bar height directly from the side, showing the slight forward tilt, bent knees under the hips and the elbow bending back to about 90 degrees.",
+      "Camera at bar height directly in front, showing hands just wider than the shoulders, elbows tucked and the shoulders pushed down."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Supported on straight arms between the bars, knees bent, feet behind, torso tilted slightly forward."
+      },
+      {
+        "label": "2 · LOWER",
+        "pose": "Bottom: elbows bent about 90 degrees, upper arms level with the bars, elbows tucked, same forward tilt. Arrow points down."
+      },
+      {
+        "label": "3 · PRESS",
+        "pose": "Pressing halfway back up toward straight arms. Arrow points up."
+      }
+    ],
+    "footer": ["Shoulders down", "Elbows tucked", "Upper arms to the bars"]
+  },
+  "checksums": {
+    "guide": "9199e87c2106880107fa83e5f9a4ac5194acbf1add5b581af610bdf8c51caa8b",
+    "source": "4de9dde7b015bdb615578d3c6b5c680db18866825069c3e3b27f48fd13ae35a5",
+    "illustration": "6fb93c2ec99b40955cd4bfaa169ba15ad985319c7ab4cd1bc63d8bba2315771d",
+    "thumbnail": "662c7b05ee7df8a0db1719e7a13107fa82437d87b4f2df3e52c6c21da417ecd9"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 1,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

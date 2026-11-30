@@ -1324,8 +1324,8 @@ small,
   font-weight: 700;
   color: var(--accent);
 }
-/* Exercises an assistant wrote: no illustration, so the text runs alone. */
-.exercise-detail.is-written {
+/* Guides without an illustration: the text runs alone. */
+.exercise-detail.is-text {
   max-width: 640px;
 }
 .written-by {
@@ -3460,7 +3460,7 @@ legend {
   .now-actions .bent-button {
     flex: 0 0 auto;
   }
-  .exercise-page .exercise-detail:not(.is-written) {
+  .exercise-page .exercise-detail:not(.is-text) {
     grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
     align-items: start;
   }
@@ -3470,7 +3470,7 @@ legend {
     border-radius: 20px;
     box-shadow: 0 16px 48px rgb(20 23 31 / 0.22);
   }
-  .sheet .exercise-detail:not(.is-written) {
+  .sheet .exercise-detail:not(.is-text) {
     grid-template-columns: 240px minmax(0, 1fr);
     align-items: start;
   }

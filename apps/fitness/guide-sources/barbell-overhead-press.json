@@ -1,0 +1,48 @@
+{
+  "id": "barbell-overhead-press",
+  "video": {
+    "id": "KP1sYz2VICk",
+    "title": "How to do the BARBELL OVERHEAD 'MILITARY' PRESS! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [40, 92]
+  },
+  "variation": {
+    "title": "Standing barbell overhead press",
+    "summary": "Strict standing barbell press. The bar starts on the upper chest in front of the collarbones and is pressed straight overhead to lockout with no leg drive, then lowered to the chest.",
+    "equipment": "One loaded Olympic barbell. A squat rack in the background holds the bar at chest height for setup.",
+    "position": "Standing tall, feet shoulder width, toes slightly out, knees straight but not locked hard, glutes squeezed. At the start the bar rests on the upper chest just in front of the collarbones with elbows slightly in front of the bar and about 45 degrees out from the body.",
+    "grip": "Overhand grip just outside shoulder width, thumbs around the bar, knuckles, wrists and elbows stacked so the forearms are vertical.",
+    "range": "Start: bar on the upper chest. Top: arms straight, bar directly above the shoulders and the middle of the foot, head between the arms, body in one straight line. The bar travels straight up; the head tilts back as the bar passes the chin and moves forward once it has passed.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at chest height directly from the side, showing the vertical bar path above the middle of the shoe (the arch, never the heel), the head moving back and through, and the straight body line.",
+      "Camera at chest height directly in front, showing the grip just outside shoulder width, forearms vertical under the hands and the bar level."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing tall, bar resting on the upper chest, elbows slightly forward, forearms vertical."
+      },
+      {
+        "label": "2 · PRESS",
+        "pose": "Lockout: arms straight, bar overhead above the shoulders and mid-foot, head between the arms, body straight. Arrow points up."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Bar lowered to forehead height, head tilted slightly back to clear the bar, body still vertical. Arrow points down."
+      }
+    ],
+    "footer": [
+      "Bar on upper chest",
+      "Press straight up",
+      "Head through at top"
+    ],
+    "fixed": "both feet and shoes, the legs and hips, the upright torso, the rack in the background, the grip width and the plate size"
+  },
+  "checksums": {
+    "guide": "cbe7eb8317be2ca1423c70e1b9e206244cf60f9ab67fac1606bde3526e7cc830",
+    "source": "f4f4c5d06583f0c2fb1954829c605688bae003123df74befca3993c285231b3a",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

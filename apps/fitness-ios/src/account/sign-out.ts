@@ -1,0 +1,49 @@
+import type { Session } from "./session";
+
+/**
+ * What signing out deletes from this iPhone, besides the sign-in. `forget`
+ * deletes an account's records, queue, drafts and stored contract.
+ */
+export type DeviceCleanup = {
+  forget(owner: string): void;
+  clearPickerCopies(): void;
+  clearImages(): Promise<void>;
+  /** Clears the widget; "failed" when it still shows the account. */
+  clearWidget(): Promise<string>;
+};
+
+/**
+ * Signs out from Settings and deletes what this iPhone keeps for `owner`.
+ * `beforeSignOut` stops syncing first.
+ */
+export function signOutAndForget(
+  session: Pick<Session, "signOut">,
+  owner: string,
+  cleanup: DeviceCleanup,
+  beforeSignOut: () => void = () => undefined,
+) {
+  beforeSignOut();
+  return session.signOut(async () => {
+    cleanup.forget(owner);
+    cleanup.clearPickerCopies();
+    await cleanup.clearImages();
+    // The session cleared the widget when it closed; this waits for that and reports a failure.
+    if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows this account.");
+  });
+}
+
+/**
+ * Shown with Sign out on the screen shown when an account doesn't open,
+ * where Fitness hasn't named the account yet.
+ */
+export const accountErrorSignOutNote =
+  "Signing out here leaves your saved Fitness data on this iPhone; to remove it, sign in and sign out from Settings.";
+
+/**
+ * Signing out from the screen shown when an account doesn't open. It ends
+ * the sign-in and leaves every account's data on this iPhone, since the
+ * screen doesn't know which account the sign-in belongs to.
+ */
+export function signOutFromAccountError(session: Pick<Session, "signOut">) {
+  return session.signOut();
+}

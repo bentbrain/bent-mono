@@ -1,8 +1,11 @@
+import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { openTables, tableStorage } from "../src/data/tables";
+import type { Database } from "../src/data/tables";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { Mutation, RecordEntry, SaveResult } from "@bent/fitness-contracts/domain";
 import { OfflineError, RejectedChange, SyncEngine } from "../src/data/sync-engine";
-import type { Pending, SyncStorage } from "../src/data/sync-engine";
+import type { Pending, SyncStorage, Transport } from "../src/data/sync-engine";
 
 const owner = "user_synthetic";
 const settings = defaultSettings("2026-11-02", "Australia/Brisbane");
@@ -11,15 +14,29 @@ const meal = (name: string) => ({ kind: "meal" as const, date: "2026-11-20", nam
 function memoryStorage() {
   const snapshots = new Map<string, RecordEntry[]>();
   const pending = new Map<string, Pending[]>();
+  const contracts = new Map<string, number>();
   const storage: SyncStorage = {
+    readContract: (o) => contracts.get(o) ?? null,
     readSnapshot: (o) => snapshots.get(o) ?? null,
-    writeSnapshot: (o, records) => void snapshots.set(o, records),
+    writeSnapshot: (o, records, contract, settled = []) => {
+      pending.set(
+        o,
+        (pending.get(o) ?? []).filter((p) => !settled.includes(p.request.operationId)),
+      );
+      snapshots.set(o, records);
+      contracts.set(o, contract);
+    },
     readPending: (o) => [...(pending.get(o) ?? [])],
     addPending: (o, item) => void pending.set(o, [...(pending.get(o) ?? []), item]),
     removePending: (o, id) =>
       void pending.set(
         o,
         (pending.get(o) ?? []).filter((p) => p.request.operationId !== id),
+      ),
+    updatePending: (o, item) =>
+      void pending.set(
+        o,
+        (pending.get(o) ?? []).map((p) => (p.request.operationId === item.request.operationId ? item : p)),
       ),
     acknowledge: (o, id, records) => {
       pending.set(
@@ -29,7 +46,7 @@ function memoryStorage() {
       snapshots.set(o, records);
     },
   };
-  return { storage, snapshots, pending };
+  return { storage, snapshots, pending, contracts };
 }
 
 /** A synthetic Fitness: records by ID with revisions, and an optional outage. */
@@ -49,7 +66,7 @@ function fakeFitness(initial: RecordEntry[] = []) {
       if ((current?.revision ?? 0) !== request.revision) return { status: "conflict", current };
       if (!request.data) {
         records.delete(request.id);
-        return { status: "saved", record: null };
+        return { status: "saved", record: null, first: true };
       }
       const record = {
         id: request.id,
@@ -58,10 +75,80 @@ function fakeFitness(initial: RecordEntry[] = []) {
         updatedAt: new Date(0).toISOString(),
       };
       records.set(request.id, record);
-      return { status: "saved", record };
+      return { status: "saved", record, first: true };
     },
   };
   return { transport, records, state };
+}
+
+/**
+ * Fitness from before the reply markers: it sends neither, and repeats a
+ * change's first reply as it was. `loseNext` drops the next reply after
+ * Fitness saved the change.
+ */
+function withoutMarkers(fitness: ReturnType<typeof fakeFitness>) {
+  const save = fitness.transport.save;
+  const receipts = new Map<string, SaveResult>();
+  let lose = false;
+  let saves = 0;
+  fitness.transport.save = async (request) => {
+    saves += 1;
+    const stored = receipts.get(request.operationId);
+    if (stored) return stored;
+    const result = await save(request);
+    const plain: SaveResult = result.status === "saved" ? { status: "saved", record: result.record } : result;
+    receipts.set(request.operationId, plain);
+    if (lose) {
+      lose = false;
+      throw new OfflineError();
+    }
+    return plain;
+  };
+  return { loseNext: () => void (lose = true), saves: () => saves };
+}
+/** Fitness's own load, before a test replaced it. */
+const loads = new WeakMap<object, Transport["load"]>();
+function loadOf(fitness: ReturnType<typeof fakeFitness>) {
+  return loads.get(fitness) ?? fitness.transport.load;
+}
+/** Loads succeed `succeed` times, then the connection drops; returns the count. */
+function failAfter(fitness: ReturnType<typeof fakeFitness>, succeed: number) {
+  const load = loadOf(fitness);
+  loads.set(fitness, load);
+  let count = 0;
+  fitness.transport.load = async () => {
+    if (++count > succeed) throw new OfflineError();
+    return load();
+  };
+  return () => count;
+}
+/** A change an older build queued, never marked. */
+function legacyChange(id: string): Pending {
+  return {
+    request: { operationId: crypto.randomUUID(), id, revision: 0, data: meal("Oats") },
+    at: 1,
+  };
+}
+/** This build's tables on an iPhone where an older build left `queued`. */
+function legacyDevice(queued: Pending[]) {
+  const sqlite = new SQLite(":memory:");
+  sqlite.exec(`
+    CREATE TABLE pending (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+    CREATE TABLE snapshots (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+  `);
+  for (const item of queued)
+    sqlite
+      .query("INSERT INTO pending (operation_id, owner, at, item) VALUES (?, ?, ?, ?)")
+      .run(item.request.operationId, owner, item.at, JSON.stringify(item));
+  const db: Database = {
+    execSync: (source) => void sqlite.exec(source),
+    runSync: (source, ...params) => sqlite.query(source).run(...params),
+    getFirstSync: (source, ...params) => sqlite.query(source).get(...params) ?? null,
+    getAllSync: (source, ...params) => sqlite.query(source).all(...params),
+    withTransactionSync: (task) => sqlite.transaction(task)(),
+  };
+  openTables(db);
+  return { sqlite, storage: tableStorage(() => db) };
 }
 
 const settingsRecord: RecordEntry = {
@@ -100,6 +187,28 @@ describe("sync engine", () => {
     fitness.transport.load = async () => ({ ...(await load()), contract: 2 });
     await engine.refresh();
     expect(engine.getState().storedContract).toBe(2);
+  });
+
+  test("keeps the records contract Fitness last stored for the next launch offline", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    const load = fitness.transport.load;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 5 });
+    await new SyncEngine({ owner, transport: fitness.transport, storage: device.storage }).start();
+    expect(device.contracts.get(owner)).toBe(5);
+
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await reopened.start();
+    expect(reopened.getState().online).toBe(false);
+    expect(reopened.getState().storedContract).toBe(5);
+
+    // A Fitness that stores an older contract replaces the kept one.
+    fitness.state.offline = false;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 4 });
+    await reopened.refresh();
+    expect(reopened.getState().storedContract).toBe(4);
+    expect(device.contracts.get(owner)).toBe(4);
   });
 
   test("opens offline from the snapshot and sends queued changes when Fitness answers", async () => {
@@ -179,7 +288,7 @@ describe("sync engine", () => {
     const fitness = fakeFitness([settingsRecord]);
     fitness.state.offline = true;
     const device = memoryStorage();
-    device.storage.writeSnapshot(owner, [settingsRecord]);
+    device.storage.writeSnapshot(owner, [settingsRecord], 1);
     const engine = new SyncEngine({
       owner,
       transport: fitness.transport,
@@ -416,6 +525,262 @@ describe("sync engine", () => {
     expect(engine.getState().pending).toBe(0);
     expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
     expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
+  });
+
+  test("a replayed save of a record removed elsewhere stays removed when the reconciling load fails", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await engine.start();
+    const id = "45454545-4545-4545-8545-454545454545";
+    // Fitness answers a repeated change with its first reply, marked as
+    // replayed, with the record as Fitness has it now.
+    const save = fitness.transport.save;
+    let lose = true;
+    const receipts = new Map<string, SaveResult>();
+    fitness.transport.save = async (request) => {
+      const stored = receipts.get(request.operationId);
+      if (stored?.status === "saved") return { ...stored, replayed: { current: fitness.records.get(id) ?? null } };
+      const result = await save(request);
+      receipts.set(request.operationId, result);
+      if (lose) {
+        lose = false;
+        throw new OfflineError();
+      }
+      return result;
+    };
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(1);
+    // Another device removes it. The iPhone loads, retries the save, and
+    // loses its connection before it loads again.
+    fitness.records.delete(id);
+    const load = fitness.transport.load;
+    let loads = 0;
+    fitness.transport.load = async () => {
+      if (++loads > 1) throw new OfflineError();
+      return load();
+    };
+    await engine.refresh();
+    expect(loads).toBe(2);
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+  });
+
+  test("a first reply repeated by an older Fitness can't bring back a record removed elsewhere", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await engine.start();
+    const id = "46464646-4646-4646-8646-464646464646";
+    const older = withoutMarkers(fitness);
+    older.loseNext();
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(1);
+    // Another device removes it. The iPhone loads, retries the save, and
+    // loses its connection before it loads again.
+    fitness.records.delete(id);
+    const loads = failAfter(fitness, 1);
+    await engine.refresh();
+    expect(loads()).toBe(2);
+    // The reply doesn't say whether it was a first save, so the change
+    // waits for a load, out of view.
+    expect(engine.getState().pending).toBe(1);
+    expect(device.pending.get(owner)?.[0]?.acknowledgedAt).toBeGreaterThan(1000);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.snapshots.get(owner)?.some((r) => r.id === id)).toBe(false);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(reopened.getState().pending).toBe(1);
+    // Once a load succeeds, it settles the change as Fitness has it.
+    fitness.state.offline = false;
+    fitness.transport.load = loadOf(fitness);
+    await reopened.refresh();
+    expect(reopened.getState().pending).toBe(0);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.pending.get(owner)).toEqual([]);
+    expect(older.saves()).toBe(2);
+  });
+
+  test("a change's first reply still shows it without waiting for a load", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const engine = new SyncEngine({
+      owner,
+      transport: fitness.transport,
+      storage: device.storage,
+      now: () => ++clock,
+    });
+    await engine.start();
+    const id = "47474747-4747-4747-8747-474747474747";
+    // The load after the save fails, so only the save's reply shows it.
+    fitness.transport.load = async () => {
+      throw new OfflineError();
+    };
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+  });
+
+  test("a change an older build queued can't bring back a record removed elsewhere", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const id = "48484848-4848-4848-8848-484848484848";
+    const older = withoutMarkers(fitness);
+    // An older build sent the change, lost the reply and kept it queued.
+    const change = legacyChange(id);
+    await fitness.transport.save(change.request);
+    const device = legacyDevice([change]);
+    // Another device removes the record.
+    fitness.records.delete(id);
+    // This build opens, loads, sends the moved change and can't load again.
+    const loads = failAfter(fitness, 1);
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await engine.start();
+    expect(loads()).toBe(2);
+    expect(engine.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(device.storage.readSnapshot(owner)?.some((r) => r.id === id)).toBe(false);
+    expect(engine.getState().pending).toBe(1);
+
+    // Opening again offline shows the account without it.
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await reopened.start();
+    expect(reopened.getState().ready).toBe(true);
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(false);
+    expect(older.saves()).toBe(2);
+  });
+
+  test("an unsent change an older build queued shows once Fitness marks its first save, even offline", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const id = "50505050-5050-4050-8050-505050505050";
+    const device = legacyDevice([legacyChange(id)]);
+    const loads = failAfter(fitness, 1);
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await engine.start();
+    expect(loads()).toBe(2);
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+    expect(device.storage.readSnapshot(owner)?.some((r) => r.id === id)).toBe(true);
+
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await reopened.start();
+    expect(reopened.getState().records.some((r) => r.id === id)).toBe(true);
+  });
+
+  test("an unsent change an older build queued is kept until a load shows it when Fitness doesn't mark its first save", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const id = "51515151-5151-4151-8151-515151515151";
+    withoutMarkers(fitness);
+    const device = legacyDevice([legacyChange(id)]);
+    failAfter(fitness, 1);
+    let clock = 1000;
+    const now = () => ++clock;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await engine.start();
+    // Saved, but kept on this iPhone until a load shows it.
+    expect(fitness.records.has(id)).toBe(true);
+    expect(engine.getState().pending).toBe(1);
+    expect(device.storage.readPending(owner)[0]?.acknowledgedAt).toBeGreaterThan(1000);
+
+    engine.stop();
+    fitness.state.offline = true;
+    const reopened = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now });
+    await reopened.start();
+    expect(reopened.getState().pending).toBe(1);
+    // It isn't sent again; the next load settles it and shows it.
+    fitness.state.offline = false;
+    fitness.transport.load = loadOf(fitness);
+    await reopened.refresh();
+    expect(reopened.getState().pending).toBe(0);
+    expect(reopened.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+    expect(device.storage.readPending(owner)).toEqual([]);
+    expect(device.storage.readSnapshot(owner)?.some((r) => r.id === id)).toBe(true);
+  });
+
+  test("a change waiting for a load settles on the next flush once Fitness is reachable", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = memoryStorage();
+    let clock = 1000;
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage, now: () => ++clock });
+    await engine.start();
+    const id = "52525252-5252-4252-8252-525252525252";
+    withoutMarkers(fitness);
+    // The load after the save fails, so the change waits.
+    const loads = failAfter(fitness, 0);
+    engine.put(meal("Oats"), id);
+    await engine.flush();
+    expect(loads()).toBe(1);
+    expect(engine.getState().pending).toBe(1);
+    expect(engine.getState().online).toBe(false);
+    // Only waiting changes are queued: the retry the app runs every 30
+    // seconds, which flushes while anything is pending, loads and settles it.
+    const state = engine.getState();
+    expect(state.pending > 0 && !state.saving && !state.conflict && !state.rejected).toBe(true);
+    fitness.transport.load = loadOf(fitness);
+    await engine.flush();
+    expect(engine.getState().pending).toBe(0);
+    expect(engine.getState().online).toBe(true);
+    expect(engine.getState().records.find((r) => r.id === id)?.revision).toBe(1);
+    expect(device.pending.get(owner)).toEqual([]);
+  });
+
+  test("a replay once Fitness stores contract 5 doesn't copy its records for older builds", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    const device = legacyDevice([]);
+    // Fitness stores contract 4 when the iPhone loads.
+    const load = fitness.transport.load;
+    fitness.transport.load = async () => ({ ...(await load()), contract: 4 });
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: device.storage });
+    await engine.start();
+    const older = () =>
+      (device.sqlite.query("SELECT records FROM snapshots WHERE owner = ?").get(owner) as { records: string } | null)
+        ?.records;
+    const before = older();
+    expect(before).toBeDefined();
+    // Then the contract is raised and another device saves settings that
+    // use contract 5. A repeated save replies with them, under contract 5.
+    const raised: RecordEntry = { ...settingsRecord, revision: 5 };
+    fitness.transport.save = async (request) => ({
+      status: "saved",
+      record: { id: request.id, revision: 1, data: meal("Oats"), updatedAt: new Date(0).toISOString() },
+      replayed: { current: raised },
+      contract: 5,
+    });
+    fitness.transport.load = async () => {
+      throw new OfflineError();
+    };
+    engine.put(meal("Oats"), settingsId === raised.id ? raised.id : crypto.randomUUID());
+    await engine.flush();
+    expect(engine.getState().storedContract).toBe(5);
+    expect(device.storage.readContract(owner)).toBe(5);
+    expect(older()).toBe(before);
   });
 
   test("a refused change later in the pass still reconciles an acknowledged save", async () => {

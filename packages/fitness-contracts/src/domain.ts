@@ -439,11 +439,62 @@ export const mutationSchema = z
   })
   .strict();
 export type Mutation = z.infer<typeof mutationSchema>;
+/**
+ * A save's reply. Fitness marks a change's first save with `first: true`.
+ * Repeating a saved change returns its first reply with `replayed`, which
+ * holds the record as Fitness has it now, or null once it's removed, since
+ * the record may have changed after that first save. Releases before these
+ * markers send neither. `contract` is the records contract Fitness stores,
+ * read in the save's own transaction, so a client knows the contract the
+ * records in the reply belong to; earlier releases leave it out.
+ */
 export const resultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("saved"), record: recordSchema.nullable() }),
-  z.object({ status: z.literal("conflict"), current: recordSchema.nullable() }),
+  z.object({
+    status: z.literal("saved"),
+    record: recordSchema.nullable(),
+    first: z.literal(true).optional(),
+    replayed: z.object({ current: recordSchema.nullable() }).optional(),
+    contract: z.number().int().positive().optional(),
+  }),
+  z.object({
+    status: z.literal("conflict"),
+    current: recordSchema.nullable(),
+    contract: z.number().int().positive().optional(),
+  }),
 ]);
 export type SaveResult = z.infer<typeof resultSchema>;
+/**
+ * The records a client holds once Fitness saved `request`, and whether the
+ * reply settles the queued change. A replayed reply puts the record as
+ * Fitness has it now in place of the earlier one, or leaves it out once
+ * it's removed. A first save's reply puts in the saved record, unless the
+ * client holds a newer revision. A reply with neither marker, from an
+ * earlier release, may repeat a first reply without saying so: the client
+ * changes nothing and keeps the queued change, unsent and out of view,
+ * until a load that starts after the reply shows how Fitness has it.
+ */
+export function acknowledgedRecords(
+  records: readonly RecordEntry[],
+  request: Mutation,
+  result: SaveResult & { status: "saved" },
+): { records: RecordEntry[]; settled: boolean } {
+  const others = records.filter((r) => r.id !== request.id);
+  if (result.replayed)
+    return {
+      records: result.replayed.current
+        ? [...others, result.replayed.current]
+        : others,
+      settled: true,
+    };
+  if (!result.first) return { records: [...records], settled: false };
+  const held = records.find((r) => r.id === request.id);
+  if (held && held.revision > request.revision + 1)
+    return { records: [...records], settled: true };
+  return {
+    records: result.record ? [...others, result.record] : others,
+    settled: true,
+  };
+}
 export const settingsId = "00000000-0000-4000-8000-000000000001";
 /** Catalogue prescriptions. Their load type comes from the catalogue entry. */
 export const exercises: Exercise[] = catalogue.map(

@@ -44,9 +44,14 @@ function Privacy() {
         on the iPhone: your entries and settings, changes waiting to be saved,
         workout values you have typed but not saved yet, and equipment photos it
         has shown. The app asks iOS to leave this copy out of iCloud and
-        computer backups. Signing out deletes the sign-in, that copy and the
-        photos from the iPhone. Changes and typed values that were still waiting
-        are deleted too; the app warns you first and offers to export them.
+        computer backups. Signing out from the app's Settings deletes the
+        sign-in, that copy and the photos from the iPhone. Changes and typed
+        values that were still waiting are deleted too; the app warns you first
+        and offers to export them. If your account doesn't open, Sign out on
+        that screen ends the sign-in and leaves that copy on the iPhone; sign in
+        and sign out from Settings to remove it. When Fitness has been updated
+        and the app asks you to update it, install the current version first,
+        then sign in and sign out from Settings to remove the copy.
       </p>
 
       <h2>What Apple Health sync reads</h2>

@@ -1,0 +1,48 @@
+{
+  "id": "face-pull",
+  "video": {
+    "id": "rep-qVOkqgk",
+    "title": "How To: Face Pull",
+    "channel": "Scott Herman Fitness",
+    "demo": [72, 136]
+  },
+  "variation": {
+    "title": "Cable face pull",
+    "summary": "Standing rope face pull from a pulley at chest height. The lifter pulls the rope from straight arms toward the face, splitting the ends apart with elbows high and wide.",
+    "equipment": "A rope attachment with exactly two ends, joined at one junction on a single taut cable. The cable comes straight out of a slot in the front of a small closed pulley housing (a rounded grey block) at about chest height, mounted on one upright post directly in front of the lifter; only the post and housing are drawn. The post carries no weight stack or exposed wheel.",
+    "position": "Standing upright facing the pulley, about an arm's length plus a step away, feet about shoulder width, knees soft, chest up, torso still.",
+    "grip": "One rope end in each hand, overhand grip with palms facing down at the start, knuckles toward the ceiling.",
+    "range": "Start: arms straight, reaching forward and slightly down toward the chest-height pulley. Finish: elbows bent, high and out to the sides at shoulder level or higher, hands beside the cheeks just in front of the ears with the rope ends pulled apart, shoulder blades squeezed together. The cable angles upward from the chest-height pulley to the face.",
+    "views": ["SIDE VIEW", "REAR VIEW"],
+    "viewDetails": [
+      "Camera at shoulder height directly from the side, framed on the lifter and the pulley post, showing the cable angling up from the chest-height pulley, the upright stance and the hands moving from straight arms to beside the face.",
+      "Camera behind the lifter and slightly to one side at shoulder height, framed on the lifter with the pulley post visible straight ahead of the chest, showing the elbows high and wide and the rope ends split beside the face. Direction arrows in rows 2 and 3 read clearly from behind."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing tall, arms straight reaching toward the chest-height pulley, holding the rope ends."
+      },
+      {
+        "label": "2 · PULL",
+        "pose": "Hands beside the cheeks, just in front of the ears, rope ends apart, elbows high and wide, shoulder blades squeezed, rib cage stacked over the hips. The rope junction sits just in front of the face, with one taut cable from it down to the pulley. Arrow points back and up toward the face."
+      },
+      {
+        "label": "3 · RETURN",
+        "pose": "Arms halfway extended back toward the pulley, hands clearly away from the head, elbows opening. Arrow points forward toward the pulley."
+      }
+    ],
+    "footer": [
+      "Pulley at chest height",
+      "Elbows high and wide",
+      "Hands beside the face"
+    ],
+    "fixed": "the pulley post and its chest-height housing in front of the lifter, both feet, the soft knees, the upright torso and the length of the two rope ends"
+  },
+  "checksums": {
+    "guide": "1f1a61ac6e256e6bb25712d556c3ee8f7bcc830999bb8f99fef1e4edac1e4bbd",
+    "source": "a051ad9160ed26ac8c674c9be12ac0416a7e4c521a2062a93c76014ff80ba6bf",
+    "illustration": "",
+    "thumbnail": ""
+  }
+}

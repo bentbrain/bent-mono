@@ -1,16 +1,23 @@
 # Exercise guide sources
 
-Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`), an illustration sheet (`public/exercise-guides/<id>-<revision>.png` with a thumbnail in `thumbs/`) and a source record here. The files at the plain `<id>.png` paths stay as earlier app builds expect them. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
+Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`) and a source record here, and most have an illustration sheet (`public/exercise-guides/<id>-<revision>.png` with a thumbnail in `thumbs/`). The files at the plain `<id>.png` paths stay as earlier app builds expect them. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
 
 A source record holds:
 
 - `video`: the YouTube video, its channel and the seconds where the clearest demonstration reps run. Use videos that allow embedding.
 - `variation`: the variation seen in those frames, covering equipment, body position and support, grip, range of motion, the two camera angles, the three phases, the footer cues and what stays still during the movement.
 - `thumbTop` and `thumbHeight`: where row 2 sits on the sheet, when it isn't at the standard position.
-- `checksums`: the reviewed guide text, source inputs (video, demonstration window and variation), sheet and thumbnail.
-- `review`: the reviewer, the number of review rounds, whether the sheet `passed` review or the owner `accepted` the closest round after the review limit, and the dates of the last review and the owner's approval.
+- `checksums`: the reviewed guide text, source inputs (video, demonstration window and variation), sheet and thumbnail. A guide without a sheet has empty sheet and thumbnail checksums.
+- `review`: the reviewer, the number of review rounds, whether the sheet `passed` review or the owner `accepted` the closest round after the review limit, and the dates of the last review and the owner's approval. A guide without a sheet has no `review` until one is installed.
 
-`tests/guide-sources.test.ts` reads the committed records and fails when a guide, its source, its sheet or its thumbnail changes without a new reviewed record, when a guide's `revision` doesn't match its sheet and thumbnail, and when a catalogue exercise has no guide or record. Both apps load sheets and thumbnails from paths named by the revision, so a changed picture is never served from an old cache, and a website rollback can't put older pictures under a newer name.
+`tests/guide-sources.test.ts` reads the committed records and fails when a guide, its source, its sheet or its thumbnail changes without a new reviewed record, when a guide's `revision` doesn't match its sheet and thumbnail, and when a catalogue exercise has no guide or record. A guide with an empty `revision` has no sheet: both apps show its setup, steps, cues and tutorial video, and the test still checks its text and source against the record. Both apps load sheets and thumbnails from paths named by the revision, so a changed picture is never served from an old cache, and a website rollback can't put older pictures under a newer name.
+
+## Adding an exercise
+
+1. Add the entry to `packages/fitness-contracts/src/catalogue.ts` with the names people also use for it in `aliases`. An exercise an assistant wrote for an account links to the entry when its name matches the entry's name or an alias and it records the exercise the same way.
+2. Add the exercise id to the next records contract in `packages/fitness-contracts/src/app.ts`, since earlier app builds don't know it. See `apps/fitness/src/server/contract.ts` for the release order.
+3. Add its guide to `packages/fitness-contracts/src/guides.ts` with an empty `revision`, and its source record here, following the steps below.
+4. Until a sheet passes review, `bun scripts/guides.ts record <id>` records the guide and source checksums, and the apps show the guide without pictures. `install` adds the sheet later.
 
 ## Adding or redrawing a guide
 
@@ -36,6 +43,6 @@ People can report that an illustration looks wrong from its guide, on the websit
 
 Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. `public/exercise-guides/manifest.json` lists them all with their hashes, and the site serves it.
 
-- `tests/guide-sources.test.ts` fails when a change drops or alters any picture that main's manifest lists, or any of the original plain pictures. Releases ship only current main, so every release keeps serving every picture an installed iPhone build loads. To undo a release, revert on main while keeping every picture file, and release forward.
+- `tests/guide-sources.test.ts` fails when a change drops or alters any picture that main's manifest lists, or any of the original plain pictures. Releases ship only current main, so every release keeps serving every picture an installed iPhone build loads. To undo a release, revert on main while keeping every picture file, and release forward. Once a release serves a records contract that adds catalogue entries, a revert also keeps those entries and that minimum contract: stored records may use them, and older iPhone builds would misread their loads.
 - Release the website before an iPhone build that uses new revisions. The iPhone release workflow runs `node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build` before building and again before submitting, and stops unless production serves the manifest and every picture in the checkout byte for byte.
 - To undo a sheet, install the earlier round again. It gets its own revision, which a new build of both apps uses.

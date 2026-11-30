@@ -1,0 +1,51 @@
+{
+  "id": "barbell-deadlift",
+  "video": {
+    "id": "GxsLrTzyGUU",
+    "title": "How to Do A Conventional Deadlift Correctly",
+    "channel": "PureGym",
+    "demo": [24, 50]
+  },
+  "variation": {
+    "title": "Conventional deadlift",
+    "summary": "Conventional barbell deadlift from the floor with a hip-width stance and a double overhand grip just outside the legs. The lifter stands up to full lockout and lowers the bar back to the floor along the same path.",
+    "equipment": "One loaded Olympic barbell with full-size plates resting on the floor.",
+    "position": "Feet about hip width, toes forward or slightly out, the bar over the middle of the foot and close to the shins. Set position: hips back and down, higher than the knees and lower than the shoulders, back flat, shoulders slightly in front of the bar, arms straight, head neutral.",
+    "grip": "Double overhand grip, both palms facing the lifter, hands just outside the legs where the bar's knurling begins, arms straight.",
+    "range": "Bottom: plates on the floor, lifter in the set position. Top: standing tall, hips and knees straight, shoulders over the hips, bar resting against the upper thighs. The bar moves in a straight vertical line, staying in contact with or very close to the shins and thighs.",
+    "views": ["SIDE VIEW", "FRONT THREE-QUARTER"],
+    "viewDetails": [
+      "Camera at knee height directly from the side, showing the vertical bar path over mid-foot, the bar close to the shins, the hip angle and the flat back.",
+      "Camera in front and to one side at hip height, showing hip-width feet, the grip just outside the legs and the bar level."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Hips back and down, flat back, arms straight, bar over mid-foot against the shins, plates on the floor."
+      },
+      {
+        "label": "2 · STAND",
+        "pose": "Lockout: standing tall, hips and knees straight, bar against the upper thighs, shoulders over hips. Arrow points up along the legs."
+      },
+      {
+        "label": "3 · LOWER",
+        "pose": "Bar lowered to knee height along the same path, hips pushed back, back flat. Arrow points down."
+      }
+    ],
+    "footer": ["Bar over mid-foot", "Flat back", "Bar stays close"],
+    "fixed": "both feet and shoes in the same spots and the plate size; the bar stays directly over the middle of the foot"
+  },
+  "checksums": {
+    "guide": "a3598e913d2a62e32b0ec23d51ffb1a2c83c6d782db8c81a494d8f59a24e9e8b",
+    "source": "0f2670c7714d7b6aa4b72732db358a1bfb196fcba9ae5f8f95c71241c19019b0",
+    "illustration": "806de0831fe5ca68a3f704c66e39c189b8e66c13c0905d0c3d53d717f9830c72",
+    "thumbnail": "4169b740302a165547421a87961e7137e0da456d1015fc445f4f80786ee25981"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 5,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

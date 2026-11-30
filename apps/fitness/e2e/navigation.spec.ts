@@ -6,8 +6,15 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
-import postgres from "postgres";
+import {
+  storeContractForChecks,
+  testDatabase,
+  testTables,
+  withTestDatabase,
+} from "./test-database";
 import { z } from "zod";
+import { appContract } from "@bent/fitness-contracts";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
 import {
   addDays,
   mondayOf,
@@ -35,6 +42,16 @@ test.afterEach(async ({ context }) => {
   await settleWrites(context);
 });
 test.beforeAll(async () => {
+  // The configuration check runs before anything reads or changes a row.
+  await withTestDatabase(async (sql) => {
+    // These checks save exercises from the newest records contract, so
+    // the test database stores it.
+    const [{ ready }] =
+      await sql`SELECT to_regclass('fitness_records_contract') IS NOT NULL AS ready`;
+    if (!ready)
+      throw Error("Run bun run db:migrate on the test database first");
+    await storeContractForChecks(sql, appContract);
+  });
   await clerkSetup({ publishableKey: process.env.VITE_CLERK_PUBLISHABLE_KEY });
 });
 /**
@@ -42,19 +59,17 @@ test.beforeAll(async () => {
  * mid-test leaves none behind for other runs' account cleanup.
  */
 async function removeIllustrationReports() {
-  const secret = process.env.CLERK_SECRET_KEY;
-  const url = process.env.DATABASE_URL;
-  if (!secret || !url) return;
-  const response = await fetch(
-    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
-    { headers: { Authorization: `Bearer ${secret}` } },
-  );
-  if (!response.ok) throw Error("Synthetic account lookup failed");
-  const users = z
-    .array(z.object({ id: z.string() }))
-    .parse(await response.json());
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  const sql = await testDatabase();
   try {
+    const response = await fetch(
+      "https://api.clerk.com/v1/users?email_address=" +
+        encodeURIComponent(email),
+      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+    );
+    if (!response.ok) throw Error("Synthetic account lookup failed");
+    const users = z
+      .array(z.object({ id: z.string() }))
+      .parse(await response.json());
     for (const user of users)
       await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
   } finally {
@@ -64,33 +79,25 @@ async function removeIllustrationReports() {
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
   page.setDefaultTimeout(10000);
-  const secret = process.env.CLERK_SECRET_KEY;
-  const url = process.env.DATABASE_URL;
-  if (!secret?.startsWith("sk_test_") || !url)
-    throw Error("Dedicated development configuration is required");
-  const response = await fetch(
-    "https://api.clerk.com/v1/users?email_address=" + encodeURIComponent(email),
-    { headers: { Authorization: `Bearer ${secret}` } },
-  );
-  if (!response.ok) throw Error("Synthetic account lookup failed");
-  const users = z
-    .array(z.object({ id: z.string() }))
-    .parse(await response.json());
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
+  const sql = await testDatabase();
   try {
+    const response = await fetch(
+      "https://api.clerk.com/v1/users?email_address=" +
+        encodeURIComponent(email),
+      { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } },
+    );
+    if (!response.ok) throw Error("Synthetic account lookup failed");
+    const users = z
+      .array(z.object({ id: z.string() }))
+      .parse(await response.json());
     // Plan proposals and illustration reports reference the account.
-    // Databases that haven't had those tables applied yet have none to
-    // remove.
-    const [{ proposals, reports }] =
-      await sql`SELECT to_regclass('fitness_plan_proposals') IS NOT NULL AS proposals, to_regclass('fitness_illustration_reports') IS NOT NULL AS reports`;
+    const t = await testTables(sql);
     for (const user of users) {
-      if (proposals)
-        await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${user.id}`;
-      if (reports)
-        await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM fitness_illustration_reports WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_photos WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_operations WHERE owner_id=${user.id}`;
-      await sql`DELETE FROM fitness_records WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.operations} WHERE owner_id=${user.id}`;
+      await sql`DELETE FROM ${t.records} WHERE owner_id=${user.id}`;
       await sql`DELETE FROM fitness_accounts WHERE owner_id=${user.id}`;
     }
   } finally {
@@ -640,19 +647,8 @@ async function keepTypedValues(page: Page, key: string, values: object) {
     value: JSON.stringify(values),
   });
 }
-/** Runs a query against the synthetic development database. */
-async function withDatabase<T>(
-  run: (sql: postgres.Sql) => Promise<T>,
-): Promise<T> {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw Error("Dedicated development configuration is required");
-  const sql = postgres(url, { ssl: "verify-full", max: 1, prepare: false });
-  try {
-    return await run(sql);
-  } finally {
-    await sql.end();
-  }
-}
+/** Runs a query against the provider checks' database. */
+const withDatabase = withTestDatabase;
 async function openSecondTab(page: Page, path: string) {
   const other = await page.context().newPage();
   other.setDefaultTimeout(10000);
@@ -1495,7 +1491,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
   ]);
   expect(saved[0]?.id).not.toBe(originalId);
   const [removed] = await withDatabase(
-    (sql) => sql`SELECT deleted FROM fitness_records WHERE id=${originalId}`,
+    (sql, t) => sql`SELECT deleted FROM ${t.records} WHERE id=${originalId}`,
   );
   expect(removed?.deleted).toBe(true);
   await other.close();
@@ -1528,8 +1524,8 @@ test("loading the cloud version after a conflict keeps an open food edit from ov
   await page.getByLabel("Meal or snack").fill("Offline lunch");
   // Another device saves the same entry first.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE id=${meal.id}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE id=${meal.id}`,
   );
   await page.context().setOffline(false);
   await expect(
@@ -1673,8 +1669,8 @@ test("correction saves explain unhandled sets and keep typed changes when the cl
   await weight(1).fill("4.5");
   // Another device saves the same correction first.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{reason}', '"Cloud reason"'), updated_at=now() WHERE id=${first.id}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{reason}', '"Cloud reason"'), updated_at=now() WHERE id=${first.id}`,
   );
   await page.context().setOffline(false);
   await expect(
@@ -1927,8 +1923,8 @@ test("two tabs on one workout keep each other's typed values through reloads", a
   await other.close();
   // Another device then saves set 1.
   await withDatabase(
-    (sql) =>
-      sql`UPDATE fitness_records SET revision=revision+1, data=jsonb_set(data, '{exercises,0,sets,0,value}', '10'), updated_at=now() WHERE id=${workoutId}`,
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{exercises,0,sets,0,value}', '10'), updated_at=now() WHERE id=${workoutId}`,
   );
   await page.reload();
   await expect(reps(page, 1)).toHaveValue("");
@@ -2038,7 +2034,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  await expect(page.locator(".exercise-tile")).toHaveCount(10);
+  await expect(page.locator(".exercise-tile")).toHaveCount(catalogue.length);
   await page.getByRole("link", { name: /^Supported one-arm row/ }).click();
   await expect(page).toHaveURL(/\/guides\?exercise=row$/);
   await expect(
@@ -2078,7 +2074,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
   await expect(sheet.locator(".exercise-illustration img")).toHaveAttribute(
     "src",
-    guideImagePath("squat"),
+    guideImagePath("squat") ?? "",
   );
   await sheet.getByRole("button", { name: "Close guide" }).click();
   await expect(sheet).toBeHidden();
@@ -2177,8 +2173,8 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   for (const set of later.exercises[0]?.sets ?? []) set.loadKg = 2;
   const owner = await ownerId(page);
   await withDatabase(
-    (sql) =>
-      sql`INSERT INTO fitness_records(owner_id,id,revision,data,deleted) VALUES(${owner},${crypto.randomUUID()},1,${sql.json(later)},false)`,
+    (sql, t) =>
+      sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${crypto.randomUUID()},1,${sql.json(later)},false)`,
   );
   await page.reload();
   await expect(squat).toContainText("+2 kg since Mon 5 Jan");
@@ -2828,9 +2824,9 @@ test("reorganise rejects a stale plan when another tab saves settings", async ({
   await other.close();
 });
 
-const facePull: CustomExercise = {
-  id: "custom-cable-face-pull",
-  name: "Cable face pull",
+const highRow: CustomExercise = {
+  id: "custom-cable-high-row",
+  name: "Cable high row",
   equipment: ["cable-station"],
   load: "cable",
   pattern: "horizontal-pull",
@@ -2842,15 +2838,15 @@ const facePull: CustomExercise = {
   max: 15,
   rest: 75,
   setup: "Set a rope at upper chest height and hold one end in each hand.",
-  steps: ["Pull the rope toward your face.", "Return slowly."],
+  steps: ["Pull the rope toward your upper chest.", "Return slowly."],
   avoid: "Avoid leaning back.",
 };
 /** Stores `custom` in the synthetic account's settings and first routine. */
 async function writeCustomExercises(page: Page, custom: CustomExercise[]) {
   const owner = await ownerId(page);
-  await withDatabase(async (sql) => {
+  await withDatabase(async (sql, t) => {
     const [row] =
-      await sql`SELECT data FROM fitness_records WHERE owner_id=${owner} AND id=${settingsId}`;
+      await sql`SELECT data FROM ${t.records} WHERE owner_id=${owner} AND id=${settingsId}`;
     const settings = settingsSchema.parse(row?.data);
     const [first, ...rest] = settings.routines;
     if (!first) throw Error("Missing routine");
@@ -2865,7 +2861,7 @@ async function writeCustomExercises(page: Page, custom: CustomExercise[]) {
         ...rest,
       ],
     });
-    await sql`UPDATE fitness_records SET data=${sql.json(next)}, revision=revision+1, updated_at=now() WHERE owner_id=${owner} AND id=${settingsId}`;
+    await sql`UPDATE ${t.records} SET data=${sql.json(next)}, revision=revision+1, updated_at=now() WHERE owner_id=${owner} AND id=${settingsId}`;
   });
 }
 
@@ -2873,30 +2869,32 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   page,
 }) => {
   const sideRaise: CustomExercise = {
-    ...facePull,
+    ...highRow,
     id: "custom-side-raise",
     name: "Side raise",
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "isolation",
   };
-  await writeCustomExercises(page, [facePull, sideRaise]);
+  await writeCustomExercises(page, [highRow, sideRaise]);
   await page.goto("/guides");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const tile = page.getByRole("link", { name: /^Cable face pull/ });
+  const tile = page.getByRole("link", { name: /^Cable high row/ });
   await expect(tile).toContainText("Written by your assistant");
   await tile.click();
-  await expect(page).toHaveURL(/exercise=custom-cable-face-pull/);
+  await expect(page).toHaveURL(/exercise=custom-cable-high-row/);
   await expect(
-    page.getByRole("heading", { name: "Cable face pull", level: 1 }),
+    page.getByRole("heading", { name: "Cable high row", level: 1 }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Find a demonstration/ }),
   ).toHaveAttribute(
     "href",
-    "https://www.youtube.com/results?search_query=Cable%20face%20pull%20exercise%20demonstration",
+    "https://www.youtube.com/results?search_query=Cable%20high%20row%20exercise%20demonstration",
   );
-  await expect(page.getByText("Pull the rope toward your face.")).toBeVisible();
+  await expect(
+    page.getByText("Pull the rope toward your upper chest."),
+  ).toBeVisible();
   await expect(page.getByText("3 × 12–15 reps · Stack weight")).toBeVisible();
   await expect(
     page.getByText("A guide with pictures is available"),
@@ -2912,7 +2910,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
-  expect(saved.customExercises?.map((e) => e.id)).toEqual([facePull.id]);
+  expect(saved.customExercises?.map((e) => e.id)).toEqual([highRow.id]);
   expect(saved.exerciseLinks).toEqual({ [sideRaise.id]: "raise" });
   expect(saved.routines[0]?.exercises.map((e) => e.id)).toEqual([
     "squat",
@@ -2921,7 +2919,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
     "rdl",
     "raise",
     "plank",
-    facePull.id,
+    highRow.id,
   ]);
 });
 
@@ -3086,6 +3084,1232 @@ test("an illustration takes one problem report per sheet, from its page or a gui
   }
 });
 
+test("a current page sends the changes an older page queued", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  // Pages from releases before records contract 5 queue under v1.
+  const legacy = `fitness:pending:v1:${owner}:`;
+  // Fitness keeps one weigh-in a day.
+  const weighIn = (date: string, at: number) => ({
+    request: {
+      id: crypto.randomUUID(),
+      revision: 0,
+      operationId: crypto.randomUUID(),
+      data: { kind: "weight", date, kg: 81.5 },
+    },
+    at,
+  });
+  const queue = (target: Page, item: ReturnType<typeof weighIn>) =>
+    target.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: legacy + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const saved = async (id: string) =>
+    (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+
+  // Queued before this page opened.
+  const before = weighIn("2026-01-05", Date.now());
+  await queue(page, before);
+  await page.reload();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect.poll(() => saved(before.request.id)).toBe(true);
+  await expect.poll(pendingKeys).toEqual([]);
+
+  // Queued by another tab while this page is open.
+  const other = await context.newPage();
+  await other.goto("/privacy");
+  const during = weighIn("2026-01-04", Date.now() + 1);
+  await queue(other, during);
+  await expect.poll(() => saved(during.request.id)).toBe(true);
+  await expect.poll(pendingKeys).toEqual([]);
+  await other.close();
+});
+
+test("a replayed save keeps the newer version this page loaded", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const id = crypto.randomUUID();
+  const change = (revision: number, kg: number, at: number) => ({
+    request: {
+      id,
+      revision,
+      operationId: crypto.randomUUID(),
+      data: { kind: "weight", date: "2026-01-05", kg },
+    },
+    at,
+  });
+  const queue = (item: ReturnType<typeof change>) =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: prefix + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const revision = async () =>
+    (await records(page)).find((r) => r.id === id)?.revision;
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  await openBodyweight(page);
+  const first = change(0, 81.5, Date.now());
+  await queue(first);
+  await page.reload();
+  await expect.poll(revision).toBe(1);
+  await queue(change(1, 82.4, Date.now() + 1));
+  await page.reload();
+  await expect.poll(revision).toBe(2);
+  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+
+  // The first change again, as a page does when Fitness saved it but the
+  // reply was lost. Fitness answers with its original receipt, and the
+  // page keeps the newer weigh-in it loaded.
+  await queue(first);
+  await page.reload();
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+  expect(await revision()).toBe(2);
+});
+
+test("a replayed save of a weigh-in removed elsewhere stays removed when the next load fails", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const id = crypto.randomUUID();
+  const change = (revision: number, kg: number | null, at: number) => ({
+    request: {
+      id,
+      revision,
+      operationId: crypto.randomUUID(),
+      data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
+    },
+    at,
+  });
+  const queue = (item: ReturnType<typeof change>) =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: prefix + item.request.operationId,
+      value: JSON.stringify(item),
+    });
+  const saved = async () => (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  await openBodyweight(page);
+  const first = change(0, 81.5, Date.now());
+  await queue(first);
+  await page.reload();
+  await expect.poll(saved).toBe(true);
+  // Another device removes the weigh-in.
+  await queue(change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(saved).toBe(false);
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+
+  // The page sends the first change again, as when Fitness saved it but
+  // the reply was lost, then can't load the account afterwards.
+  let sent = false;
+  let refused = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      sent = true;
+      return route.fulfill({ response });
+    }
+    if (!sent) return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  await queue(first);
+  await page.reload();
+  await expect.poll(pendingKeys).toEqual([]);
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await page.unroute("**/_serverFn/**");
+  expect(await saved()).toBe(false);
+});
+
+/**
+ * A serialized server function reply without the `keys` fields of any
+ * object in it, as releases before the reply markers send it.
+ */
+function withoutFields(text: string, fields: readonly string[]) {
+  let removed = 0;
+  const strip = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(strip);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values))
+      for (const field of fields) {
+        const at = keys.indexOf(field);
+        if (at === -1) continue;
+        keys.splice(at, 1);
+        values.splice(at, 1);
+        if (typeof Reflect.get(node, "s") === "number")
+          Reflect.set(node, "s", keys.length);
+        removed += 1;
+      }
+    Object.values(node).forEach(strip);
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { text, removed };
+  }
+  strip(parsed);
+  return { text: JSON.stringify(parsed), removed };
+}
+
+type QueuedWeighIn = {
+  request: {
+    id: string;
+    revision: number;
+    operationId: string;
+    data: { kind: string; date: string; kg: number } | null;
+  };
+  at: number;
+  acknowledgedAt?: number;
+};
+/** Queues weigh-in changes on the page, as a page of this release or an older one does. */
+async function weighInQueue(page: Page) {
+  const owner = await ownerId(page);
+  const id = crypto.randomUUID();
+  const change = (revision: number, kg: number | null, at = Date.now()) =>
+    ({
+      request: {
+        id,
+        revision,
+        operationId: crypto.randomUUID(),
+        data: kg === null ? null : { kind: "weight", date: "2026-01-05", kg },
+      },
+      at,
+    }) satisfies QueuedWeighIn;
+  const key = (item: QueuedWeighIn, version: "v1" | "v2") =>
+    `fitness:pending:${version}:${owner}:${item.request.operationId}`;
+  const queue = (item: QueuedWeighIn, version: "v1" | "v2" = "v2") =>
+    page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+      key: key(item, version),
+      value: JSON.stringify(item),
+    });
+  const stored = (item: QueuedWeighIn, version: "v1" | "v2") =>
+    page.evaluate(
+      (key) => {
+        const raw = localStorage.getItem(key);
+        return raw ? (JSON.parse(raw) as QueuedWeighIn) : null;
+      },
+      key(item, version),
+    );
+  const saved = async () => (await records(page)).some((r) => r.id === id);
+  const pendingKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("fitness:pending:"),
+      ),
+    );
+  return { change, queue, stored, saved, pendingKeys };
+}
+/**
+ * Routes server functions as an earlier Fitness release answers them,
+ * without `fields` in save replies, and drops every load after the first
+ * save. Returns how many replies lost a field and how many loads dropped.
+ */
+async function olderReplies(page: Page, fields: readonly string[]) {
+  const counts = { stripped: 0, refused: 0 };
+  let sent = false;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      sent = true;
+      const reply = withoutFields(await response.text(), fields);
+      if (reply.removed) counts.stripped += 1;
+      return route.fulfill({ response, body: reply.text });
+    }
+    if (!sent) return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      counts.refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  return counts;
+}
+const markers = ["replayed", "first"] as const;
+
+test("a first reply repeated without markers, as earlier releases send it, can't bring back a weigh-in removed elsewhere", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  // Another device removes the weigh-in.
+  await q.queue(q.change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+
+  // The page sends the first change again, as when Fitness saved it but
+  // the reply was lost, then can't load the account afterwards.
+  const counts = await olderReplies(page, markers);
+  await q.queue(first);
+  await page.reload();
+  // The reply doesn't say whether it was a first save, so the change
+  // waits, out of view, for a load.
+  await expect
+    .poll(() => q.stored(first, "v2"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  expect(counts.stripped).toBe(1);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  // Once a load succeeds, it settles the change as Fitness has it.
+  await page.unroute("**/_serverFn/**");
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  expect(await q.saved()).toBe(false);
+});
+
+test("a change an older page queued can't bring back a weigh-in removed elsewhere", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await q.queue(q.change(1, null, Date.now() + 1));
+  await page.reload();
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+
+  // An older page sent the change, lost the reply and kept it in its own
+  // queue.
+  const counts = await olderReplies(page, markers);
+  await q.queue(first, "v1");
+  await page.reload();
+  await expect
+    .poll(() => q.stored(first, "v1"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await page.unroute("**/_serverFn/**");
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("— kg");
+  expect(await q.saved()).toBe(false);
+});
+
+test("an unsent change an older page queued shows once Fitness marks its first save, even when the next load fails", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Drop the loads after the save, and keep the reply as Fitness sends it.
+  const counts = await olderReplies(page, []);
+  await q.queue(q.change(0, 81.5), "v1");
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await page.unroute("**/_serverFn/**");
+  expect(await q.saved()).toBe(true);
+});
+
+test("an unsent change an older page queued is kept until a load shows it when Fitness doesn't mark its first save", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const counts = await olderReplies(page, markers);
+  const unsent = q.change(0, 81.5);
+  await q.queue(unsent, "v1");
+  await page.reload();
+  await expect
+    .poll(() => q.stored(unsent, "v1"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  expect(counts.stripped).toBe(1);
+  expect(await q.saved()).toBe(true);
+  // It isn't sent again; the next load that succeeds settles and shows it.
+  await page.unroute("**/_serverFn/**");
+  await page.reload();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+});
+
+test("a change waiting for a load settles by itself once the page is back online", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Fitness answers without markers, then the load after the save fails.
+  const counts = await olderReplies(page, markers);
+  const waiting = q.change(0, 81.5);
+  await q.queue(waiting);
+  await page.reload();
+  await expect
+    .poll(() => q.stored(waiting, "v2"))
+    .toMatchObject({
+      acknowledgedAt: expect.any(Number),
+    });
+  await expect.poll(() => counts.refused).toBeGreaterThan(0);
+  await page.unroute("**/_serverFn/**");
+  // The connection drops and comes back; nothing else is done on the page.
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
+test("a page whose first load failed loads again by itself once back online, and settles a waiting change", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // A change Fitness saved and answered without markers waits for a load.
+  const saved = q.change(0, 81.5);
+  await q.queue(saved);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await q.queue({ ...saved, acknowledgedAt: Date.now() });
+  // The page opens while Fitness can't be reached.
+  let refused = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const text = await response.text();
+    if (text.includes('"records"') && text.includes('"owner"')) {
+      refused += 1;
+      return route.abort();
+    }
+    return route.fulfill({ response, body: text });
+  });
+  await page.reload();
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // The connection comes back; nothing else is done on the page.
+  await page.unroute("**/_serverFn/**");
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
+test("a save that fails after the page came back online is sent again by itself", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Saves that start before the test releases them hang, then fail.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let releasing = false;
+  let held = 0;
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (releasing || route.request().method() !== "POST")
+      return route.continue();
+    held += 1;
+    await released;
+    await route.abort();
+    failed += 1;
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect.poll(() => held).toBe(1);
+  // The connection drops and comes back while the save is still going
+  // (Chromium's offline mode would fail it at once), then it fails.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  releasing = true;
+  release();
+  await expect.poll(() => failed).toBe(1);
+  await page.unroute("**/_serverFn/**");
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // Fitness has the weigh-in.
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+});
+
+test("the load after a save, when it fails for want of a connection, runs once the page is back online", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // The save goes through; the load after it hangs, then fails.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let saved = false;
+  let held = 0;
+  let loadsAfter = 0;
+  let failing = true;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      saved = true;
+      return route.continue();
+    }
+    if (!saved || !isLoad(request.url())) return route.continue();
+    if (!failing) {
+      loadsAfter += 1;
+      return route.continue();
+    }
+    held += 1;
+    await released;
+    await route.abort();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect.poll(() => held).toBe(1);
+  release();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  // Back online, the load runs again by itself.
+  failing = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => loadsAfter).toBeGreaterThan(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.unroute("**/_serverFn/**");
+});
+
+test("Retry connection runs the load a failed pass left due once, and again when another tab asks during it", async ({
+  page,
+  context,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  await openBodyweight(page);
+  // The save goes through; the load after it fails. The retry's load
+  // hangs until the test releases it.
+  let saved = false;
+  let failing = true;
+  let holding = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let loadsAfter = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      saved = true;
+      return route.continue();
+    }
+    if (!saved || !isLoad(request.url())) return route.continue();
+    if (failing) return route.abort();
+    loadsAfter += 1;
+    if (holding && loadsAfter === 1) await released;
+    return route.continue();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  failing = false;
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect.poll(() => loadsAfter).toBe(1);
+  // No second load follows it.
+  await page.waitForTimeout(1500);
+  expect(loadsAfter).toBe(1);
+
+  // Again, but another tab changes this account's queue while the
+  // retry's load is still going, so one more load follows it.
+  failing = true;
+  holding = true;
+  saved = false;
+  loadsAfter = 0;
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-06");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("71");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  failing = false;
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(() => loadsAfter).toBe(1);
+  // Counts the storage events this tab receives for the probe; the page's
+  // own listener, added first, has run by the time one is counted.
+  await page.evaluate(() => {
+    window.addEventListener("storage", (event) => {
+      if (event.key?.endsWith(":probe"))
+        document.body.dataset.probes = String(
+          Number(document.body.dataset.probes ?? "0") + 1,
+        );
+    });
+  });
+  const other = await context.newPage();
+  await other.goto("/privacy");
+  // An empty entry fires the storage event and holds no change.
+  await other.evaluate((key) => {
+    localStorage.setItem(key, "");
+    localStorage.removeItem(key);
+  }, `fitness:pending:v2:${owner}:probe`);
+  await other.close();
+  await expect(page.locator("body")).toHaveAttribute("data-probes", "2");
+  release();
+  await expect.poll(() => loadsAfter).toBe(2);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.unroute("**/_serverFn/**");
+});
+
+/** `text`, a server function's body, with its `field` string set to `value`. */
+function withString(text: string, field: string, value: string) {
+  let changed = 0;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values)) {
+      const at = keys.indexOf(field);
+      const current: unknown = values[at];
+      if (at !== -1 && current && typeof current === "object") {
+        Reflect.set(current, "s", value);
+        changed += 1;
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  const parsed: unknown = JSON.parse(text);
+  visit(parsed);
+  return { text: JSON.stringify(parsed), changed };
+}
+
+test("Fitness refuses a save queued for another account and the change stays in the browser", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // The save names an account other than the one signed in.
+  let renamed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (!isSave(request.url())) return route.continue();
+    const body = withString(
+      request.postData() ?? "",
+      "owner",
+      "user_someone_else",
+    );
+    renamed += body.changed;
+    return route.continue({ postData: body.text });
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "This change was made in another account, so it wasn't saved. It stays in this browser until that account signs in here.",
+  );
+  expect(renamed).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // Sent for the right account, it saves.
+  await page.unroute("**/_serverFn/**");
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+});
+
+test("a load Fitness doesn't answer fails after its deadline, and the next one runs", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // The first load hangs and never gets an answer.
+  let stop = () => {};
+  const stopped = new Promise<void>((resolve) => (stop = resolve));
+  let hung = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url()) || hung > 0) return route.continue();
+    hung += 1;
+    await stopped;
+    await route.abort().catch(() => undefined);
+  });
+  await page.reload();
+  await expect.poll(() => hung).toBe(1);
+  await expect(page.getByRole("alert")).toContainText(
+    "Fitness didn't answer in time. Your changes stay in this browser.",
+    { timeout: 45000 },
+  );
+  // The lane moves on: Retry connection's load runs and answers.
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  stop();
+  await page.unroute("**/_serverFn/**");
+});
+
+test("the account opens, saves and retries without AbortSignal.any or AbortSignal.timeout", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "timeout");
+  });
+  // The first load fails once, so Retry connection shows.
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url()) || failed > 0) return route.fallback();
+    failed += 1;
+    await route.abort();
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      ["any", "timeout"].some((name) => name in AbortSignal),
+    ),
+  ).toBe(false);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page.unroute("**/_serverFn/**");
+  await openBodyweight(page);
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect
+    .poll(async () => JSON.stringify(await records(page)))
+    .toContain('"date":"2026-01-05","kg":70');
+  expect(errors).toEqual([]);
+});
+
+test("a save Fitness kept but whose reply was lost is sent again with its operation and keeps a newer edit", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // Fitness saves the weigh-in, and its reply never arrives.
+  const sent: string[] = [];
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (!isSave(request.url())) return route.fallback();
+    sent.push(request.postData() ?? "");
+    if (sent.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  const [key] = await q.pendingKeys();
+  const operationId = key?.split(":").at(-1) ?? "";
+  expect(operationId).toMatch(/^[0-9a-f-]{36}$/);
+  const saved = (await records(page)).filter(
+    (r) => r.data?.kind === "weight" && r.data.date === "2026-01-05",
+  );
+  expect(saved).toHaveLength(1);
+  // Another device changes it to 82 kg before the page tries again.
+  await changeElsewhere(saved[0]?.id ?? "", 82);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  // The same operation went out twice, and Fitness kept one weigh-in.
+  expect(sent).toHaveLength(2);
+  for (const body of sent) expect(body).toContain(operationId);
+  expect(
+    (await records(page)).filter(
+      (r) => r.data?.kind === "weight" && r.data.date === "2026-01-05",
+    ),
+  ).toHaveLength(1);
+  await page.unroute("**/_serverFn/**");
+});
+
+const outdated =
+  "Fitness has been updated. Reload this page to keep syncing. Your changes stay in this browser until then.";
+
+test("a page answered by a deployment from before records contract 5 asks to be reloaded", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // That deployment's load leaves out the records contract.
+  let stripped = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withoutFields(await response.text(), ["contract"]);
+    stripped += reply.removed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(outdated);
+  expect(stripped).toBeGreaterThan(0);
+});
+
+test("a save answered by a deployment from before records contract 5 asks to reload and keeps the change", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  // That deployment reads a save as the change alone, so it refuses this
+  // page's, and its load leaves out the records contract.
+  const counts = { saves: 0, loads: 0 };
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const body = withoutFields(request.postData() ?? "", ["request"]);
+      counts.saves += body.removed;
+      return route.continue({ postData: body.text });
+    }
+    if (!isLoad(request.url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withoutFields(await response.text(), ["contract"]);
+    counts.loads += reply.removed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
+  await page.getByLabel("Weight · kg", { exact: true }).fill("70");
+  await page.getByRole("button", { name: "Save weigh-in" }).click();
+  await expect(page.getByRole("alert")).toContainText(outdated);
+  expect(counts.saves).toBeGreaterThan(0);
+  expect(counts.loads).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+});
+
+/** Whether `url` calls the server function that loads an account's records. */
+/** The name of the server function `url` calls, or null. */
+function serverFn(url: string) {
+  const id = new URL(url).pathname.split("/_serverFn/")[1] ?? "";
+  try {
+    const name: unknown = Reflect.get(
+      JSON.parse(Buffer.from(id, "base64url").toString()) as object,
+      "export",
+    );
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
+const isLoad = (url: string) => serverFn(url)?.startsWith("load_") ?? false;
+const isSave = (url: string) => serverFn(url)?.startsWith("save_") ?? false;
+
+/**
+ * Holds the reply to the next save until `release`, as Fitness answered it
+ * then. Of the loads that start once it is held, the first goes through and
+ * the rest fail, so the load after the pass that sent it fails.
+ */
+async function holdSaveReply(page: Page) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const state = { held: 0, loads: 0 };
+  await page.route("**/_serverFn/**", async (route) => {
+    const url = route.request().url();
+    if (isSave(url) && state.held === 0) {
+      const response = await route.fetch();
+      const body = await response.text();
+      state.held += 1;
+      await released;
+      return route.fulfill({ response, body });
+    }
+    if (state.held === 0 || !isLoad(url)) return route.fallback();
+    state.loads += 1;
+    return state.loads === 1 ? route.continue() : route.abort();
+  });
+  return { state, release };
+}
+/** Changes the weigh-in `id` as another device does, to `kg`, or removes it with null. */
+async function changeElsewhere(id: string, kg: number | null) {
+  await withDatabase(
+    (sql, t) =>
+      sql`UPDATE ${t.records} SET revision=revision+1, deleted=${kg === null}, data=${kg === null ? null : sql.json({ kind: "weight", date: "2026-01-05", kg })} WHERE id=${id}`,
+  );
+}
+/**
+ * Shows Retry connection while a save is in flight: another tab writes a
+ * queue entry this page can't read, then removes it.
+ */
+async function showRetry(page: Page) {
+  const owner = await ownerId(page);
+  const other = await page.context().newPage();
+  await other.goto("/privacy");
+  const key = `fitness:pending:v2:${owner}:unreadable`;
+  await other.evaluate((key) => localStorage.setItem(key, "{"), key);
+  // The Fitness tab reads the entry before it goes.
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  await other.evaluate((key) => localStorage.removeItem(key), key);
+  await other.close();
+}
+
+test("a replayed save's reply can't undo a newer load that started while it was in flight", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  // The page sends the change again, as when the reply was lost. Fitness
+  // answers with the weigh-in as it has it then, 81.5 kg.
+  const hold = await holdSaveReply(page);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device changes it to 82 kg, and the page loads again.
+  await changeElsewhere(first.request.id, 82);
+  await showRetry(page);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  // The load after that pass fails, so nothing corrects a stale reply.
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  await page.unroute("**/_serverFn/**");
+});
+
+test("a replayed removal's reply can't remove a weigh-in a newer load shows", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  const removal = q.change(1, null, Date.now() + 1);
+  await q.queue(removal);
+  await page.reload();
+  await expect.poll(q.saved).toBe(false);
+  await expect.poll(q.pendingKeys).toEqual([]);
+  // The removal is sent again; Fitness answers that the weigh-in is gone.
+  const hold = await holdSaveReply(page);
+  await q.queue(removal);
+  await page.reload();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device adds it back, at 83 kg, and the page loads again.
+  await changeElsewhere(first.request.id, 83);
+  await showRetry(page);
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await expect(page.locator(".big-number")).toHaveText(/^83(\.0)? kg$/);
+  await page.unroute("**/_serverFn/**");
+});
+
+test("accepting a proposal while a replayed save is in flight shows the newer load", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const owner = await ownerId(page);
+  const q = await weighInQueue(page);
+  const first = q.change(0, 81.5);
+  await q.queue(first);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await withDatabase(
+    (sql, t) =>
+      sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(
+        storePlan({
+          summary: "Two strength days.",
+          schedule: [
+            "strength",
+            "rest",
+            "rest",
+            "strength",
+            "rest",
+            "rest",
+            "rest",
+          ],
+          routines: [
+            {
+              name: "Upper",
+              exercises: [{ id: "bench", sets: 3, min: 8, max: 12 }],
+            },
+            {
+              name: "Lower",
+              exercises: [{ id: "squat", sets: 3, min: 8, max: 12 }],
+            },
+          ],
+        }),
+      )})`,
+  );
+  await page.goto("/proposal");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // The decision's reply waits until the test lets it through.
+  let decide = () => {};
+  const decided = new Promise<void>((resolve) => (decide = resolve));
+  let deciding = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!serverFn(route.request().url())?.startsWith("decidePlanProposal_"))
+      return route.fallback();
+    const response = await route.fetch();
+    const body = await response.text();
+    deciding += 1;
+    await decided;
+    return route.fulfill({ response, body });
+  });
+  const hold = await holdSaveReply(page);
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  await expect.poll(() => deciding).toBe(1);
+  // Meanwhile another tab sends the weigh-in change again, and Fitness
+  // answers with it as it has it then, 81.5 kg.
+  const other = await page.context().newPage();
+  await other.goto("/privacy");
+  await other.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+    key: `fitness:pending:v2:${owner}:${first.request.operationId}`,
+    value: JSON.stringify(first),
+  });
+  await other.close();
+  await expect.poll(() => hold.state.held).toBe(1);
+  // Another device changes it to 82 kg. Accepting then loads the account
+  // while the save's reply is still held.
+  await changeElsewhere(first.request.id, 82);
+  decide();
+  // Time for a load that doesn't wait for the save to finish first.
+  await page.waitForTimeout(1000);
+  hold.release();
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
+  await page.unroute("**/_serverFn/**");
+  await openBodyweight(page);
+  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+});
+
+test("a page back online before its first load fails loads again by itself when the failure arrives", async ({
+  page,
+}) => {
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const q = await weighInQueue(page);
+  await openBodyweight(page);
+  const saved = q.change(0, 81.5);
+  await q.queue(saved);
+  await page.reload();
+  await expect.poll(q.saved).toBe(true);
+  await q.queue({ ...saved, acknowledgedAt: Date.now() });
+  // Record loads that start before the test releases them hang, then fail.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let releasing = false;
+  let held = 0;
+  let failed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (releasing || !isLoad(route.request().url())) return route.continue();
+    held += 1;
+    await released;
+    await route.abort();
+    failed += 1;
+  });
+  await page.reload();
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await expect.poll(q.pendingKeys).toHaveLength(1);
+  // The connection drops and comes back while those loads are still
+  // going (Chromium's offline mode would fail them at once), then they fail.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  releasing = true;
+  release();
+  await expect.poll(() => failed).toBe(held);
+  await page.unroute("**/_serverFn/**");
+  await expect.poll(q.pendingKeys).toEqual([]);
+  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+});
+
+/** `text`, a server function reply, with its records contract set to `contract`. */
+function withContract(text: string, contract: number) {
+  let changed = 0;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    const keys: unknown = Reflect.get(node, "k");
+    const values: unknown = Reflect.get(node, "v");
+    if (Array.isArray(keys) && Array.isArray(values)) {
+      const at = keys.indexOf("contract");
+      const value: unknown = values[at];
+      if (at !== -1 && value && typeof value === "object") {
+        if (typeof Reflect.get(value, "s") === "number") {
+          Reflect.set(value, "s", contract);
+          changed += 1;
+        }
+      } else if (at !== -1 && typeof value === "number") {
+        values[at] = contract;
+        changed += 1;
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { text, changed };
+  }
+  visit(parsed);
+  return { text: JSON.stringify(parsed), changed };
+}
+
+test("while Fitness stores contract 4, a guide says an exercise contract 5 added isn't available in routines yet", async ({
+  page,
+}) => {
+  let changed = 0;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!isLoad(route.request().url())) return route.continue();
+    const response = await route.fetch();
+    const reply = withContract(await response.text(), 4);
+    changed += reply.changed;
+    return route.fulfill({ response, body: reply.text });
+  });
+  await page.goto("/guides?exercise=leg-press");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.getByRole("heading", { name: "Seated leg press", level: 1 }),
+  ).toBeVisible();
+  expect(changed).toBeGreaterThan(0);
+  await expect(
+    page.getByText(
+      "Not in your routines. This exercise isn't available in routines yet.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Add it to a routine from Repeating week."),
+  ).toHaveCount(0);
+  await page.goto("/guides?exercise=face-pull");
+  await expect(
+    page.getByText(
+      "Not in your routines. This exercise isn't available in routines yet.",
+    ),
+  ).toBeVisible();
+});
+
+test("catalogue exercises without an illustration show their written guide and video", async ({
+  page,
+}) => {
+  const legPress = guides.find((guide) => guide.id === "leg-press");
+  if (!legPress) throw Error("Missing the leg press guide");
+  const facePull: CustomExercise = {
+    ...highRow,
+    id: "custom-face-pull",
+    name: "Face pull",
+  };
+  await writeCustomExercises(page, [facePull]);
+  await page.goto("/guides");
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  const tile = page.getByRole("link", { name: /^Seated leg press/ });
+  await expect(tile.locator(".exercise-thumb.is-empty")).toHaveCount(1);
+  await expect(tile).not.toContainText("Written by your assistant");
+  await tile.click();
+  await expect(page).toHaveURL(/exercise=leg-press$/);
+  await expect(
+    page.getByRole("heading", { name: "Seated leg press", level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator(".exercise-page .eyebrow")).toHaveText(
+    "Exercise guide",
+  );
+  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: "Report a problem with this illustration",
+    }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Watch tutorial/ }),
+  ).toHaveAttribute(
+    "href",
+    `https://www.youtube.com/watch?v=${legPress.video}`,
+  );
+  await expect(page.getByText(legPress.setup)).toBeVisible();
+  await expect(page.getByText("Written by your assistant")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Not in your routines. Add it to a routine from Repeating week.",
+    ),
+  ).toBeVisible();
+
+  // A written face pull switches to the catalogue's face pull, which has
+  // no illustration yet.
+  await page.goto(`/guides?exercise=${facePull.id}`);
+  await expect(
+    page.getByRole("heading", { name: "A catalogue guide is available" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Cable face pull has a written guide and a tutorial video."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Use the catalogue guide" }).click();
+  await expect(page).toHaveURL(/exercise=face-pull$/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Watch tutorial/ }),
+  ).toBeVisible();
+  const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
+  if (saved?.kind !== "settings") throw Error("Missing settings");
+  expect(saved.exerciseLinks).toEqual({ [facePull.id]: "face-pull" });
+});
+
 test("a proposal shows the exercises an assistant wrote and accepting saves them", async ({
   page,
 }) => {
@@ -3093,28 +4317,28 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   const plan = storePlan({
     summary: "Upper and lower sessions with a cable station.",
     schedule: ["strength", "rest", "rest", "rest", "strength", "rest", "rest"],
-    customExercises: [facePull],
+    customExercises: [highRow],
     routines: [
       {
         name: "Upper",
         exercises: [
           { id: "bench", sets: 3, min: 8, max: 12 },
-          { id: facePull.id, sets: 3, min: 12, max: 15 },
+          { id: highRow.id, sets: 3, min: 12, max: 15 },
         ],
       },
       { name: "Lower", exercises: [{ id: "squat", sets: 3, min: 8, max: 12 }] },
     ],
   });
   await withDatabase(
-    (sql) =>
-      sql`INSERT INTO fitness_plan_proposals(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
+    (sql, t) =>
+      sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
   );
   await page.goto("/proposal");
   await expect(
     page.getByRole("heading", { name: "New training plan" }),
   ).toBeVisible();
   const exercise = page.locator(".proposal-exercise", {
-    hasText: "Cable face pull",
+    hasText: "Cable high row",
   });
   await expect(exercise).toContainText("Written by your assistant");
   await expect(exercise).toContainText("3 × 12–15 reps · Stack weight");
@@ -3122,17 +4346,17 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await expect(
     written.getByRole("heading", { name: "Written by your assistant" }),
   ).toBeVisible();
-  await written.getByText("Cable face pull").click();
+  await written.getByText("Cable high row").click();
   await expect(
-    written.getByText("Pull the rope toward your face."),
+    written.getByText("Pull the rope toward your upper chest."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Accept plan" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
-  expect(saved.customExercises).toEqual([facePull]);
-  await page.goto(`/guides?exercise=${facePull.id}`);
+  expect(saved.customExercises).toEqual([highRow]);
+  await page.goto(`/guides?exercise=${highRow.id}`);
   await expect(page.getByText("Written by your assistant")).toBeVisible();
 });
 

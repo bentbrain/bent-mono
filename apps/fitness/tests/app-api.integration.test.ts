@@ -34,6 +34,8 @@ const { saveRecord } = await import("../src/server/store");
 const { bearerOnlyPath } = await import("../src/start");
 const { setMinimumAppContractForTests } =
   await import("../src/server/contract");
+const { forgetContractForTests, storeContractForTests } =
+  await import("./stored-contract");
 
 /** An app request that names this build's records contract unless it names one. */
 function bearer(token: string, init: RequestInit = {}, path = "/") {
@@ -136,15 +138,55 @@ test("app routes ask builds older than the minimum contract to update", async ()
   } finally {
     setMinimumAppContractForTests();
   }
-  // Fitness serves contract 4 and newer, so contract 3 builds update too.
-  const three = await api.handleRecordsLoad(
-    fakeBearer(
-      token(),
-      { headers: { "X-Fitness-Contract": "3" } },
-      "/api/app/records",
-    ),
-  );
-  expect(three.status).toBe(426);
+  if (!configured) return;
+  const four = () =>
+    api.handleRecordsLoad(
+      fakeBearer(
+        token(),
+        { headers: { "X-Fitness-Contract": "4" } },
+        "/api/app/records",
+      ),
+    );
+  // While Fitness stores contract 4, contract 4 builds sync.
+  expect((await four()).status).toBe(200);
+  // Once it stores contract 5, they update too.
+  await storeContractForTests(5);
+  try {
+    expect((await four()).status).toBe(426);
+    // A newer contract than this deployment understands asks every build
+    // to update, and saves are refused the same way.
+    await storeContractForTests(6);
+    const current = await api.handleRecordsLoad(
+      bearer(token(), {}, "/api/app/records"),
+    );
+    expect(current.status).toBe(426);
+    expect((await body(current)).error).toContain("Update bent Fitness");
+    const save = await api.handleRecordSave(
+      bearer(
+        token(),
+        json({
+          id: crypto.randomUUID(),
+          revision: 0,
+          operationId: crypto.randomUUID(),
+          data: { kind: "weight", date: "2026-11-20", kg: 80 },
+        }),
+        "/api/app/records",
+      ),
+    );
+    expect(save.status).toBe(426);
+    // Without a stored contract, Fitness is unavailable.
+    await forgetContractForTests();
+    const missing = await api.handleRecordsLoad(
+      bearer(token(), {}, "/api/app/records"),
+    );
+    expect(missing.status).toBe(503);
+    expect(await body(missing)).toEqual({
+      error: "Fitness can't read its records contract. Try again shortly.",
+      code: "server_error",
+    });
+  } finally {
+    await storeContractForTests(4);
+  }
 });
 
 describe.skipIf(!configured)("app API", () => {
@@ -170,8 +212,20 @@ describe.skipIf(!configured)("app API", () => {
     expect(loaded.records.map((r) => r.id)).toEqual([settingsId]);
     // The app offers nutrient fields once Fitness says it stores contract 2,
     // Fitness stores the planning profile and load types from 3, and
-    // custom exercises from 4.
+    // custom exercises from 4 and the catalogue exercises contract 5 added
+    // from 5. The database holds the contract Fitness stores.
     expect(loaded.contract).toBe(4);
+    await storeContractForTests(5);
+    try {
+      const raised = AppRecords.parse(
+        await (
+          await api.handleRecordsLoad(bearer(token(), {}, "/api/app/records"))
+        ).json(),
+      );
+      expect(raised.contract).toBe(5);
+    } finally {
+      await storeContractForTests(4);
+    }
   });
 
   test("saves a mutation once, and reports a conflict with the current record", async () => {
@@ -193,12 +247,34 @@ describe.skipIf(!configured)("app API", () => {
         ),
       );
     const first = await body(await send(0));
-    expect(first.status).toBe("saved");
-    // The same operation replays its stored result.
-    expect(await body(await send(0))).toEqual(first);
+    // A first save says so.
+    expect(first).toMatchObject({ status: "saved", first: true, contract: 4 });
+    // The same operation replays its stored result, with the record as
+    // Fitness has it now.
+    expect(await body(await send(0))).toEqual({
+      status: "saved",
+      record: first.record,
+      replayed: { current: first.record },
+      contract: 4,
+    });
     const stale = await body(await send(0, crypto.randomUUID()));
-    expect(stale.status).toBe("conflict");
+    expect(stale).toMatchObject({ status: "conflict", contract: 4 });
     expect((stale.current as { revision: number }).revision).toBe(1);
+    // Once another device removes it, a replay says so.
+    const removed = await api.handleRecordSave(
+      bearer(
+        token(),
+        json({ id, revision: 1, operationId: crypto.randomUUID(), data: null }),
+        "/api/app/records",
+      ),
+    );
+    expect((await body(removed)).status).toBe("saved");
+    expect(await body(await send(0))).toEqual({
+      status: "saved",
+      record: first.record,
+      replayed: { current: null },
+      contract: 4,
+    });
   });
 
   test("refuses saves that older app builds could not read until the minimum contract allows them", async () => {
@@ -309,6 +385,8 @@ describe.skipIf(!configured)("app API", () => {
       const squat = await save(lifts, 4, "4");
       expect(squat.status).toBe(422);
       expect((await body(squat)).error).toContain("can't read yet");
+      setMinimumAppContractForTests(5);
+      expect((await body(await save(lifts, 4, "5"))).status).toBe("saved");
     } finally {
       setMinimumAppContractForTests();
     }

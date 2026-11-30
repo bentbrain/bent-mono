@@ -1,0 +1,51 @@
+{
+  "id": "barbell-back-squat",
+  "video": {
+    "id": "aOzrA4FgnM0",
+    "title": "How to do the BARBELL BACK SQUAT! | 2 Minute Tutorial",
+    "channel": "Max Euceda",
+    "demo": [58, 106]
+  },
+  "variation": {
+    "title": "Barbell back squat",
+    "summary": "Free barbell back squat from a rack. The bar rests across the upper back, the lifter stands with feet just outside hip width and squats until the hip crease reaches knee height or a little below, then stands.",
+    "equipment": "One loaded Olympic barbell resting across the upper back. Squat stands with J-hooks stand in FRONT of the lifter, a few steps away: the lifter unracked the bar and walked backward away from them, so the lifter faces the stands and the open hooks face the lifter, clear of the bar.",
+    "position": "Feet just outside hip width, toes turned slightly out, whole foot flat. Bar on the upper back just below the base of the neck, shoulder blades squeezed down and back to make a shelf. Elbows point down and slightly behind the body. Chest up, back flat, head neutral. The bar stays over the middle of the foot throughout.",
+    "grip": "Overhand grip with thumbs around the bar, hands just outside the shoulders, wrists straight.",
+    "range": "Top: standing tall with hips and knees straight. Bottom: hips pushed back and knees travelled forward over the toes, hip crease level with or just below the top of the knee, torso leaning forward moderately with a flat back, heels down. The bar moves straight up and down above the middle of the foot.",
+    "views": ["SIDE VIEW", "FRONT VIEW"],
+    "viewDetails": [
+      "Camera at hip height directly from the side, showing the bar end directly above the middle of the shoe (the arch, halfway between heel and toe, never over the heel) in every row, the hip and knee angles and the flat back. The squat stands are in front of the lifter, a few steps ahead, hooks facing the lifter.",
+      "Camera at chest height directly in front, showing the bar level across the shoulders, the grip width, feet just outside hip width with toes slightly out and knees tracking over the toes."
+    ],
+    "phases": [
+      {
+        "label": "1 · SET",
+        "pose": "Standing tall with the bar across the upper back, elbows down, feet just outside hip width, toes slightly out."
+      },
+      {
+        "label": "2 · SQUAT",
+        "pose": "Bottom position: hips back and down until the hip crease is level with the knees, knees over the toes, chest up, back flat, heels down, bar over mid-foot. Arrow points down along the bar path."
+      },
+      {
+        "label": "3 · STAND",
+        "pose": "Rising halfway back up, hips and chest climbing together, bar still over mid-foot. Arrow points up."
+      }
+    ],
+    "footer": ["Bar on upper back", "Knees over toes", "Hips to knee height"],
+    "fixed": "both feet and shoes in the same spots, the squat stands in front of the lifter with hooks facing the lifter, the bar's position on the upper back, the grip, and the bar directly over the middle of the foot"
+  },
+  "checksums": {
+    "guide": "85390d1bd7f93b1726b0422f64f79e88f8315c025508842e3de542dc9d7b979c",
+    "source": "6fe0115bc62f02acfa46b2cc673faf73f60feed8081dbf05b2f6509e0c305dca",
+    "illustration": "e2aa52607708572214f2279264290e955a11cc9733545c2077e8b44efa21ff16",
+    "thumbnail": "0e72efdd90feae137bb56bb5567842ae558803e721196e468baf34febc20049f"
+  },
+  "review": {
+    "reviewer": "gpt-6.2-sol",
+    "rounds": 10,
+    "result": "passed",
+    "reviewed": "2026-11-29",
+    "approved": "2026-11-29"
+  }
+}

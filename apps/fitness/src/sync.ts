@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  acknowledgedRecords,
   mutationSchema,
   recordSchema,
   settingsId,
@@ -11,12 +12,68 @@ import type {
   RecordEntry,
   SaveResult,
 } from "@bent/fitness-contracts/domain";
-const pendingSchema = z.object({ request: mutationSchema, at: z.number() });
+import { pageOutdatedMessage } from "./page-outdated";
+/**
+ * A queued change and when it was queued. `acknowledgedAt` is when Fitness
+ * answered it without saying whether the reply was a first save or a
+ * repeat; the change then waits, unsent and out of view, for a load that
+ * starts later to show how Fitness has it.
+ */
+const pendingSchema = z.object({
+  request: mutationSchema,
+  at: z.number(),
+  acknowledgedAt: z.number().optional(),
+});
 type Pending = z.infer<typeof pendingSchema>;
 export type Transport = {
-  load: () => Promise<{ owner: string; records: RecordEntry[] }>;
-  save: (request: Mutation) => Promise<SaveResult>;
+  /**
+   * The owner's records and the records contract Fitness stores, which
+   * deployments from before records contract 5 leave out.
+   */
+  load: (signal: AbortSignal) => Promise<{
+    owner: string;
+    records: RecordEntry[];
+    contract?: number;
+  }>;
+  /** Saves `request`, queued for `owner`, which Fitness refuses for anyone else. */
+  save: (
+    request: Mutation,
+    owner: string,
+    signal: AbortSignal,
+  ) => Promise<SaveResult>;
 };
+/** How long a load or save may take before it fails as a connection error. */
+const deadlineMs = 30_000;
+/** Thrown for work an account's lane no longer runs. */
+class LaneClosed extends Error {}
+/**
+ * A signal for one request that aborts when `lane` does or after
+ * `deadlineMs`, without `AbortSignal.any` or `AbortSignal.timeout`, which
+ * some browsers the site supports lack. `done` stops the timer.
+ */
+function requestSignal(lane: AbortSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const close = () => controller.abort();
+  lane.addEventListener("abort", close, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, deadlineMs);
+  if (lane.aborted) close();
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    done() {
+      clearTimeout(timer);
+      lane.removeEventListener("abort", close);
+    },
+  };
+}
+/** Stops a task whose request was aborted before its reply is used. */
+function stopIfAborted(signal: AbortSignal) {
+  if (signal.aborted) throw new LaneClosed();
+}
 export function useSync(owner: string, transport: Transport) {
   const [records, setRecords] = useState<RecordEntry[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -28,62 +85,211 @@ export function useSync(owner: string, transport: Transport) {
   const [editorReset, setEditorReset] = useState(0);
   const [saving, setSaving] = useState(false);
   const [online, setOnline] = useState(true);
+  // The newest records contract Fitness stores, from its last load.
+  const [storedContract, setStoredContract] = useState(1);
+  // Counts passes run again after a failure that came back online.
+  const [sendAgain, setSendAgain] = useState(0);
   const queue = useRef<Pending[]>([]),
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
-    needsRefresh = useRef(false);
-  const prefix = `fitness:pending:v1:${owner}:`;
+    needsRefresh = useRef(false),
+    // Whether the error shown came from losing the connection, which
+    // coming back online clears.
+    connectionError = useRef(false),
+    // Whether a load has succeeded since the page opened.
+    loaded = useRef(false),
+    // Whether a first load is in flight, and whether the page came back
+    // online while it was, so a late failure still runs it again.
+    opening = useRef(false),
+    cameOnline = useRef(false),
+    // Whether the page came back online while a pass of saves and loads
+    // was in flight, so a late failure runs the pass again.
+    sendingCameOnline = useRef(false);
+  // Pages from releases before records contract 5 queue under v1 and
+  // can't read v2, so they never show a change that uses newer exercises.
+  // Their own changes use only the exercises they know: Fitness refuses
+  // saves that use newer ones until it stores contract 5, and from then on
+  // it refuses those pages' loads. This page sends both queues and removes
+  // an entry, under either key, only once Fitness has it or the owner
+  // discards it.
+  const prefix = `fitness:pending:v2:${owner}:`;
+  const legacyPrefix = `fitness:pending:v1:${owner}:`;
+  const forget = useCallback(
+    (operationId: string) => {
+      localStorage.removeItem(prefix + operationId);
+      localStorage.removeItem(legacyPrefix + operationId);
+    },
+    [legacyPrefix, prefix],
+  );
   const readPending = useCallback(() => {
-    const items: Pending[] = [];
+    const items = new Map<string, Pending>();
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix)) {
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
         const raw = localStorage.getItem(key);
-        if (raw) items.push(pendingSchema.parse(JSON.parse(raw)));
+        if (raw) {
+          const item = pendingSchema.parse(JSON.parse(raw));
+          items.set(item.request.operationId, item);
+        }
       }
     }
-    return items.sort(
+    return [...items.values()].sort(
       (a, b) =>
         a.at - b.at ||
         a.request.operationId.localeCompare(b.request.operationId),
     );
-  }, [prefix]);
-  const reload = useCallback(async () => {
-    const result = await transport.load();
-    if (result.owner !== owner)
-      throw new Error("Your account changed. Reload to continue.");
-    cloud.current = z.array(recordSchema).parse(result.records);
-    setRecords(cloud.current);
-  }, [owner, transport]);
+  }, [legacyPrefix, prefix]);
+  /** Reads both queues; a message when an entry can't be read. */
+  const restoreQueue = useCallback(() => {
+    try {
+      queue.current = readPending();
+      setPending(queue.current);
+      return "";
+    } catch {
+      return "A saved draft could not be read. Export the browser drafts before clearing them.";
+    }
+  }, [readPending]);
+  // Loads and saves run one at a time, in the order requested, and each
+  // applies its reply before the next starts, as the iPhone app's do. A
+  // save's reply then can't land after a load that started later. The
+  // lane belongs to this account's view: it closes when the view goes or
+  // the account changes, cancelling what it hasn't run and stopping what
+  // it is running before the reply touches anything. Each request has a
+  // deadline, after which it fails as a connection error.
+  const lane = useRef<Promise<unknown>>(Promise.resolve());
+  const laneOpen = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    laneOpen.current = controller;
+    return () => {
+      controller.abort(new LaneClosed());
+      if (laneOpen.current === controller) laneOpen.current = null;
+    };
+  }, [owner]);
+  const serial = useCallback(<T>(task: (signal: AbortSignal) => Promise<T>) => {
+    const controller = laneOpen.current;
+    const run = lane.current.then(async () => {
+      if (!controller || controller.signal.aborted) throw new LaneClosed();
+      const request = requestSignal(controller.signal);
+      try {
+        return await task(request.signal);
+      } catch (error) {
+        if (controller.signal.aborted) throw new LaneClosed();
+        if (request.timedOut())
+          throw new TypeError(
+            "Fitness didn't answer in time. Your changes stay in this browser.",
+          );
+        throw error;
+      } finally {
+        request.done();
+      }
+    });
+    lane.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  const reload = useCallback(
+    () =>
+      serial(async (signal) => {
+        const started = Date.now();
+        const result = await transport.load(signal);
+        stopIfAborted(signal);
+        if (result.owner !== owner)
+          throw new Error("Your account changed. Reload to continue.");
+        // A deployment from before records contract 5 can't save the records
+        // this page reads.
+        if (typeof result.contract !== "number")
+          throw new Error(pageOutdatedMessage);
+        cloud.current = z.array(recordSchema).parse(result.records);
+        setRecords(cloud.current);
+        setStoredContract(result.contract);
+        // This load shows the changes Fitness answered before it started.
+        const settled = queue.current.filter(
+          (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
+        );
+        if (settled.length) {
+          for (const p of settled) forget(p.request.operationId);
+          queue.current = readPending();
+          setPending(queue.current);
+        }
+      }),
+    [forget, owner, readPending, serial, transport],
+  );
+  /**
+   * The message for a save Fitness refused with an error. A deployment from
+   * before records contract 5 refuses this page's saves, so one load checks
+   * which deployment answered.
+   */
+  const saveFailure = useCallback(
+    async (error: unknown) => {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Save failed. Your pending changes remain on this device.";
+      const controller = laneOpen.current;
+      if (message === pageOutdatedMessage || !controller) return message;
+      const request = requestSignal(controller.signal);
+      try {
+        const answer = await transport.load(request.signal);
+        return typeof answer.contract === "number"
+          ? message
+          : pageOutdatedMessage;
+      } catch {
+        return message;
+      } finally {
+        request.done();
+      }
+    },
+    [transport],
+  );
   useEffect(() => {
     let active = true;
     function restore() {
-      try {
-        queue.current = readPending();
-        setPending(queue.current);
-      } catch {
-        setError(
-          "A saved draft could not be read. Export the browser drafts before clearing them.",
-        );
-      }
+      const problem = restoreQueue();
+      if (problem) setError(problem);
     }
     restore();
+    opening.current = true;
+    cameOnline.current = false;
+    // A load this view no longer shows leaves everything to the one that
+    // replaced it.
     void reload()
       .then(() => {
-        if (active) setReady(true);
+        if (!active) return;
+        opening.current = false;
+        loaded.current = true;
+        setReady(true);
       })
       .catch((e) => {
-        if (active)
-          setError(
-            e instanceof Error
-              ? e.message
-              : "Could not load cloud data. Retry when connected.",
-          );
+        if (!active || e instanceof LaneClosed) return;
+        opening.current = false;
+        setError(
+          e instanceof Error
+            ? e.message
+            : "Could not load cloud data. Retry when connected.",
+        );
+        openingFailed(e);
       });
-    const network = () => setOnline(navigator.onLine);
+    const network = (event?: Event) => {
+      setOnline(navigator.onLine);
+      if (event?.type === "online") {
+        if (opening.current) cameOnline.current = true;
+        if (busy.current) sendingCameOnline.current = true;
+      }
+      // Back online, a send or load that failed for want of a connection
+      // runs again, so changes waiting for a load settle without a retry.
+      if (navigator.onLine && connectionError.current) {
+        connectionError.current = false;
+        // A first load that failed runs again, then the queue flushes.
+        if (loaded.current) setError("");
+        else void retry();
+      }
+    };
     const storage = (event: StorageEvent) => {
-      if (event.key?.startsWith(prefix)) {
+      if (
+        event.key?.startsWith(prefix) ||
+        event.key?.startsWith(legacyPrefix)
+      ) {
         restore();
         needsRefresh.current = true;
       }
@@ -105,51 +311,151 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("storage", storage);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [prefix, readPending, reload]);
+  }, [legacyPrefix, prefix, reload, restoreQueue]);
+  /**
+   * Marks a queued change Fitness answered without saying whether it was a
+   * first save, under its key. If the browser can't store it, the mark
+   * still applies to this page.
+   */
+  const holdForLoad = useCallback(
+    (item: Pending) => {
+      const held = { ...item, acknowledgedAt: Date.now() };
+      for (const key of [prefix, legacyPrefix].map(
+        (start) => start + item.request.operationId,
+      ))
+        try {
+          if (localStorage.getItem(key) !== null)
+            localStorage.setItem(key, JSON.stringify(held));
+        } catch {
+          // Device storage is full or unavailable.
+        }
+      queue.current = queue.current.map((p) =>
+        p.request.operationId === held.request.operationId ? held : p,
+      );
+      setPending(queue.current);
+    },
+    [legacyPrefix, prefix],
+  );
   const flush = useCallback(async () => {
     if (busy.current || !ready || !online || conflict) return;
+    // A refresh asked for during this load asks again; a load that fails
+    // stays due, so the next pass, such as one back online, runs it.
+    const refresh = async () => {
+      needsRefresh.current = false;
+      try {
+        await reload();
+      } catch (error) {
+        needsRefresh.current = true;
+        throw error;
+      }
+    };
     busy.current = true;
+    sendingCameOnline.current = false;
     setSaving(true);
+    connectionError.current = false;
+    // Changes waiting for a load settle with the load this flush runs.
+    if (queue.current.some((p) => p.acknowledgedAt !== undefined))
+      needsRefresh.current = true;
     try {
-      while (queue.current[0]) {
-        const item = queue.current[0];
-        const result = await transport.save(item.request);
-        if (result.status === "conflict") {
-          conflictId.current = item.request.id;
-          setConflict(result);
-          setError(
-            "This record changed on another device. Review both versions before continuing.",
+      let conflicted = false;
+      // Another page can queue or send changes during a refresh. Its
+      // storage event asks for another refresh, so send and refresh again
+      // until none is due. Once the queue is sent, the account is loaded
+      // again, so changes other devices made while it was sending show.
+      for (;;) {
+        for (;;) {
+          // Changes Fitness answered already wait for a load, not a resend.
+          const item = queue.current.find(
+            (p) => p.acknowledgedAt === undefined,
           );
+          if (!item) break;
+          const sent = await serial(async (signal) => {
+            const result = await transport.save(item.request, owner, signal);
+            stopIfAborted(signal);
+            if (result.status === "conflict") {
+              conflictId.current = item.request.id;
+              setConflict(result);
+              setError(
+                "This record changed on another device. Review both versions before continuing.",
+              );
+              return "conflict";
+            }
+            // A first save's reply holds the saved record, and a replayed
+            // one the record as Fitness has it now. Without either marker,
+            // the change waits for the next load.
+            const acknowledged = acknowledgedRecords(
+              cloud.current,
+              item.request,
+              result,
+            );
+            needsRefresh.current = true;
+            setError("");
+            if (!acknowledged.settled) {
+              holdForLoad(item);
+              return "held";
+            }
+            cloud.current = acknowledged.records;
+            setRecords(acknowledged.records);
+            if (result.contract !== undefined)
+              setStoredContract(result.contract);
+            forget(item.request.operationId);
+            queue.current = readPending();
+            setPending(queue.current);
+            return "saved";
+          });
+          if (sent === "conflict") {
+            conflicted = true;
+            break;
+          }
+        }
+        if (conflicted || !needsRefresh.current) {
+          if (needsRefresh.current) await refresh();
           break;
         }
-        const next = cloud.current.filter((r) => r.id !== item.request.id);
-        if (result.record) next.push(result.record);
-        cloud.current = next;
-        setRecords(next);
-        localStorage.removeItem(prefix + item.request.operationId);
-        queue.current = readPending();
-        setPending(queue.current);
-        setError("");
-      }
-      if (needsRefresh.current) {
-        needsRefresh.current = false;
-        await reload();
+        await refresh();
       }
     } catch (e) {
+      // The account's view has gone: nothing more to show or store.
+      if (e instanceof LaneClosed) return;
+      // A request that couldn't reach Fitness fails with a TypeError.
+      const fromConnection = e instanceof TypeError || !navigator.onLine;
+      // Back online while the pass was in flight: it runs again.
+      if (fromConnection && sendingCameOnline.current && navigator.onLine) {
+        setSendAgain((count) => count + 1);
+        return;
+      }
+      connectionError.current = fromConnection;
       setError(
-        e instanceof Error
-          ? e.message
-          : "Save failed. Your pending changes remain on this device.",
+        connectionError.current
+          ? e instanceof Error
+            ? e.message
+            : "Save failed. Your pending changes remain on this device."
+          : await saveFailure(e),
       );
     } finally {
       busy.current = false;
       setSaving(false);
     }
-  }, [conflict, online, prefix, readPending, ready, reload, transport]);
+  }, [
+    conflict,
+    forget,
+    holdForLoad,
+    online,
+    owner,
+    readPending,
+    ready,
+    reload,
+    saveFailure,
+    serial,
+    transport,
+  ]);
   useEffect(() => {
     if (!error) void flush();
-  }, [pending, flush, error]);
+  }, [pending, flush, error, sendAgain]);
+  // Changes waiting for a load stay out of view: the load shows how
+  // Fitness has them.
   const visible = pending.reduce((list, p) => {
+    if (p.acknowledgedAt !== undefined) return list;
     const next = list.filter((r) => r.id !== p.request.id);
     if (p.request.data)
       next.push({
@@ -224,14 +530,47 @@ export function useSync(owner: string, transport: Transport) {
       return false;
     }
   }
+  /**
+   * After a first load fails for want of a connection: runs it again at
+   * once when the page came back online while it was in flight, and
+   * otherwise waits for the page to come back online.
+   */
+  function openingFailed(error: unknown) {
+    const fromConnection = error instanceof TypeError || !navigator.onLine;
+    if (fromConnection && cameOnline.current && navigator.onLine) {
+      cameOnline.current = false;
+      connectionError.current = false;
+      void retry();
+      return;
+    }
+    connectionError.current = fromConnection;
+  }
   async function retry() {
+    const first = !loaded.current;
+    if (first) {
+      opening.current = true;
+      cameOnline.current = false;
+    }
+    // This load is the refresh a failed pass left due; a refresh another
+    // page asks for while it runs stays due.
+    const due = needsRefresh.current;
+    needsRefresh.current = false;
     try {
       await reload();
+      opening.current = false;
+      loaded.current = true;
       setReady(true);
-      setError("");
+      // Reading the queue again picks up drafts a failed read left out.
+      setError(restoreQueue());
       return true;
     } catch (e) {
+      opening.current = false;
+      if (e instanceof LaneClosed) return false;
+      if (due) needsRefresh.current = true;
       setError(e instanceof Error ? e.message : "Could not load your account.");
+      if (first) openingFailed(e);
+      else
+        connectionError.current = e instanceof TypeError || !navigator.onLine;
       return false;
     }
   }
@@ -239,7 +578,7 @@ export function useSync(owner: string, transport: Transport) {
     const id = conflictId.current;
     if (!id) return;
     for (const item of queue.current.filter((p) => p.request.id === id))
-      localStorage.removeItem(prefix + item.request.operationId);
+      forget(item.request.operationId);
     queue.current = readPending();
     setPending(queue.current);
     if (await retry()) {
@@ -252,7 +591,7 @@ export function useSync(owner: string, transport: Transport) {
     const browserDrafts: { key: string; raw: string | null }[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix))
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
         browserDrafts.push({ key, raw: localStorage.getItem(key) });
     }
     return JSON.stringify(
@@ -270,6 +609,7 @@ export function useSync(owner: string, transport: Transport) {
     pending: pending.length,
     saving,
     online,
+    storedContract,
     put,
     latest,
     retry,

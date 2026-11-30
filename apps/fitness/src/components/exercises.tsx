@@ -23,11 +23,14 @@ import {
   linkToCatalogue,
 } from "@bent/fitness-contracts/custom";
 import {
+  guideIllustrated,
   guideImagePath,
   guides,
   guideThumbPath,
 } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
+import { routineAddition, storedExercises } from "@bent/fitness-contracts";
+import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
 import {
@@ -73,10 +76,11 @@ function recordingNotes(exercise: Exercise) {
 
 /** The middle frames of an exercise illustration, as a small picture. */
 export function ExerciseThumb({ id }: { id: string }) {
-  return guideFor(id) ? (
+  const thumb = guideThumbPath(id);
+  return thumb ? (
     <span className="exercise-thumb">
       <img
-        src={guideThumbPath(id)}
+        src={thumb}
         alt=""
         width={512}
         height={206}
@@ -133,7 +137,8 @@ function RecordingFacts({
         </ul>
       ) : (
         <p className="muted">
-          Not in your routines. Add it to a routine from Repeating week.
+          Not in your routines.{" "}
+          {routineAddition(measured.id, sync.storedContract).text}
         </p>
       )}
       <p className="previous">
@@ -186,12 +191,15 @@ function GuideText({
 function CatalogueLinkOffer({ id }: { id: string }) {
   const { settings, sync } = useAccount();
   const navigate = useNavigate();
-  const link = catalogueLinkFor(settings, id);
+  // Switch only to entries Fitness can store, so the save isn't refused.
+  const entries = storedExercises(catalogue, sync.storedContract);
+  const link = catalogueLinkFor(settings, id, entries);
   if (!link) return null;
+  const pictured = guideIllustrated(link.entry.id);
   function relink() {
     const latest = sync.latest(settingsId);
     if (latest.data?.kind !== "settings") return;
-    const current = catalogueLinkFor(latest.data, id);
+    const current = catalogueLinkFor(latest.data, id, entries);
     if (!current) return;
     if (
       sync.put(
@@ -204,18 +212,22 @@ function CatalogueLinkOffer({ id }: { id: string }) {
   }
   return (
     <div className="catalogue-link card">
-      <h2>A guide with pictures is available</h2>
+      <h2>
+        {pictured
+          ? "A guide with pictures is available"
+          : "A catalogue guide is available"}
+      </h2>
       <p>
-        {link.entry.name} has an illustrated guide and a tutorial video. Use it
-        in your routines and planned sessions in place of this one. Workouts you
-        recorded keep their results.
+        {link.entry.name} has {pictured ? "an illustrated" : "a written"} guide
+        and a tutorial video. Use it in your routines and planned sessions in
+        place of this one. Workouts you recorded keep their results.
       </p>
       <Button
         appearance="primary"
         data-agent-confirm={`Replaces ${link.custom.name} with ${link.entry.name} in your routines and planned sessions`}
         onClick={relink}
       >
-        Use the illustrated guide
+        {pictured ? "Use the illustrated guide" : "Use the catalogue guide"}
       </Button>
     </div>
   );
@@ -234,7 +246,7 @@ function WrittenDetail({
   const { settings } = useAccount();
   return (
     <div
-      className="exercise-detail is-written"
+      className="exercise-detail is-text"
       data-feedback-id="guide-written"
       data-feedback-private
       data-feedback-redact
@@ -282,7 +294,10 @@ function WrittenDetail({
   );
 }
 
-/** Setup, steps, picture, video and plan details for one exercise. */
+/**
+ * Setup, steps, video and plan details for one exercise, with its picture
+ * when it has one.
+ */
 function ExerciseDetail({
   id,
   prescription,
@@ -319,43 +334,38 @@ function ExerciseDetail({
         </p>
       </>
     );
+  const image = guideImagePath(guide.id);
   return (
     <div
-      className="exercise-detail"
+      className={image ? "exercise-detail" : "exercise-detail is-text"}
       data-feedback-id={`guide-${id}`}
       data-feedback-private
       data-feedback-redact
     >
-      <figure className="exercise-illustration">
-        <Button
-          render={
-            <a
-              href={guideImagePath(guide.id)}
-              target="_blank"
-              rel="noreferrer"
+      {image && (
+        <figure className="exercise-illustration">
+          <Button render={<a href={image} target="_blank" rel="noreferrer" />}>
+            <img
+              src={image}
+              alt={guide.illustrationAlt}
+              width={1024}
+              height={1536}
+              loading="lazy"
+              decoding="async"
             />
-          }
-        >
-          <img
-            src={guideImagePath(guide.id)}
-            alt={guide.illustrationAlt}
-            width={1024}
-            height={1536}
-            loading="lazy"
-            decoding="async"
+            <span>Open illustration at full size ↗</span>
+          </Button>
+          <figcaption>
+            AI-generated reference. Compare both views with the written cues and
+            video demonstration.
+          </figcaption>
+          <IllustrationReport
+            exercise={guide.id}
+            revision={guide.revision}
+            name={nameFor(settings, id)}
           />
-          <span>Open illustration at full size ↗</span>
-        </Button>
-        <figcaption>
-          AI-generated reference. Compare both views with the written cues and
-          video demonstration.
-        </figcaption>
-        <IllustrationReport
-          exercise={guide.id}
-          revision={guide.revision}
-          name={nameFor(settings, id)}
-        />
-      </figure>
+        </figure>
+      )}
       <div className="exercise-copy">
         <Button
           className="video-link"
