@@ -434,4 +434,17 @@ test('focused composer retains a high-contrast border across dark violet and lig
     await composer.focus();
     await expect(composer).toHaveCSS('border-color', expectedBorder);
   }
+  const gray = await page.request.patch(`/api/projects/${project.id}`, {
+    data: { theme: { mode: 'dark', accent: '#828282' } },
+  });
+  expect(gray.status()).toBe(200);
+  const frame = await openToolbar(page, project.id);
+  const pins = frame.getByRole('switch', { name: 'Show feedback pins', exact: true });
+  await pins.click();
+  const activePins = frame.getByRole('switch', { name: 'Hide feedback pins', exact: true });
+  await expect(activePins).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(activePins).toBeFocused();
+  await expect(activePins).toHaveCSS('border-color', 'rgb(250, 250, 250)');
 });

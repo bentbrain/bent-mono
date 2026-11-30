@@ -93,7 +93,9 @@ export function applyTheme(theme: Theme, element: HTMLElement = document.documen
       ? (darkAccentMap[theme.accent.toLowerCase()] ?? theme.accent)
       : theme.accent;
   const surfaces =
-    resolved === 'dark' ? ['#111111', '#18181b', '#0a0a0a'] : ['#ffffff', '#fafafa', '#f4f4f5'];
+    resolved === 'dark'
+      ? ['#0a0a0a', '#111111', '#161616', '#18181b', '#1f1f22']
+      : ['#ffffff', '#fafafa', '#f4f4f5'];
   const fallbackRing = resolved === 'dark' ? '#fafafa' : '#171717';
   const ring = surfaces.every((surface) => contrastRatio(accent, surface) >= 4.5)
     ? accent
