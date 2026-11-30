@@ -125,44 +125,51 @@ struct LockScreenView: View {
   var body: some View {
     let view = Content(context: context)
     let tint = scheme == .dark ? accentDark : accent
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 6) {
-        WidgetKet(expression: view.expression, size: 22)
-        Text(context.attributes.workoutName).font(.footnote.weight(.semibold)).lineLimit(1)
-        Spacer(minLength: 8)
-        Text(context.attributes.startedAt, style: .timer)
-          .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-          .multilineTextAlignment(.trailing).frame(maxWidth: 70, alignment: .trailing)
-      }
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            WidgetKet(expression: view.expression, size: 18)
+            Text(context.attributes.workoutName).font(.footnote.weight(.semibold)).lineLimit(1)
+          }
           if view.counting || view.ended {
             Text(view.ended ? view.state.doneTitle : view.state.title)
-              .font(.caption.weight(.semibold)).textCase(.uppercase)
+              .font(.caption.weight(.semibold)).textCase(.uppercase).lineLimit(1)
               .foregroundStyle(view.ended ? .secondary : tint)
           }
-          Text(view.headline).font(.headline).lineLimit(1)
-          Text(view.subline).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-          if let whole = view.finalTimer {
-            HStack(spacing: 4) {
-              Text("Hold ends in")
-              Text(timerInterval: whole, countsDown: true).monospacedDigit()
-            }
-            .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+        VStack(alignment: .trailing, spacing: 0) {
+          if view.counting || view.ended {
+            view.countdown(font: .system(size: 28, weight: .heavy))
+              .foregroundStyle(view.ended ? .secondary : tint)
           }
+          Text(context.attributes.startedAt, style: .timer)
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing)
         }
-        Spacer(minLength: 8)
-        if view.counting || view.ended {
-          view.countdown(font: .system(size: 40, weight: .heavy))
-            .foregroundStyle(view.ended ? .secondary : tint)
-            .frame(maxWidth: 130, alignment: .trailing)
-        }
+        .frame(maxWidth: 94, alignment: .trailing)
       }
-      ProgressView(value: Double(view.state.completed), total: Double(max(view.state.total, 1)))
-        .tint(tint)
-      Text("\(view.state.completed) of \(view.state.total) sets handled")
+      if !view.ended {
+        Text(view.headline).font(.subheadline.weight(.semibold)).lineLimit(1)
+      }
+      Text(view.subline).font(.footnote).foregroundStyle(.secondary).lineLimit(view.finalTimer == nil ? 2 : 1)
+      if let whole = view.finalTimer {
+        HStack(spacing: 4) {
+          Text("Hold ends in")
+          Text(timerInterval: whole, countsDown: true).monospacedDigit()
+        }
         .font(.caption).foregroundStyle(.secondary)
+      }
+      HStack(spacing: 8) {
+        ProgressView(value: Double(view.state.completed), total: Double(max(view.state.total, 1)))
+          .tint(tint)
+        Text("\(view.state.completed) of \(view.state.total) sets handled")
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          .layoutPriority(1)
+      }
     }
-    .padding(16)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
   }
 }

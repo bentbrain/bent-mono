@@ -109,23 +109,21 @@ export function WorkoutScreen({ route }: StaticScreenProps<{ workoutId: string }
       </Screen>
     );
   return (
-    <Screen testID="screen-workout">
-      <WorkoutEditor
-        key={entry.id}
-        entry={{ ...entry, data: workout }}
-        settings={settings}
-        sync={sync}
-        owner={owner}
-        onFinish={() => {
-          historyNotice.set(workoutCompletedTitle, entry.id);
-          openHistory(workout.date);
-          backToWeek();
-        }}
-        onDiscard={() => {
-          setDate(today);
-          backToWeek();
-        }}
-      />
-    </Screen>
+    <WorkoutEditor
+      key={entry.id}
+      entry={{ ...entry, data: workout }}
+      settings={settings}
+      sync={sync}
+      owner={owner}
+      onFinish={() => {
+        historyNotice.set(workoutCompletedTitle, entry.id);
+        openHistory(workout.date);
+        backToWeek();
+      }}
+      onDiscard={() => {
+        setDate(today);
+        backToWeek();
+      }}
+    />
   );
 }
