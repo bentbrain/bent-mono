@@ -1,11 +1,24 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { appContract } from "@bent/fitness-contracts";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
-import { configure, installClerkFake } from "./clerk-fake";
+import {
+  bearer,
+  configure,
+  installClerkFake,
+  iosClient,
+  resource,
+} from "./clerk-fake";
 import { isolatedSchema } from "./isolated-schema";
 
 const fake = installClerkFake();
-const { deleteFitnessAccount, handleDeletionCron, hasPendingDeletion } =
-  await import("../src/server/account-deletion");
+const {
+  deleteFitnessAccount,
+  handleDeletionCron,
+  hasPendingDeletion,
+  recoverDeletion,
+} = await import("../src/server/account-deletion");
+const { handleRecordsLoad, handleRecordSave } =
+  await import("../src/server/app-api");
 const { joinBeta } = await import("../src/server/beta");
 const { saveRecord } = await import("../src/server/store");
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -94,6 +107,7 @@ test.skipIf(!configured)(
   "erases all of the owner's stored data and retries Clerk deletion safely",
   async () => {
     const owner = "user_deletion_purge_fixture";
+    const state = "ab".repeat(24);
     const other = "user_deletion_other_fixture";
     await seed(owner);
     await seed(other);
@@ -102,7 +116,12 @@ test.skipIf(!configured)(
     fake.userDeletionFails = true;
 
     try {
-      expect(await deleteFitnessAccount(owner)).toEqual({ pending: true });
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      expect(await recoverDeletion(other, state)).toBeNull();
+      expect(await recoverDeletion(owner, "cd".repeat(24))).toBeNull();
       expect(fake.users.has(owner)).toBe(true);
       await expectStoredRows(owner, 0);
       await expectStoredRows(other, 1);
@@ -137,6 +156,11 @@ test.skipIf(!configured)(
         else process.env.CRON_SECRET = previousSecret;
       }
       expect(await hasPendingDeletion(owner)).toBe(false);
+      fake.browserUser = "";
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
+      await isolated.pool()`UPDATE fitness_account_deletion_receipts SET expires_at = now()`;
+      expect(await recoverDeletion(owner, state)).toBeNull();
+      fake.browserUser = owner;
       expect(fake.deletedUsers).toEqual(new Set([owner]));
       expect(fake.users.has(other)).toBe(true);
       expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
@@ -149,7 +173,7 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "routes a pending beta account to its deletion status",
+  "routes a pending beta account to its deletion status and refuses native records",
   async () => {
     const owner = "user_deletion_beta_fixture";
     const previous = { ...process.env };
@@ -169,6 +193,30 @@ test.skipIf(!configured)(
       expect(await deleteFitnessAccount(owner)).toEqual({ pending: true });
       const redirect = await joinBeta();
       expect(redirect.headers.get("location")).toBe("/delete-account");
+      const token = "oat_pending_eraser";
+      fake.oauth.set(token, {
+        userId: owner,
+        clientId: iosClient,
+        aud: resource,
+        scopes: ["fitness:read", "fitness:write"],
+      });
+      const headers = { "X-Fitness-Contract": String(appContract) };
+      const body = JSON.stringify({
+        id: settingsId,
+        revision: 0,
+        operationId: crypto.randomUUID(),
+        data: defaultSettings("2026-11-30", "Australia/Brisbane"),
+      });
+      const responses = await Promise.all([
+        handleRecordsLoad(bearer(token, { headers })),
+        handleRecordSave(bearer(token, { method: "POST", body, headers })),
+      ]);
+      for (const response of responses) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          error: "Your Fitness account deletion is in progress.",
+        });
+      }
       fake.userDeletionFails = false;
       expect(await deleteFitnessAccount(owner)).toEqual({ deleted: true });
     } finally {

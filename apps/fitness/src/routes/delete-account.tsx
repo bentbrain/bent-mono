@@ -8,12 +8,13 @@ import {
 import { isReverificationCancelledError } from "@clerk/shared/error";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AccountHandoffMismatch } from "../components/account-handoff";
 import { TextField } from "../components/fields";
 import {
   pendingDeletionOwner,
   deleteAccount,
+  deletionReceipt,
 } from "../server/account-functions";
 import { clearAccountDrafts } from "../storage-keys";
 
@@ -33,7 +34,16 @@ const handoff = z.object({
 export const Route = createFileRoute("/delete-account")({
   head: () => ({ meta: [{ title: "Delete account · bent Fitness" }] }),
   validateSearch: handoff,
-  loader: () => pendingDeletionOwner(),
+  loaderDeps: ({ search: { owner, state } }) => ({ owner, state }),
+  loader: async ({ deps: { owner, state } }) => {
+    const receipt =
+      owner && state ? await deletionReceipt({ data: { owner, state } }) : null;
+    return {
+      recovered:
+        receipt && owner ? { owner, complete: receipt.complete } : null,
+      pendingOwner: receipt ? null : await pendingDeletionOwner(),
+    };
+  },
   component: DeleteAccount,
 });
 
@@ -41,7 +51,7 @@ function DeleteAccount() {
   const { userId, isLoaded, signOut } = useAuth();
   const { user } = useUser();
   const expected = Route.useSearch();
-  const pendingOwner = Route.useLoaderData();
+  const { recovered, pendingOwner } = Route.useLoaderData();
   const search = new URLSearchParams();
   if (expected.owner) search.set("owner", expected.owner);
   if (expected.scheme) search.set("scheme", expected.scheme);
@@ -61,10 +71,11 @@ function DeleteAccount() {
   const input =
     confirmation && confirmation.owner === userId ? confirmation.text : "";
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<{
+  const [submittedOutcome, setOutcome] = useState<{
     owner: string;
     complete: boolean;
   } | null>(null);
+  const outcome = submittedOutcome ?? recovered;
   const pending = Boolean(pendingOwner && pendingOwner === userId);
   const accepted = Boolean(outcome || pending);
   const showNativeReturn =
@@ -73,6 +84,18 @@ function DeleteAccount() {
       ? outcome.owner === expected.owner
       : pending && userId === expected.owner);
   const [error, setError] = useState("");
+
+  const recoveredOwner = recovered?.owner;
+  useEffect(() => {
+    if (!recoveredOwner) return;
+    try {
+      clearAccountDrafts(localStorage, recoveredOwner);
+    } catch {
+      setError(
+        "Clear this website's data in your browser to remove local drafts.",
+      );
+    }
+  }, [recoveredOwner]);
 
   async function confirm(owner: string) {
     if (
@@ -85,7 +108,24 @@ function DeleteAccount() {
     setBusy(true);
     setError("");
     try {
-      const result = await remove({ data: { owner, confirmation: "DELETE" } });
+      const existingState =
+        expected.owner === owner ? expected.state : undefined;
+      const state =
+        existingState ??
+        Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+      if (!existingState) {
+        const query = new URLSearchParams({ owner, state });
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `/delete-account?${query}`,
+        );
+      }
+      const result = await remove({
+        data: { owner, state, confirmation: "DELETE" },
+      });
       if (
         ("deleted" in result && result.deleted) ||
         ("pending" in result && result.pending)
@@ -115,7 +155,13 @@ function DeleteAccount() {
     }
   }
 
-  if (isLoaded && userId && expected.owner && userId !== expected.owner)
+  if (
+    !outcome &&
+    isLoaded &&
+    userId &&
+    expected.owner &&
+    userId !== expected.owner
+  )
     return <AccountHandoffMismatch returnPath={returnPath} />;
 
   return (

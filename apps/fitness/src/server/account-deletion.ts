@@ -4,7 +4,7 @@ import { reverificationError } from "@clerk/shared/authorization-errors";
 import { clerkNotFound } from "./auth";
 import { database } from "./db";
 
-async function eraseFitnessData(owner: string) {
+async function eraseFitnessData(owner: string, state?: string) {
   await database().begin(async (sql) => {
     await sql`SET LOCAL lock_timeout = '5s'`;
     await sql`SET LOCAL statement_timeout = '15s'`;
@@ -23,11 +23,16 @@ async function eraseFitnessData(owner: string) {
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
     await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    if (state) {
+      await sql`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest)
+        VALUES(sha256(convert_to(${state}, 'UTF8')), sha256(convert_to(${owner}, 'UTF8')))
+        ON CONFLICT DO NOTHING`;
+    }
   });
 }
 
 /** Deletes the reverified browser account the person explicitly confirmed. */
-export async function deleteFitnessAccount(owner: string) {
+export async function deleteFitnessAccount(owner: string, state?: string) {
   const { userId, has, actor } = await auth();
   if (!userId || userId !== owner || actor)
     return { error: "Sign in as the Fitness account you want to delete." };
@@ -35,7 +40,7 @@ export async function deleteFitnessAccount(owner: string) {
     return reverificationError("strict");
 
   try {
-    await eraseFitnessData(userId);
+    await eraseFitnessData(userId, state);
   } catch (error) {
     console.error("fitness.account.erase_failed", {
       name: error instanceof Error ? error.name : typeof error,
@@ -55,6 +60,18 @@ export async function hasPendingDeletion(owner: string) {
   return row !== undefined;
 }
 
+/** Called after a reload, even when Clerk has already removed the session. */
+export async function recoverDeletion(owner: string, state: string) {
+  const [receipt] = await database()`SELECT EXISTS(
+      SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}
+    ) AS pending
+    FROM fitness_account_deletion_receipts
+    WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
+      AND owner_digest=sha256(convert_to(${owner}, 'UTF8'))
+      AND expires_at > now()`;
+  return receipt ? { complete: receipt.pending === false } : null;
+}
+
 async function finishClerkDeletion(owner: string) {
   try {
     await clerkClient().users.deleteUser(owner);
@@ -72,6 +89,7 @@ async function finishClerkDeletion(owner: string) {
 
 /** Claims a bounded batch. Expired claims can run again if a worker stops. */
 async function retryPendingDeletions() {
+  await database()`DELETE FROM fitness_account_deletion_receipts WHERE expires_at <= now()`;
   const batch = await database()<{ owner_id: string }[]>`
     WITH due AS (
       SELECT owner_id FROM fitness_pending_clerk_deletions

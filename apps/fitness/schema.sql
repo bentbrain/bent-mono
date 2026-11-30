@@ -223,3 +223,12 @@ CREATE TABLE IF NOT EXISTS fitness_pending_clerk_deletions (
 );
 CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
   ON fitness_pending_clerk_deletions (retry_at, owner_id);
+
+-- A short-lived bearer receipt lets the browser recover a lost delete response
+-- after Clerk has removed the session. Keep only digests.
+CREATE TABLE IF NOT EXISTS fitness_account_deletion_receipts (
+  state_digest bytea NOT NULL CHECK (octet_length(state_digest) = 32),
+  owner_digest bytea NOT NULL CHECK (octet_length(owner_digest) = 32),
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',
+  PRIMARY KEY (state_digest, owner_digest)
+);

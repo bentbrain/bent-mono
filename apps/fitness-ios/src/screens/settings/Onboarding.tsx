@@ -136,18 +136,18 @@ export function AssistantHandoff({ onDone }: { onDone: () => void }) {
       <AppText tone="secondary">
         Continue on the Fitness website to choose and connect an assistant. Sign in with the same account if asked.
       </AppText>
-      {sync.pending > 0 ? <Notice tone="warning">{setupCopy.sync}</Notice> : null}
+      {sync.profilePending ? <Notice tone="warning">{setupCopy.sync}</Notice> : null}
       {sync.error ? <Notice tone="danger">{sync.error}</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       <Button
         label="Continue on the website"
-        disabled={sync.pending > 0}
+        disabled={sync.profilePending}
         onPress={() => {
           setError("");
           void openAssistantSetup(owner).catch(() => setError("Fitness could not open the website. Try again."));
         }}
       />
-      {sync.pending > 0 && !sync.saving && !sync.conflict && !sync.rejected ? (
+      {sync.profilePending && !sync.saving && !sync.conflict && !sync.rejected ? (
         <Button label="Retry sync" tone="secondary" onPress={() => void sync.retry()} />
       ) : null}
       <Button label="Back to week" tone="plain" onPress={onDone} />

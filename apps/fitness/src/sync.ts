@@ -52,6 +52,7 @@ export function useSync(owner: string, transport: Transport) {
   }, [prefix]);
   const reload = useCallback(async () => {
     const result = await transport.load();
+    if (!result) return;
     if (result.owner !== owner)
       throw new Error("Your account changed. Reload to continue.");
     cloud.current = z.array(recordSchema).parse(result.records);
@@ -115,6 +116,7 @@ export function useSync(owner: string, transport: Transport) {
       while (queue.current[0]) {
         const item = queue.current[0];
         const result = await transport.save(item.request);
+        if (!result) return;
         if (result.status === "conflict") {
           conflictId.current = item.request.id;
           setConflict(result);

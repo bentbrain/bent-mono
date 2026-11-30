@@ -1,3 +1,5 @@
+import { redirect } from "@tanstack/react-router";
+import { hasPendingDeletion } from "./account-deletion";
 import { createServerFn } from "@tanstack/react-start";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { requireOwner } from "./auth";
@@ -24,10 +26,17 @@ export const readiness = createServerFn({ method: "GET" }).handler(() => {
   };
 });
 
-export const load = createServerFn({ method: "GET" }).handler(async () => {
+async function requireRecordOwner() {
   const owner = await requireOwner();
+  if (await hasPendingDeletion(owner))
+    throw redirect({ to: "/delete-account" });
+  return owner;
+}
+
+export const load = createServerFn({ method: "GET" }).handler(async () => {
+  const owner = await requireRecordOwner();
   return { owner, records: await loadRecords(owner) };
 });
 export const save = createServerFn({ method: "POST" })
   .validator(mutationSchema)
-  .handler(async ({ data }) => saveRecord(await requireOwner(), data));
+  .handler(async ({ data }) => saveRecord(await requireRecordOwner(), data));

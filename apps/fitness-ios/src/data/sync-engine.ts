@@ -60,6 +60,7 @@ export type SyncState = {
   error: string;
   conflict: (SaveResult & { status: "conflict" }) | null;
   pending: number;
+  profilePending: boolean;
   saving: boolean;
   online: boolean;
   /** Changes when editors should drop their local state and reload. */
@@ -90,7 +91,7 @@ export class SyncEngine {
   private conflictId: string | null = null;
   private listeners = new Set<() => void>();
   private snapshot: SyncState;
-  private base: Omit<SyncState, "records" | "pending" | "settings"> = {
+  private base: Omit<SyncState, "records" | "pending" | "profilePending" | "settings"> = {
     ready: false,
     loaded: false,
     storedContract: 1,
@@ -141,6 +142,7 @@ export class SyncEngine {
       ...this.base,
       records,
       pending: this.queue.length,
+      profilePending: this.queue.some((item) => item.request.id === settingsId),
       settings: settings?.kind === "settings" ? settings : undefined,
     };
   }

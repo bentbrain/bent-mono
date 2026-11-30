@@ -1,12 +1,14 @@
 import "../global.css";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, AppState, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
+import { signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
+import { signOutMessage } from "./screens/settings/rules";
 import { AssistantHandoff, Onboarding } from "./screens/settings/Onboarding";
 import { SignInScreen } from "./screens/SignInScreen";
 import { HealthOutsideAccount } from "./screens/health/HealthOutsideAccount";
@@ -124,9 +126,9 @@ function FindAccount() {
 }
 
 function SignedIn() {
-  const { sync, settings } = useAccount();
+  const { owner, sync, settings } = useAccount();
   const [showAssistant, setShowAssistant] = useState(false);
-  if (!sync.ready) {
+  if (!sync.ready || (!settings && !sync.loaded && sync.online)) {
     if (sync.error || !sync.online)
       return (
         <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-sync-error">
@@ -138,6 +140,16 @@ function SignedIn() {
             {sync.error || "Fitness could not be reached. Connect to the internet to load your plan the first time."}
           </Notice>
           <Button label="Try again" onPress={() => void sync.retry()} />
+          <Button
+            label="Sign out and clear this iPhone"
+            tone="plain"
+            onPress={() => {
+              Alert.alert("Sign out of bent Fitness?", signOutMessage(sync.unsaved()), [
+                { text: "Cancel", style: "cancel" },
+                { text: "Sign out", style: "destructive", onPress: () => void signOutAndClearAccount(owner, sync) },
+              ]);
+            }}
+          />
           <HealthOutsideAccount />
         </View>
       );

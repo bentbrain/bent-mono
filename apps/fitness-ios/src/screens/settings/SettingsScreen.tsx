@@ -102,6 +102,8 @@ export function SettingsScreen() {
         {assistantSetup ? (
           <ListRow
             label={setupCopy.assistant}
+            disabled={sync.profilePending}
+            description={sync.profilePending ? setupCopy.sync : undefined}
             icon="bubble.left.and.bubble.right"
             iconTile="bg-primary"
             navigates

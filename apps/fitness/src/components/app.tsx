@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Link,
   Outlet,
@@ -7,6 +7,7 @@ import {
   useRouter,
   useSearch,
 } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { AccountContext, useAccount } from "./account-context";
 import {
   UserButton,
@@ -33,11 +34,6 @@ import { Ket } from "./ket";
 import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
-const transport = {
-  load: () => load(),
-  save: (request: Parameters<typeof save>[0]["data"]) =>
-    save({ data: request }),
-};
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
   const location = useLocation();
@@ -157,6 +153,16 @@ function browserTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 function Account({ owner }: { owner: string }) {
+  const loadCloud = useServerFn(load);
+  const saveCloud = useServerFn(save);
+  const transport = useMemo(
+    () => ({
+      load: loadCloud,
+      save: (data: Parameters<typeof saveCloud>[0]["data"]) =>
+        saveCloud({ data }),
+    }),
+    [loadCloud, saveCloud],
+  );
   const sync = useSync(owner, transport);
   const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const location = useLocation();

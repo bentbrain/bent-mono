@@ -215,17 +215,20 @@ async function guarded(work: () => Promise<Response>) {
   }
 }
 
+function deletionInProgress() {
+  return failure(
+    "Your Fitness account deletion is in progress.",
+    "not_invited",
+    403,
+  );
+}
+
 /** `GET /api/app/records`: the owner and every record. */
 export async function handleRecordsLoad(request: Request) {
   const auth = await authenticateApp(request, ["read"]);
   if (!auth.ok) return auth.response;
   return guarded(async () => {
-    if (await hasPendingDeletion(auth.owner))
-      return failure(
-        "Your Fitness account deletion is in progress.",
-        "not_invited",
-        403,
-      );
+    if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
     return json({
       owner: auth.owner,
       records: await loadRecords(auth.owner),
@@ -244,7 +247,10 @@ export async function handleRecordSave(request: Request) {
   if (!auth.ok) return auth.response;
   const body = await readJson(request, limits.record, mutationSchema);
   if (!body.ok) return body.response;
-  return guarded(async () => json(await saveRecord(auth.owner, body.value)));
+  return guarded(async () => {
+    if (await hasPendingDeletion(auth.owner)) return deletionInProgress();
+    return json(await saveRecord(auth.owner, body.value));
+  });
 }
 
 /** `GET /api/app/photos`: the owner's equipment photos. */
