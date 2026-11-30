@@ -3,7 +3,8 @@ import { View } from "react-native";
 import { completedActivity, mondayOf } from "@bent/fitness-contracts/domain";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useConfiguredAccount } from "../../account/AccountProvider";
-import { Card, PageTitle, Screen } from "../../ui/Layout";
+import { Card } from "../../ui/Layout";
+import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { DateBar } from "../shared/DateBar";
 import { DayPanel } from "./DayPanel";
@@ -24,7 +25,16 @@ export function WeekScreen() {
   // A workout finished or discarded elsewhere ends its Live Activity.
   useEndFinishedActivities(sync.records, sync.loaded);
   return (
-    <Screen
+    <TabScreen
+      title="Your week"
+      expression={dayKet(workout.active ? "inProgress" : info.state)}
+      subtitle={
+        settings.goal ? (
+          <AppText textRole="footnote" tone="muted" className="px-1" testID="week-goal">
+            {settings.goal}
+          </AppText>
+        ) : null
+      }
       testID="screen-week"
       refreshing={refreshing}
       onRefresh={() => {
@@ -32,14 +42,6 @@ export function WeekScreen() {
         void sync.refresh().finally(() => setRefreshing(false));
       }}
     >
-      <View className="gap-1">
-        <PageTitle expression={dayKet(workout.active ? "inProgress" : info.state)}>Your week</PageTitle>
-        {settings.goal ? (
-          <AppText textRole="footnote" tone="muted" className="px-1" testID="week-goal">
-            {settings.goal}
-          </AppText>
-        ) : null}
-      </View>
       <DateBar />
       <Card>
         <WeekBoard monday={monday} />
@@ -48,6 +50,6 @@ export function WeekScreen() {
       </Card>
       <DayPanel day={date} info={info} workout={workout} />
       <WeekTotals monday={monday} />
-    </Screen>
+    </TabScreen>
   );
 }

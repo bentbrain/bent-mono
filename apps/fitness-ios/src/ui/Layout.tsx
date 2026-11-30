@@ -72,18 +72,6 @@ export function Card({ children, className, testID }: { children: ReactNode; cla
   );
 }
 
-/** The title at the top of a tab's scrolling content. */
-export function PageTitle({ children, expression }: { children: string; expression?: KetExpression }) {
-  return (
-    <View className="flex-row items-center gap-2.5" testID="page-title">
-      <Ket expression={expression} motion continuous size={48} />
-      <AppText textRole="display" weight="bold" accessibilityRole="header" className="shrink">
-        {children}
-      </AppText>
-    </View>
-  );
-}
-
 /** A section heading above cards that are not grouped lists. */
 export function SectionTitle({ children, trailing }: { children: string; trailing?: ReactNode }) {
   return (
