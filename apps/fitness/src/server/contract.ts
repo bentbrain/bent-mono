@@ -3,7 +3,7 @@ import type { Sql, TransactionSql } from "postgres";
 import { appContract } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
 import { database } from "./db";
-import { fencedName } from "./fence";
+import { fencedName, fencedTables } from "./fence";
 import { pageOutdatedMessage } from "../page-outdated";
 /**
  * The oldest records contract (`X-Fitness-Contract`) Fitness serves. It is
@@ -207,6 +207,31 @@ const statusRow = z.object({
   contract: z.number().int().positive(),
   database_id: z.uuid(),
 });
+/**
+ * Whether the role Fitness connects as has every privilege loads and saves
+ * need while Fitness stores `contract`, checked without taking a lock:
+ * reading the stored contract `FOR SHARE`, which needs UPDATE, locking the
+ * account `FOR UPDATE` after adding it, and reading and writing the
+ * records, receipts and plan proposals under their names for `contract`.
+ */
+async function loadsAndSavesGranted(contract: number) {
+  const needed: [string, string[]][] = [
+    ["fitness_records_contract", ["SELECT", "UPDATE"]],
+    ["fitness_accounts", ["SELECT", "INSERT", "UPDATE"]],
+    ...fencedTables.map((table): [string, string[]] => [
+      fencedName(table, contract),
+      ["SELECT", "INSERT", "UPDATE", "DELETE"],
+    ]),
+  ];
+  const tables = needed.flatMap(([table, privileges]) =>
+    privileges.map(() => table),
+  );
+  const privileges = needed.flatMap(([, privileges]) => privileges);
+  const [row] = await database()`
+    SELECT bool_and(has_table_privilege(current_user, t.name, t.privilege)) AS granted
+    FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
+  return row?.granted === true;
+}
 /** The Vercel deployment serving this request, when Vercel says. */
 function deploymentId() {
   const id = process.env.VERCEL_DEPLOYMENT_ID;
@@ -220,7 +245,8 @@ function deploymentId() {
  * a database whose schema.sql predates it. Anyone can read it. It reads
  * the stored contract without a lock, so it answers while a transaction
  * holds it. It answers 503 when the database holds no stored contract, or
- * one newer than this deployment understands.
+ * one newer than this deployment understands, and, with the same message,
+ * when the role it connects as lacks a privilege loads and saves need.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
@@ -230,10 +256,13 @@ export async function handleContractStatus() {
       await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
     if (!row) throw new ContractUnavailable();
     const stored = statusRow.parse(row);
+    const minimum = override ?? servedContract(stored.contract);
+    if (!(await loadsAndSavesGranted(stored.contract)))
+      throw new ContractUnavailable();
     return Response.json(
       {
         highest: highestAppContract,
-        minimum: override ?? servedContract(stored.contract),
+        minimum,
         deployment: deploymentId(),
         database: stored.database_id,
       },

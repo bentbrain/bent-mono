@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import postgres from "postgres";
 import { isolatedSchema } from "./isolated-schema";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -6,7 +7,7 @@ if (process.env.CI && !configured)
   throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
 // This suite changes the stored contract, so it runs in a schema of its own.
 const isolated = isolatedSchema("fitness_contract");
-const { database } = await import("../src/server/db");
+const { database, setDatabaseForTests } = await import("../src/server/db");
 const {
   ContractAhead,
   ContractUnavailable,
@@ -164,6 +165,82 @@ test.skipIf(!configured)(
       await database().unsafe(await Bun.file(currentSchema).text());
     }
     expect((await handleContractStatus()).status).toBe(200);
+  },
+);
+
+test.skipIf(!configured)(
+  "/api/contract answers only for a role that can load and save",
+  async () => {
+    // A schema and role of their own, so the suite's tables keep their grants.
+    const suffix = crypto.randomUUID().replaceAll("-", "");
+    const schema = "fitness_grants_" + suffix;
+    const role = "fitness_grants_" + suffix;
+    const connect = (user?: string) => {
+      const target = new URL(process.env.FITNESS_TEST_DATABASE_URL ?? "");
+      if (user) {
+        target.username = user;
+        target.password = "synthetic";
+      }
+      return postgres(target.href, {
+        max: 2,
+        prepare: false,
+        onnotice: () => undefined,
+        connection: { search_path: schema },
+      });
+    };
+    const admin = connect();
+    await admin.unsafe(`CREATE SCHEMA ${schema}`);
+    await admin.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'synthetic'`);
+    const limited = connect(role);
+    const reply = async () => {
+      const response = await handleContractStatus();
+      return {
+        status: response.status,
+        body: (await response.json()) as unknown,
+      };
+    };
+    const refused = {
+      status: 503,
+      body: {
+        error: "Fitness can't read its records contract. Try again shortly.",
+      },
+    };
+    try {
+      await admin.unsafe(await Bun.file(currentSchema).text());
+      await admin.unsafe(
+        `GRANT USAGE ON SCHEMA ${schema} TO ${role}; GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO ${role}`,
+      );
+      setDatabaseForTests(limited);
+      // Reading alone isn't enough: every load reads the stored contract
+      // FOR SHARE, which needs UPDATE.
+      expect(await reply()).toEqual(refused);
+      await expect(loadRecords(owner)).rejects.toThrow(/permission denied/);
+      await admin.unsafe(`GRANT UPDATE ON fitness_records_contract TO ${role}`);
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(
+        `GRANT INSERT, UPDATE ON fitness_accounts TO ${role}; GRANT INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ${role}`,
+      );
+      expect(await reply()).toMatchObject({
+        status: 200,
+        body: { highest: 5, minimum: 4 },
+      });
+      // A role /api/contract accepts can load and save.
+      expect(
+        (
+          await saveRecord(
+            owner,
+            change(0, defaultSettings("2026-11-01", timezone)),
+          )
+        ).status,
+      ).toBe("saved");
+      expect((await loadRecords(owner)).map((r) => r.id)).toEqual([settingsId]);
+    } finally {
+      setDatabaseForTests(isolated.pool());
+      await limited.end();
+      await admin.unsafe(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+      await admin.end();
+    }
   },
 );
 
