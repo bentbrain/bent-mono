@@ -12,18 +12,17 @@ import {
   formatShortDate,
   mondayOf,
   nextSession,
-  scheduled,
   sessionMinutes,
   totals,
 } from "@bent/fitness-contracts/domain";
-import type {
-  DayActivity,
-  RecordEntry,
-  Settings,
-} from "@bent/fitness-contracts/domain";
+import type { RecordEntry } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration } from "@bent/fitness-contracts/timing";
 import { weeklySummary } from "@bent/fitness-contracts/progress";
-import { planProgress } from "@bent/fitness-contracts/week";
+import {
+  dayInfo,
+  planProgress,
+  recordedText,
+} from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
 import { DateBar } from "./date-bar";
@@ -32,50 +31,6 @@ import { Icon } from "./icons";
 import { useStartWorkout } from "./start-workout";
 
 import { ReorganiseWeek } from "./reorganise-week";
-
-type DayState = "done" | "missed" | "planned" | "rest";
-
-/** What a day holds in the repeating week and what was recorded on it. */
-function dayInfo(
-  settings: Settings,
-  activity: Map<string, DayActivity>,
-  day: string,
-  today: string,
-) {
-  const plan = scheduled(settings, day);
-  const done = activity.get(day);
-  const completed =
-    plan.type === "strength"
-      ? Boolean(done?.strength)
-      : plan.type === "run"
-        ? Boolean(done?.run)
-        : false;
-  const other = !completed && Boolean(done?.strength || done?.run);
-  const name =
-    plan.type === "strength"
-      ? (plan.routine?.name ?? "Strength")
-      : plan.type === "run"
-        ? "Easy run"
-        : "Rest";
-  const status = completed
-    ? "Done"
-    : other
-      ? "Activity recorded"
-      : plan.type === "rest"
-        ? "Rest day"
-        : day < today
-          ? "Not recorded"
-          : "Planned";
-  const state: DayState =
-    completed || other
-      ? "done"
-      : plan.type === "rest"
-        ? "rest"
-        : day < today
-          ? "missed"
-          : "planned";
-  return { plan, done, completed, other, name, status, state };
-}
 
 /** Splits "Strength A" into "Strength" and "A" for the narrow week board. */
 function boardLabel(type: string, name: string) {
@@ -269,7 +224,8 @@ function DayPanel({ day }: { day: string }) {
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
   const routine = plan.type === "strength" ? plan.routine : undefined;
-  const recorded = info.completed || info.other;
+  const done = info.state === "done";
+  const recorded = recordedText(info, day, today);
   const results = (
     <Button
       className="bent-button bent-button--outline"
@@ -320,20 +276,7 @@ function DayPanel({ day }: { day: string }) {
             <h2>{info.name}</h2>
             <Ket expression={dayKet(info.state)} motion size={84} />
           </div>
-          {recorded ? (
-            <>
-              <p>
-                {info.done?.strength && info.done.run
-                  ? "Strength and run"
-                  : info.done?.strength
-                    ? "Strength workout"
-                    : "Run"}{" "}
-                recorded {day === today ? "today" : `on ${formatDate(day)}`}.
-              </p>
-              <div className="now-actions">{results}</div>
-              {next}
-            </>
-          ) : routine ? (
+          {done ? null : routine ? (
             <>
               <p className="now-meta">
                 <span>About {sessionMinutes(routine, plan.intro)} min</span>
@@ -412,9 +355,16 @@ function DayPanel({ day }: { day: string }) {
               )}
             </>
           )}
+          {recorded && (
+            <>
+              <p>{recorded}</p>
+              <div className="now-actions">{results}</div>
+              {done && next}
+            </>
+          )}
         </article>
       )}
-      {routine && !recorded && (
+      {routine && !done && (
         <section className="agenda" aria-label={`${routine.name} exercises`}>
           <h2 className="section-label">{routine.name} exercises</h2>
           <ol className="agenda-list">
