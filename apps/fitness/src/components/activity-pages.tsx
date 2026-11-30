@@ -156,10 +156,7 @@ export function PlanScreen({
       <div className="action-bar">
         {active ? (
           <>
-            <p className="action-note">
-              You have a workout in progress. Resume it when you are ready to
-              train.
-            </p>
+            <p className="action-note">You have a workout in progress.</p>
             <Button
               className="bent-button bent-button--primary"
               render={<Link to="/workout" search={{ workoutId: active.id }} />}
@@ -185,13 +182,13 @@ export function PlanScreen({
                 Do this workout today
               </Button>
             )}
-            <p className="action-note">
-              {date > today
-                ? `This starts ${routine.name} now and records it for today, ${formatDate(today)}.${workoutIntro === intro ? "" : workoutIntro ? " Today is in your introduction weeks, so each exercise has up to 2 sets." : " Today uses full sets."}`
-                : date < today
-                  ? `Log workout opens a workout dated ${formatDate(date)} for results you have already done. Do this workout today records it for ${formatDate(today)}.`
-                  : "Start when you are ready to train. This begins your session and elapsed timer."}
-            </p>
+            {date !== today && (
+              <p className="action-note">
+                {date > today
+                  ? `This starts ${routine.name} now and records it for today, ${formatDate(today)}.${workoutIntro === intro ? "" : workoutIntro ? " Today is in your introduction weeks, so each exercise has up to 2 sets." : " Today uses full sets."}`
+                  : `Log workout opens a workout dated ${formatDate(date)} for results you have already done. Do this workout today records it for ${formatDate(today)}.`}
+              </p>
+            )}
           </>
         )}
       </div>

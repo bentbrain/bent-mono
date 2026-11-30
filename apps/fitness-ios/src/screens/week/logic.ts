@@ -135,7 +135,7 @@ export function planAction(settings: Settings, routine: Routine, date: string, t
         }`
       : date < today
         ? `Log workout opens a workout dated ${formatDate(date)} for results you have already done. Do this workout today records it for ${formatDate(today)}.`
-        : "Start when you are ready to train. This begins your session and elapsed timer.";
+        : null;
   return { workoutDate, label, note };
 }
 

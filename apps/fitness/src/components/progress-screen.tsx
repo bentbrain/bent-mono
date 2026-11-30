@@ -3,7 +3,6 @@ import { Button } from "@bent/ui/sdk/button";
 import {
   dateSearch,
   displayLoad,
-  formatDate,
   formatShortDate,
   loadTypeWording,
   mondayOf,
@@ -253,7 +252,6 @@ export function ProgressScreen() {
   return (
     <section data-feedback-private data-feedback-redact>
       <header className="page-head">
-        <p className="eyebrow">Measured from your records</p>
         <h1>Progress</h1>
       </header>
       <ProgressTabs />
@@ -262,79 +260,82 @@ export function ProgressScreen() {
           Sessions by week
         </h2>
         {weeks.length ? (
-          <table className="consistency">
-            <thead>
-              <tr>
-                <th scope="col">Week of</th>
-                <th scope="col">Strength</th>
-                <th scope="col">Runs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...weeks].reverse().map((week) => (
-                <tr key={week.monday}>
-                  <th scope="row">
-                    {formatShortDate(week.monday).slice(4)}
-                    {week.monday === mondayOf(today) ? (
-                      <small> · this week</small>
-                    ) : null}
-                  </th>
-                  {[week.strength, week.runs].map((count, index) => (
-                    <td key={index}>
-                      <span className="pips" aria-hidden="true">
-                        {Array.from(
-                          {
-                            length: Math.min(
-                              7,
-                              Math.max(count.planned, count.done, 1),
-                            ),
-                          },
-                          (_, i) => (
-                            <i
-                              key={i}
-                              className={
-                                i < count.done
-                                  ? "is-on"
-                                  : i < count.planned
-                                    ? ""
-                                    : "is-none"
-                              }
-                            />
-                          ),
-                        )}
-                        {Array.from(
-                          {
-                            length:
-                              maxPlanned -
-                              Math.min(
+          <>
+            <table className="consistency">
+              <thead>
+                <tr>
+                  <th scope="col">Week of</th>
+                  <th scope="col">Strength</th>
+                  <th scope="col">Runs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...weeks].reverse().map((week) => (
+                  <tr key={week.monday}>
+                    <th scope="row">
+                      {formatShortDate(week.monday).slice(4)}
+                      {week.monday === mondayOf(today) ? (
+                        <small> · this week</small>
+                      ) : null}
+                    </th>
+                    {[week.strength, week.runs].map((count, index) => (
+                      <td key={index}>
+                        <span className="pips" aria-hidden="true">
+                          {Array.from(
+                            {
+                              length: Math.min(
                                 7,
                                 Math.max(count.planned, count.done, 1),
                               ),
-                          },
-                          (_, i) => (
-                            <i key={`pad-${i}`} className="is-pad" />
-                          ),
-                        )}
-                      </span>
-                      <span>
-                        {count.planned
-                          ? `${count.done}/${count.planned}`
-                          : `${count.done} done`}
-                      </span>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                            },
+                            (_, i) => (
+                              <i
+                                key={i}
+                                className={
+                                  i < count.done
+                                    ? "is-on"
+                                    : i < count.planned
+                                      ? ""
+                                      : "is-none"
+                                }
+                              />
+                            ),
+                          )}
+                          {Array.from(
+                            {
+                              length:
+                                maxPlanned -
+                                Math.min(
+                                  7,
+                                  Math.max(count.planned, count.done, 1),
+                                ),
+                            },
+                            (_, i) => (
+                              <i key={`pad-${i}`} className="is-pad" />
+                            ),
+                          )}
+                        </span>
+                        <span>
+                          {count.planned
+                            ? `${count.done}/${count.planned}`
+                            : `${count.done} done`}
+                        </span>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="measure-note">
+              Filled squares are completed sessions; open squares are planned
+              sessions not recorded. Weeks before your plan start show completed
+              sessions only. Removed workouts do not count.
+            </p>
+          </>
         ) : (
           <p className="muted">Weeks appear here from your plan start date.</p>
         )}
-        <p className="measure-note">
-          Filled squares are completed sessions; open squares are planned
-          sessions not recorded. Weeks before your plan start show completed
-          sessions only. Removed workouts do not count.
-        </p>
+        <p className="measure-note">Weeks run Monday to Sunday.</p>
       </section>
       <section className="panel" aria-labelledby="bodyweight">
         <h2 id="bodyweight" className="section-label">
@@ -444,9 +445,6 @@ export function ProgressScreen() {
           All sessions
         </Button>
       </section>
-      <p className="muted">
-        Weeks run Monday to Sunday. Today is {formatDate(today)}.
-      </p>
     </section>
   );
 }

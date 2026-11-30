@@ -109,10 +109,6 @@ export function ProgressScreen() {
 
   return (
     <Screen testID="screen-progress" onRefresh={() => void refresh()} refreshing={refreshing}>
-      <AppText textRole="footnote" tone="muted" className="px-1">
-        Measured from your records
-      </AppText>
-
       <ListSection>
         <ListRow
           label="Sessions"
@@ -210,6 +206,9 @@ export function ProgressScreen() {
             <AppText tone="muted">Weeks appear here from your plan start date.</AppText>
           </Card>
         )}
+        <AppText textRole="footnote" tone="muted" className="px-1">
+          Weeks run Monday to Sunday.
+        </AppText>
       </View>
 
       <View className="gap-3">
@@ -302,10 +301,6 @@ export function ProgressScreen() {
           />
         </ListSection>
       </View>
-
-      <AppText textRole="footnote" tone="muted" className="px-1">
-        Weeks run Monday to Sunday. Today is {formatDate(today)}.
-      </AppText>
     </Screen>
   );
 }

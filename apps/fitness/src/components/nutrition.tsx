@@ -182,11 +182,6 @@ export function Nutrition({
   return (
     <section className="food-screen" data-feedback-redact data-feedback-private>
       <header className="page-head">
-        <p className="eyebrow">
-          {tracked.length
-            ? `Calories, protein, ${nutrientList(tracked)}`
-            : "Calories and protein"}
-        </p>
         <h1>Food</h1>
       </header>
       <DateBar path="/food" step />

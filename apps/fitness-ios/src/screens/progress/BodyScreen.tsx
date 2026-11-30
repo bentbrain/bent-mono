@@ -235,8 +235,8 @@ function Bodyweight() {
       </ListSection>
 
       <AppText textRole="footnote" tone="muted" className="px-1">
-        Compare trends over 2–3 weeks under similar weighing conditions. Carbohydrate changes and starting creatine can
-        change water weight. Give those changes time to settle before adjusting calories.
+        Compare trends over 2–3 weeks under similar weighing conditions. Carbohydrate changes and starting creatine
+        shift water weight; let them settle before adjusting calories.
       </AppText>
     </Screen>
   );
