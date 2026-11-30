@@ -6,7 +6,7 @@ import type { RecordEntry, Settings, Workout } from "@bent/fitness-contracts/dom
 import { useAccount } from "../../../account/AccountProvider";
 import type { Sync } from "../../../account/AccountProvider";
 import { Button } from "../../../ui/Button";
-import { Notice, SectionTitle } from "../../../ui/Layout";
+import { Notice, Screen, SectionTitle } from "../../../ui/Layout";
 import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { shape } from "../../../ui/typography";
@@ -14,7 +14,7 @@ import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
 import { setKeys } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
-import { SessionTimer } from "./SessionTimer";
+import { RestControls, SessionTimer } from "./SessionTimer";
 import { applySetChange, finishChange, sessionProgress } from "./session";
 import { endWorkoutActivity, useWorkoutActivity } from "./useWorkoutActivity";
 import { useWorkoutInputs } from "./useWorkoutInputs";
@@ -119,7 +119,7 @@ export function WorkoutEditor({
   }
 
   return (
-    <View className="gap-6">
+    <Screen testID="screen-workout" stickyHeaderIndices={[1]}>
       <View className="gap-1.5">
         <AppText textRole="footnote" weight="semibold" tone="muted" className="uppercase">
           In progress · {formatDate(workout.date)}
@@ -129,51 +129,63 @@ export function WorkoutEditor({
         </AppText>
       </View>
 
-      <SessionTimer
-        workout={workout}
-        error={inputs.message?.place === "timer" ? inputs.message.text : undefined}
-        onRest={setRest}
-      />
-
-      <Notice tone="info">
-        Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
-        {loadNote(
-          workout.exercises.map((exercise) => exercise.prescription),
-          settings.units,
-        )}{" "}
-        Each side has its own reps.
-      </Notice>
-
-      <InputNotices inputs={inputs} />
-
-      <ExerciseList workout={workout} settings={settings} inputs={inputs} history={history} startRest hold={hold} />
-
-      <NotesField inputs={inputs} />
-
-      <View className="gap-3">
-        {inputs.message?.place === "finish" ? <Notice tone="danger">{inputs.message.text}</Notice> : null}
-        <Button
-          label="Finish workout"
-          icon="flag.checkered"
-          fullWidth
-          testID="finish-workout"
-          disabled={progress.next !== undefined}
-          accessibilityHint={progress.next ? "Mark each set Done or Skipped to finish." : undefined}
-          onPress={finish}
+      <View className="bg-screen pb-2">
+        <SessionTimer
+          workout={workout}
+          error={inputs.message?.place === "timer" ? inputs.message.text : undefined}
+          onRest={setRest}
         />
-        <AppText textRole="footnote" tone="muted" className="px-1">
-          Mark each set Done or Skipped to finish. Skipped sets do not count towards a weight increase. Results sync
-          when the save status says Saved.
-        </AppText>
       </View>
 
-      <View className="gap-3 bg-card p-4" style={{ borderRadius: shape.card, borderCurve: "continuous" }}>
-        <SectionTitle>Discard this workout</SectionTitle>
-        <AppText textRole="footnote" tone="muted">
-          This removes the draft. Completed history stays available.
-        </AppText>
-        <Button label="Discard draft" tone="danger" icon="trash" fullWidth testID="discard-workout" onPress={discard} />
+      <View className="gap-6">
+        <RestControls workout={workout} onRest={setRest} />
+        <Notice tone="info">
+          Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
+          {loadNote(
+            workout.exercises.map((exercise) => exercise.prescription),
+            settings.units,
+          )}{" "}
+          Each side has its own reps.
+        </Notice>
+
+        <InputNotices inputs={inputs} />
+
+        <ExerciseList workout={workout} settings={settings} inputs={inputs} history={history} startRest hold={hold} />
+
+        <NotesField inputs={inputs} />
+
+        <View className="gap-3">
+          {inputs.message?.place === "finish" ? <Notice tone="danger">{inputs.message.text}</Notice> : null}
+          <Button
+            label="Finish workout"
+            icon="flag.checkered"
+            fullWidth
+            testID="finish-workout"
+            disabled={progress.next !== undefined}
+            accessibilityHint={progress.next ? "Mark each set Done or Skipped to finish." : undefined}
+            onPress={finish}
+          />
+          <AppText textRole="footnote" tone="muted" className="px-1">
+            Mark each set Done or Skipped to finish. Skipped sets do not count towards a weight increase. Results sync
+            when the save status says Saved.
+          </AppText>
+        </View>
+
+        <View className="gap-3 bg-card p-4" style={{ borderRadius: shape.card, borderCurve: "continuous" }}>
+          <SectionTitle>Discard this workout</SectionTitle>
+          <AppText textRole="footnote" tone="muted">
+            This removes the draft. Completed history stays available.
+          </AppText>
+          <Button
+            label="Discard draft"
+            tone="danger"
+            icon="trash"
+            fullWidth
+            testID="discard-workout"
+            onPress={discard}
+          />
+        </View>
       </View>
-    </View>
+    </Screen>
   );
 }
