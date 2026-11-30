@@ -408,4 +408,7 @@ test('appearance preview scopes radius and light controls inside a dark dashboar
     'border-color',
     'rgb(140, 140, 148)',
   );
+  await page.getByRole('tab', { name: 'dark', exact: true }).click();
+  await page.getByRole('button', { name: 'Use #6d28d9', exact: true }).click();
+  await expect(page.locator('[data-theme-scope]')).toHaveCSS('--ring', '#fafafa');
 });

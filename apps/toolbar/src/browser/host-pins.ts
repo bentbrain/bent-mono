@@ -296,7 +296,8 @@ export function createHostPins(shadow: ShadowRoot, open: (threadId: string) => v
       transition:box-shadow 120ms ease; }
     .feedback-pin[hidden] { display:none; }
     .feedback-pin:hover { box-shadow:0 4px 12px rgb(0 0 0 / 0.26),0 0 0 2px var(--ring); }
-    .feedback-pin:focus-visible { outline:3px solid var(--ring); outline-offset:3px; }
+    .feedback-pin:focus-visible { outline:2px solid var(--primary-foreground); outline-offset:4px;
+      box-shadow:0 0 0 2px var(--background),0 0 0 4px var(--primary); }
   `;
   const layer = document.createElement('div');
   layer.className = 'feedback-pins';
