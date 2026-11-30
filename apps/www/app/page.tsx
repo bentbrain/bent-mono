@@ -21,14 +21,14 @@ export default function Home() {
             id="intro-title"
             className="text-[clamp(3.5rem,12vw,11rem)] font-semibold leading-[0.85] tracking-tighter"
           >
-            Apps on
+            Apps I&apos;ve
             <br />
-            bent<span className="text-cobalt">.</span>build
+            built<span className="text-cobalt">.</span>
           </h1>
           <p className="mt-10 max-w-xl text-lg text-muted-foreground text-pretty">
-            Each app runs on its own bent.build subdomain. Some are open to
-            everyone; others need a sign-in or an invitation. Select an app to
-            see screenshots and details.
+            Websites, tools and games I&apos;ve made. Some are open to everyone;
+            others need a sign-in or an invitation. Select an app to see
+            screenshots and details.
           </p>
         </section>
 
