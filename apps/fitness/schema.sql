@@ -242,34 +242,6 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_custom_exercise_demand (
   last_requested date NOT NULL DEFAULT current_date,
   PRIMARY KEY (name, equipment, load, pattern)
 );
--- Keep these codes in sync with customMovements in @bent/fitness-contracts.
-CREATE OR REPLACE FUNCTION {{schema}}.fitness_is_custom_movement(code text)
-RETURNS boolean
-LANGUAGE sql
-IMMUTABLE
-SET search_path FROM CURRENT
-RETURN code IN (
-  'band-pull-apart', 'box-jump', 'cable-crunch', 'cable-pull-through',
-  'cable-woodchop', 'copenhagen-plank', 'dead-hang', 'face-pull',
-  'glute-ham-raise', 'hanging-knee-raise', 'hip-abduction', 'hip-adduction',
-  'landmine-press', 'landmine-row', 'nordic-curl', 'pallof-press', 'pec-deck',
-  'pistol-squat', 'sled-push', 'straight-arm-pulldown', 'wrist-curl'
-);
--- Merge old requests by pattern and keep the first and latest dates.
-WITH legacy AS (
-  DELETE FROM {{schema}}.fitness_custom_exercise_demand
-  WHERE NOT {{schema}}.fitness_is_custom_movement(name)
-    AND (name <> 'other' OR equipment <> '' OR load <> '')
-  RETURNING pattern, requests, first_requested, last_requested
-)
-INSERT INTO {{schema}}.fitness_custom_exercise_demand AS demand
-  (name, equipment, load, pattern, requests, first_requested, last_requested)
-SELECT 'other', '', '', pattern, sum(requests), min(first_requested), max(last_requested)
-FROM legacy GROUP BY pattern
-ON CONFLICT (name, equipment, load, pattern) DO UPDATE SET
-  requests = demand.requests + EXCLUDED.requests,
-  first_requested = least(demand.first_requested, EXCLUDED.first_requested),
-  last_requested = greatest(demand.last_requested, EXCLUDED.last_requested);
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_scrub_exercise_demand()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -281,7 +253,7 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 171141943));
   END IF;
-  IF NOT {{schema}}.fitness_is_custom_movement(NEW.name) THEN
+  IF NOT coalesce(NEW.name = ANY(TG_ARGV[0]::text[]), false) THEN
     NEW.name := 'other';
     NEW.equipment := '';
     NEW.load := '';
@@ -289,9 +261,41 @@ BEGIN
   RETURN NEW;
 END;
 $$;
-CREATE OR REPLACE TRIGGER fitness_custom_exercise_demand_movement
-BEFORE INSERT OR UPDATE OF name, equipment, load ON {{schema}}.fitness_custom_exercise_demand
-FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_scrub_exercise_demand();
+DO $movement_demand$
+DECLARE
+  -- Keep these codes in sync with customMovements in @bent/fitness-contracts.
+  codes constant text[] := ARRAY[
+    'band-pull-apart', 'box-jump', 'cable-crunch', 'cable-pull-through',
+    'cable-woodchop', 'copenhagen-plank', 'dead-hang', 'face-pull',
+    'glute-ham-raise', 'hanging-knee-raise', 'hip-abduction', 'hip-adduction',
+    'landmine-press', 'landmine-row', 'nordic-curl', 'pallof-press', 'pec-deck',
+    'pistol-squat', 'sled-push', 'straight-arm-pulldown', 'wrist-curl'
+  ];
+BEGIN
+  -- Pass the codes directly so writers need only the table privileges.
+  EXECUTE format(
+    'CREATE OR REPLACE TRIGGER fitness_custom_exercise_demand_movement
+     BEFORE INSERT OR UPDATE OF name, equipment, load ON {{schema}}.fitness_custom_exercise_demand
+     FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_scrub_exercise_demand(%L)',
+    codes::text
+  );
+  -- Merge earlier requests by pattern and keep the first and latest dates.
+  WITH legacy AS (
+    DELETE FROM {{schema}}.fitness_custom_exercise_demand
+    WHERE NOT (name = ANY(codes))
+      AND (name <> 'other' OR equipment <> '' OR load <> '')
+    RETURNING pattern, requests, first_requested, last_requested
+  )
+  INSERT INTO {{schema}}.fitness_custom_exercise_demand AS demand
+    (name, equipment, load, pattern, requests, first_requested, last_requested)
+  SELECT 'other', '', '', pattern, sum(requests), min(first_requested), max(last_requested)
+  FROM legacy GROUP BY pattern
+  ON CONFLICT (name, equipment, load, pattern) DO UPDATE SET
+    requests = demand.requests + EXCLUDED.requests,
+    first_requested = least(demand.first_requested, EXCLUDED.first_requested),
+    last_requested = greatest(demand.last_requested, EXCLUDED.last_requested);
+END;
+$movement_demand$;
 ALTER TABLE {{schema}}.fitness_custom_exercise_demand ENABLE ALWAYS TRIGGER fitness_custom_exercise_demand_movement;
 -- Reports that an exercise illustration looks wrong. A row holds the
 -- exercise, the revision of the sheet the person was viewing, one of the

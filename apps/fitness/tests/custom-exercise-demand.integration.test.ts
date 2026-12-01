@@ -46,14 +46,24 @@ test.skipIf(!configured)(
         },
       ]);
 
-      const olderWrite = (name: string) => sql`
-        INSERT INTO fitness_custom_exercise_demand (name, equipment, load, pattern)
-        VALUES (${name}, 'dumbbells', 'dumbbell', 'carry')
-        ON CONFLICT (name, equipment, load, pattern) DO UPDATE
-        SET requests = fitness_custom_exercise_demand.requests + 1,
-          last_requested = current_date`;
-      await olderWrite("Example User rehab");
-      for (const movement of customMovements) await olderWrite(movement);
+      await sql.begin(async (tx) => {
+        const role = tx(database.schema);
+        await tx`CREATE ROLE ${role}`;
+        await tx`REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ${tx(database.schema)} FROM PUBLIC`;
+        await tx`GRANT USAGE ON SCHEMA ${tx(database.schema)} TO ${role}`;
+        await tx`GRANT SELECT, INSERT, UPDATE ON fitness_custom_exercise_demand TO ${role}`;
+        await tx`SET LOCAL ROLE ${role}`;
+        for (const name of ["Example User rehab", ...customMovements])
+          await tx`
+            INSERT INTO fitness_custom_exercise_demand (name, equipment, load, pattern)
+            VALUES (${name}, 'dumbbells', 'dumbbell', 'carry')
+            ON CONFLICT (name, equipment, load, pattern) DO UPDATE
+            SET requests = fitness_custom_exercise_demand.requests + 1,
+              last_requested = current_date`;
+        await tx`RESET ROLE`;
+        await tx`DROP OWNED BY ${role}`;
+        await tx`DROP ROLE ${role}`;
+      });
       const rows = await counts();
       expect(rows.filter(({ name }) => name === "other")).toMatchObject([
         { equipment: "", load: "", requests: 10 },

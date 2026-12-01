@@ -261,7 +261,7 @@ async function movementDemandReady(sql: TransactionSql) {
       SELECT 1 FROM pg_catalog.pg_trigger
       WHERE tgrelid = pg_catalog.to_regclass(${demand})
         AND tgname = 'fitness_custom_exercise_demand_movement'
-        AND tgenabled = 'A'
+        AND tgenabled = 'A' AND tgnargs = 1
     ) AS ready`;
   return row?.ready === true;
 }
