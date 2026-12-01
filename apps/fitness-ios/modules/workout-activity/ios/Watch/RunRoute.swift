@@ -5,12 +5,21 @@ import HealthKit
 @MainActor
 final class RunRoute: NSObject, CLLocationManagerDelegate {
   enum Status: String {
-    case healthAccess = "Allow Workout Routes in Apple Health to save a GPS route."
-    case locationAccess = "Allow location access to save a GPS route."
-    case preciseLocation = "Turn on Precise Location to save a route."
-    case unavailable = "GPS route recording unavailable."
+    case healthAccess = "Allow Workout Routes"
+    case locationAccess = "Allow location access"
+    case preciseLocation = "Turn on Precise Location"
+    case unavailable = "GPS unavailable"
     case waiting = "Waiting for GPS…"
-    case recording = "GPS route recording"
+    case recording = "GPS recording"
+
+    var guidance: String? {
+      switch self {
+      case .healthAccess: "Allow Workout Routes in Apple Health to save a GPS route."
+      case .locationAccess: "Allow Fitness to use your location on Apple Watch to save a GPS route."
+      case .preciseLocation: "Turn on Precise Location for Fitness to save a GPS route."
+      default: nil
+      }
+    }
   }
 
   enum SaveResult: Equatable {
@@ -109,6 +118,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
         return
       }
       startLocationUpdates()
+      if !updatingLocation { coverageInterrupted = true }
       statusChanged(lastLocationAt != nil && updatingLocation ? .recording : .waiting)
       return
     }
