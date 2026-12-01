@@ -9,13 +9,13 @@ import {
   formatPublicResult,
   HISTORY_LIMIT_TOKEN,
   normalizeHttpsOrigin,
-  PROMOTE_NO_MUTATION_STEP_NAME,
   PROMOTE_STEP_NAME,
   QUALIFY_JOB_NAME,
+  RELEASE_STEP_NAME,
+  RETRY_SAFE_STEP_NAME,
   qualifyStagedDeployment,
   releaseVercelInCi,
   resolveProjectConfig,
-  STAGE_NO_MUTATION_STEP_NAME,
   STAGE_STEP_NAME,
   verifyLiveProduction,
 } from "./release-vercel-ci.mjs";
@@ -1150,8 +1150,8 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
   }
 });
 
-test("allows automatic retry after a non-mutating qualification failure and supports phased execution", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "release-vercel-phased-"));
+test("allows automatic retry after an earlier failed qualification", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "release-vercel-retry-"));
   try {
     const nonMutatingHistory = async (path) => {
       if (path.includes("/workflows/deploy-vercel.yml/runs")) {
@@ -1205,7 +1205,7 @@ test("allows automatic retry after a non-mutating qualification failure and supp
       throw new Error(`Unexpected GitHub path: ${path}`);
     };
 
-    const stateFile = join(dir, "state", "fitness.json");
+    const retryMarker = join(dir, "retry-safe");
     const summaryFile = join(dir, "summary", "fitness.json");
     const h = mockReleaseHarness({ app: fitnessApp, affected: true });
     const common = {
@@ -1213,7 +1213,8 @@ test("allows automatic retry after a non-mutating qualification failure and supp
       sha,
       projectConfig,
       recordsContract: 6,
-      stateFile,
+      retryMarker,
+      tempBase: dir,
       summaryFile,
       currentRunId: 202,
       currentRunAttempt: 1,
@@ -1221,26 +1222,7 @@ test("allows automatic retry after a non-mutating qualification failure and supp
     };
     const deps = { ...h, github: nonMutatingHistory };
 
-    const checked = await releaseVercelInCi(
-      { ...common, phase: "check" },
-      deps,
-    );
-    assert.equal(checked.status, "deploy-required");
-
-    const staged = await releaseVercelInCi({ ...common, phase: "stage" }, deps);
-    assert.equal(staged.status, "staged");
-    assert.equal(staged.deploymentId, "dpl_staged");
-
-    const qualified = await releaseVercelInCi(
-      { ...common, phase: "qualify" },
-      deps,
-    );
-    assert.equal(qualified.status, "qualified");
-
-    const promoted = await releaseVercelInCi(
-      { ...common, phase: "promote" },
-      deps,
-    );
+    const promoted = await releaseVercelInCi(common, deps);
     assert.equal(promoted.status, "promoted");
     assert.equal(promoted.deploymentId, "dpl_staged");
     assert.equal(h.posts.length, 2);
@@ -1959,21 +1941,9 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   // 4. Preflight failure before POST writes no-mutation marker and allows automatic next run.
   const dir = await mkdtemp(join(tmpdir(), "release-vercel-preflight-"));
   try {
-    const stateFile = join(dir, "state", "fitness.json");
+    const retryMarker = join(dir, "retry-safe");
     const summaryFile = join(dir, "summary", "fitness.json");
     const hPreflight = mockReleaseHarness({ app: fitnessApp, affected: true });
-    await releaseVercelInCi(
-      {
-        app: fitnessApp,
-        sha,
-        projectConfig,
-        recordsContract: 6,
-        phase: "check",
-        stateFile,
-        summaryFile,
-      },
-      hPreflight,
-    );
     await assert.rejects(
       releaseVercelInCi(
         {
@@ -1981,8 +1951,8 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           sha,
           projectConfig,
           recordsContract: 6,
-          phase: "stage",
-          stateFile,
+          retryMarker,
+          tempBase: dir,
           summaryFile,
         },
         {
@@ -1997,14 +1967,10 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
         return true;
       },
     );
-    const markerText = await readFile(
-      join(dir, "state", "fitness-stage-no-mutation"),
-      "utf8",
-    );
-    assert.match(markerText, /stage-preflight-only/);
+    assert.equal(await readFile(retryMarker, "utf8"), "retry-safe\n");
     assert.equal(hPreflight.posts.length, 0);
 
-    // Next run sees Confirm no stage mutation was sent = success -> passes automatically!
+    // The next run accepts the completed retry check for this failed preflight.
     await checkPriorMutationIntent({
       appName: "fitness",
       currentRunId: 5002,
@@ -2034,24 +2000,14 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
                 conclusion: "failure",
                 steps: [
                   {
-                    name: STAGE_STEP_NAME,
+                    name: RELEASE_STEP_NAME,
                     status: "completed",
                     conclusion: "failure",
                   },
                   {
-                    name: STAGE_NO_MUTATION_STEP_NAME,
+                    name: RETRY_SAFE_STEP_NAME,
                     status: "completed",
                     conclusion: "success",
-                  },
-                  {
-                    name: PROMOTE_STEP_NAME,
-                    status: "completed",
-                    conclusion: "skipped",
-                  },
-                  {
-                    name: PROMOTE_NO_MUTATION_STEP_NAME,
-                    status: "completed",
-                    conclusion: "skipped",
                   },
                 ],
               },
@@ -2163,43 +2119,36 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   }
 });
 
-test("an acknowledged stage with a failed state write requires reconciliation", async () => {
+test("an acknowledged stage with a failed retry marker write requires reconciliation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "release-vercel-acknowledged-"));
   try {
-    const stateFile = join(dir, "state", "fitness.json");
+    const retryMarker = join(dir, "retry-safe");
     const summaryFile = join(dir, "summary", "fitness.json");
     const config = {
       app: fitnessApp,
       sha,
       projectConfig,
       recordsContract: 6,
-      stateFile,
+      retryMarker,
+      tempBase: dir,
       summaryFile,
     };
     const harness = mockReleaseHarness();
-    await releaseVercelInCi({ ...config, phase: "check" }, harness);
     await assert.rejects(
-      releaseVercelInCi(
-        { ...config, phase: "stage" },
-        {
-          ...harness,
-          vercel: async (path, method, body) => {
-            const response = await harness.vercel(path, method, body);
-            if (method === "POST" && path === "/v13/deployments") {
-              await rm(stateFile);
-              await mkdir(stateFile, { mode: 0o700 });
-            }
-            return response;
-          },
+      releaseVercelInCi(config, {
+        ...harness,
+        vercel: async (path, method, body) => {
+          const response = await harness.vercel(path, method, body);
+          if (method === "POST" && path === "/v13/deployments") {
+            await mkdir(retryMarker, { mode: 0o700 });
+          }
+          return response;
         },
-      ),
-      { code: "INVALID_INPUT" },
+      }),
+      { code: "STAGE_FAILED" },
     );
     assert.equal(harness.posts.length, 1);
-    await assert.rejects(
-      readFile(join(dir, "state", "fitness-stage-no-mutation")),
-      { code: "ENOENT" },
-    );
+    await assert.rejects(readFile(retryMarker), { code: "EISDIR" });
     const summary = JSON.parse(await readFile(summaryFile, "utf8"));
     assert.equal(summary.mutationUncertain, true);
   } finally {

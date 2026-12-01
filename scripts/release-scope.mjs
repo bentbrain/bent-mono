@@ -504,10 +504,23 @@ async function main() {
   const result = isAppAffected(options["--app"], base, options["--head"]);
   console.log(JSON.stringify(result));
   if (options["--github-output"]) {
+    const verifiedBase =
+      !result.affected && SHA.test(result.base ?? "")
+        ? execFileSync(
+            "git",
+            ["rev-parse", "--verify", `${result.base}^{commit}`],
+            {
+              cwd: DEFAULT_ROOT,
+              encoding: "utf8",
+            },
+          ).trim()
+        : "";
+    if (!result.affected && verifiedBase !== result.base)
+      throw new Error("The deployed commit is missing from the checkout.");
     appendFileSync(
       options["--github-output"],
       `affected=${result.affected ? "true" : "false"}\n` +
-        `base_sha=${result.base ?? ""}\n` +
+        `base_sha=${verifiedBase}\n` +
         `reason=${result.reason}\n`,
     );
   }

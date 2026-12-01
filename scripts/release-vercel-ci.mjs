@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import {
-  appendFile,
   chmod,
   lstat,
   mkdir,
@@ -12,7 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAppAffected, loadApplications } from "./release-scope.mjs";
+import deployments from "../deployments.json" with { type: "json" };
+import { isAppAffected } from "./release-scope.mjs";
 import {
   fitnessRecordsContract,
   isProductionGitDeployment,
@@ -30,6 +30,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const REPOSITORY = "bentbrain/bent-mono";
 export const DEPLOY_WORKFLOW_FILE = "deploy-vercel.yml";
 export const STAGE_STEP_NAME = "Stage candidate deployment";
+export const RELEASE_STEP_NAME = "Release affected application";
+export const RETRY_SAFE_STEP_NAME = "Confirm release can retry safely";
 export const STAGE_NO_MUTATION_STEP_NAME = "Confirm no stage mutation was sent";
 export const PROMOTE_STEP_NAME = "Promote qualified deployment";
 export const PROMOTE_NO_MUTATION_STEP_NAME =
@@ -72,7 +74,6 @@ const OAUTH_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const UNLISTED_OAUTH_CLIENT = "release-check-unlisted-client";
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
 const PENDING_ALIAS_STATUSES = new Set(["pending", "in-progress", "queued"]);
-const VALID_PHASES = new Set(["all", "check", "stage", "qualify", "promote"]);
 
 export function normalizeHttpsOrigin(value) {
   if (typeof value !== "string" || !value) return null;
@@ -751,13 +752,7 @@ async function resolveServedSha({
   }
 }
 
-const ALLOWED_STATUSES = new Set([
-  "deploy-required",
-  "staged",
-  "qualified",
-  "promoted",
-  "skipped",
-]);
+const ALLOWED_STATUSES = new Set(["promoted", "skipped"]);
 const ALLOWED_REASONS = new Set([
   "already deployed at head",
   "application inputs unchanged",
@@ -816,43 +811,6 @@ export function formatPublicResult(result) {
         }),
     ...(safeLive ? { live: safeLive } : {}),
   };
-}
-
-async function assertPrivateFile(target) {
-  let info;
-  try {
-    info = await lstat(target);
-  } catch (error) {
-    if (error?.code === "ENOENT") return false;
-    throw error;
-  }
-  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    fail("INVALID_INPUT", "Release state file must be a private regular file.");
-  }
-  return true;
-}
-
-async function writePrivateJson(filePath, data) {
-  const target = resolve(filePath);
-  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  await assertPrivateFile(target);
-  await writeFile(target, JSON.stringify(data, null, 2) + "\n", {
-    mode: 0o600,
-  });
-  await chmod(target, 0o600);
-}
-
-async function readPrivateJson(filePath) {
-  const target = resolve(filePath);
-  const exists = await assertPrivateFile(target);
-  if (!exists) {
-    fail("INVALID_INPUT", "Missing required release phase state file.");
-  }
-  try {
-    return JSON.parse(await readFile(target, "utf8"));
-  } catch {
-    fail("INVALID_INPUT", "Malformed release phase state file.");
-  }
 }
 
 function parsePositiveInt(value) {
@@ -926,6 +884,19 @@ function stepConfirmedNoMutation(job, stepName) {
 
 function isNonMutatingJobFailure(job) {
   if (!Array.isArray(job?.steps) || job.steps.length === 0) return false;
+  const releaseSteps = job.steps.filter(
+    (step) => step?.name === RELEASE_STEP_NAME,
+  );
+  if (releaseSteps.length > 0) {
+    if (releaseSteps.length !== 1 || releaseSteps[0].status !== "completed")
+      return false;
+    const { conclusion } = releaseSteps[0];
+    return (
+      conclusion === "skipped" ||
+      (conclusion === "failure" &&
+        stepConfirmedNoMutation(job, RETRY_SAFE_STEP_NAME))
+    );
+  }
   const stageSteps = job.steps.filter((step) => step?.name === STAGE_STEP_NAME);
   const promoteSteps = job.steps.filter(
     (step) => step?.name === PROMOTE_STEP_NAME,
@@ -1501,16 +1472,14 @@ async function inspectFirstReleaseInventory({
   return empty;
 }
 
-function noMutationMarkerPath(stateFile, appName, phaseName) {
-  return stateFile
-    ? join(dirname(resolve(stateFile)), `${appName}-${phaseName}-no-mutation`)
-    : null;
+async function markRetrySafe(retryMarker) {
+  if (retryMarker)
+    await writeFile(retryMarker, "retry-safe\n", { mode: 0o600 });
 }
 
-async function createPrivateWorkDir(stateFile, tempBase, appName) {
-  const base = stateFile ? dirname(resolve(stateFile)) : tempBase;
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  const workDir = await mkdtemp(join(base, `release-vercel-${appName}-`));
+async function createPrivateWorkDir(tempBase, appName) {
+  await mkdir(tempBase, { recursive: true, mode: 0o700 });
+  const workDir = await mkdtemp(join(tempBase, `release-vercel-${appName}-`));
   await chmod(workDir, 0o700);
   return workDir;
 }
@@ -1523,7 +1492,6 @@ async function runCheckPhase(
     force = false,
     recordsContract,
     summaryFile,
-    stateFile,
     currentRunId = null,
     currentRunAttempt = 1,
     eventName = "",
@@ -1657,9 +1625,6 @@ async function runCheckPhase(
         ? { expectedPriorFirstReleaseIds }
         : {}),
     };
-    if (stateFile) {
-      await writePrivateJson(stateFile, state);
-    }
     await writeSanitizedSummary(summaryFile, {
       app: app.name,
       sha,
@@ -1676,15 +1641,6 @@ async function runCheckPhase(
       shouldDeploy: true,
       shouldStage: !resumableCandidateId,
       state,
-      project,
-      result: formatPublicResult({
-        app: app.name,
-        sha,
-        previousProductionId: liveProductionId,
-        previousProductionSha: state.previousProductionSha,
-        ...(resumableCandidateId ? { deploymentId: resumableCandidateId } : {}),
-        status: "deploy-required",
-      }),
     };
   } catch (error) {
     const safeError = classifyError(error, "scope-checked");
@@ -1712,13 +1668,13 @@ async function runStagePhase(
     projectConfig,
     recordsContract,
     summaryFile,
-    stateFile,
-    state: initialState,
+    state,
     currentRunId = null,
     currentRunAttempt = 1,
     eventName = "",
     reconciledRun = "",
     tempBase = process.env.RUNNER_TEMP || tmpdir(),
+    retryMarker,
   },
   {
     vercel = vercelApi,
@@ -1741,7 +1697,6 @@ async function runStagePhase(
     maxJobLookups,
   });
 
-  const state = initialState ?? (await readPrivateJson(stateFile));
   if (state?.app !== app.name || state?.sha !== sha) {
     fail("INVALID_INPUT", "Release state does not match target app or commit.");
   }
@@ -1752,9 +1707,8 @@ async function runStagePhase(
     state.expectedPriorFirstReleaseIds,
   );
 
-  const workDir = await createPrivateWorkDir(stateFile, tempBase, app.name);
+  const workDir = await createPrivateWorkDir(tempBase, app.name);
   const stageJournal = join(workDir, `${app.name}-stage.journal.jsonl`);
-  const noMutationMarker = noMutationMarkerPath(stateFile, app.name, "stage");
   let stagedDeploymentId = null;
 
   const recordSummary = (status, mutationUncertain, errorCode, phase) =>
@@ -1773,9 +1727,7 @@ async function runStagePhase(
     });
 
   try {
-    if (noMutationMarker) {
-      await rm(noMutationMarker, { force: true });
-    }
+    if (retryMarker) await rm(retryMarker, { force: true });
     await recordSummary("in-progress", true, undefined, "stage-intent");
     const stageReport = await releaseVercel(
       {
@@ -1797,31 +1749,14 @@ async function runStagePhase(
       );
     }
 
-    const nextState = { ...state, stagedDeploymentId };
-    if (stateFile) {
-      await writePrivateJson(stateFile, nextState);
-    }
     await recordSummary("in-progress", false, undefined, "stage-accepted");
-    return {
-      state: nextState,
-      result: formatPublicResult({
-        app: app.name,
-        sha,
-        previousProductionId: liveProductionId,
-        previousProductionSha: state.previousProductionSha ?? null,
-        deploymentId: stagedDeploymentId,
-        status: "staged",
-      }),
-    };
+    await markRetrySafe(retryMarker);
+    return { ...state, stagedDeploymentId };
   } catch (error) {
     const safeError = classifyError(error, "stage-intent");
     const journalAbsent = await isJournalAbsent(stageJournal);
     const unresolved = !journalAbsent;
-    if (journalAbsent && noMutationMarker) {
-      await writeFile(noMutationMarker, "stage-preflight-only\n", {
-        mode: 0o600,
-      });
-    }
+    if (journalAbsent) await markRetrySafe(retryMarker);
     await recordSummary("failed", unresolved, safeError.code, "stage-intent");
     throw safeError;
   } finally {
@@ -1836,9 +1771,7 @@ async function runQualifyPhase(
     projectConfig,
     recordsContract,
     summaryFile,
-    stateFile,
-    state: initialState,
-    project: initialProject,
+    state,
     currentRunId = null,
     currentRunAttempt = 1,
   },
@@ -1856,7 +1789,6 @@ async function runQualifyPhase(
   } = {},
 ) {
   validateReleaseBasics(app, sha);
-  const state = initialState ?? (await readPrivateJson(stateFile));
   if (
     state?.app !== app.name ||
     state?.sha !== sha ||
@@ -1899,11 +1831,9 @@ async function runQualifyPhase(
     phase = "staged-ready";
     await recordSummary("in-progress");
 
-    const project =
-      initialProject ??
-      (await vercel(
-        `/v9/projects/${projectConfig.projectId}?rollbackInfo=true`,
-      ));
+    const project = await vercel(
+      `/v9/projects/${projectConfig.projectId}?rollbackInfo=true`,
+    );
 
     const inspectReport = await releaseVercel(
       {
@@ -1937,22 +1867,8 @@ async function runQualifyPhase(
       runtimeQualified: true,
       checks,
     };
-    const nextState = { ...state, receipt };
-    if (stateFile) {
-      await writePrivateJson(stateFile, nextState);
-    }
     await recordSummary("in-progress");
-    return {
-      state: nextState,
-      result: formatPublicResult({
-        app: app.name,
-        sha,
-        previousProductionId: liveProductionId,
-        previousProductionSha: state.previousProductionSha ?? null,
-        deploymentId: stagedDeploymentId,
-        status: "qualified",
-      }),
-    };
+    return { ...state, receipt };
   } catch (error) {
     const safeError = classifyError(error, phase);
     await recordSummary("failed", safeError.code);
@@ -1967,13 +1883,13 @@ async function runPromotePhase(
     projectConfig,
     recordsContract,
     summaryFile,
-    stateFile,
-    state: initialState,
+    state,
     currentRunId = null,
     currentRunAttempt = 1,
     eventName = "",
     reconciledRun = "",
     tempBase = process.env.RUNNER_TEMP || tmpdir(),
+    retryMarker,
   },
   {
     vercel = vercelApi,
@@ -2000,7 +1916,6 @@ async function runPromotePhase(
     maxJobLookups,
   });
 
-  const state = initialState ?? (await readPrivateJson(stateFile));
   if (
     state?.app !== app.name ||
     state?.sha !== sha ||
@@ -2018,9 +1933,8 @@ async function runPromotePhase(
     state.expectedPriorFirstReleaseIds,
   );
 
-  const workDir = await createPrivateWorkDir(stateFile, tempBase, app.name);
+  const workDir = await createPrivateWorkDir(tempBase, app.name);
   const promoteJournal = join(workDir, `${app.name}-promote.journal.jsonl`);
-  const noMutationMarker = noMutationMarkerPath(stateFile, app.name, "promote");
   let phase = "promote-intent";
 
   const recordSummary = (status, mutationUncertain, errorCode) =>
@@ -2039,9 +1953,7 @@ async function runPromotePhase(
     });
 
   try {
-    if (noMutationMarker) {
-      await rm(noMutationMarker, { force: true });
-    }
+    if (retryMarker) await rm(retryMarker, { force: true });
     await recordSummary("in-progress", true);
     await releaseVercel(
       {
@@ -2087,11 +1999,7 @@ async function runPromotePhase(
     const safeError = classifyError(error, phase);
     const journalAbsent = await isJournalAbsent(promoteJournal);
     const unresolved = !journalAbsent;
-    if (journalAbsent && noMutationMarker) {
-      await writeFile(noMutationMarker, "promote-preflight-only\n", {
-        mode: 0o600,
-      });
-    }
+    if (journalAbsent) await markRetrySafe(retryMarker);
     await recordSummary("failed", unresolved, safeError.code);
     throw safeError;
   } finally {
@@ -2106,23 +2014,19 @@ export async function releaseVercelInCi(
     app,
     sha,
     projectConfig,
-    phase = "all",
     force = false,
     recordsContract,
     summaryFile,
-    stateFile,
     currentRunId = null,
     currentRunAttempt = 1,
     eventName = "",
     reconciledRun = "",
     tempBase = process.env.RUNNER_TEMP || tmpdir(),
+    retryMarker,
     repoRoot = root,
   },
   deps = {},
 ) {
-  if (!VALID_PHASES.has(phase)) {
-    fail("INVALID_INPUT", "Invalid release phase.");
-  }
   const commonInput = {
     app,
     sha,
@@ -2130,47 +2034,34 @@ export async function releaseVercelInCi(
     force,
     recordsContract,
     summaryFile,
-    stateFile,
     currentRunId,
     currentRunAttempt,
     eventName,
     reconciledRun,
     tempBase,
+    retryMarker,
     repoRoot,
   };
 
-  if (phase === "check") {
-    const checked = await runCheckPhase(commonInput, deps);
-    return checked.result;
-  }
-  if (phase === "stage") {
-    const staged = await runStagePhase(commonInput, deps);
-    return staged.result;
-  }
-  if (phase === "qualify") {
-    const qualified = await runQualifyPhase(commonInput, deps);
-    return qualified.result;
-  }
-  if (phase === "promote") {
-    return runPromotePhase(commonInput, deps);
-  }
-
+  await markRetrySafe(retryMarker);
   const checked = await runCheckPhase(commonInput, deps);
   if (!checked.shouldDeploy) {
     return checked.result;
   }
   const staged = checked.shouldStage
     ? await runStagePhase({ ...commonInput, state: checked.state }, deps)
-    : { state: checked.state };
+    : checked.state;
   const qualified = await runQualifyPhase(
-    { ...commonInput, state: staged.state, project: checked.project },
+    { ...commonInput, state: staged },
     deps,
   );
-  return runPromotePhase({ ...commonInput, state: qualified.state }, deps);
+  return runPromotePhase({ ...commonInput, state: qualified }, deps);
 }
 
 function parseArgs(argv) {
-  const options = { force: false, phase: "all" };
+  const options = { force: false };
+  const usage =
+    "Usage: node scripts/release-vercel-ci.mjs --app <name> [--summary-file <file>] [--reconciled-run <run-attempt>] [--force]";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--force") {
@@ -2178,52 +2069,25 @@ function parseArgs(argv) {
       continue;
     }
     if (
-      ![
-        "--app",
-        "--phase",
-        "--state-file",
-        "--summary-file",
-        "--reconciled-run",
-        "--github-output",
-      ].includes(arg) ||
+      !["--app", "--summary-file", "--reconciled-run"].includes(arg) ||
       !argv[i + 1] ||
       options[arg]
-    ) {
-      fail(
-        "INVALID_INPUT",
-        "Usage: node scripts/release-vercel-ci.mjs --app <name> [--phase all|check|stage|qualify|promote] [--state-file <file>] [--summary-file <file>] [--reconciled-run <run-attempt>] [--github-output <file>] [--force]",
-      );
-    }
+    )
+      fail("INVALID_INPUT", usage);
     options[arg] = argv[++i];
   }
-  const phase = options["--phase"] ?? "all";
-  if (!options["--app"] || !VALID_PHASES.has(phase)) {
-    fail(
-      "INVALID_INPUT",
-      "Usage: node scripts/release-vercel-ci.mjs --app <name> [--phase all|check|stage|qualify|promote] [--state-file <file>] [--summary-file <file>] [--reconciled-run <run-attempt>] [--github-output <file>] [--force]",
-    );
-  }
-  if (phase !== "all" && !options["--state-file"]) {
-    fail(
-      "INVALID_INPUT",
-      "Phased execution requires --state-file <private-file>.",
-    );
-  }
+  if (!options["--app"]) fail("INVALID_INPUT", usage);
   return {
     app: options["--app"],
-    phase,
-    stateFile: options["--state-file"],
     summaryFile: options["--summary-file"],
-    reconciledRun: options["--reconciled-run"] ?? "",
-    githubOutput: options["--github-output"],
+    reconciledRun: options["--reconciled-run"],
     force: options.force,
   };
 }
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const applications = loadApplications(root);
-  const app = applications.find(
+  const app = deployments.applications.find(
     (item) => item.name === options.app && item.platform === "vercel",
   );
   if (!app) {
@@ -2271,9 +2135,13 @@ async function main() {
       app,
       sha,
       projectConfig,
-      phase: options.phase,
       force: options.force,
-      stateFile: options.stateFile,
+      ...(inActions && process.env.RELEASE_WORK_DIR
+        ? {
+            tempBase: process.env.RELEASE_WORK_DIR,
+            retryMarker: join(process.env.RELEASE_WORK_DIR, "retry-safe"),
+          }
+        : {}),
       summaryFile: options.summaryFile,
       currentRunId,
       currentRunAttempt,
@@ -2283,17 +2151,6 @@ async function main() {
     },
     { checkout },
   );
-  if (options.phase === "check" && options.githubOutput) {
-    const shouldDeploy = result.status === "deploy-required" ? "true" : "false";
-    const shouldStage =
-      result.status === "deploy-required" && !result.deploymentId
-        ? "true"
-        : "false";
-    await appendFile(
-      options.githubOutput,
-      `should_deploy=${shouldDeploy}\nshould_stage=${shouldStage}\n`,
-    );
-  }
   console.log(JSON.stringify(formatPublicResult(result)));
 }
 
