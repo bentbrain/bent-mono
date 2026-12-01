@@ -1,4 +1,8 @@
-import { runningContract, runCopy } from "@bent/fitness-contracts/running";
+import {
+  runningContract,
+  runCopy,
+  runStepCount,
+} from "@bent/fitness-contracts/running";
 import { sessionName } from "@bent/fitness-contracts/week";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useEffect, useState } from "react";
@@ -323,15 +327,17 @@ function DayPanel({
             </>
           ) : plan.type === "run" ? (
             <>
-              <p>
-                {plan.run ? `${plan.run.steps.length} run steps` : runCopy.easy}
-              </p>
+              <p>{plan.run ? runStepCount(plan.run) : runCopy.easy}</p>
               <div className="now-actions">
                 <Button
                   className="bent-button bent-button--primary"
                   render={<Link to="/run" search={dateSearch(day, today)} />}
                 >
-                  {plan.run || day > today ? "View run plan" : "Record run"}
+                  {plan.run ||
+                  day > today ||
+                  (day === today && sync.storedContract >= runningContract)
+                    ? "View run plan"
+                    : "Record run"}
                 </Button>
               </div>
             </>
@@ -343,12 +349,19 @@ function DayPanel({
                   : "No training days are scheduled. Choose days in Repeating week."}
               </p>
               {day >= today && sync.storedContract >= runningContract && (
-                <Button
-                  appearance="outline"
-                  render={<Link to="/run" search={dateSearch(day, today)} />}
-                >
-                  {runCopy.schedule}
-                </Button>
+                <div className="now-actions">
+                  <Button
+                    appearance="outline"
+                    render={
+                      <Link
+                        to="/run"
+                        search={{ ...dateSearch(day, today), editPlan: true }}
+                      />
+                    }
+                  >
+                    {runCopy.schedule}
+                  </Button>
+                </div>
               )}
               {next}
               {day <= today && (

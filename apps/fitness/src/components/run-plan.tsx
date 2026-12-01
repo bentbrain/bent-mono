@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@bent/ui/sdk/button";
 import { sameData, settingsId } from "@bent/fitness-contracts/domain";
 import {
   blankRunStep,
   duplicateRunStep,
+  maximumRunSteps,
   moveRunStep,
   parseRunPlan,
   runCopy,
   runDraft,
+  runDistanceGoal,
   runStepDetail,
   runWeekday,
 } from "@bent/fitness-contracts/running";
@@ -20,14 +22,20 @@ import { useAccount } from "./account-context";
 import { ChoiceField, TextField } from "./fields";
 
 export function RunSteps({ run }: { run: StructuredRun }) {
+  const distance = runDistanceGoal(run);
   return (
-    <ol className="steps">
-      {run.steps.map((step, index) => (
-        <li key={index}>
-          <strong>{step.name}</strong> · {runStepDetail(step)}
-        </li>
-      ))}
-    </ol>
+    <>
+      {distance !== undefined && (
+        <p className="subtitle">{distance / 1000} km total</p>
+      )}
+      <ol className="steps">
+        {run.steps.map((step, index) => (
+          <li key={index}>
+            <strong>{step.name}</strong> · {runStepDetail(step)}
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -50,6 +58,15 @@ export function RunPlanEditor({
   );
   const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
   const [error, setError] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  function changeSteps(steps: RunStepDraft[], focus?: RunStepDraft) {
+    setDraft((current) => ({ ...current, steps }));
+    if (focus)
+      requestAnimationFrame(() => document.getElementById(focus.id)?.focus());
+  }
   function update(index: number, patch: Partial<RunStepDraft>) {
     setDraft((current) => ({
       ...current,
@@ -86,12 +103,14 @@ export function RunPlanEditor({
       className="card form-grid run-plan-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        const result = parseRunPlan(draft.name, draft.steps);
+        const result = parseRunPlan(draft.name, draft.steps, draft.distance);
         if (result.run) save(result.run);
         else setError(result.error);
       }}
     >
-      <h2>{runCopy.edit}</h2>
+      <h2 ref={heading} tabIndex={-1} data-page-focus>
+        {run ? runCopy.edit : runCopy.schedule}
+      </h2>
       <TextField
         label={runCopy.name}
         required
@@ -104,121 +123,141 @@ export function RunPlanEditor({
         value={repeat ? "weekly" : "once"}
         items={[
           { value: "once", label: runCopy.once },
-          { value: "weekly", label: runCopy.repeating },
+          { value: "weekly", label: runCopy.weekly(weekday) },
         ]}
         onValueChange={(value) => setRepeat(value === "weekly")}
       />
+      <TextField
+        label={runCopy.distance}
+        type="number"
+        min={0.001}
+        max={500}
+        step={0.001}
+        value={draft.distance}
+        aria-describedby="run-distance-help"
+        onValueChange={(distance) =>
+          setDraft((current) => ({ ...current, distance }))
+        }
+      />
+      <p className="subtitle" id="run-distance-help">
+        {runCopy.distanceHelp}
+      </p>
       <p className="subtitle">{runCopy.optionalPace}</p>
-      {draft.steps.map((step, index) => (
-        <fieldset className="form-grid run-step-editor" key={step.id}>
-          <legend>Step {index + 1}</legend>
-          <TextField
-            label={runCopy.stepName}
-            value={step.name}
-            required
-            maxLength={80}
-            onValueChange={(name) => update(index, { name })}
-          />
-          <ChoiceField
-            label={runCopy.stepTarget}
-            value={step.metric}
-            items={[
-              { value: "time", label: "Time" },
-              { value: "distance", label: "Distance" },
-            ]}
-            onValueChange={(metric) => {
-              if (metric === "time" || metric === "distance")
-                update(index, { metric, target: "" });
-            }}
-          />
-          <TextField
-            label={step.metric === "time" ? runCopy.seconds : runCopy.metres}
-            type="number"
-            min={1}
-            max={step.metric === "time" ? 14400 : 50000}
-            required
-            value={step.target}
-            onValueChange={(target) => update(index, { target })}
-          />
-          <TextField
-            label={runCopy.fasterPace}
-            value={step.fast}
-            placeholder="4:45"
-            onValueChange={(fast) => update(index, { fast })}
-          />
-          <TextField
-            label={runCopy.slowerPace}
-            value={step.slow}
-            placeholder="5:00"
-            onValueChange={(slow) => update(index, { slow })}
-          />
-          <div className="now-actions">
-            <Button
-              type="button"
-              appearance="outline"
-              disabled={index === 0}
-              onClick={() =>
-                setDraft((current) => ({
-                  ...current,
-                  steps: moveRunStep(current.steps, index, -1),
-                }))
-              }
-            >
-              {runCopy.up}
-            </Button>
-            <Button
-              type="button"
-              appearance="outline"
-              disabled={index + 1 === draft.steps.length}
-              onClick={() =>
-                setDraft((current) => ({
-                  ...current,
-                  steps: moveRunStep(current.steps, index, 1),
-                }))
-              }
-            >
-              {runCopy.down}
-            </Button>
-            <Button
-              type="button"
-              appearance="outline"
-              disabled={draft.steps.length >= 40}
-              onClick={() =>
-                setDraft((current) => ({
-                  ...current,
-                  steps: duplicateRunStep(current.steps, index),
-                }))
-              }
-            >
-              {runCopy.duplicate}
-            </Button>
-            <Button
-              type="button"
-              appearance="outline"
-              disabled={draft.steps.length <= 1}
-              onClick={() =>
-                setDraft((current) => ({
-                  ...current,
-                  steps: current.steps.filter((_, i) => i !== index),
-                }))
-              }
-            >
-              {runCopy.remove}
-            </Button>
-          </div>
-        </fieldset>
-      ))}
+      {draft.steps.map((step, index) => {
+        const label = `Step ${index + 1}`;
+        return (
+          <fieldset
+            className="form-grid run-step-editor"
+            key={step.id}
+            id={step.id}
+            tabIndex={-1}
+          >
+            <legend>{label}</legend>
+            <TextField
+              label={runCopy.stepName}
+              context={label}
+              value={step.name}
+              required
+              maxLength={80}
+              onValueChange={(name) => update(index, { name })}
+            />
+            <ChoiceField
+              label={runCopy.stepTarget}
+              context={label}
+              value={step.metric}
+              items={[
+                { value: "time", label: "Time" },
+                { value: "distance", label: "Distance" },
+              ]}
+              onValueChange={(metric) => {
+                if (metric === "time" || metric === "distance")
+                  update(index, { metric, target: "" });
+              }}
+            />
+            <TextField
+              label={step.metric === "time" ? runCopy.seconds : runCopy.metres}
+              context={label}
+              type="number"
+              min={1}
+              max={step.metric === "time" ? 14400 : 50000}
+              required
+              value={step.target}
+              onValueChange={(target) => update(index, { target })}
+            />
+            <TextField
+              label={runCopy.fasterPace}
+              context={label}
+              value={step.fast}
+              placeholder="4:45"
+              onValueChange={(fast) => update(index, { fast })}
+            />
+            <TextField
+              label={runCopy.slowerPace}
+              context={label}
+              value={step.slow}
+              placeholder="5:00"
+              onValueChange={(slow) => update(index, { slow })}
+            />
+            <div className="now-actions">
+              <Button
+                type="button"
+                appearance="outline"
+                aria-label={`${runCopy.up} (${label})`}
+                disabled={index === 0}
+                onClick={() =>
+                  changeSteps(moveRunStep(draft.steps, index, -1), step)
+                }
+              >
+                {runCopy.up}
+              </Button>
+              <Button
+                type="button"
+                appearance="outline"
+                aria-label={`${runCopy.down} (${label})`}
+                disabled={index + 1 === draft.steps.length}
+                onClick={() =>
+                  changeSteps(moveRunStep(draft.steps, index, 1), step)
+                }
+              >
+                {runCopy.down}
+              </Button>
+              <Button
+                type="button"
+                appearance="outline"
+                aria-label={`${runCopy.duplicate} (${label})`}
+                disabled={draft.steps.length >= maximumRunSteps}
+                onClick={() => {
+                  const steps = duplicateRunStep(draft.steps, index);
+                  changeSteps(steps, steps[index + 1]);
+                }}
+              >
+                {runCopy.duplicate}
+              </Button>
+              <Button
+                type="button"
+                appearance="outline"
+                aria-label={`${runCopy.remove} (${label})`}
+                disabled={draft.steps.length <= 1}
+                onClick={() => {
+                  const steps = draft.steps.filter((_, i) => i !== index);
+                  changeSteps(steps, steps[index] ?? steps[index - 1]);
+                }}
+              >
+                {runCopy.remove}
+              </Button>
+            </div>
+          </fieldset>
+        );
+      })}
       <div className="now-actions">
         <Button
           type="button"
           appearance="outline"
-          disabled={draft.steps.length >= 40}
-          onClick={() =>
-            setDraft((current) => ({
-              ...current,
-              steps: [...current.steps, blankRunStep()],
-            }))
-          }
+          disabled={draft.steps.length >= maximumRunSteps}
+          onClick={() => {
+            const step = blankRunStep();
+            changeSteps([...draft.steps, step], step);
+          }}
         >
           {runCopy.add}
         </Button>
@@ -230,7 +269,7 @@ export function RunPlanEditor({
         </Button>
         {(repeat ? weekly : dated) && (
           <Button type="button" appearance="outline" onClick={() => save(null)}>
-            {runCopy.clear}
+            {repeat ? runCopy.clear : runCopy.reset}
           </Button>
         )}
         <Button type="button" appearance="outline" onClick={onClose}>

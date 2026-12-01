@@ -375,20 +375,23 @@ export function saveRunPlan(
     if (settings.schedule[index] === "strength")
       return { error: runCopy.weeklyStrength };
     const weeklyRuns = { ...settings.weeklyRuns };
-    if (run) weeklyRuns[weekday] = run;
-    else delete weeklyRuns[weekday];
+    if (run) {
+      weeklyRuns[weekday] = run;
+      delete dayPlans[day];
+    } else {
+      delete weeklyRuns[weekday];
+    }
     next = {
       ...settings,
+      dayPlans,
       weeklyRuns: Object.keys(weeklyRuns).length ? weeklyRuns : undefined,
       schedule: run
         ? settings.schedule.map((type, i) => (i === index ? "run" : type))
         : settings.schedule,
     };
-    if (run && dayPlans[day]?.type === "rest") delete dayPlans[day];
   } else {
-    dayPlans[day] = run
-      ? { type: "run", routine: null, run }
-      : { type: "run", routine: null };
+    if (run) dayPlans[day] = { type: "run", routine: null, run };
+    else delete dayPlans[day];
     next = { ...settings, dayPlans };
   }
   const result = settingsSchema.safeParse(next);

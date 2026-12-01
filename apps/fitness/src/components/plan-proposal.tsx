@@ -16,20 +16,12 @@ import type { StoredPlan } from "@bent/fitness-contracts/proposal";
 import { decidePlanProposal, planProposal } from "../server/proposals";
 import { useAccount } from "./account-context";
 import { ExerciseThumb, prescriptionText, writtenLabel } from "./exercises";
+import { weekdays } from "@bent/fitness-contracts/running";
 import { RunSteps } from "./run-plan";
 import { Icon } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 
 type Review = Awaited<ReturnType<typeof planProposal>>;
-const weekdays = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
 const dayTypes = { strength: "Strength", run: "Run", rest: "Rest" } as const;
 
 /** Loads the pending proposal; `null` until it has loaded. */
@@ -164,6 +156,10 @@ export function ProposalScreen() {
   const blocked = !check?.ok;
   const unsaved = sync.pending > 0;
   const changes = check?.changes ?? [];
+  const acceptText =
+    plan.routines || plan.schedule
+      ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}.`
+      : "Accepting updates your run schedule.";
   return (
     <section
       className="proposal-screen"
@@ -198,14 +194,17 @@ export function ProposalScreen() {
         </>
       )}
       {[
-        ...Object.entries(plan.weeklyRuns ?? {}),
-        ...Object.entries(plan.datedRuns ?? {}).sort(([a], [b]) =>
-          a.localeCompare(b),
-        ),
-      ].map(([when, run]) => (
+        ...weekdays.flatMap((weekday) => {
+          const run = plan.weeklyRuns?.[weekday];
+          return run ? [{ when: `Every ${weekday}`, run }] : [];
+        }),
+        ...Object.entries(plan.datedRuns ?? {})
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([date, run]) => ({ when: formatDate(date), run })),
+      ].map(({ when, run }) => (
         <section className="card proposal-routine" key={when}>
           <h2>{run.name}</h2>
-          <p>{weekdays.includes(when) ? `Every ${when}` : formatDate(when)}</p>
+          <p>{when}</p>
           <RunSteps run={run} />
         </section>
       ))}
@@ -315,11 +314,7 @@ export function ProposalScreen() {
         </div>
       )}
       <div className="finish-bar">
-        <p>
-          {plan.routines || plan.schedule
-            ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}.`
-            : "Accepting updates your run schedule."}
-        </p>
+        <p>{acceptText}</p>
         {unsaved && <p>Finish saving your changes before accepting.</p>}
         <div className="proposal-actions">
           {decided ? (
@@ -334,7 +329,7 @@ export function ProposalScreen() {
               <Button
                 appearance="primary"
                 disabled={busy || blocked || unsaved || !check}
-                data-agent-confirm="Replaces your routines, repeating week and planned sessions with this proposed plan"
+                data-agent-confirm={acceptText}
                 onClick={() =>
                   check &&
                   void decide({

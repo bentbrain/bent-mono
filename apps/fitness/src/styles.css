@@ -2851,6 +2851,14 @@ small,
 .form-grid h2 {
   margin-bottom: 0;
 }
+.run-plan-editor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 680px) {
+  .run-plan-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .run-plan-editor > :is(.run-step-editor, .subtitle, .now-actions),
 .run-step-editor > .now-actions {
   grid-column: 1 / -1;
@@ -2865,6 +2873,9 @@ small,
 .run-step-editor legend {
   padding-inline: 6px;
   font-weight: 650;
+}
+.run-plan-editor > .now-actions {
+  margin-bottom: 0;
 }
 .run-plan-actions {
   margin-block: 14px;

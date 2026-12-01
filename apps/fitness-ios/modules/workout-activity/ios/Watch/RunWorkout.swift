@@ -13,6 +13,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   @Published private(set) var seconds = 0.0
   @Published private(set) var metres = 0.0
   @Published private(set) var paceFeedback: String?
+  @Published private(set) var halfway: HalfwayTracking?
   @Published private(set) var progress = RunProgress()
   @Published var voice = UserDefaults.standard.object(forKey: "runVoice") as? Bool ?? true {
     didSet {
@@ -27,6 +28,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var builder: HKLiveWorkoutBuilder?
   private var clock: Task<Void, Never>?
   private var collecting = false
+  private var lastInstructionSeconds = 0.0
+  private let halfwayCue = "You're halfway through your planned run distance."
 
   var step: RunPlan.Step? {
     guard let steps = plan?.run.steps, steps.indices.contains(progress.index) else { return nil }
@@ -64,7 +67,9 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       builder = live
       plan = run
       progress = RunProgress()
+      halfway = run.distanceGoalMetres.map { HalfwayTracking(goalMetres: $0) }
       seconds = 0
+      lastInstructionSeconds = 0
       metres = 0
       paused = false
       let start = Date()
@@ -95,14 +100,27 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   func nextStep() {
+    advance(afterHalfway: false)
+  }
+
+  private func advance(afterHalfway: Bool) {
     guard collecting, !saving, !paused else { return }
     paceFeedback = nil
     progress.advance(seconds: seconds, metres: metres)
     if step == nil {
-      finish()
+      instruction(afterHalfway ? "\(halfwayCue) Run steps complete." : "Run steps complete.")
     } else {
-      announceStep()
+      announceStep(afterHalfway: afterHalfway)
     }
+  }
+
+  func toggleHalfwayTracking() {
+    guard collecting, !saving, var tracker = halfway, !tracker.announced else { return }
+    // Attribute everything measured so far to the leg being left.
+    let reached = tracker.observe(currentDistance())
+    if !reached { tracker.togglePause() }
+    halfway = tracker
+    if reached { announceHalfway() }
   }
 
   func finish() {
@@ -119,10 +137,23 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
   }
 
-  private func announceStep() {
+  private func announceStep(afterHalfway: Bool = false) {
     guard let step else { return }
+    instruction(afterHalfway ? "\(halfwayCue) \(step.instruction)" : step.instruction)
+  }
+
+  private func announceHalfway() {
+    instruction(halfwayCue)
+  }
+
+  private func instruction(_ text: String) {
+    lastInstructionSeconds = seconds
     WKInterfaceDevice.current().play(.notification)
-    say(step.instruction)
+    say(text)
+  }
+
+  private func currentDistance() -> Double {
+    max(metres, builder?.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0)
   }
 
   private func say(_ text: String) {
@@ -136,12 +167,16 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   private func updateProgress() {
-    guard collecting, !paused, !saving, let builder, let step else { return }
+    guard collecting, !paused, !saving, let builder else { return }
     seconds = max(seconds, builder.elapsedTime(at: .now))
-    metres = max(metres, builder.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0)
-    if progress.remaining(step, seconds: seconds, metres: metres) <= 0 {
-      nextStep()
-    } else if let cue = progress.paceCue(step, seconds: seconds, metres: metres) {
+    metres = currentDistance()
+    let reachedHalfway = halfway?.observe(metres) ?? false
+    if let step, progress.remaining(step, seconds: seconds, metres: metres) <= 0 {
+      advance(afterHalfway: reachedHalfway)
+    } else if reachedHalfway {
+      announceHalfway()
+    } else if seconds - lastInstructionSeconds >= 6,
+      let step, let cue = progress.paceCue(step, seconds: seconds, metres: metres) {
       paceFeedback = cue.rawValue
       say(cue.rawValue)
     }
@@ -154,6 +189,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     builder = nil
     plan = nil
     paceFeedback = nil
+    halfway = nil
     paused = false
     saving = false
     collecting = false
@@ -236,6 +272,11 @@ struct RunWorkoutView: View {
           .font(.footnote)
           .monospacedDigit()
       }
+    } else {
+      Text("Run steps complete").font(.headline)
+      Text("\((run.metres / 1000).formatted(.number.precision(.fractionLength(2)))) km")
+        .font(.footnote)
+        .monospacedDigit()
     }
     if let feedback = run.paceFeedback { Text(feedback).font(.footnote) }
     if run.saving {
@@ -244,6 +285,15 @@ struct RunWorkoutView: View {
       Button(run.paused ? "Resume run" : "Pause run") { run.pauseOrResume() }
       if run.progress.index + 1 < plan.run.steps.count {
         Button("Next step") { run.nextStep() }.disabled(run.paused)
+      }
+      if let halfway = run.halfway {
+        if halfway.announced {
+          Text("Halfway reached").font(.footnote)
+        } else {
+          Button(halfway.paused ? "Resume halfway tracking" : "Pause halfway tracking") {
+            run.toggleHalfwayTracking()
+          }
+        }
       }
       Button("Finish run", role: .destructive) { confirmFinish = true }
         .confirmationDialog("Finish this run?", isPresented: $confirmFinish) {

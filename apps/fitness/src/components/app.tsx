@@ -190,7 +190,9 @@ function Account({ owner }: { owner: string }) {
       // Move focus to the new page heading after in-app navigation.
       router.subscribe("onRendered", (event) => {
         if (!event.pathChanged || !event.fromLocation) return;
-        const heading = document.querySelector(".content h1");
+        const heading =
+          document.querySelector(".content [data-page-focus]") ??
+          document.querySelector(".content h1");
         if (heading instanceof HTMLElement) {
           heading.tabIndex = -1;
           heading.focus({ preventScroll: true });

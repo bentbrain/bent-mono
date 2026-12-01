@@ -394,9 +394,7 @@ export function reviewPlan(
     };
   const base: Settings = { ...current };
   delete base.customExercises;
-  // The plan's own routines get the full plan checks. Earlier dated plans
-  // stay as the owner recorded them and only need to remain valid settings.
-  const check = checkPlan({
+  const candidate = {
     ...base,
     ...plan.profile,
     ...(plan.goal === undefined ? {} : { goal: plan.goal }),
@@ -407,13 +405,16 @@ export function reviewPlan(
     schedule,
     ...(weeklyRuns === undefined ? {} : { weeklyRuns }),
     routines: routines ?? current.routines,
-    dayPlans: {},
-  });
-  if (!check.ok) return check;
-  const merged = settingsSchema.safeParse({
-    ...check.settings,
     dayPlans: datedPlans,
-  });
+  };
+  // Validate the prescriptions in proposed routines. A running-only edit
+  // keeps the account's established strength prescriptions.
+  const check = plan.routines
+    ? checkPlan({ ...candidate, dayPlans: {} })
+    : undefined;
+  if (check && !check.ok) return check;
+  const warnings = check?.warnings ?? [];
+  const merged = settingsSchema.safeParse(candidate);
   if (!merged.success)
     return {
       ok: false,
@@ -421,9 +422,9 @@ export function reviewPlan(
         path: issue.path.map(String).join("."),
         message: issue.message,
       })),
-      warnings: check.warnings,
+      warnings,
     };
-  return { ok: true, settings: merged.data, warnings: check.warnings };
+  return { ok: true, settings: merged.data, warnings };
 }
 
 const experienceNames = {

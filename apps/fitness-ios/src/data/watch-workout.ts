@@ -1,3 +1,4 @@
+import { runDistanceGoal } from "@bent/fitness-contracts/running";
 import {
   addDays,
   completedActivity,
@@ -100,6 +101,7 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
               day: plan.day,
               expiresAt: zonedTime(addDays(plan.day, 1), 0, settings.timezone),
               run: plan.info.plan.run,
+              distanceGoalMetres: runDistanceGoal(plan.info.plan.run),
             },
           }
         : {}),

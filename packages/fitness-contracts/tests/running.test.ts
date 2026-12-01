@@ -7,7 +7,12 @@ import {
   settingsSchema,
 } from "../src/domain";
 import { reviewPlan, storePlan } from "../src/proposal";
-import { parseRunPlan, runDraft, structuredRunSchema } from "../src/running";
+import {
+  parseRunPlan,
+  runDraft,
+  runDistanceGoal,
+  structuredRunSchema,
+} from "../src/running";
 import { planWeek, saveRunPlan, weekDays } from "../src/week";
 
 const monday = "2026-11-30";
@@ -81,10 +86,17 @@ test("day overrides win over recurring runs and week reorganisation moves their 
 });
 
 test("a running-only proposal keeps current routines and unrelated dated overrides", () => {
-  const current = {
+  const current = settingsSchema.parse({
     ...settings,
-    dayPlans: { [tuesday]: { type: "rest" as const, routine: null } },
-  };
+    routines: settings.routines.map((routine) => ({
+      ...routine,
+      exercises: routine.exercises.map((exercise) => ({
+        ...exercise,
+        id: "old-movement",
+      })),
+    })),
+    dayPlans: { [tuesday]: { type: "rest", routine: null } },
+  });
   const proposal = storePlan({
     summary: "Progress the distance each week.",
     goal: "Finish a trail relay",
@@ -95,7 +107,7 @@ test("a running-only proposal keeps current routines and unrelated dated overrid
   if (!reviewed.ok) throw new Error(JSON.stringify(reviewed.errors));
   expect(reviewed.settings.routines).toEqual(current.routines);
   expect(reviewed.settings.dayPlans?.[tuesday]).toEqual(
-    current.dayPlans[tuesday],
+    current.dayPlans?.[tuesday],
   );
   expect(scheduled(reviewed.settings, thursday).run).toEqual(intervals);
   expect(scheduled(reviewed.settings, "2026-12-10").run).toEqual(tempo);
@@ -116,4 +128,49 @@ test("a running-only proposal keeps current routines and unrelated dated overrid
     },
   ]);
   expect(blocked.ok).toBe(false);
+});
+
+test("the planned halfway distance can be set for a mixed run or inferred for distance steps", () => {
+  const draft = runDraft(intervals);
+  expect(runDistanceGoal(intervals)).toBeUndefined();
+  expect(
+    parseRunPlan(draft.name, draft.steps, "5.125").run?.distanceGoalMetres,
+  ).toBe(5125);
+  expect(parseRunPlan(draft.name, draft.steps, "5.0004").error).toContain(
+    "three decimal",
+  );
+  const distanceOnly = {
+    ...intervals,
+    steps: intervals.steps.filter((step) => step.metric === "distance"),
+  };
+  expect(runDistanceGoal(distanceOnly)).toBe(400);
+  expect(runDistanceGoal({ ...distanceOnly, distanceGoalMetres: 5000 })).toBe(
+    5000,
+  );
+});
+
+test("converting a dated run to weekly replaces the override and clearing a date restores its repeating plan", () => {
+  const datedRest = settingsSchema.parse({
+    ...settings,
+    dayPlans: { [tuesday]: { type: "rest", routine: null } },
+  });
+  const weekly = saveRunPlan(datedRest, tuesday, monday, [], true, intervals);
+  if ("error" in weekly) throw new Error(weekly.error);
+  expect(scheduled(weekly.settings, tuesday).run).toEqual(intervals);
+  const dated = saveRunPlan(weekly.settings, tuesday, monday, [], false, tempo);
+  if ("error" in dated) throw new Error(dated.error);
+  const reset = saveRunPlan(dated.settings, tuesday, monday, [], false, null);
+  if ("error" in reset) throw new Error(reset.error);
+  expect(scheduled(reset.settings, tuesday).run).toEqual(intervals);
+  const converted = saveRunPlan(
+    dated.settings,
+    tuesday,
+    monday,
+    [],
+    true,
+    tempo,
+  );
+  if ("error" in converted) throw new Error(converted.error);
+  expect(converted.settings.dayPlans?.[tuesday]).toBeUndefined();
+  expect(scheduled(converted.settings, tuesday).run).toEqual(tempo);
 });

@@ -1,3 +1,4 @@
+import { runStepCount } from "@bent/fitness-contracts/running";
 import { z } from "zod";
 import { addDays, completedActivity, localDate, trainingRecords } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
@@ -95,9 +96,7 @@ export function reminderText(
   if (info.plan.type === "run")
     return {
       title: `Today: ${info.name}`,
-      body: info.plan.run
-        ? `${info.plan.run.steps.length} run steps`
-        : "Keep it comfortable enough to talk in sentences.",
+      body: info.plan.run ? runStepCount(info.plan.run) : "Keep it comfortable enough to talk in sentences.",
     };
   if (!restDays) return null;
   return {

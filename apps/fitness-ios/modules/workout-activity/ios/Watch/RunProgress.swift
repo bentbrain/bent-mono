@@ -4,6 +4,7 @@ struct RunPlan: Decodable {
   let scope: String
   let day: String
   let expiresAt: Double
+  let distanceGoalMetres: Int?
   let run: Workout
 
   struct Workout: Decodable {
@@ -26,12 +27,18 @@ struct RunPlan: Decodable {
     let target: Int
     let pace: Pace?
 
+    private static func spokenAmount(_ amount: Int, _ unit: String) -> String {
+      "\(amount) \(unit)\(amount == 1 ? "" : "s")"
+    }
+
     var targetDescription: String {
       switch metric {
+      case .time where target.isMultiple(of: 60):
+        return Self.spokenAmount(target / 60, "minute")
       case .time:
-        return target.isMultiple(of: 60) ? "\(target / 60) minutes" : "\(target) seconds"
+        return Self.spokenAmount(target, "second")
       case .distance:
-        return "\(target) metres"
+        return Self.spokenAmount(target, "metre")
       }
     }
 
@@ -40,7 +47,8 @@ struct RunPlan: Decodable {
       func spokenPace(_ seconds: Int) -> String {
         let remainder = seconds % 60
         let minutes = seconds / 60
-        return remainder == 0 ? "\(minutes) minutes" : "\(minutes) minutes \(remainder) seconds"
+        let base = Self.spokenAmount(minutes, "minute")
+        return remainder == 0 ? base : "\(base) \(Self.spokenAmount(remainder, "second"))"
       }
       return "\(name). \(targetDescription). Aim for \(spokenPace(pace.fast)) to \(spokenPace(pace.slow)) per kilometre."
     }
@@ -106,5 +114,32 @@ struct RunProgress {
     guard cue != lastCue else { return nil }
     lastCue = cue
     return cue
+  }
+}
+
+/// Counts distance toward the cue only. The workout builder still collects the full run.
+struct HalfwayTracking {
+  let halfwayMetres: Double
+  private(set) var paused = false
+  private(set) var announced = false
+  private var previousMetres = 0.0
+  private var countedMetres = 0.0
+
+  init(goalMetres: Int) {
+    halfwayMetres = Double(goalMetres) / 2
+  }
+
+  mutating func observe(_ metres: Double) -> Bool {
+    let delta = max(0, metres - previousMetres)
+    previousMetres = max(previousMetres, metres)
+    guard !paused, !announced else { return false }
+    countedMetres += delta
+    guard countedMetres >= halfwayMetres else { return false }
+    announced = true
+    return true
+  }
+
+  mutating func togglePause() {
+    paused.toggle()
   }
 }

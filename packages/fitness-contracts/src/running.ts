@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const runningContract = 6;
+export const maximumRunSteps = 40;
 
 export const runStepSchema = z
   .object({
@@ -45,10 +46,19 @@ export const structuredRunSchema = z
       .min(1)
       .max(160)
       .refine((name) => !name.includes("\0"), "Enter a run name."),
+    distanceGoalMetres: z
+      .number()
+      .int()
+      .positive()
+      .max(500000)
+      .optional()
+      .describe(
+        "Planned total distance in metres for halfway coaching. Distance-only runs can use the sum of their steps.",
+      ),
     steps: z
       .array(runStepSchema)
       .min(1)
-      .max(40)
+      .max(maximumRunSteps)
       .describe("Steps in execution order, including each repeat"),
   })
   .strict();
@@ -98,12 +108,25 @@ export function runStepDetail(step: RunStep) {
     : target;
 }
 
+export function runDistanceGoal(run: StructuredRun) {
+  if (run.distanceGoalMetres !== undefined) return run.distanceGoalMetres;
+  if (!run.steps.length || run.steps.some((step) => step.metric !== "distance"))
+    return undefined;
+  return run.steps.reduce((metres, step) => metres + step.target, 0);
+}
+
+export const runStepCount = (run: StructuredRun) =>
+  `${run.steps.length} run ${run.steps.length === 1 ? "step" : "steps"}`;
+
 export const runCopy = {
   easy: "Keep a conversational pace. You should be able to talk in sentences.",
   steps: "Run steps",
   edit: "Edit run plan",
   schedule: "Plan a run",
   name: "Run name",
+  distance: "Run distance · km",
+  distanceHelp:
+    "Optional. Sets the halfway cue. Fitness adds up the steps for distance-only runs.",
   stepName: "Step name",
   stepTarget: "End step after",
   seconds: "Seconds",
@@ -118,9 +141,12 @@ export const runCopy = {
   remove: "Remove step",
   frequency: "Repeat",
   once: "This date",
-  repeating: "Every week",
+  weekly: (weekday: string | undefined) =>
+    weekday ? `Every ${weekday}` : "Every week",
+  stepsHelp: "To add run steps, open a run day in Week.",
   save: "Save run plan",
-  clear: "Remove run steps",
+  clear: "Remove weekly run steps",
+  reset: "Use repeating week",
   conflict:
     "Your plan changed. Close the editor and reopen it to use the saved plan.",
   failed:
@@ -149,7 +175,14 @@ export function runDraft(run?: StructuredRun) {
     fast: step.pace ? runPace(step.pace.fast) : "",
     slow: step.pace ? runPace(step.pace.slow) : "",
   })) ?? [blankRunStep()];
-  return { name: run?.name ?? "", steps };
+  return {
+    name: run?.name ?? "",
+    distance:
+      run?.distanceGoalMetres === undefined
+        ? ""
+        : String(run.distanceGoalMetres / 1000),
+    steps,
+  };
 }
 
 export function blankRunStep(): RunStepDraft {
@@ -168,7 +201,11 @@ function paceSeconds(text: string) {
   return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
 }
 
-export function parseRunPlan(name: string, steps: RunStepDraft[]) {
+export function parseRunPlan(
+  name: string,
+  steps: RunStepDraft[],
+  distance = "",
+) {
   if (!name.trim()) return { error: "Enter a run name." };
   const parsed: RunStep[] = [];
   for (const [index, { name, metric, target, fast, slow }] of steps.entries()) {
@@ -187,7 +224,26 @@ export function parseRunPlan(name: string, steps: RunStepDraft[]) {
       };
     parsed.push(result.data);
   }
-  const result = structuredRunSchema.safeParse({ name, steps: parsed });
+  const km = distance.trim();
+  const distanceGoalMetres =
+    km && /^\d+(?:\.\d{1,3})?$/.test(km)
+      ? Math.round(Number(km) * 1000)
+      : undefined;
+  if (
+    km &&
+    !structuredRunSchema.shape.distanceGoalMetres
+      .unwrap()
+      .safeParse(distanceGoalMetres).success
+  )
+    return {
+      error:
+        "Enter a run distance from 0.001 to 500 km, with up to three decimal places.",
+    };
+  const result = structuredRunSchema.safeParse({
+    name,
+    steps: parsed,
+    ...(distanceGoalMetres === undefined ? {} : { distanceGoalMetres }),
+  });
   return result.success
     ? { run: result.data }
     : { error: "Enter a run name and 1 to 40 steps." };
@@ -210,7 +266,7 @@ export function moveRunStep(
 
 export function duplicateRunStep(steps: RunStepDraft[], index: number) {
   const step = steps[index];
-  if (!step || steps.length >= 40) return steps;
+  if (!step || steps.length >= maximumRunSteps) return steps;
   return [
     ...steps.slice(0, index + 1),
     { ...step, id: crypto.randomUUID() },

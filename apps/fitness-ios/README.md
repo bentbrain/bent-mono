@@ -76,9 +76,9 @@ When the session closes, by signing out or at the end of the sign-in, the app dr
 
 ## Structured runs
 
-From Week, open a run day or choose **Plan a run** on a rest day. Add named steps with time or distance targets, and enter both pace bounds if you want pace feedback. Save the run for that date or repeat it on that weekday.
+From Week, open a run day or choose **Plan a run** on a rest day. Add named steps with time or distance targets, and enter both pace bounds if you want pace feedback. Save the run for that date or repeat it on that weekday. Enter the total distance for a halfway cue, or use distance targets for every step and Fitness adds them up.
 
-The Fitness Watch app can start today's structured run. You can also open today's run on iPhone and choose **Start on Apple Watch**. Watch tracks steps and gives a haptic at each transition. With **Spoken cues on iPhone** enabled, spoken instructions and pace feedback play through the iPhone's current audio output and temporarily lower other audio while it continues playing. Keep the iPhone within reach for spoken cues. If you give Fitness permission to save workouts, completed runs go to Apple Health. Connect Apple Health sync in Settings to import the run into Fitness.
+The Fitness Watch app can start today's structured run. You can also open today's run on iPhone and choose **Start on Apple Watch**. Watch tracks steps and gives a haptic at each transition. With **Spoken cues on iPhone** enabled, spoken instructions and pace feedback play through the iPhone's current audio output and temporarily lower other audio while it continues playing. Keep the iPhone within reach for spoken cues. On the Watch, choose **Pause halfway tracking** to exclude a detour from the halfway distance while Fitness keeps recording the workout and following its steps. Choose **Resume halfway tracking** when you return to the route. Choose **Finish run** to save the workout to Apple Health. Connect Apple Health sync in Settings to import the run into Fitness.
 
 ## Apple Health sync
 

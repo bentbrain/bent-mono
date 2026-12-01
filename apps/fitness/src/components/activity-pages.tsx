@@ -258,7 +258,15 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
 }
 
 type Run = Extract<Entity, { kind: "run" }>;
-export function RunScreen({ date, runId }: { date: string; runId?: string }) {
+export function RunScreen({
+  date,
+  runId,
+  editPlan,
+}: {
+  date: string;
+  runId?: string;
+  editPlan?: boolean;
+}) {
   const { sync, settings, date: selectedDate, today } = useAccount();
   const live = sync.records.find((record) => record.id === runId);
   // The run version the form opened with. Saving checks it is still current.
@@ -268,7 +276,10 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
       : undefined,
   );
   const [formVersion, setFormVersion] = useState(0);
-  const [editingPlan, setEditingPlan] = useState(false);
+  const [editingPlan, setEditingPlan] = useState(
+    Boolean(editPlan && !runId && sync.storedContract >= runningContract),
+  );
+  const editButton = useRef<HTMLButtonElement>(null);
   const [checked, setChecked] = useState<"changed" | "removed">();
   const form = useRef<HTMLFormElement>(null);
   const run = editing?.data;
@@ -286,6 +297,14 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
     !lockedDay(day, today, sync.records) &&
     plan.type !== "strength" &&
     sync.storedContract >= runningContract;
+  function closePlan() {
+    if (editPlan) {
+      void navigate({ to: "/", search: dateSearch(day, today), replace: true });
+    } else {
+      setEditingPlan(false);
+      requestAnimationFrame(() => editButton.current?.focus());
+    }
+  }
   function savedVersion() {
     const current = editing ? sync.latest(editing.id) : undefined;
     return editing && current?.data?.kind === "run"
@@ -336,8 +355,12 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
         <p className="eyebrow">
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </p>
-        <h1>{run ? "Run" : (plan.run?.name ?? "Easy run")}</h1>
-        {!run && !plan.run && <p className="subtitle">{runCopy.easy}</p>}
+        <h1>
+          {run ? "Run" : (plan.run?.name ?? (editPlan ? "Run" : "Easy run"))}
+        </h1>
+        {!run && plan.type === "run" && !plan.run && !editingPlan && (
+          <p className="subtitle">{runCopy.easy}</p>
+        )}
       </header>
       {!run && plan.run && !editingPlan && (
         <section className="card">
@@ -346,15 +369,12 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
         </section>
       )}
       {editingPlan ? (
-        <RunPlanEditor
-          day={day}
-          run={plan.run}
-          onClose={() => setEditingPlan(false)}
-        />
+        <RunPlanEditor day={day} run={plan.run} onClose={closePlan} />
       ) : canEdit ? (
         <div className="run-plan-actions">
           <Button
             type="button"
+            ref={editButton}
             appearance="outline"
             onClick={() => setEditingPlan(true)}
           >

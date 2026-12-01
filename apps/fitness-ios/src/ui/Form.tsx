@@ -61,6 +61,7 @@ export function TextField({
  */
 export function NumberField({
   label,
+  accessibilityLabel,
   unit,
   hint,
   error,
@@ -71,6 +72,7 @@ export function NumberField({
   className,
 }: {
   label: string;
+  accessibilityLabel?: string;
   unit?: string;
   hint?: string;
   error?: string | null;
@@ -85,7 +87,7 @@ export function NumberField({
       <View className="flex-row items-center">
         <AppTextInput
           testID={testID}
-          accessibilityLabel={unit ? `${label}, ${unit}` : label}
+          accessibilityLabel={accessibilityLabel ?? (unit ? `${label}, ${unit}` : label)}
           value={value}
           onChangeText={onChangeText}
           keyboardType={integer ? "number-pad" : "decimal-pad"}
