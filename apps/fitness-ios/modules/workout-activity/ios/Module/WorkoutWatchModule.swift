@@ -35,7 +35,7 @@ public final class WorkoutWatchModule: Module {
 }
 
 /// Delivers wrist actions to the signed-in iPhone app and sends back its latest workout.
-// All mutable bridge state is accessed on queue.
+/// All mutable bridge state is accessed on queue.
 final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
   static let shared = WorkoutWatchBridge()
 
@@ -48,6 +48,11 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   private let health = HKHealthStore()
   private static let voiceKey = "watchRunVoiceScope"
   private var voiceScope = UserDefaults.standard.string(forKey: voiceKey)
+  private struct PublishedRun {
+    let scope: String
+    let day: String
+    let data: Data
+  }
   private struct RunStart {
     let id: UUID
     let scope: String
@@ -90,7 +95,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
   }
 
-  private func currentRun() -> (scope: String, day: String, data: Data)? {
+  private func currentRun() -> PublishedRun? {
     guard let fields = snapshotFields(snapshot),
       let scope = fields["scope"] as? String,
       let run = fields["running"] as? [String: Any],
@@ -98,7 +103,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       let expiresAt = run["expiresAt"] as? Double, expiresAt > Date().timeIntervalSince1970 * 1000,
       let data = try? JSONSerialization.data(withJSONObject: run, options: .sortedKeys)
     else { return nil }
-    return (scope, day, data)
+    return PublishedRun(scope: scope, day: day, data: data)
   }
 
   func startRun(day: String) async -> Bool {
@@ -187,8 +192,9 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
           cue.utf8.count <= 512 {
           let halfway = message["halfway"] as? Bool == true
           DispatchQueue.main.async {
-            if cue.isEmpty { RunVoice.shared.cancel() }
-            else {
+            if cue.isEmpty {
+              RunVoice.shared.cancel()
+            } else {
               RunVoice.shared.receive(cue, at: at, halfway: halfway)
             }
           }

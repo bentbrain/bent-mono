@@ -29,6 +29,9 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var startedAt: Date?
   private var distanceQuery: HKAnchoredObjectQuery?
   private var distanceAnchor: HKQueryAnchor?
+  private var distanceReplaying = false
+  private var pauseRequested = false
+  private var halfwayReading: HalfwayTracking.WorkoutReading?
   private var clock: Task<Void, Never>?
   private var collecting = false
   private var lastInstructionSeconds = 0.0
@@ -127,6 +130,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private func attach(_ workout: HKWorkoutSession) -> HKLiveWorkoutBuilder {
     let live = workout.associatedWorkoutBuilder()
     live.dataSource = HKLiveWorkoutDataSource(healthStore: health, workoutConfiguration: workout.workoutConfiguration)
+    live.shouldCollectWorkoutEvents = true
     live.delegate = self
     workout.delegate = self
     session = workout
@@ -156,10 +160,10 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       distanceAnchor = saved?.anchor.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0) }
       paused = workout.state == .paused
       seconds = live.elapsedTime(at: .now)
-      metres = currentDistance()
+      metres = recordedDistance(live)
       lastInstructionSeconds = seconds
       collecting = true
-      if halfway?.setWorkoutPaused(paused, at: .now) == true { announceHalfway() }
+      reconcileWorkoutPauses(live)
       saveCheckpoint()
       if workout.state == .ended || workout.state == .stopped {
         await saveWorkout(live, at: workout.endDate ?? Date())
@@ -191,6 +195,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     let query = HKAnchoredObjectQuery(type: distance, predicate: predicate,
       anchor: distanceAnchor, limit: HKObjectQueryNoLimit, resultsHandler: receiveDistance)
     query.updateHandler = receiveDistance
+    distanceReplaying = true
     distanceQuery = query
     health.execute(query)
   }
@@ -208,7 +213,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     DispatchQueue.main.async {
       guard self.distanceQuery === query, error == nil else { return }
       self.distanceAnchor = anchor
-      if self.halfway?.observe(added, deleted: removed) == true { self.announceHalfway() }
+      self.halfway?.observe(added, deleted: removed)
+      self.distanceReplaying = false
       self.saveCheckpoint()
     }
   }
@@ -217,12 +223,18 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if let distanceQuery { health.stop(distanceQuery) }
     distanceQuery = nil
     distanceAnchor = nil
+    distanceReplaying = false
   }
 
   func pauseOrResume() {
-    guard collecting, !saving else { return }
-    if paused { session?.resume() }
-    else { session?.pause() }
+    guard collecting, !saving, let session else { return }
+    if paused && session.state == .paused {
+      session.resume()
+    } else if !paused && session.state == .running {
+      pauseRequested = true
+      halfwayReading = nil
+      session.pause()
+    }
   }
 
   func nextStep() {
@@ -230,13 +242,17 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     paceFeedback = nil
     progress.advance(seconds: seconds, metres: metres)
     saveCheckpoint()
-    if step == nil { instruction("Run steps complete.") }
-    else { announceStep() }
+    if step == nil {
+      instruction("Run steps complete.")
+    } else {
+      announceStep()
+    }
   }
 
   func toggleHalfwayTracking() {
     guard collecting, !saving, halfway?.announced == false else { return }
-    if halfway?.togglePause(at: .now) == true { announceHalfway() }
+    halfway?.togglePause(at: .now)
+    halfwayReading = nil
     saveCheckpoint()
   }
 
@@ -259,8 +275,52 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     instruction(step.instruction)
   }
 
+  private func reconcileWorkoutPauses(_ builder: HKLiveWorkoutBuilder) {
+    guard var tracking = halfway, !tracking.announced else { return }
+    let pauses = builder.workoutEvents.compactMap { event -> HalfwayTracking.WorkoutPause? in
+      switch event.type {
+      case .pause, .motionPaused: return .init(date: event.dateInterval.start, paused: true)
+      case .resume, .motionResumed: return .init(date: event.dateInterval.start, paused: false)
+      default: return nil
+      }
+    }
+    if tracking.recordWorkoutPauses(pauses) {
+      halfway = tracking
+      halfwayReading = nil
+      saveCheckpoint()
+    }
+  }
+
+  private func checkHalfway(_ builder: HKLiveWorkoutBuilder, reading current: HalfwayTracking.WorkoutReading) {
+    reconcileWorkoutPauses(builder)
+    guard let halfway, !halfway.paused, !halfway.announced, !distanceReplaying,
+      !pauseRequested, session?.state == .running else {
+      halfwayReading = nil
+      return
+    }
+    let reading = halfwayReading ?? current
+    switch halfway.turnaround(at: reading) {
+    case .ahead:
+      halfwayReading = nil
+    case .awaitingDistance:
+      halfwayReading = reading
+    case .reached:
+      // Allow pending session events to land before committing the one-time cue.
+      halfwayReading = reading
+      guard current.date.timeIntervalSince(reading.date) >= 2 else { return }
+      announceHalfway()
+    }
+  }
+
   private func announceHalfway() {
+    guard !pauseRequested, session?.state == .running else {
+      halfwayReading = nil
+      return
+    }
+    halfway?.markAnnounced()
+    halfwayReading = nil
     stopDistanceQuery()
+    saveCheckpoint()
     instruction(halfwayCue, halfway: true)
   }
 
@@ -270,8 +330,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     say(text, halfway: halfway)
   }
 
-  private func currentDistance() -> Double {
-    max(metres, builder?.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0)
+  private func recordedDistance(_ builder: HKLiveWorkoutBuilder) -> Double {
+    builder.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0
   }
 
   private func say(_ text: String, halfway: Bool = false) {
@@ -286,8 +346,14 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 
   private func updateProgress() {
     guard collecting, !paused, !saving, let builder else { return }
-    seconds = max(seconds, builder.elapsedTime(at: .now))
-    metres = currentDistance()
+    let workoutMetres = recordedDistance(builder)
+    metres = max(metres, workoutMetres)
+    let date = Date()
+    let elapsed = builder.elapsedTime(at: date)
+    seconds = max(seconds, elapsed)
+    if halfway?.announced == false {
+      checkHalfway(builder, reading: .init(date: date, elapsed: elapsed, metres: workoutMetres))
+    }
     if let step, progress.remaining(step, seconds: seconds, metres: metres) <= 0 {
       nextStep()
     } else if seconds - lastInstructionSeconds >= 6,
@@ -327,6 +393,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     plan = nil
     paceFeedback = nil
     halfway = nil
+    halfwayReading = nil
+    pauseRequested = false
     paused = false
     saving = false
     collecting = false
@@ -342,13 +410,18 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       guard session === workoutSession else { return }
       switch toState {
       case .paused:
-        paused = true
-        _ = halfway?.setWorkoutPaused(true, at: date)
+        paused = workoutSession.state == .paused
+        pauseRequested = false
+        halfwayReading = nil
+        halfway?.recordWorkoutPauses([.init(date: date, paused: true)])
         saveCheckpoint()
-        cancelCue()
+        if paused { cancelCue() }
       case .running:
-        paused = false
-        if halfway?.setWorkoutPaused(false, at: date) == true { announceHalfway() }
+        paused = workoutSession.state == .paused
+        if fromState == .paused {
+          halfwayReading = nil
+          halfway?.recordWorkoutPauses([.init(date: date, paused: false)])
+        }
         saveCheckpoint()
       case .ended:
         guard collecting, let builder else {
@@ -372,7 +445,12 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
   }
 
-  nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+  nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {
+    Task { @MainActor in
+      guard builder === workoutBuilder else { return }
+      reconcileWorkoutPauses(workoutBuilder)
+    }
+  }
 
   nonisolated func workoutBuilder(
     _ workoutBuilder: HKLiveWorkoutBuilder,

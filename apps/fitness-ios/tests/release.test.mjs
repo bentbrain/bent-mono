@@ -2370,6 +2370,7 @@ describe("the CodeQL Swift scopes", () => {
     "apps/fitness-ios/modules/fitness-charts/ios/ChartBody.swift",
     "apps/fitness-ios/modules/workout-activity/ios/Module/WorkoutActivityModule.swift",
     "apps/fitness-ios/modules/workout-activity/ios/Shared/WorkoutActivityAttributes.swift",
+    "apps/fitness-ios/modules/workout-activity/ios/Tests/HalfwayTrackingTests.swift",
     "",
   ];
 
@@ -2379,9 +2380,9 @@ describe("the CodeQL Swift scopes", () => {
     // The modules scope is the health module's Core, Platform and Module, the charts module,
     // and the workout-activity module with its shared sources.
     expect(swiftFilesFor("modules", tracked)).toEqual([...tracked.slice(1, 4), ...tracked.slice(8, 11)]);
-    // The tools scope is the seeder with its UI tests and the health module's Core and Tests.
-    expect(swiftFilesFor("tools", tracked)).toEqual([tracked[1], ...tracked.slice(5, 8)]);
-    expect(swiftFilesFor("all", tracked)).toEqual(tracked.slice(1, 11));
+    // The tools scope covers the seeder, the health core and both XCTest suites.
+    expect(swiftFilesFor("tools", tracked)).toEqual([tracked[1], ...tracked.slice(5, 8), tracked[11]]);
+    expect(swiftFilesFor("all", tracked)).toEqual(tracked.slice(1, 12));
     // Together the three CodeQL jobs' scopes cover every tracked Swift source.
     const covered = new Set(["app", "modules", "tools"].flatMap((scope) => swiftFilesFor(scope, tracked)));
     expect([...covered].sort()).toEqual(swiftFilesFor("all", tracked).sort());
@@ -2390,7 +2391,7 @@ describe("the CodeQL Swift scopes", () => {
   test("fail closed for a tracked Swift file outside every scope", () => {
     for (const outside of [
       "apps/fitness-ios/modules/fitness-health/ios/Extra/New.swift",
-      "apps/fitness-ios/modules/workout-activity/ios/Tests/New.swift",
+      "apps/fitness-ios/modules/workout-activity/ios/Extra/New.swift",
       "apps/fitness-ios/ios/Generated.swift",
       "apps/other/Tool.swift",
       "Root.swift",

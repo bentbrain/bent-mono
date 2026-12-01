@@ -4,8 +4,8 @@
 //   node scripts/native.mjs prebuild            generate ios/ for APP_VARIANT
 //   node scripts/native.mjs build               build the app for the Simulator
 //   node scripts/native.mjs seeder              build the seeder and its UI tests
-//   node scripts/native.mjs core-test [filter]  run the module's XCTest suite
-//   node scripts/native.mjs core-build          build the module and its tests
+//   node scripts/native.mjs core-test [filter]  run the native core XCTest suites
+//   node scripts/native.mjs core-build          build the native cores and their tests
 //   node scripts/native.mjs artifact            check the app's entitlements and Info.plist
 //   node scripts/native.mjs lint                run SwiftLint
 //   node scripts/native.mjs flows [filter]      run the Simulator flows on a new Simulator
@@ -39,6 +39,7 @@ const buildDir = resolve(process.env.NATIVE_BUILD_DIR || join(homedir(), "Librar
 const derived = join(buildDir, "app");
 const seederDerived = join(buildDir, "seeder");
 const core = join(app, "modules/fitness-health/ios");
+const runProgress = join(app, "modules/workout-activity/ios");
 const seeder = join(app, "tools/health-seed");
 const variant = process.env.APP_VARIANT || "production";
 
@@ -218,12 +219,13 @@ const commands = {
 
   "core-build"() {
     run("swift", ["build", "--build-tests", "--scratch-path", join(buildDir, "core")], { cwd: core });
+    run("swift", ["build", "--build-tests", "--scratch-path", join(buildDir, "run-progress")], { cwd: runProgress });
   },
 
   "core-test"([filter]) {
-    run("swift", ["test", "--scratch-path", join(buildDir, "core"), ...(filter ? ["--filter", filter] : [])], {
-      cwd: core,
-    });
+    const filterArgs = filter ? ["--filter", filter] : [];
+    run("swift", ["test", "--scratch-path", join(buildDir, "core"), ...filterArgs], { cwd: core });
+    run("swift", ["test", "--scratch-path", join(buildDir, "run-progress"), ...filterArgs], { cwd: runProgress });
   },
 
   lint() {
