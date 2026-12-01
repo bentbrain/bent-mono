@@ -6,6 +6,7 @@ import {
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
 import {
+  ownerId,
   removeAccounts,
   testDatabase,
   withTestDatabase,
@@ -625,15 +626,22 @@ test("an agent sees a queued removal and the server's stale revision conflict", 
   await addSavedMeal(page, "Stale removal oats");
   await page.getByRole("button", { name: "Manage saved meals" }).click();
 
-  const changes = await withTestDatabase(
-    (sql, t) =>
-      sql`UPDATE ${t.records}
-        SET revision=revision+1, data=jsonb_set(data, '{calories}', '400'::jsonb)
-        WHERE data->>'kind'='regular' AND data->>'name'='Stale removal oats'
-        RETURNING id, revision`,
-  );
-  expect(changes).toHaveLength(1);
-  const [updated] = changes;
+  const owner = await ownerId(page);
+  const updated = await withTestDatabase(async (sql, t) => {
+    const meals = await sql<{ id: string }[]>`SELECT id FROM ${t.records}
+      WHERE owner_id=${owner} AND deleted=false
+        AND data->>'kind'='regular' AND data->>'name'='Stale removal oats'`;
+    expect(meals).toHaveLength(1);
+    const [meal] = meals;
+    const changes = await sql<
+      { id: string; revision: number }[]
+    >`UPDATE ${t.records}
+      SET revision=revision+1, data=jsonb_set(data, '{calories}', '400'::jsonb)
+      WHERE owner_id=${owner} AND id=${meal.id}
+      RETURNING id, revision`;
+    expect(changes).toHaveLength(1);
+    return changes[0];
+  });
 
   // Hold the removal request until the tool reports the local queue.
   let release = () => {};
@@ -670,7 +678,8 @@ test("an agent sees a queued removal and the server's stale revision conflict", 
 
   const [saved] = await withTestDatabase(
     (sql, t) =>
-      sql`SELECT revision, deleted FROM ${t.records} WHERE id=${updated.id}`,
+      sql`SELECT revision, deleted FROM ${t.records}
+        WHERE owner_id=${owner} AND id=${updated.id}`,
   );
   expect(saved).toMatchObject({ revision: updated.revision, deleted: false });
 });
