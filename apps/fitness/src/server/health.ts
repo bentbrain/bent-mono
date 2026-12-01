@@ -82,11 +82,10 @@ const runMetrics = (date: string, minutes: number, distanceKm: number) =>
 /**
  * Decides each new weigh-in and run in an open import and saves the result.
  *
- * Each sample is decided once. A sample becomes a new entry, or matches an
- * entry already in Fitness: a weigh-in on the same date, or a run entered in
- * Fitness on the same date with about the same distance. Each entered run
- * matches at most one Health run. Later syncs keep that decision, so entries
- * changed or removed in Fitness stay as they are.
+ * A sample becomes a new entry or matches an existing one. Planned runs need
+ * session metadata and an unambiguous match. Runs without a session can match
+ * by distance on the same date. Each entered run matches at most one sample,
+ * and later syncs preserve any edits or removals made in Fitness.
  */
 async function decide(
   change: HealthChange,
@@ -393,17 +392,14 @@ async function decide(
     const held = movable.filter(
       (l) => l.date === date && !exactSamples.has(l.sample),
     );
+    // A result assigned to a session is only available to the plan-aware pass.
+    // This also holds when untagged samples arrive before the Watch metadata.
     const candidates = entered.filter(
       (r) =>
         r.data.kind === "run" &&
         live.has(r.id) &&
         r.data.date === date &&
-        (!r.data.planSessionId ||
-          (r.data.planSessionId === regularSessionId &&
-            !(
-              settings?.kind === "settings" &&
-              settings.extraSessions?.[date]?.some(({ type }) => type === "run")
-            ))) &&
+        !r.data.planSessionId &&
         (!linkedIds.has(r.id) || held.some((l) => l.recordId === r.id)),
     );
     const today = unlinked.filter((r) => r.date === date);

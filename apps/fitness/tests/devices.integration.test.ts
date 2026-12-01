@@ -2782,6 +2782,104 @@ describe("device import", () => {
       }
     },
   );
+  test.skipIf(!configured)(
+    "keeps an untagged Health run from claiming a result linked to a plan",
+    async () => {
+      const sameBatchDate = "2026-11-20";
+      const splitBatchDate = "2026-11-13";
+      const dates = [sameBatchDate, splitBatchDate];
+      const separate = isolatedSchema("fitness_mixed_run_import", {
+        database: true,
+      });
+      await separate.create();
+      try {
+        await applySchema(database());
+        await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        const settings = defaultSettings(splitBatchDate, timezone);
+        const [routine] = settings.routines;
+        if (!routine) throw new Error("Expected a default strength routine.");
+        const saved = await saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id: settingsId,
+          revision: 0,
+          data: {
+            ...settings,
+            schedule: settings.schedule.map((type, index) =>
+              index === 4 ? "run" : type,
+            ),
+            extraSessions: Object.fromEntries(
+              dates.map((date) => [
+                date,
+                [{ type: "strength", id: crypto.randomUUID(), routine }],
+              ]),
+            ),
+          },
+        });
+        expect(saved.status).toBe("saved");
+        const key = await deviceKey();
+        for (const date of dates) {
+          const manual = await saveRecord(owner, {
+            operationId: crypto.randomUUID(),
+            id: crypto.randomUUID(),
+            revision: 0,
+            data: {
+              kind: "run",
+              date,
+              distanceKm: 5,
+              minutes: 25,
+              notes: "Manual run",
+              planSessionId: regularSessionId,
+            },
+          });
+          expect(manual.status).toBe("saved");
+          const untagged = {
+            ref: ref("r", 1),
+            name: "Running",
+            start: `${date}T06:00:00+10:00`,
+            duration: 25 * 60,
+            distance: { qty: 5, units: "km" },
+          };
+          const tagged = {
+            ...untagged,
+            ref: ref("r", 2),
+            start: `${date}T07:00:00+10:00`,
+            planSessionId: regularSessionId,
+          };
+          const batches =
+            date === sameBatchDate
+              ? [[tagged, untagged]]
+              : [[untagged], [tagged]];
+          for (const workouts of batches) {
+            const response = await post(key, { data: { workouts } });
+            expect(await response.json()).toMatchObject({
+              outcomes: workouts.map(() => ({ code: "new" })),
+            });
+          }
+          for (const workout of [untagged, tagged]) {
+            const replay = await post(key, { data: { workouts: [workout] } });
+            expect(await replay.json()).toMatchObject({
+              outcomes: [{ code: "already_imported" }],
+            });
+          }
+          const runs = (await loadRecords(owner)).filter(
+            ({ data }) => data.kind === "run" && data.date === date,
+          );
+          expect(runs).toHaveLength(3);
+          expect(runs.map(({ data }) => data)).toContainEqual({
+            kind: "run",
+            date,
+            distanceKm: 5,
+            minutes: 25,
+            notes: "Manual run",
+            planSessionId: regularSessionId,
+          });
+        }
+      } finally {
+        await separate.drop();
+        setDatabaseForTests(isolated.pool());
+      }
+    },
+  );
   const weighIns = (data: object[]) => ({
     data: { metrics: [{ name: "weight_body_mass", units: "kg", data }] },
   });
