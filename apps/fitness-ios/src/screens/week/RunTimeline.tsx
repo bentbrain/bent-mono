@@ -95,18 +95,18 @@ export function RunTimelineBar({
   const activeSegment = current !== null ? timeline.segments[current] : undefined;
   const hasRepeats = timeline.groups.some((group) => group.repeats > 1);
 
-  const selectIndex = (next: number) => {
+  const selectIndex = (next: number, commit: boolean) => {
     const changed = selectedRef.current !== next;
     selectedRef.current = next;
     setSelected(next);
     if (changed) haptic("selection");
-    onSelectStepRef.current?.(next);
+    if (commit) onSelectStepRef.current?.(next);
   };
 
-  const pickAt = (locationX: number) => {
+  const pickAt = (locationX: number, commit: boolean) => {
     if (!interactiveRef.current) return;
     const next = segmentIndexAtOffset(segmentBounds.current, locationX, segmentsRef.current, trackWidth.current);
-    selectIndex(next);
+    selectIndex(next, commit);
   };
 
   const pickAtRef = useRef(pickAt);
@@ -115,7 +115,8 @@ export function RunTimelineBar({
   });
 
   // Outer View claims horizontal scrubs via capture so Pressable never overwrites
-  // panHandlers and vertical ScrollView drags continue uninterrupted.
+  // panHandlers and vertical ScrollView drags continue uninterrupted. Editor focus
+  // commits only on release or tap so scrubbing never pops the keyboard mid-drag.
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -129,11 +130,15 @@ export function RunTimelineBar({
           trackRef.current?.measureInWindow((x) => {
             trackPageX.current = x;
           });
-          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX);
+          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX, false);
         },
         onPanResponderMove: (event) => {
           const { locationX, pageX } = event.nativeEvent;
-          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX);
+          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX, false);
+        },
+        onPanResponderRelease: (event) => {
+          const { locationX, pageX } = event.nativeEvent;
+          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX, true);
         },
         onPanResponderTerminationRequest: () => true,
       }),
@@ -161,7 +166,7 @@ export function RunTimelineBar({
       >
         <Pressable
           disabled={!interactive}
-          onPress={(event) => pickAt(event.nativeEvent.locationX)}
+          onPress={(event) => pickAt(event.nativeEvent.locationX, true)}
           accessible={interactive}
           accessibilityRole={interactive ? "adjustable" : undefined}
           accessibilityLabel={interactive ? "Run workout timeline" : undefined}
@@ -179,7 +184,7 @@ export function RunTimelineBar({
             const delta = event.nativeEvent.actionName === "increment" ? 1 : -1;
             const base = current ?? (delta > 0 ? -1 : timeline.segments.length);
             const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
-            selectIndex(next);
+            selectIndex(next, true);
           }}
           className="w-full flex-row overflow-hidden bg-card-alt"
           style={{ height, borderRadius: radius, gap }}
@@ -268,7 +273,7 @@ export function RunTimelineBar({
                 accessibilityState={{ selected: isGroupActive }}
                 onPress={() => {
                   const first = group.stepIndices[0];
-                  if (first !== undefined) selectIndex(first);
+                  if (first !== undefined) selectIndex(first, true);
                 }}
                 className={cn(
                   "flex-row items-center justify-between gap-2 px-2.5 py-2",

@@ -4019,6 +4019,7 @@ legend {
   display: grid;
   gap: 12px;
   margin-bottom: 28px;
+  min-width: 0;
 }
 .proposal-phase-head {
   display: flex;
@@ -4153,6 +4154,7 @@ legend {
 .proposal-week-stack {
   display: grid;
   gap: 12px;
+  min-width: 0;
 }
 .proposal-gap-note {
   margin: 0;
@@ -4166,6 +4168,7 @@ legend {
 .proposal-runs-card {
   padding: 0;
   overflow: visible;
+  min-width: 0;
 }
 .proposal-week-card-head {
   display: flex;
@@ -4199,16 +4202,21 @@ legend {
   align-items: baseline;
   justify-content: space-between;
   gap: 4px 12px;
+  min-width: 0;
 }
 .proposal-run-title {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .proposal-run-title h3 {
   margin: 0;
   font-size: 0.9375rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .proposal-run-when {
   font-family: var(--mono);
@@ -4231,6 +4239,7 @@ legend {
   margin: 0;
   font-size: 0.8125rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .proposal-ongoing-section {
   display: grid;

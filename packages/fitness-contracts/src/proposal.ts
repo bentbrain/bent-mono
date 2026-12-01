@@ -699,6 +699,8 @@ export type ProposalWeekRun = {
   run: StructuredRun;
   source: "dated" | "weekly";
   timeline: RunTimeline;
+  /** What the repeating week normally schedules on this weekday (for dated overrides). */
+  replacesLabel?: string;
 };
 
 export type ProposalWeekBlock = {
@@ -723,6 +725,7 @@ export type ProposalWeeklyRunItem = {
   resultingType: "strength" | "run" | "rest";
   resultingTitle: string;
   firstEffectiveDate?: string;
+  delayedByOverrides: boolean;
   startsAfterBlock: boolean;
   overriddenDatesCount: number;
 };
@@ -789,14 +792,17 @@ function previewSettingsForProposal(
   };
 }
 
+function nextWeekdayOnOrAfter(fromDate: string, weekdayIndex: number) {
+  const candidate = addDays(mondayOf(fromDate), weekdayIndex);
+  return candidate < fromDate ? addDays(candidate, 7) : candidate;
+}
+
 function firstUncoveredWeekdayDate(
   preview: Settings,
   weekdayIndex: number,
   fromDate: string,
 ) {
-  const startMonday = mondayOf(fromDate);
-  let cursor = addDays(startMonday, weekdayIndex);
-  if (cursor < fromDate) cursor = addDays(cursor, 7);
+  let cursor = nextWeekdayOnOrAfter(fromDate, weekdayIndex);
   const overrideDates = Object.keys(preview.dayPlans ?? {}).sort((a, b) =>
     a.localeCompare(b),
   );
@@ -863,9 +869,15 @@ export function proposalRunSchedule(
         : resultingType === "run"
           ? (after?.name ?? "Easy run")
           : "Rest";
+    const nextOccurrence = nextWeekdayOnOrAfter(today, index);
     const firstEffectiveDate = after
       ? firstUncoveredWeekdayDate(preview, index, today)
       : undefined;
+    const delayedByOverrides = Boolean(
+      after &&
+      firstEffectiveDate !== undefined &&
+      firstEffectiveDate > nextOccurrence,
+    );
     const overriddenDatesCount =
       after && firstEffectiveDate
         ? datedEntries.filter(
@@ -889,6 +901,7 @@ export function proposalRunSchedule(
       resultingType,
       resultingTitle,
       ...(firstEffectiveDate ? { firstEffectiveDate } : {}),
+      delayedByOverrides,
       startsAfterBlock,
       overriddenDatesCount,
     });
@@ -953,9 +966,23 @@ export function proposalRunSchedule(
       };
     });
 
-    const runs: ProposalWeekRun[] = days.flatMap((day) => {
+    const runs: ProposalWeekRun[] = days.flatMap((day, index) => {
       if (!day.run || (day.runSource !== "dated" && day.runSource !== "weekly"))
         return [];
+      let replacesLabel: string | undefined;
+      if (day.runSource === "dated") {
+        const repeatingType = preview.schedule[index] ?? "rest";
+        if (repeatingType === "run") {
+          const repeatingRun = preview.weeklyRuns?.[day.weekday];
+          replacesLabel = repeatingRun
+            ? `Every ${day.weekday} (${repeatingRun.name})`
+            : `Easy run on ${day.weekday}`;
+        } else if (repeatingType === "strength") {
+          replacesLabel = `Strength on ${day.weekday}`;
+        } else {
+          replacesLabel = `Rest on ${day.weekday}`;
+        }
+      }
       return [
         {
           date: day.date,
@@ -963,6 +990,7 @@ export function proposalRunSchedule(
           run: day.run,
           source: day.runSource,
           timeline: runTimeline(day.run),
+          ...(replacesLabel ? { replacesLabel } : {}),
         },
       ];
     });
@@ -972,39 +1000,52 @@ export function proposalRunSchedule(
       runs.every(
         (item) =>
           item.timeline.distanceMetres !== undefined ||
+          item.timeline.rawEstimatedDistanceMetres !== undefined ||
           item.timeline.estimatedDistanceMetres !== undefined,
       );
-    const totalDistanceMetres = allHaveDistance
-      ? runs.reduce(
-          (sum, item) =>
-            sum +
-            (item.timeline.distanceMetres ??
-              item.timeline.estimatedDistanceMetres ??
-              0),
-          0,
-        )
-      : undefined;
     const distanceEstimated =
       allHaveDistance &&
       runs.some((item) => item.timeline.distanceMetres === undefined);
+    const totalDistanceMetres = allHaveDistance
+      ? Math.round(
+          runs.reduce(
+            (sum, item) =>
+              sum +
+              (item.timeline.distanceMetres ??
+                item.timeline.rawEstimatedDistanceMetres ??
+                item.timeline.estimatedDistanceMetres ??
+                0),
+            0,
+          ),
+        )
+      : undefined;
     const allHaveTime =
       runs.length > 0 &&
       runs.every(
         (item) =>
           item.timeline.exactSeconds !== undefined ||
+          item.timeline.rawEstimatedSeconds !== undefined ||
           item.timeline.estimatedSeconds !== undefined,
       );
-    const totalSeconds = allHaveTime
-      ? runs.reduce(
-          (sum, item) =>
-            sum +
-            (item.timeline.exactSeconds ?? item.timeline.estimatedSeconds ?? 0),
-          0,
-        )
-      : undefined;
     const secondsEstimated =
       allHaveTime &&
       runs.some((item) => item.timeline.exactSeconds === undefined);
+    const totalSeconds = allHaveTime
+      ? Math.max(
+          1,
+          Math.round(
+            runs.reduce(
+              (sum, item) =>
+                sum +
+                (item.timeline.exactSeconds ??
+                  item.timeline.rawEstimatedSeconds ??
+                  item.timeline.estimatedSeconds ??
+                  0),
+              0,
+            ),
+          ),
+        )
+      : undefined;
 
     weeks.push({
       weekNumber,

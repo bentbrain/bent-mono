@@ -203,14 +203,18 @@ function WeeklyRunsList({
             </div>
           );
         }
+        const showFromDate =
+          Boolean(item.firstEffectiveDate) &&
+          (item.delayedByOverrides ||
+            (hasDatedBlock && item.startsAfterBlock));
         const effectiveNote =
-          hasDatedBlock && item.firstEffectiveDate
-            ? item.startsAfterBlock
-              ? `Starts ${formatDate(item.firstEffectiveDate)}`
-              : `From ${formatDate(item.firstEffectiveDate)} · fills dates without a dated run`
-            : undefined;
+          hasDatedBlock && !item.startsAfterBlock && item.firstEffectiveDate
+            ? `From ${formatDate(item.firstEffectiveDate)} · fills dates without a dated run`
+            : item.delayedByOverrides && item.firstEffectiveDate
+              ? `First runs ${formatDate(item.firstEffectiveDate)} (after existing overrides)`
+              : undefined;
         const when =
-          hasDatedBlock && item.startsAfterBlock && item.firstEffectiveDate
+          showFromDate && item.firstEffectiveDate
             ? `Every ${item.weekday} · from ${formatShortDate(item.firstEffectiveDate)}`
             : `Every ${item.weekday}`;
         const combinedNote = [
@@ -387,7 +391,11 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
               whenTone="dated"
               run={item.run}
               timeline={item.timeline}
-              note={`Replaces Every ${item.weekday} on this date`}
+              note={
+                item.replacesLabel
+                  ? `Replaces ${item.replacesLabel} on this date`
+                  : undefined
+              }
             />
           ))}
         </div>

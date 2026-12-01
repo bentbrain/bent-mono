@@ -504,6 +504,12 @@ test("runTimeline compresses 2-rep intervals and preserves exact metre and short
   const fortyTimeline = runTimeline(fortyTinyMetres);
   expect(fortyTimeline.estimatedSeconds).toBe(14);
   expect(formatRunSummaryStats(fortyTimeline)).toBe("40 m · ~14 sec");
+
+  const hourAndHalfMin = structuredRunSchema.parse({
+    name: "Long timed run",
+    steps: [{ name: "Easy", metric: "time", target: 3630 }],
+  });
+  expect(formatRunSummaryStats(runTimeline(hourAndHalfMin))).toBe("1 h 30 sec");
 });
 
 test("proposalRunSchedule respects occupied overrides, excludes past weekday runs, searches past 60 overrides and names removed day types", () => {
@@ -645,4 +651,72 @@ test("proposalRunSchedule respects occupied overrides, excludes past weekday run
   ]);
   expect(reactivateView.weeks[0]?.totalDistanceMetres).toBe(2002);
   expect(reactivateView.weeks[0]?.distanceEstimated).toBe(false);
+
+  // Weekly time estimates round after summing raw seconds, and overrides name what they actually replace.
+  const oneMetrePaced = structuredRunSchema.parse({
+    name: "1m paced",
+    steps: [
+      {
+        name: "Easy",
+        metric: "distance",
+        target: 1,
+        pace: { fast: 360, slow: 360 },
+      },
+    ],
+  });
+  const thirtySec = structuredRunSchema.parse({
+    name: "30s run",
+    steps: [{ name: "Easy", metric: "time", target: 30 }],
+  });
+  const sumPrecisionPlan = storePlan({
+    summary: "Weekly Tuesday plus six 1m runs and a 30s run.",
+    datedRuns: {
+      "2026-11-30": oneMetrePaced,
+      "2026-12-01": oneMetrePaced,
+      "2026-12-02": oneMetrePaced,
+      "2026-12-03": oneMetrePaced,
+      "2026-12-04": oneMetrePaced,
+      "2026-12-05": oneMetrePaced,
+      "2026-12-06": thirtySec,
+    },
+  });
+  const sumCheck = reviewPlan(settings, sumPrecisionPlan, monday);
+  if (!sumCheck.ok) throw new Error(JSON.stringify(sumCheck.errors));
+  const sumView = proposalRunSchedule(
+    settings,
+    sumPrecisionPlan,
+    monday,
+    sumCheck.settings,
+  );
+  // 6 * 0.36s + 30s = 32.16s -> rounds to 32s after aggregation (not 6 * 1s + 30s = 36s).
+  expect(sumView.weeks[0]?.totalSeconds).toBe(32);
+  expect(sumView.weeks[0]?.secondsEstimated).toBe(true);
+  // Saturday in `settings` is normally Rest, not a repeating run.
+  expect(
+    sumView.weeks[0]?.runs.find((r) => r.date === "2026-12-05")?.replacesLabel,
+  ).toBe("Rest on Saturday");
+
+  // Delayed weekly run in weekly-only mode exposes delayedByOverrides and firstEffectiveDate.
+  const existingOverrides = settingsSchema.parse({
+    ...settings,
+    dayPlans: {
+      "2026-12-01": { type: "run", routine: null, run: intervals },
+      "2026-12-08": { type: "run", routine: null, run: intervals },
+    },
+  });
+  const weeklyDelayed = storePlan({
+    summary: "Set weekly Tuesday tempo.",
+    weeklyRuns: { Tuesday: tempo },
+  });
+  const delayedCheck = reviewPlan(existingOverrides, weeklyDelayed, monday);
+  if (!delayedCheck.ok) throw new Error(JSON.stringify(delayedCheck.errors));
+  const delayedView = proposalRunSchedule(
+    existingOverrides,
+    weeklyDelayed,
+    monday,
+    delayedCheck.settings,
+  );
+  expect(delayedView.mode).toBe("weekly-only");
+  expect(delayedView.weekly[0]?.delayedByOverrides).toBe(true);
+  expect(delayedView.weekly[0]?.firstEffectiveDate).toBe("2026-12-15");
 });

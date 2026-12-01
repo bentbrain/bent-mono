@@ -413,8 +413,10 @@ export type RunTimeline = {
   formula: string;
   distanceMetres?: number;
   estimatedDistanceMetres?: number;
+  rawEstimatedDistanceMetres?: number;
   exactSeconds?: number;
   estimatedSeconds?: number;
+  rawEstimatedSeconds?: number;
   zones: RunEffortZone[];
   peakZone: RunEffortZone;
 };
@@ -432,10 +434,15 @@ export function formatRunClock(seconds: number) {
 export function formatRunDuration(seconds: number, approximate = false) {
   const rounded = Math.max(1, Math.round(seconds));
   if (rounded < 60) return `${rounded} sec`;
-  if (!approximate && rounded < 3600) {
-    const mins = Math.floor(rounded / 60);
+  if (!approximate) {
+    const hours = Math.floor(rounded / 3600);
+    const mins = Math.floor((rounded % 3600) / 60);
     const secs = rounded % 60;
-    return secs ? `${mins} min ${secs} sec` : `${mins} min`;
+    const parts: string[] = [];
+    if (hours) parts.push(`${hours} h`);
+    if (mins) parts.push(`${mins} min`);
+    if (secs) parts.push(`${secs} sec`);
+    return parts.join(" ");
   }
   const mins = Math.round(rounded / 60);
   if (mins < 60) return `${mins} min`;
@@ -611,9 +618,13 @@ export function runTimeline(run: StructuredRun): RunTimeline {
   const exactSeconds = allTime
     ? steps.reduce((sum, step) => sum + step.target, 0)
     : undefined;
-  const estimatedSeconds = canEstimateTime
-    ? Math.max(1, Math.round(rawSeconds.reduce((sum, s) => sum + s, 0)))
+  const rawEstimatedSeconds = canEstimateTime
+    ? rawSeconds.reduce((sum, s) => sum + s, 0)
     : undefined;
+  const estimatedSeconds =
+    rawEstimatedSeconds !== undefined
+      ? Math.max(1, Math.round(rawEstimatedSeconds))
+      : undefined;
 
   const distanceMetres = runDistanceGoal(run);
   const canEstimateDistance =
@@ -621,15 +632,17 @@ export function runTimeline(run: StructuredRun): RunTimeline {
     steps.every(
       (step) => step.metric === "distance" || step.pace !== undefined,
     );
-  const estimatedDistanceMetres = canEstimateDistance
-    ? Math.round(
-        steps.reduce((sum, step) => {
-          if (step.metric === "distance") return sum + step.target;
-          const pace = stepMidPace(step)!;
-          return sum + (step.target / pace) * 1000;
-        }, 0),
-      )
+  const rawEstimatedDistanceMetres = canEstimateDistance
+    ? steps.reduce((sum, step) => {
+        if (step.metric === "distance") return sum + step.target;
+        const pace = stepMidPace(step)!;
+        return sum + (step.target / pace) * 1000;
+      }, 0)
     : undefined;
+  const estimatedDistanceMetres =
+    rawEstimatedDistanceMetres !== undefined
+      ? Math.round(rawEstimatedDistanceMetres)
+      : undefined;
 
   const blocks = compressRunSteps(steps);
   const groupForStep = new Map<number, number>();
@@ -694,8 +707,10 @@ export function runTimeline(run: StructuredRun): RunTimeline {
     formula: groups.map((group) => group.summary).join(" → "),
     distanceMetres,
     estimatedDistanceMetres,
+    rawEstimatedDistanceMetres,
     exactSeconds,
     estimatedSeconds,
+    rawEstimatedSeconds,
     zones,
     peakZone,
   };
