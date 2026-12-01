@@ -163,6 +163,8 @@ export function checkWatchInfoPlist(plist, companion, variant) {
     !plist.NSHealthUpdateUsageDescription
   )
     throw new Error("The Watch app requires workout processing and HealthKit purpose strings.");
+  if (!Array.isArray(plist.UIBackgroundModes) || !plist.UIBackgroundModes.includes("audio"))
+    throw new Error("The Watch app requires the Audio background mode for workout haptics.");
   if (
     plist.CFBundleShortVersionString !== companion.CFBundleShortVersionString ||
     plist.CFBundleVersion !== companion.CFBundleVersion

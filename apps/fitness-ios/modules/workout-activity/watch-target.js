@@ -158,6 +158,8 @@ function withWatchTarget(config, ketExpressions) {
   <string>Fitness saves runs you record on Apple Watch to Apple Health.</string>
   <key>WKBackgroundModes</key>
   <array><string>workout-processing</string></array>
+  <key>UIBackgroundModes</key>
+  <array><string>audio</string></array>
   <key>WKApplication</key>
   <true/>
   <key>WKCompanionAppBundleIdentifier</key>

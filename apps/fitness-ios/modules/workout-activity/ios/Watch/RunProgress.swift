@@ -175,6 +175,7 @@ struct HalfwayTracking: Codable {
     // HealthKit publishes the activity and workout statistics separately. Wait
     // until all workout distance is attributed before committing the cue.
     guard abs(routeMetres + detourMetres - workoutMetres) <= 1 else { return false }
+    // HealthKit estimates the split for samples that span an activity boundary.
     return routeMetres >= max(0, (goalMetres - detourMetres) / 2)
   }
 

@@ -1039,11 +1039,15 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
     CFBundleExecutable: "FitnessWatch",
     WKApplication: true,
     WKBackgroundModes: ["workout-processing"],
+    UIBackgroundModes: ["audio"],
     NSHealthShareUsageDescription: "Read running distance.",
     NSHealthUpdateUsageDescription: "Save recorded runs.",
     WKCompanionAppBundleIdentifier: companion.CFBundleIdentifier,
   };
   expect(() => checkWatchInfoPlist(watch, companion, "production")).not.toThrow();
+  expect(() => checkWatchInfoPlist({ ...watch, UIBackgroundModes: [] }, companion, "production")).toThrow(
+    "Audio background mode",
+  );
   expect(() => checkWatchInfoPlist({ ...watch, CFBundleVersion: "1" }, companion, "production")).toThrow(
     "same version",
   );
