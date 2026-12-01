@@ -39,10 +39,14 @@ import { z } from "zod";
 import type { TransactionSql } from "postgres";
 import { relation, relationName, type Pool } from "../src/server/db";
 import { contractGuardState, guardedTables } from "../src/server/tables";
-import { declaredContract, sampleContract } from "./records-contract";
+import {
+  declaredContract,
+  fitnessProduction,
+  sampleContract,
+} from "./records-contract";
 import type { ContractRange } from "./records-contract";
 
-const production = "https://fitness.bent.build";
+const production = fitnessProduction;
 const repository = "bentbrain/bent-mono";
 const workflow = "deploy-fitness-ios.yml";
 const contractSource = "packages/fitness-contracts/src/app.ts";
@@ -385,7 +389,11 @@ async function canRaise(pool: Pool, retry: RaiseRetry = {}) {
  * Stores `nonce` as this run's raise nonce, in a short transaction of its
  * own, so production's /api/contract can show it reads this very row.
  */
-async function storeNonce(pool: Pool, nonce: string, retry: RaiseRetry = {}) {
+export async function storeNonce(
+  pool: Pool,
+  nonce: string,
+  retry: RaiseRetry = {},
+) {
   await withLockRetry(
     pool,
     async (tx) => {

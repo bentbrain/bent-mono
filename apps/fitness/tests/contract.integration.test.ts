@@ -51,7 +51,7 @@ const renamingSchema = new URL(
   "./fixtures/main-455732b4/schema.sql",
   import.meta.url,
 );
-const { migrate } = await import("../scripts/migrate");
+const { migrate, migrateProduction } = await import("../scripts/migrate");
 /** The write guard's refusal of code that declares contract 4, or none. */
 const guarded = /Fitness stores records contract 5, and this code declares 4/;
 
@@ -1077,6 +1077,44 @@ const range = async (
     schema: suiteSchema(),
     ...extra,
   });
+
+test.skipIf(!configured)(
+  "production migration requires the live database to echo a fresh check value before changing its schema",
+  async () => {
+    const sql = database();
+    const pool = new Pool(sql);
+    const deployment = "dpl_fitnessProduction";
+    const previousNonce = await storedNonce();
+    await sql`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
+    try {
+      await expect(
+        migrateProduction(pool, () =>
+          range(6, 4, crypto.randomUUID(), { deployment }),
+        ),
+      ).rejects.toThrow(
+        "Fitness production reports a different database, schema or stored contract.",
+      );
+      expect(await storedNonce()).toBe(previousNonce);
+      await expect(
+        migrateProduction(pool, () =>
+          range(6, 4, undefined, { deployment, nonce: previousNonce }),
+        ),
+      ).rejects.toThrow(
+        "Fitness production did not confirm this database's migration check value.",
+      );
+      expect((await handleContractStatus()).status).toBe(503);
+      await migrateProduction(pool, (url) => {
+        expect(url).toBe(contractUrl);
+        return range(6, 4, undefined, { deployment });
+      });
+      expect((await handleContractStatus()).status).toBe(200);
+      expect(await storedNumber()).toBe(4);
+    } finally {
+      await applySchema(sql);
+    }
+  },
+);
+
 /** The facts every run ends with: two reads of the stored contract around one sample. */
 const ending = (
   stored: number,
