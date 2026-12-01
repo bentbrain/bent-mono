@@ -2884,9 +2884,25 @@ describe("device import", () => {
     "rechecks a legacy distance match before assigning Watch session metadata",
     async () => {
       const cases = [
-        { date: "2026-11-06", minutes: 48, occupied: false },
-        { date: "2026-11-13", minutes: 25, occupied: false },
-        { date: "2026-11-20", minutes: 48, occupied: true },
+        {
+          date: "2026-11-06",
+          minutes: 48,
+          plannedMinutes: null,
+          together: true,
+        },
+        {
+          date: "2026-11-13",
+          minutes: 25,
+          plannedMinutes: null,
+          together: false,
+        },
+        {
+          date: "2026-11-20",
+          minutes: 48,
+          plannedMinutes: 30,
+          together: false,
+        },
+        { date: "2026-10-30", minutes: 48, plannedMinutes: 48, together: true },
       ];
       const separate = isolatedSchema("fitness_late_run_metadata", {
         database: true,
@@ -2895,7 +2911,7 @@ describe("device import", () => {
       try {
         await applySchema(database());
         await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
-        const settings = defaultSettings("2026-11-01", timezone);
+        const settings = defaultSettings("2026-10-30", timezone);
         const saved = await saveRecord(owner, {
           operationId: crypto.randomUUID(),
           id: settingsId,
@@ -2909,7 +2925,7 @@ describe("device import", () => {
         });
         expect(saved.status).toBe("saved");
         const key = await deviceKey();
-        for (const { date, minutes, occupied } of cases) {
+        for (const { date, minutes, plannedMinutes, together } of cases) {
           const manualId = crypto.randomUUID();
           const manual = {
             kind: "run",
@@ -2928,7 +2944,7 @@ describe("device import", () => {
               })
             ).status,
           ).toBe("saved");
-          if (occupied) {
+          if (plannedMinutes !== null) {
             expect(
               (
                 await saveRecord(owner, {
@@ -2937,7 +2953,7 @@ describe("device import", () => {
                   revision: 0,
                   data: {
                     ...manual,
-                    minutes: 30,
+                    minutes: plannedMinutes,
                     planSessionId: regularSessionId,
                   },
                 })
@@ -2955,35 +2971,55 @@ describe("device import", () => {
           expect(await untagged.json()).toMatchObject({
             outcomes: [{ code: "matched_existing" }],
           });
-          const exact = minutes === manual.minutes;
+          const reuseManual =
+            plannedMinutes === null && minutes === manual.minutes;
+          const addRun = !reuseManual && minutes !== plannedMinutes;
+          const workouts = [{ ...sample, planSessionId: regularSessionId }];
+          const manualSample = {
+            ...sample,
+            ref: ref("r", 2),
+            start: `${date}T07:00:00+10:00`,
+            duration: manual.minutes * 60,
+          };
           const body = {
             data: {
-              workouts: [{ ...sample, planSessionId: regularSessionId }],
+              workouts: together ? [...workouts, manualSample] : workouts,
             },
           };
+          const counterpart = together ? [{ code: "matched_existing" }] : [];
           const tagged = await post(key, body);
           expect(await tagged.json()).toMatchObject({
-            outcomes: [{ code: exact ? "matched_existing" : "new" }],
+            outcomes: [
+              { code: addRun ? "new" : "matched_existing" },
+              ...counterpart,
+            ],
           });
           const replay = await post(key, body);
           expect(await replay.json()).toMatchObject({
             outcomes: [
-              { code: exact ? "matched_existing" : "already_imported" },
+              { code: addRun ? "already_imported" : "matched_existing" },
+              ...counterpart,
             ],
           });
           const runs = (await loadRecords(owner)).filter(
             ({ data }) => data.kind === "run" && data.date === date,
           );
-          expect(runs).toHaveLength(exact ? 1 : occupied ? 3 : 2);
-          expect(runs.find(({ id }) => id === manualId)?.data).toEqual(
-            exact ? { ...manual, planSessionId: regularSessionId } : manual,
+          expect(runs).toHaveLength(
+            1 + Number(plannedMinutes !== null) + Number(addRun),
           );
-          if (!exact)
+          expect(runs.find(({ id }) => id === manualId)?.data).toEqual(
+            reuseManual
+              ? { ...manual, planSessionId: regularSessionId }
+              : manual,
+          );
+          if (addRun)
             expect(runs.map(({ data }) => data)).toContainEqual({
               ...manual,
               minutes,
               notes: "Apple Health",
-              ...(occupied ? {} : { planSessionId: regularSessionId }),
+              ...(plannedMinutes === null
+                ? { planSessionId: regularSessionId }
+                : {}),
             });
         }
       } finally {

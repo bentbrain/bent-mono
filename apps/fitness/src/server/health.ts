@@ -207,7 +207,14 @@ async function decide(
   // as a new run. Other links stay as they are.
   const entered = records.filter((r) => r.data.kind === "run");
   const toEntered = await change.linksTo(entered.map((r) => r.id));
-  const linkedIds = new Set(toEntered.map((l) => l.recordId));
+  const claimsByRecord = new Map<string, number>();
+  for (const { recordId } of toEntered)
+    claimsByRecord.set(recordId, (claimsByRecord.get(recordId) ?? 0) + 1);
+  function releaseClaim(recordId: string) {
+    const claims = claimsByRecord.get(recordId) ?? 0;
+    if (claims > 1) claimsByRecord.set(recordId, claims - 1);
+    else claimsByRecord.delete(recordId);
+  }
   const movable = toEntered.filter((l) => {
     const record = live.get(l.recordId);
     return (
@@ -316,24 +323,18 @@ async function decide(
     if (existing?.data.kind === "run") {
       reserved.add(slot);
       if (
-        !linkedIds.has(existing.id) &&
+        !claimsByRecord.has(existing.id) &&
         uniqueSample &&
         matchesMetrics(existing.data) &&
         (!link ||
           link.matched ||
           (linked?.data.kind === "run" && matchesMetrics(linked.data)))
       ) {
-        linkedIds.add(existing.id);
+        claimsByRecord.set(existing.id, 1);
         if (link && linked) {
           // Retire the unchanged duplicate that this same sample imported.
           // The owner's manually entered result and any edited imports stay.
-          if (
-            !link.matched &&
-            toEntered.every(
-              (other) =>
-                other.recordId !== linked.id || other.sample === sample,
-            )
-          ) {
+          if (!link.matched && claimsByRecord.get(linked.id) === 1) {
             await change.save({
               operationId: crypto.randomUUID(),
               id: linked.id,
@@ -342,6 +343,7 @@ async function decide(
             });
             live.delete(linked.id);
           }
+          releaseClaim(linked.id);
           const replacement = {
             ...link,
             recordId: existing.id,
@@ -384,6 +386,7 @@ async function decide(
       // A distance-only match did not identify this planned run. Keep the
       // earlier entry and give the sample its own result and ledger link.
       links.delete(sample);
+      releaseClaim(link.recordId);
       replacedLinks.add(sample);
     }
   }
@@ -403,7 +406,7 @@ async function decide(
         live.has(r.id) &&
         r.data.date === date &&
         !r.data.planSessionId &&
-        (!linkedIds.has(r.id) || held.some((l) => l.recordId === r.id)),
+        (!claimsByRecord.has(r.id) || held.some((l) => l.recordId === r.id)),
     );
     const today = unlinked.filter((r) => r.date === date);
     const result = assignRuns(
