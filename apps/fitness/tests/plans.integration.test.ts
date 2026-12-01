@@ -636,6 +636,12 @@ test.skipIf(!configured)(
     )?.inputSchema.properties;
     expect(Object.keys(offered ?? {})).toContain("customExercises");
     expect(instructions()).toContain("customExercises");
+    const catalogueOptions = await call(
+      "fitness_list_exercises",
+      {},
+      z.object({ customMovements: z.array(z.string()) }),
+    );
+    expect(catalogueOptions.customMovements).toContain("sled-push");
     // A custom exercise the catalogue already has is refused.
     expect(
       await failure("fitness_propose_plan", {
@@ -667,12 +673,16 @@ test.skipIf(!configured)(
     ).toContain("in the exercise catalogue as squat");
     const made = await call(
       "fitness_propose_plan",
-      { requestId: key(), ...withCustom },
+      {
+        requestId: key(),
+        ...withCustom,
+        customExercises: [{ ...sledPush, movement: "sled-push" }],
+      },
       proposed,
     );
     const sql = database();
     const demand = async () =>
-      sql`SELECT requests FROM fitness_custom_exercise_demand WHERE name='sled push' AND equipment='' AND load='machine' AND pattern='carry'`;
+      sql`SELECT requests FROM fitness_custom_exercise_demand WHERE name='sled-push' AND equipment='' AND load='machine' AND pattern='carry'`;
     const before = Number((await demand())[0]?.requests ?? 0);
     await accept(writer, made.proposal.id);
     const saved = await settingsOf(writer);
@@ -710,7 +720,7 @@ test.skipIf(!configured)(
     expect(
       after?.data.kind === "settings" && after.data.customExercises,
     ).toEqual([sledPush]);
-    // A name with words outside the exercise vocabulary counts as other.
+    // A movement outside the published list counts only by its pattern.
     const story: CustomExercise = {
       ...sledPush,
       id: "custom-towel-knee-extension",
@@ -721,28 +731,46 @@ test.skipIf(!configured)(
       min: 10,
       max: 15,
     };
+    const nordicCurl: CustomExercise = {
+      ...story,
+      id: "custom-assisted-nordic-curl",
+      name: "Assisted Nordic curl",
+    };
     const long = await call(
       "fitness_propose_plan",
       {
         requestId: key(),
         ...proposal,
-        customExercises: [story],
+        customExercises: [
+          { ...story, movement: "my-injury-rehab".repeat(8) },
+          { ...nordicCurl, movement: "nordic-curl" },
+        ],
         routines: [
           proposal.routines[0],
           {
             name: "Full body B",
-            exercises: [{ id: story.id, sets: 2, min: 10, max: 15 }],
+            exercises: [story, nordicCurl].map(({ id }) => ({
+              id,
+              sets: 2,
+              min: 10,
+              max: 15,
+            })),
           },
         ],
       },
       proposed,
     );
+    // A newer deployment may know a code this deployment has not published.
+    await sql`UPDATE fitness_plan_proposals SET custom_exercise_movements = custom_exercise_movements || ${sql.json({ [story.id]: "future-movement" })} WHERE owner_id=${writer} AND id=${long.proposal.id}`;
     await accept(writer, long.proposal.id);
     expect(
       await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name LIKE 'towel knee%'`,
     ).toHaveLength(0);
     expect(
-      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='other' AND load='bodyweight' AND pattern='isolation'`,
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='other' AND equipment='' AND load='' AND pattern='isolation'`,
+    ).toHaveLength(1);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='nordic-curl' AND load='bodyweight' AND pattern='isolation'`,
     ).toHaveLength(1);
     // The demand rows name no account.
     const columns =

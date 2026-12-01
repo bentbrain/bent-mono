@@ -1,6 +1,6 @@
 -- Fitness's tables, in the schema FITNESS_DATABASE_SCHEMA names, or public.
 -- Apply it with `bun run db:migrate`, which writes that schema in place of
--- {{schema}}. It is additive and safe to run again.
+-- {{schema}}. It is safe to run again.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_accounts (
   owner_id text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -110,11 +110,13 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
   id uuid NOT NULL,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
   plan jsonb NOT NULL,
+  custom_exercise_movements jsonb NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),
   decided_at timestamptz,
   PRIMARY KEY (owner_id,id),
   CHECK ((status = 'pending') = (decided_at IS NULL))
 );
+ALTER TABLE {{schema}}.fitness_plan_proposals ADD COLUMN IF NOT EXISTS custom_exercise_movements jsonb NOT NULL DEFAULT '{}';
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON {{schema}}.fitness_plan_proposals(owner_id) WHERE status = 'pending';
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
@@ -227,12 +229,9 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_sequences (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id, installation_id)
 );
--- How often accepted plans add each kind of custom exercise, so the exercise
--- catalogue can grow toward what people train. A row holds the exercise's
--- normalised name, its equipment as sorted comma-separated types, its load
--- type and movement pattern, how many accepted plans added it and the UTC
--- dates of the first and latest. Rows hold no account. A name made of
--- anything but common exercise words is stored as 'other'.
+-- How often accepted plans add each kind of custom exercise, so the catalogue
+-- can grow toward what people train. The name column holds a published movement
+-- code. Its column name lets earlier deployments still write pattern counts.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_custom_exercise_demand (
   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
   equipment text NOT NULL,
@@ -243,6 +242,61 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_custom_exercise_demand (
   last_requested date NOT NULL DEFAULT current_date,
   PRIMARY KEY (name, equipment, load, pattern)
 );
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_scrub_exercise_demand()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+  -- Earlier writers sort by name before this trigger groups by pattern.
+  -- Serialize their inserts so those different orders cannot deadlock.
+  IF TG_OP = 'INSERT' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 171141943));
+  END IF;
+  IF NOT coalesce(NEW.name = ANY(TG_ARGV[0]::text[]), false) THEN
+    NEW.name := 'other';
+    NEW.equipment := '';
+    NEW.load := '';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DO $movement_demand$
+DECLARE
+  -- Keep these codes in sync with customMovements in @bent/fitness-contracts.
+  codes constant text[] := ARRAY[
+    'band-pull-apart', 'box-jump', 'cable-crunch', 'cable-pull-through',
+    'cable-woodchop', 'copenhagen-plank', 'dead-hang', 'face-pull',
+    'glute-ham-raise', 'hanging-knee-raise', 'hip-abduction', 'hip-adduction',
+    'landmine-press', 'landmine-row', 'nordic-curl', 'pallof-press', 'pec-deck',
+    'pistol-squat', 'sled-push', 'straight-arm-pulldown', 'wrist-curl'
+  ];
+BEGIN
+  -- Pass the codes directly so writers need only the table privileges.
+  EXECUTE format(
+    'CREATE OR REPLACE TRIGGER fitness_custom_exercise_demand_movement
+     BEFORE INSERT OR UPDATE OF name, equipment, load ON {{schema}}.fitness_custom_exercise_demand
+     FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_scrub_exercise_demand(%L)',
+    codes::text
+  );
+  -- Merge earlier requests by pattern and keep the first and latest dates.
+  WITH legacy AS (
+    DELETE FROM {{schema}}.fitness_custom_exercise_demand
+    WHERE NOT (name = ANY(codes))
+      AND (name <> 'other' OR equipment <> '' OR load <> '')
+    RETURNING pattern, requests, first_requested, last_requested
+  )
+  INSERT INTO {{schema}}.fitness_custom_exercise_demand AS demand
+    (name, equipment, load, pattern, requests, first_requested, last_requested)
+  SELECT 'other', '', '', pattern, sum(requests), min(first_requested), max(last_requested)
+  FROM legacy GROUP BY pattern
+  ON CONFLICT (name, equipment, load, pattern) DO UPDATE SET
+    requests = demand.requests + EXCLUDED.requests,
+    first_requested = least(demand.first_requested, EXCLUDED.first_requested),
+    last_requested = greatest(demand.last_requested, EXCLUDED.last_requested);
+END;
+$movement_demand$;
+ALTER TABLE {{schema}}.fitness_custom_exercise_demand ENABLE ALWAYS TRIGGER fitness_custom_exercise_demand_movement;
 -- Reports that an exercise illustration looks wrong. A row holds the
 -- exercise, the revision of the sheet the person was viewing, one of the
 -- report reasons in @bent/fitness-contracts/reports and an optional note.

@@ -1,6 +1,6 @@
 /**
- * Prints the custom exercises accepted plans add most often, to guide which
- * exercises join the catalogue next. Pass how many to print, 25 by default.
+ * Prints the movements accepted plans add most often to guide catalogue
+ * additions. Pass how many to print, 25 by default.
  *
  *   bun run demand:custom-exercises 50
  */
@@ -16,7 +16,7 @@ const limit = z.coerce
   .max(1000)
   .parse(process.argv[2] ?? 25);
 const row = z.object({
-  name: z.string(),
+  movement: z.string(),
   equipment: z.string(),
   load: z.string(),
   pattern: z.string(),
@@ -32,7 +32,7 @@ try {
     .parse(
       await pool.transaction(
         (sql) =>
-          sql`SELECT name, equipment, load, pattern, requests, first_requested, last_requested FROM ${relation(sql, "fitness_custom_exercise_demand")} ORDER BY requests DESC, last_requested DESC, name LIMIT ${limit}`,
+          sql`SELECT name AS movement, equipment, load, pattern, requests, first_requested, last_requested FROM ${relation(sql, "fitness_custom_exercise_demand")} ORDER BY requests DESC, last_requested DESC, movement LIMIT ${limit}`,
         "read only",
       ),
     );
@@ -40,11 +40,11 @@ try {
   else
     console.table(
       rows.map((r) => ({
-        exercise: r.name,
-        equipment: r.equipment || "none",
+        movement: r.movement,
+        equipment: r.movement === "other" ? "" : r.equipment || "none",
         load: r.load,
         pattern: r.pattern,
-        plans: r.requests,
+        requests: r.requests,
         first: day(r.first_requested),
         latest: day(r.last_requested),
       })),

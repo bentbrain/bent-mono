@@ -3,6 +3,7 @@
  * nothing that fits, and the rules that link one to a catalogue entry once
  * the catalogue covers it. Both apps show them from these rules.
  */
+import { z } from "zod";
 import { catalogue, missingEquipment } from "./catalogue";
 import type { CatalogueExercise } from "./catalogue";
 import {
@@ -99,8 +100,35 @@ export function normaliseExerciseName(name: string) {
   );
 }
 
+/** Movement codes an assistant can choose when it proposes a custom exercise. */
+export const customMovements = [
+  "band-pull-apart",
+  "box-jump",
+  "cable-crunch",
+  "cable-pull-through",
+  "cable-woodchop",
+  "copenhagen-plank",
+  "dead-hang",
+  "face-pull",
+  "glute-ham-raise",
+  "hanging-knee-raise",
+  "hip-abduction",
+  "hip-adduction",
+  "landmine-press",
+  "landmine-row",
+  "nordic-curl",
+  "pallof-press",
+  "pec-deck",
+  "pistol-squat",
+  "sled-push",
+  "straight-arm-pulldown",
+  "wrist-curl",
+] as const;
+export const customMovementSchema = z.enum(customMovements);
+export type CustomMovement = z.infer<typeof customMovementSchema>;
+
 /**
- * Common exercise names demand may record as they are. Demand counts a
+ * Common exercise names the records contract 4 server used for demand. Demand counts a
  * custom exercise by name only when its whole name matches one of these
  * or a catalogue entry's name or alias, so a count never carries a
  * person's name or health details.
@@ -256,8 +284,8 @@ const demandLabels = new Set(
 );
 
 /**
- * How demand counts a custom exercise's name: normalised, when the whole
- * name is a known exercise name, and otherwise "other", so the count keeps
+ * Used by the records contract 4 server fixture. It counts the normalised
+ * name when it is a known exercise name, and otherwise "other", recording
  * only the equipment, load type and pattern.
  */
 export function demandExerciseName(name: string) {

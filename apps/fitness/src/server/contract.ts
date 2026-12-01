@@ -247,6 +247,24 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
   return row?.granted === true;
 }
+/** The schema can store proposal codes and group demand from older writers. */
+async function movementDemandReady(sql: TransactionSql) {
+  const proposals = relationName(sql, "fitness_plan_proposals");
+  const demand = relationName(sql, "fitness_custom_exercise_demand");
+  const [row] = await sql`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${proposals})
+        AND attname = 'custom_exercise_movements'
+        AND atttypid = 'jsonb'::regtype AND NOT attisdropped
+    ) AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger
+      WHERE tgrelid = pg_catalog.to_regclass(${demand})
+        AND tgname = 'fitness_custom_exercise_demand_movement'
+        AND tgenabled = 'A' AND tgnargs = 1
+    ) AS ready`;
+  return row?.ready === true;
+}
 /** The Vercel deployment serving this request, when Vercel says. */
 function deploymentId() {
   const id = process.env.VERCEL_DEPLOYMENT_ID;
@@ -263,7 +281,8 @@ function deploymentId() {
  * while it holds the stored contract, before it commits. It answers 503
  * when the database holds no stored contract, or one newer than this
  * deployment understands, and, with the same message, when the role it
- * connects as lacks a privilege loads and saves need.
+ * connects as lacks a privilege loads and saves need or the proposal
+ * movement and demand migration is missing.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
@@ -279,7 +298,11 @@ export async function handleContractStatus() {
         if (!row) throw new ContractUnavailable();
         const stored = statusRow.parse(row);
         const minimum = override ?? servedContract(stored.contract);
-        if (!(await loadsAndSavesGranted(tx))) throw new ContractUnavailable();
+        if (
+          !(await loadsAndSavesGranted(tx)) ||
+          !(await movementDemandReady(tx))
+        )
+          throw new ContractUnavailable();
         return {
           highest: highestAppContract,
           minimum,

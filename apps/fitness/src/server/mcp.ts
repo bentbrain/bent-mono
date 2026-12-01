@@ -407,7 +407,7 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
       {
         title: "List exercises",
         description: customExercisesSaved()
-          ? "Lists the catalogue exercises a plan can use, with their other names, whether their guide has pictures, the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have. Prefer these: each has written steps and a tutorial video, and most have pictures. Write a custom exercise in fitness_propose_plan only when none fits."
+          ? "Lists the catalogue exercises a plan can use, with their other names, whether their guide has pictures, the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists equipment types and customMovements, the codes a custom exercise can use. Prefer catalogue exercises. Each has written steps and a tutorial video, and most have pictures."
           : "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
         inputSchema: {},
         annotations: read,
@@ -444,7 +444,7 @@ export function createFitnessMcpServer(owner: string, access: AgentAccess) {
         description: [
           "Proposes training sessions for the user to review and accept in Fitness.",
           customExercisesSaved()
-            ? "Each exercise names a catalogue id from fitness_list_exercises, or a custom exercise id, with its sets, rep range or seconds for timed exercises, and rest. When no catalogue exercise fits, write one in customExercises with an id such as custom-cable-face-pull and use that id in the routines. A custom exercise the catalogue already has is refused. Accepting saves the custom exercises the plan uses with it."
+            ? "Each exercise names a catalogue id from fitness_list_exercises, or a custom exercise id, with its sets, rep range or seconds for timed exercises, and rest. When no catalogue exercise fits, write one in customExercises with an id such as custom-cable-face-pull and use that id in the routines. Set its movement to a code from customMovements when one fits. A custom exercise the catalogue already has is refused. Accepting saves the custom exercises the plan uses with it."
             : "Each exercise names a catalogue id from fitness_list_exercises with its sets, rep range or seconds for timed exercises, and rest.",
           "Use weeklyRuns for structured sessions on recurring run days, and datedRuns for sessions on specific dates. Each run has a name and ordered steps with a time or distance target and optional pace range. Use the owner's goal to design the sessions. Check structuredRunsSaved in fitness_get_training_plan first.",
           "Omit schedule and routines for a running-only proposal. It keeps existing strength routines and dated overrides. Each supplied date adds or replaces that run. weeklyRuns replaces the prior weekly run steps when supplied. A proposal with routines or a repeating week resets future dated strength, easy run and rest overrides. A new proposal replaces one still waiting.",
@@ -495,7 +495,7 @@ export const setUpTraining = [
   "- how many days a week I can train and how long each session can be",
   "- what equipment I can use, including dumbbell weights",
   "- any injuries, conditions or movements to avoid",
-  "For strength, call fitness_list_exercises and use catalogue exercises that suit my answers and equipment. If fitness_get_training_plan says customExercisesSaved and no catalogue exercise fits something I need, write a custom exercise for me in the proposal, and tell me which ones you wrote.",
+  "For strength, call fitness_list_exercises and use catalogue exercises that suit my answers and equipment. If fitness_get_training_plan says customExercisesSaved and no catalogue exercise fits something I need, write a custom exercise for me. Use a movement code from customMovements when one fits, and tell me which exercises you wrote.",
   "For running, ask what I want to achieve and how I currently run. If structuredRunsSaved is true, propose named sessions with ordered time or distance steps and optional pace ranges. Omit strength routines when planning runs only.",
   "Show me the plan and explain it briefly. When I'm happy with it, call fitness_propose_plan and give me the link to review and accept it in Fitness.",
 ].join("\n");
