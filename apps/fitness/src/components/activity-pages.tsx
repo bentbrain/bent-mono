@@ -27,6 +27,9 @@ import { useStartWorkout } from "./start-workout";
 import { TextField } from "./fields";
 import { WorkoutEditor } from "./workout";
 import type { Entity } from "@bent/fitness-contracts/domain";
+import { runningContract, runCopy } from "@bent/fitness-contracts/running";
+import { lockedDay } from "@bent/fitness-contracts/week";
+import { RunPlanEditor, RunSteps } from "./run-plan";
 import { EditConflict, editStatus } from "./record-edit";
 import type { Opened } from "./record-edit";
 
@@ -256,7 +259,7 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
 
 type Run = Extract<Entity, { kind: "run" }>;
 export function RunScreen({ date, runId }: { date: string; runId?: string }) {
-  const { sync, date: selectedDate, today } = useAccount();
+  const { sync, settings, date: selectedDate, today } = useAccount();
   const live = sync.records.find((record) => record.id === runId);
   // The run version the form opened with. Saving checks it is still current.
   const [editing, setEditing] = useState<Opened<Run> | undefined>(() =>
@@ -265,6 +268,7 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
       : undefined,
   );
   const [formVersion, setFormVersion] = useState(0);
+  const [editingPlan, setEditingPlan] = useState(false);
   const [checked, setChecked] = useState<"changed" | "removed">();
   const form = useRef<HTMLFormElement>(null);
   const run = editing?.data;
@@ -276,6 +280,12 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
   const [error, setError] = useState("");
   if (!z.iso.date().safeParse(day).success || (runId && !editing))
     return <Unavailable title="Run unavailable" />;
+  const plan = scheduled(settings, day);
+  const canEdit =
+    !run &&
+    !lockedDay(day, today, sync.records) &&
+    plan.type !== "strength" &&
+    sync.storedContract >= runningContract;
   function savedVersion() {
     const current = editing ? sync.latest(editing.id) : undefined;
     return editing && current?.data?.kind === "run"
@@ -326,15 +336,37 @@ export function RunScreen({ date, runId }: { date: string; runId?: string }) {
         <p className="eyebrow">
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </p>
-        <h1>Easy run</h1>
-        <p className="subtitle">
-          Keep a conversational pace. You should be able to talk in sentences.
-        </p>
+        <h1>{run ? "Run" : (plan.run?.name ?? "Easy run")}</h1>
+        {!run && !plan.run && <p className="subtitle">{runCopy.easy}</p>}
       </header>
+      {!run && plan.run && !editingPlan && (
+        <section className="card">
+          <h2>{runCopy.steps}</h2>
+          <RunSteps run={plan.run} />
+        </section>
+      )}
+      {editingPlan ? (
+        <RunPlanEditor
+          day={day}
+          run={plan.run}
+          onClose={() => setEditingPlan(false)}
+        />
+      ) : canEdit ? (
+        <div className="run-plan-actions">
+          <Button
+            type="button"
+            appearance="outline"
+            onClick={() => setEditingPlan(true)}
+          >
+            {plan.run ? runCopy.edit : runCopy.schedule}
+          </Button>
+        </div>
+      ) : null}
       <form
         ref={form}
         key={formVersion}
-        className="card form-grid"
+        hidden={editingPlan}
+        className="card form-grid run-record-form"
         onSubmit={(event) => {
           event.preventDefault();
           save(event.currentTarget, editing);

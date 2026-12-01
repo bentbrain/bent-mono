@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
-import { formatDate } from "@bent/fitness-contracts/domain";
+import { WorkoutWatch } from "../../../modules/workout-activity";
+import { formatDate, scheduled } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { DateField, NumberField, TextField } from "../../ui/Form";
@@ -12,6 +13,9 @@ import { editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
+import { runCopy, runningContract, runStepDetail } from "@bent/fitness-contracts/running";
+import { lockedDay } from "@bent/fitness-contracts/week";
+import { RunPlanEditor } from "./RunPlanEditor";
 
 /**
  * Records a completed run, or edits one. Saving checks the run still
@@ -19,7 +23,7 @@ import { Unavailable } from "./parts";
  * device is never overwritten without a choice.
  */
 export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: string }>) {
-  const { sync, date: selectedDate, today, setDate } = useConfiguredAccount();
+  const { sync, settings, date: selectedDate, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
   const { runId } = route.params;
   const live = sync.records.find((record) => record.id === runId);
@@ -35,9 +39,29 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
   const day = run?.date || route.params.date || selectedDate;
   const [values, setValues] = useState(() => runForm(run, day, today));
   const [error, setError] = useState("");
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [openingWatch, setOpeningWatch] = useState(false);
+  const [watchStatus, setWatchStatus] = useState("");
+
+  async function startRun() {
+    if (openingWatch || !WorkoutWatch) return;
+    setOpeningWatch(true);
+    setWatchStatus("");
+    try {
+      const delivered = await WorkoutWatch.startRun(day);
+      setWatchStatus(delivered ? "Continue on Apple Watch." : "Open Fitness on Apple Watch and try again.");
+    } catch {
+      setWatchStatus("Open Fitness on Apple Watch and try again.");
+    } finally {
+      setOpeningWatch(false);
+    }
+  }
 
   if (!isDay(day) || (runId && !editing)) return <Unavailable title="Run unavailable" />;
 
+  const plan = scheduled(settings, day);
+  const canEdit =
+    !run && !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract;
   const update = (field: keyof typeof values) => (text: string) => {
     setValues((current) => ({ ...current, [field]: text }));
     setError("");
@@ -85,14 +109,47 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </AppText>
         <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
-          Easy run
+          {run ? "Run" : (plan.run?.name ?? "Easy run")}
         </AppText>
-        <AppText textRole="footnote" tone="secondary">
-          Keep a conversational pace. You should be able to talk in sentences.
-        </AppText>
+        {!run && !plan.run ? (
+          <AppText textRole="footnote" tone="secondary">
+            {runCopy.easy}
+          </AppText>
+        ) : null}
       </View>
+      {!run && plan.run && !editingPlan ? (
+        <Card>
+          <AppText textRole="headline" weight="bold" accessibilityRole="header">
+            {runCopy.steps}
+          </AppText>
+          {plan.run.steps.map((step, index) => (
+            <AppText key={index}>
+              {index + 1}. {step.name} · {runStepDetail(step)}
+            </AppText>
+          ))}
+        </Card>
+      ) : null}
+      {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
+        <Card>
+          <Button
+            label={openingWatch ? "Opening Apple Watch…" : "Start on Apple Watch"}
+            busy={openingWatch}
+            onPress={() => void startRun()}
+          />
+          {watchStatus ? <Notice>{watchStatus}</Notice> : null}
+        </Card>
+      ) : null}
+      {editingPlan ? (
+        <RunPlanEditor day={day} run={plan.run} onClose={() => setEditingPlan(false)} />
+      ) : canEdit ? (
+        <Button
+          label={plan.run ? runCopy.edit : runCopy.schedule}
+          tone="secondary"
+          onPress={() => setEditingPlan(true)}
+        />
+      ) : null}
 
-      <Card testID="run-form">
+      <Card testID="run-form" className={editingPlan ? "hidden" : undefined}>
         <AppText textRole="headline" weight="bold" accessibilityRole="header">
           {run ? "Edit your run" : "Record your completed run"}
         </AppText>

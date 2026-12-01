@@ -75,6 +75,7 @@ export const WorkoutReminders = requireOptionalNativeModule<WorkoutRemindersNati
 export const WorkoutWidget = requireOptionalNativeModule<WorkoutWidgetNative>("WorkoutWidget");
 
 type WorkoutWatchNative = {
+  startRun(day: string): Promise<boolean>;
   publish(snapshot: string): void;
   isPending(token: string): boolean;
   reply(token: string, message: string | null): void;

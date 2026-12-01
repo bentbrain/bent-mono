@@ -1,6 +1,7 @@
 import Foundation
 
 struct WorkoutSnapshot: Decodable {
+  let running: RunPlan?
   let version: Int
   let scope: String?
   let identity: String?

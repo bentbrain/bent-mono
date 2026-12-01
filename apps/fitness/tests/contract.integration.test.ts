@@ -1,6 +1,7 @@
 import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import postgres from "postgres";
+import { appContract } from "@bent/fitness-contracts";
 import { isolatedSchema } from "./isolated-schema";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -148,7 +149,7 @@ test.skipIf(!configured)(
     expect(reply.headers.get("cache-control")).toBe("no-store");
     // It names the database it reads.
     expect(await reply.json()).toEqual({
-      highest: 5,
+      highest: appContract,
       minimum: 5,
       deployment: null,
       database: await databaseId(),
@@ -163,7 +164,7 @@ test.skipIf(!configured)(
   "a deployment refuses records when Fitness stores a newer contract than it understands",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
-    await storeContractForTests(6);
+    await storeContractForTests(7);
     await expect(minimumAppContract()).rejects.toThrow(ContractAhead);
     // Pages and builds of every contract are asked to reload or update.
     for (const reader of [4, 5, 6])
@@ -276,7 +277,7 @@ test.skipIf(!configured)(
       );
       expect(await reply()).toMatchObject({
         status: 200,
-        body: { highest: 5, minimum: 4 },
+        body: { highest: appContract, minimum: 4 },
       });
       // A role /api/contract accepts can load and save.
       expect(
@@ -743,7 +744,7 @@ test.skipIf(!configured)(
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
     expect((await browserExport(owner)).status).toBe(200);
     try {
-      await storeContractForTests(6);
+      await storeContractForTests(7);
       const newer = await browserExport(owner);
       expect(newer.status).toBe(409);
       expect(newer.headers.get("cache-control")).toBe("no-store");
@@ -950,7 +951,7 @@ const ghFor5 = () =>
     [sha("a")]: { contract: 5, build: "15", compare: "identical" },
   }).gh;
 const contractUrl = "https://fitness.bent.build/api/contract";
-const reports = (minimum: number, highest = 5) =>
+const reports = (minimum: number, highest = appContract) =>
   `${contractUrl} reports minimum ${minimum} and highest ${highest}.`;
 const testflightLine = `TestFlight build 15 comes from ${sha("a")} (https://github.com/bentbrain/bent-mono/actions/runs/1).`;
 /** Runs the raise with production answering `answer(call)`, recording its lines. */
@@ -1442,7 +1443,7 @@ test.skipIf(!configured)(
         () => range(5, 5),
         [
           before[0],
-          reports(5),
+          reports(5, 5),
           "Production's minimum isn't the stored records contract 4.",
           "The stored contract is unchanged.",
         ],
@@ -1452,7 +1453,7 @@ test.skipIf(!configured)(
         () => range(5, 5),
         [
           ...before,
-          reports(5),
+          reports(5, 5),
           "Production's minimum isn't the stored records contract 4.",
           "That sample was taken with the raise ready to commit. The stored contract is unchanged.",
         ],
@@ -1524,10 +1525,10 @@ test.skipIf(!configured)(
       calls: 2,
       lines: [
         "Fitness stores records contract 4.",
-        reports(5),
+        reports(5, 5),
         elsewhere,
         "The stored contract is unchanged.",
-        ...ending(4, [reports(5), elsewhere]),
+        ...ending(4, [reports(5, 5), elsewhere]),
       ],
     });
     expect(await storedNumber()).toBe(4);
@@ -1538,7 +1539,7 @@ test.skipIf(!configured)(
     expect(raised.code).toBe(1);
     expect(raised.lines.slice(-6)).toEqual([
       "Raised the stored records contract from 4 to 5.",
-      ...ending(5, [reports(5), elsewhere]),
+      ...ending(5, [reports(5, 5), elsewhere]),
     ]);
   },
 );
@@ -1601,7 +1602,7 @@ test.skipIf(!configured)(
         1,
         [
           "Fitness stores records contract 4.",
-          reports(4),
+          reports(4, 5),
           ...older,
           "The stored contract is unchanged.",
         ],
@@ -1613,7 +1614,7 @@ test.skipIf(!configured)(
           reports(4),
           testflightLine,
           reports(4),
-          reports(4),
+          reports(4, 5),
           ...older,
           "That sample was taken with the raise ready to commit. The stored contract is unchanged.",
         ],
@@ -1639,21 +1640,21 @@ test.skipIf(!configured)(
   "a deployment that understands an earlier contract than the stored one answers 503",
   async () => {
     // As after a later raise this deployment doesn't understand.
-    await storeContractForTests(6);
+    await storeContractForTests(7);
     const reply = await handleContractStatus();
     expect(reply.status).toBe(503);
     expect(await reply.json()).toEqual({
       error:
         "This deployment doesn't understand the records contract Fitness stores.",
     });
-    const result = await raiseWith(raiseArgs("6"), real);
+    const result = await raiseWith(raiseArgs("7"), real);
     expect(result).toEqual({
       code: 1,
       calls: 1,
       lines: [
-        "Fitness stores records contract 6.",
+        "Fitness stores records contract 7.",
         "The stored contract is unchanged.",
-        ...ending(6, `${contractUrl} answered 503.`),
+        ...ending(7, `${contractUrl} answered 503.`),
       ],
     });
   },
@@ -1762,7 +1763,7 @@ test.skipIf(!configured)(
         reports(4),
         testflightLine,
         reports(4),
-        reports(4),
+        reports(4, 5),
         otherSchema,
         "That sample was taken with the raise ready to commit. The stored contract is unchanged.",
         ...ending(4),
@@ -2065,7 +2066,7 @@ test.skipIf(!configured)(
       await counted.end();
     }
     const pin = `SET LOCAL search_path TO "${suiteSchema()}", pg_catalog, pg_temp`;
-    const declare = "SELECT set_config('fitness.contract', '5', true)";
+    const declare = `SELECT set_config('fitness.contract', '${appContract}', true)`;
     const begins = statements.flatMap((statement, index) =>
       /^begin\b/i.test(statement)
         ? [[statements[index + 1], statements[index + 2]]]
@@ -2484,7 +2485,7 @@ test.skipIf(!configured)(
     expect(result.code).toBe(1);
     expect(result.lines.slice(-5)).toEqual([
       "Raised the stored records contract from 4 to 5.",
-      ...ending(5, reports(5), 6),
+      ...ending(5, reports(5, 5), 6),
     ]);
   },
 );
@@ -2573,7 +2574,7 @@ test.skipIf(!configured)(
     expect(code).toBe(0);
     expect(statements.length).toBeGreaterThan(0);
     const pin = `SET LOCAL search_path TO "${suiteSchema()}", pg_catalog, pg_temp`;
-    const declare = "SELECT set_config('fitness.contract', '5', true)";
+    const declare = `SELECT set_config('fitness.contract', '${appContract}', true)`;
     const open = new Map<number, "begun" | "pinned" | "declared" | undefined>();
     for (const { connection, query } of statements) {
       const lower = query.toLowerCase();

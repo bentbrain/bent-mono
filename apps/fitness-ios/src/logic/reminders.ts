@@ -93,7 +93,12 @@ export function reminderText(
   const { title, detail } = sessionText(info);
   if (info.plan.type === "strength") return { title: `Today: ${title}`, body: detail ?? "Strength session" };
   if (info.plan.type === "run")
-    return { title: "Today: Easy run", body: "Keep it comfortable enough to talk in sentences." };
+    return {
+      title: `Today: ${info.name}`,
+      body: info.plan.run
+        ? `${info.plan.run.steps.length} run steps`
+        : "Keep it comfortable enough to talk in sentences.",
+    };
   if (!restDays) return null;
   return {
     title: "Today: Rest day",

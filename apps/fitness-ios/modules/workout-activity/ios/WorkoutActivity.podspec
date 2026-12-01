@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.swift_version  = '5.9'
 
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'ActivityKit', 'UIKit', 'UserNotifications', 'WidgetKit', 'WatchConnectivity'
+  s.frameworks = 'ActivityKit', 'UIKit', 'UserNotifications', 'WidgetKit', 'WatchConnectivity', 'HealthKit', 'AVFAudio'
 
   # The extension target compiles ios/Extension; the app compiles the module.
   s.source_files = 'Module/**/*.swift', 'Shared/**/*.swift'

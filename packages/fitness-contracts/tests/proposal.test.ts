@@ -45,7 +45,7 @@ function current(): Settings {
 test("a stored plan gives each routine its own id", () => {
   const plan = storePlan(proposal, ids);
   expect(storedPlanSchema.parse(plan)).toEqual(plan);
-  expect(plan.routines.map((r) => r.id)).toEqual([
+  expect(plan.routines?.map((r) => r.id)).toEqual([
     "00000000-0000-4000-8000-000000000001",
   ]);
   expect(() =>
@@ -59,11 +59,11 @@ test("reviewing a plan fills catalogue details and keeps the rest of the account
   if (!check.ok) throw new Error(JSON.stringify(check.errors));
   const settings = check.settings;
   expect(settings.goal).toBe("Get stronger");
-  expect(settings.schedule).toEqual(proposal.schedule);
+  expect(settings.schedule).toEqual(proposal.schedule ?? []);
   expect(settings.dumbbellsKg).toEqual([5, 10, 15]);
   expect(settings.routines).toEqual([
     {
-      id: plan.routines[0]?.id ?? "",
+      id: plan.routines?.[0]?.id ?? "",
       name: "Full body",
       exercises: [
         {

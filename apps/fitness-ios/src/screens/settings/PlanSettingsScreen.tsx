@@ -77,7 +77,7 @@ function PlanEditor() {
                   value={draft.schedule[i] ?? "rest"}
                   options={[
                     { value: "strength", label: "Strength" },
-                    { value: "run", label: "Easy run" },
+                    { value: "run", label: "Run" },
                     { value: "rest", label: "Rest" },
                   ]}
                   onChange={(value) => update({ schedule: draft.schedule.map((day, j) => (i === j ? value : day)) })}

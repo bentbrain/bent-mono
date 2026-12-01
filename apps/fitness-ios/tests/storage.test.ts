@@ -1,6 +1,6 @@
 import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
+import { defaultSettings, settingsId, settingsSchema } from "@bent/fitness-contracts/domain";
 import type { RecordEntry } from "@bent/fitness-contracts/domain";
 import {
   forgetAccountIn,
@@ -290,6 +290,40 @@ describe("device storage", () => {
     expect(storage.readSnapshot(owner)).toEqual(raised);
   });
 
+  test("moves the contract 5 queue and keeps its snapshot readable after a structured plan is saved", () => {
+    const { sqlite, db } = device();
+    sqlite.exec(`
+      CREATE TABLE snapshots_v2 (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+      CREATE TABLE pending_v2 (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+      CREATE TABLE contracts (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
+    `);
+    sqlite.query("INSERT INTO snapshots_v2 VALUES (?, ?)").run(owner, JSON.stringify(records));
+    const queued = change(operation(1), 1);
+    sqlite.query("INSERT INTO pending_v2 VALUES (?, ?, ?, ?)").run(operation(1), owner, 1, JSON.stringify(queued));
+    sqlite.query("INSERT INTO contracts VALUES (?, 5)").run(owner);
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readContract(owner)).toBe(5);
+    expect(storage.readPending(owner)).toEqual([queued]);
+    expect(sqlite.query("SELECT * FROM pending_v2").all()).toEqual([]);
+
+    const run = { name: "Intervals", steps: [{ name: "Warm up", metric: "time", target: 300 }] };
+    const data = settingsSchema.parse({
+      ...defaultSettings("2026-11-02", "Australia/Brisbane"),
+      weeklyRuns: { Monday: run },
+    });
+    const raised = [{ id: settingsId, revision: 4, updatedAt: "2026-11-21T00:00:00Z", data }];
+    storage.writeSnapshot(owner, raised, 6);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+    expect(sqlite.query("SELECT records FROM snapshots_v2 WHERE owner = ?").get(owner)).toEqual({
+      records: JSON.stringify(records),
+    });
+    openTables(db);
+    expect(storage.readPending(owner)).toEqual([queued]);
+    expect(storage.readSnapshot(owner)).toEqual(raised);
+  });
+
   test("signing out deletes the account's snapshot, queue, drafts and contract", () => {
     const { sqlite, db, rows } = device();
     olderBuild(sqlite, [change(operation(1), 1)]);
@@ -304,7 +338,7 @@ describe("device storage", () => {
     expect(olderSnapshot(sqlite)).toBeNull();
     expect(storage.readPending(owner)).toEqual([]);
     expect(storage.readContract(owner)).toBeNull();
-    expect(rows("drafts").map((row) => (row as { owner: string }).owner)).toEqual([other]);
+    expect(new Set(rows("drafts").map((row) => (row as { owner: string }).owner))).toEqual(new Set([other]));
     // Other accounts and this iPhone's settings stay.
     expect(storage.readSnapshot(other)).toEqual(records);
     expect(storage.readPending(other)).toHaveLength(1);
@@ -332,7 +366,10 @@ describe("device storage", () => {
     // Other accounts keep theirs.
     expect(storage.readSnapshot(other)).toEqual(records);
     expect(storage.readContract(other)).toBe(4);
-    expect(rows("drafts")).toEqual([{ owner: other, key: recordsMarker, value: expect.any(String) }]);
+    expect(rows("drafts")).toEqual([
+      { owner: other, key: "fitness:records:v2", value: expect.any(String) },
+      { owner: other, key: recordsMarker, value: expect.any(String) },
+    ]);
   });
 
   test("opening deletes records kept for an account whose marker is gone, and keeps newer drafts", () => {
@@ -342,7 +379,7 @@ describe("device storage", () => {
     storage.writeSnapshot(owner, records, 5);
     storage.addPending(owner, change(operation(1), 1));
     // The marker went without its trigger, as in a database copied without it.
-    sqlite.exec("DROP TRIGGER forget_records_v2");
+    sqlite.exec("DROP TRIGGER forget_records_v3");
     sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
     tableDrafts(() => db).set(owner, "typed", "12");
     openTables(db);
@@ -380,7 +417,7 @@ describe("device storage", () => {
     const exported = JSON.parse(JSON.stringify({ format: "fitness-pending-v1", pending: [], typed }, null, 2)) as {
       typed: Record<string, string>;
     };
-    expect(Object.keys(exported.typed)).toEqual([recordsMarker, "typed"]);
+    expect(Object.keys(exported.typed)).toEqual(["fitness:records:v2", recordsMarker, "typed"]);
     const marker = JSON.parse(exported.typed[recordsMarker] ?? "") as { note: string; pending: Pending[] };
     expect(marker.note).toBe("Changes a newer bent Fitness build had not saved yet.");
     expect(marker.pending).toEqual([change(operation(1), 1), change(operation(3), 3)]);

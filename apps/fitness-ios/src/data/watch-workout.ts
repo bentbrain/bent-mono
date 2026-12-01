@@ -93,6 +93,16 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
     return {
       ...base,
       title: plan.info.name,
+      ...(plan.info.plan.run && plan.info.state !== "done"
+        ? {
+            running: {
+              scope,
+              day: plan.day,
+              expiresAt: zonedTime(addDays(plan.day, 1), 0, settings.timezone),
+              run: plan.info.plan.run,
+            },
+          }
+        : {}),
       ket: dayKet(plan.info.state),
       status: plan.info.state === "done" ? plan.info.status : undefined,
       plan: plan.routine

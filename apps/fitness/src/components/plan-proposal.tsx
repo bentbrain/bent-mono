@@ -16,6 +16,7 @@ import type { StoredPlan } from "@bent/fitness-contracts/proposal";
 import { decidePlanProposal, planProposal } from "../server/proposals";
 import { useAccount } from "./account-context";
 import { ExerciseThumb, prescriptionText, writtenLabel } from "./exercises";
+import { RunSteps } from "./run-plan";
 import { Icon } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 
@@ -58,7 +59,7 @@ function usePendingProposal() {
  * catalogue or the written exercises in `library`.
  */
 function routineExercises(
-  routine: StoredPlan["routines"][number],
+  routine: NonNullable<StoredPlan["routines"]>[number],
   library: ReadonlyMap<string, CustomExercise>,
 ) {
   return routine.exercises.flatMap((proposed): Exercise[] => {
@@ -183,16 +184,32 @@ export function ProposalScreen() {
       <div className="plan-summary input-notice">
         <p>{plan.summary}</p>
       </div>
-      <h2 className="section-label">Your week</h2>
-      <ul className="proposal-week">
-        {plan.schedule.map((type, index) => (
-          <li key={weekdays[index]}>
-            <span>{weekdays[index]}</span>
-            <strong>{dayTypes[type]}</strong>
-          </li>
-        ))}
-      </ul>
-      {plan.routines.map((routine) => {
+      {plan.schedule && (
+        <>
+          <h2 className="section-label">Your week</h2>
+          <ul className="proposal-week">
+            {plan.schedule.map((type, index) => (
+              <li key={weekdays[index]}>
+                <span>{weekdays[index]}</span>
+                <strong>{dayTypes[type]}</strong>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {[
+        ...Object.entries(plan.weeklyRuns ?? {}),
+        ...Object.entries(plan.datedRuns ?? {}).sort(([a], [b]) =>
+          a.localeCompare(b),
+        ),
+      ].map(([when, run]) => (
+        <section className="card proposal-routine" key={when}>
+          <h2>{run.name}</h2>
+          <p>{weekdays.includes(when) ? `Every ${when}` : formatDate(when)}</p>
+          <RunSteps run={run} />
+        </section>
+      ))}
+      {plan.routines?.map((routine) => {
         const exercises = routineExercises(routine, library);
         return (
           <section className="proposal-routine" key={routine.id}>
@@ -299,9 +316,9 @@ export function ProposalScreen() {
       )}
       <div className="finish-bar">
         <p>
-          Accepting replaces your routines, your repeating week and the sessions
-          planned from {formatDate(today)} on. Workouts you recorded keep their
-          results.
+          {plan.routines || plan.schedule
+            ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}.`
+            : "Accepting updates your run schedule."}
         </p>
         {unsaved && <p>Finish saving your changes before accepting.</p>}
         <div className="proposal-actions">

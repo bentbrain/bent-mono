@@ -134,7 +134,7 @@ function describeIssue(
 }
 const dayTypes = [
   { value: "strength", label: "Strength" },
-  { value: "run", label: "Easy run" },
+  { value: "run", label: "Run" },
   { value: "rest", label: "Rest" },
 ];
 
@@ -1092,7 +1092,7 @@ function RotationPreview({ draft }: { draft: Settings }) {
                     {plan.type === "strength"
                       ? (plan.routine?.name ?? "Strength")
                       : plan.type === "run"
-                        ? "Run"
+                        ? (plan.run?.name ?? "Run")
                         : "Rest"}
                   </b>
                 </li>

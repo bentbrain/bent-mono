@@ -3,9 +3,7 @@
  * accepts in the app. A proposal names catalogue exercises by id with their
  * sets, ranges and rest, and can include exercises the assistant writes for
  * the account when the catalogue has nothing that fits. Accepting it
- * replaces the repeating week, the routines and the dated plans from that
- * day on; earlier dated plans, the plan start date and the food settings
- * stay as they are.
+ * applies what the proposal specifies, including recurring and dated structured runs.
  */
 import { z } from "zod";
 import { catalogue, catalogueEntry, equipmentNames } from "./catalogue";
@@ -25,6 +23,7 @@ import {
 import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
 import { checkPlan } from "./plan";
 import type { PlanCheck } from "./plan";
+import { datedRunsSchema, weeklyRunsSchema, weekdays } from "./running";
 
 const label = z.string().trim().min(1).max(160);
 
@@ -86,9 +85,21 @@ const proposalFields = {
       "Why this plan suits the owner, in a few sentences. The app shows it with the plan.",
     ),
   goal: label.optional().describe("The training goal in the owner's words"),
-  schedule: settingsSchema.shape.schedule.describe(
-    "The repeating week from Monday to Sunday",
-  ),
+  schedule: settingsSchema.shape.schedule
+    .optional()
+    .describe(
+      "The repeating week from Monday to Sunday. Omit to keep the current week. New weekly runs on rest days are added automatically.",
+    ),
+  weeklyRuns: weeklyRunsSchema
+    .optional()
+    .describe(
+      "Structured runs keyed by weekday name. Use a run day in schedule for each entry. Omit to keep existing weekly run steps.",
+    ),
+  datedRuns: datedRunsSchema
+    .optional()
+    .describe(
+      "Structured runs keyed by YYYY-MM-DD, on today or future dates without recorded or started activity. Each date overrides the repeating week.",
+    ),
   dumbbellsKg: settingsSchema.shape.dumbbellsKg
     .optional()
     .describe("Each dumbbell weight available, in kg"),
@@ -107,7 +118,14 @@ const proposalFields = {
 export const planProposalSchema = z
   .object({
     ...proposalFields,
-    routines: z.array(proposedRoutineSchema).min(1).max(8),
+    routines: z
+      .array(proposedRoutineSchema)
+      .min(1)
+      .max(8)
+      .optional()
+      .describe(
+        "Omit for a running-only proposal to keep the current strength routines.",
+      ),
   })
   .strict();
 export type PlanProposal = z.infer<typeof planProposalSchema>;
@@ -119,7 +137,8 @@ export const storedPlanSchema = z
     routines: z
       .array(z.object({ ...proposedRoutine, id: z.uuid() }).strict())
       .min(1)
-      .max(8),
+      .max(8)
+      .optional(),
   })
   .strict();
 export type StoredPlan = z.infer<typeof storedPlanSchema>;
@@ -150,7 +169,10 @@ export function storePlan(
 ): StoredPlan {
   return storedPlanSchema.parse({
     ...proposal,
-    routines: proposal.routines.map((routine) => ({ ...routine, id: newId() })),
+    routines: proposal.routines?.map((routine) => ({
+      ...routine,
+      id: newId(),
+    })),
   });
 }
 
@@ -220,6 +242,19 @@ export function reviewPlan(
   }: { stored?: boolean; entries?: readonly CatalogueExercise[] } = {},
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
+  const runningOnly = !plan.routines && !plan.schedule;
+  if ((!plan.routines || !plan.schedule) && !plan.weeklyRuns && !plan.datedRuns)
+    return {
+      ok: false,
+      errors: [
+        {
+          path: "",
+          message:
+            "Supply the repeating week and routines, or propose structured runs.",
+        },
+      ],
+      warnings: [],
+    };
   // Recorded workouts keep the custom exercises they used, so an id stays
   // with its movement after a plan drops its definition. Hidden workouts
   // count too, since History can restore them.
@@ -269,7 +304,7 @@ export function reviewPlan(
         message: `${custom.id} is ${existing.name} in this account. Keep its name and how it is recorded, or give a new exercise its own id.`,
       });
     if (
-      !plan.routines.some((routine) =>
+      !plan.routines?.some((routine) =>
         routine.exercises.some((exercise) => exercise.id === custom.id),
       )
     )
@@ -285,7 +320,7 @@ export function reviewPlan(
       });
   });
   const library = proposalCustomExercises(current, plan);
-  const routines = plan.routines.map((routine, r) => ({
+  const routines = plan.routines?.map((routine, r) => ({
     id: routine.id,
     name: routine.name,
     exercises: routine.exercises.flatMap((exercise, e) => {
@@ -300,10 +335,49 @@ export function reviewPlan(
       return [prescription];
     }),
   }));
-  if (errors.length) return { ok: false, errors, warnings: [] };
-  const earlier = Object.fromEntries(
-    Object.entries(current.dayPlans ?? {}).filter(([date]) => date < today),
+  const schedule =
+    plan.schedule ??
+    current.schedule.map((type, index) => {
+      const day = weekdays[index];
+      return day && plan.weeklyRuns?.[day] && type === "rest" ? "run" : type;
+    });
+  const occupied = new Set(
+    records.flatMap(({ data }) =>
+      data.kind === "workout" || data.kind === "run" ? [data.date] : [],
+    ),
   );
+  const dated = Object.entries(plan.datedRuns ?? {});
+  for (const [date] of dated) {
+    if (date < today || occupied.has(date))
+      errors.push({
+        path: `datedRuns.${date}`,
+        message:
+          "Choose today or a future day without a started workout or recorded run.",
+      });
+  }
+  for (const [index, day] of weekdays.entries()) {
+    if (plan.weeklyRuns?.[day] && schedule[index] !== "run")
+      errors.push({
+        path: `weeklyRuns.${day}`,
+        message: `Set ${day} to run in the repeating week.`,
+      });
+  }
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const datedPlans = {
+    ...Object.fromEntries(
+      Object.entries(current.dayPlans ?? {}).filter(
+        ([date, day]) =>
+          runningOnly ||
+          date < today ||
+          day.run !== undefined ||
+          occupied.has(date),
+      ),
+    ),
+    ...Object.fromEntries(
+      dated.map(([date, run]) => [date, { type: "run", routine: null, run }]),
+    ),
+  };
+  const weeklyRuns = plan.weeklyRuns ?? current.weeklyRuns;
   // Custom exercises stay in the account once accepted, so their ids keep
   // naming one movement for workouts started or recorded under them.
   const kept = [...library.values()];
@@ -330,14 +404,15 @@ export function reviewPlan(
       ? {}
       : { dumbbellsKg: plan.dumbbellsKg }),
     ...(kept.length ? { customExercises: kept } : {}),
-    schedule: plan.schedule,
-    routines,
+    schedule,
+    ...(weeklyRuns === undefined ? {} : { weeklyRuns }),
+    routines: routines ?? current.routines,
     dayPlans: {},
   });
   if (!check.ok) return check;
   const merged = settingsSchema.safeParse({
     ...check.settings,
-    dayPlans: earlier,
+    dayPlans: datedPlans,
   });
   if (!merged.success)
     return {

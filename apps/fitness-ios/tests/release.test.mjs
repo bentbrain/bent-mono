@@ -973,6 +973,7 @@ describe("the built app", () => {
       NSHealthShareUsageDescription: shareDescription,
       NSHealthUpdateUsageDescription: updateDescription,
       NSSupportsLiveActivities: true,
+      UIBackgroundModes: ["audio"],
       FitnessAppGroup: "group.build.bent.fitness",
     };
     expect(() => checkInfoPlist(plist, "production")).not.toThrow();
@@ -1026,7 +1027,7 @@ describe("the built app", () => {
   });
 });
 
-test("the signed companion matches the iPhone app and adds no signing capabilities", () => {
+test("the signed companion matches the iPhone app and has HealthKit", () => {
   const companion = {
     CFBundleIdentifier: "build.bent.fitness",
     CFBundleShortVersionString: "1.0.0",
@@ -1037,6 +1038,9 @@ test("the signed companion matches the iPhone app and adds no signing capabiliti
     CFBundleIdentifier: "build.bent.fitness.watchkitapp",
     CFBundleExecutable: "FitnessWatch",
     WKApplication: true,
+    WKBackgroundModes: ["workout-processing"],
+    NSHealthShareUsageDescription: "Read running distance.",
+    NSHealthUpdateUsageDescription: "Save recorded runs.",
     WKCompanionAppBundleIdentifier: companion.CFBundleIdentifier,
   };
   expect(() => checkWatchInfoPlist(watch, companion, "production")).not.toThrow();
@@ -1046,7 +1050,10 @@ test("the signed companion matches the iPhone app and adds no signing capabiliti
   expect(() =>
     checkWatchInfoPlist({ ...watch, WKCompanionAppBundleIdentifier: "other" }, companion, "production"),
   ).toThrow("companion");
-  const entitlements = { "application-identifier": "ABCDEFGHIJ.build.bent.fitness.watchkitapp" };
+  const entitlements = {
+    "application-identifier": "ABCDEFGHIJ.build.bent.fitness.watchkitapp",
+    "com.apple.developer.healthkit": true,
+  };
   expect(() => checkSignedWatchEntitlements(entitlements, "ABCDEFGHIJ")).not.toThrow();
   expect(() => checkSignedWatchEntitlements(entitlements, "ZZZZZZZZZZ")).toThrow("team");
   expect(() => checkSignedWatchEntitlements({ ...entitlements, "get-task-allow": true }, "ABCDEFGHIJ")).toThrow(

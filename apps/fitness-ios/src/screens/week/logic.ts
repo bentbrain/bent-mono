@@ -11,6 +11,7 @@ import {
   trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
+import { sessionName } from "@bent/fitness-contracts/week";
 import type { dayInfo } from "@bent/fitness-contracts/week";
 import { runText } from "../../logic/format";
 
@@ -45,14 +46,14 @@ export function sessionText(info: DayInfo): { title: string; detail: string | nu
       detail: `${count} ${count === 1 ? "exercise" : "exercises"} · about ${sessionMinutes(plan.routine, plan.intro)} min`,
     };
   }
-  return { title: plan.type === "run" ? "Easy run" : "Rest day", detail: null };
+  return { title: plan.type === "run" ? info.name : "Rest day", detail: null };
 }
 
 /** "Next: Mon 30 Nov · Strength B" for the first session after `day`, or null with none in the next two weeks. */
 export function nextSessionText(settings: Settings, records: RecordEntry[], day: string) {
   const upcoming = nextSession(settings, addDays(day, 1), records);
   if (!upcoming) return null;
-  const name = upcoming.plan.type === "strength" ? (upcoming.plan.routine?.name ?? "Strength") : "Easy run";
+  const name = sessionName(upcoming.plan);
   return `Next: ${formatShortDate(upcoming.date)} · ${name}`;
 }
 
