@@ -68,20 +68,58 @@ struct RunProgress: Codable {
     case onPace = "You're on pace."
   }
 
+  enum StepEnding: String, Codable {
+    case targetReached, runnerAdvanced, runEnded
+  }
+
+  struct RecordedStep: Codable {
+    let index: Int
+    let interval: DateInterval
+    let seconds: Double
+    let metres: Double
+    let ending: StepEnding
+  }
+
+  private struct StepStart: Codable {
+    let date: Date
+    let seconds: Double
+    let metres: Double
+  }
+
   private(set) var index = 0
   private var startSeconds = 0.0
   private var startMetres = 0.0
   private var paceSeconds = 0.0
   private var paceMetres = 0.0
   private var lastCue: Cue?
+  private var recording: StepStart?
+  private var recordedSteps: [RecordedStep]?
 
-  mutating func advance(seconds: Double, metres: Double) {
+  var segments: [RecordedStep] { recordedSteps ?? [] }
+
+  mutating func beginRecording(at date: Date, seconds: Double = 0, metres: Double = 0) {
+    guard recording == nil, segments.last?.index != index else { return }
+    recording = StepStart(date: date, seconds: seconds, metres: metres)
+  }
+
+  mutating func endStep(at date: Date, seconds: Double, metres: Double, ending: StepEnding) {
+    guard let start = recording else { return }
+    recording = nil
+    guard date > start.date, seconds > start.seconds || metres > start.metres else { return }
+    if recordedSteps == nil { recordedSteps = [] }
+    recordedSteps?.append(RecordedStep(index: index, interval: DateInterval(start: start.date, end: date),
+      seconds: max(0, seconds - start.seconds), metres: max(0, metres - start.metres), ending: ending))
+  }
+
+  mutating func advance(at date: Date, seconds: Double, metres: Double, ending: StepEnding) {
+    endStep(at: date, seconds: seconds, metres: metres, ending: ending)
     index += 1
     startSeconds = seconds
     startMetres = metres
     paceSeconds = seconds
     paceMetres = metres
     lastCue = nil
+    beginRecording(at: date, seconds: seconds, metres: metres)
   }
 
   func remaining(_ step: RunPlan.Step, seconds: Double, metres: Double) -> Double {

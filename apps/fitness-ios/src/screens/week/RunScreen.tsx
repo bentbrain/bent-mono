@@ -145,14 +145,14 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
       {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
         <Card>
           <Button
-            label={openingWatch ? "Opening Apple Watch…" : "Start on Apple Watch"}
+            label={openingWatch ? "Sending to Apple Watch…" : "Start on Apple Watch"}
             busy={openingWatch}
             onPress={() => void startRun()}
           />
           {watchStatus === "failed" ? (
             <Notice tone="danger">Open Fitness on Apple Watch and try again.</Notice>
           ) : watchStatus === "delivered" ? (
-            <Notice>Continue on Apple Watch.</Notice>
+            <Notice>Open Fitness on Apple Watch within 45 seconds to begin recording.</Notice>
           ) : null}
         </Card>
       ) : null}

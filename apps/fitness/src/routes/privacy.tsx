@@ -85,8 +85,11 @@ function Privacy() {
       <p>
         During a structured run, Fitness on Apple Watch reads running distance
         to track steps and give pace feedback. With your permission, it saves
-        the workout to Apple Health. Apple Health sync imports that run to your
-        Fitness account if you have connected it in Settings.
+        the workout and completed steps to Apple Health. If you grant location
+        access, the Watch saves the GPS route to Apple Health too. The route and
+        step details stay in Apple Health. If you connect Apple Health sync in
+        Settings, Fitness imports the run's dates, duration and distance to your
+        account.
       </p>
 
       <h2>Where it goes</h2>
