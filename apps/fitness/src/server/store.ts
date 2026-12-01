@@ -130,7 +130,7 @@ type PlanProposals = {
     movements: Record<string, CustomMovement>,
   ): Promise<PlanProposalRecord>;
 };
-const proposalMovementsSchema = z.record(z.string(), customMovementSchema);
+const proposalMovementsSchema = z.record(z.string(), z.unknown()).catch({});
 const proposalRow = z.object({
   id: z.string(),
   status: z.enum(proposalStatuses),
@@ -287,14 +287,16 @@ export async function decideProposal(
 async function recordCustomExerciseDemand(
   sql: TransactionSql,
   added: readonly CustomExercise[],
-  movements: Partial<Record<string, CustomMovement>>,
+  movements: Record<string, unknown>,
 ) {
   const rows = new Map<
     string,
     { movement: string; equipment: string; load: string; pattern: string }
   >();
   for (const exercise of added) {
-    const movement = movements[exercise.id];
+    // An earlier deployment may see a proposal with a newer movement code.
+    const label = customMovementSchema.safeParse(movements[exercise.id]);
+    const movement = label.success ? label.data : undefined;
     const row = {
       movement: movement ?? "other",
       equipment: movement ? [...exercise.equipment].sort().join(",") : "",

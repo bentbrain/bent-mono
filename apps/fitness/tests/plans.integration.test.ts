@@ -731,28 +731,46 @@ test.skipIf(!configured)(
       min: 10,
       max: 15,
     };
+    const nordicCurl: CustomExercise = {
+      ...story,
+      id: "custom-assisted-nordic-curl",
+      name: "Assisted Nordic curl",
+    };
     const long = await call(
       "fitness_propose_plan",
       {
         requestId: key(),
         ...proposal,
-        customExercises: [{ ...story, movement: "my-injury-rehab" }],
+        customExercises: [
+          { ...story, movement: "my-injury-rehab".repeat(8) },
+          { ...nordicCurl, movement: "nordic-curl" },
+        ],
         routines: [
           proposal.routines[0],
           {
             name: "Full body B",
-            exercises: [{ id: story.id, sets: 2, min: 10, max: 15 }],
+            exercises: [story, nordicCurl].map(({ id }) => ({
+              id,
+              sets: 2,
+              min: 10,
+              max: 15,
+            })),
           },
         ],
       },
       proposed,
     );
+    // A newer deployment may know a code this deployment has not published.
+    await sql`UPDATE fitness_plan_proposals SET custom_exercise_movements = custom_exercise_movements || ${sql.json({ [story.id]: "future-movement" })} WHERE owner_id=${writer} AND id=${long.proposal.id}`;
     await accept(writer, long.proposal.id);
     expect(
       await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name LIKE 'towel knee%'`,
     ).toHaveLength(0);
     expect(
       await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='other' AND equipment='' AND load='' AND pattern='isolation'`,
+    ).toHaveLength(1);
+    expect(
+      await sql`SELECT name FROM fitness_custom_exercise_demand WHERE name='nordic-curl' AND load='bodyweight' AND pattern='isolation'`,
     ).toHaveLength(1);
     // The demand rows name no account.
     const columns =

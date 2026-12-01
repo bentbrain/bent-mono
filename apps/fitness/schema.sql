@@ -1,6 +1,6 @@
 -- Fitness's tables, in the schema FITNESS_DATABASE_SCHEMA names, or public.
 -- Apply it with `bun run db:migrate`, which writes that schema in place of
--- {{schema}}. It is additive and safe to run again.
+-- {{schema}}. It is safe to run again.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_accounts (
   owner_id text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now()

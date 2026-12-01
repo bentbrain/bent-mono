@@ -41,7 +41,6 @@ const label = z.string().trim().min(1).max(160);
 const proposedCustomExerciseSchema = customExerciseSchema.safeExtend({
   movement: z
     .string()
-    .max(80)
     .optional()
     .describe(
       "A movement code from customMovements in fitness_list_exercises, such as sled-push. Leave it out when none fits.",
