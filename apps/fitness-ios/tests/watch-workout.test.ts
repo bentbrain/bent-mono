@@ -224,3 +224,44 @@ test("refresh computes the plan for the current account day", () => {
   expect(nextDay.identity).not.toBe(morning.identity);
   expect("plan" in nextDay && nextDay.plan?.day).not.toBe(day);
 });
+
+test("Start rejects a same-revision replacement plan with different prescribed reps", () => {
+  const { context, removeWorkout, writes } = setup();
+  removeWorkout();
+  const settings = context.state.settings;
+  if (!settings) throw new Error("Missing settings");
+  const revised = structuredClone(settings);
+  const prescription = revised.dayPlans?.[day]?.routine?.exercises[0];
+  if (!prescription) throw new Error("Missing prescription");
+  prescription.min = 15;
+  prescription.max = 15;
+
+  // The cloud copy can become actionable before a reload succeeds. The
+  // visible plan, its record revision and the editor reset are identical.
+  const replacement: SyncState = {
+    ...context.state,
+    settings: revised,
+    records: context.state.records.map((record) => (record.id === settingsId ? { ...record, data: revised } : record)),
+  };
+  expect(watchSnapshot(replacement, scope, null, now)).toEqual(watchSnapshot(context.state, scope, null, now));
+  const snapshotFor = createWatchSnapshot(scope);
+  const original = snapshotFor(context.state, null, now);
+  const current = snapshotFor(replacement, null, now);
+  const stale = { ...request({ action: "start", day, planRevision: 2 }), identity: original.identity };
+  expect(applyWatchCommand(stale, { ...context, state: replacement, identity: current.identity })).toContain(
+    "Workout changed",
+  );
+  expect(writes).toHaveLength(0);
+
+  expect(
+    applyWatchCommand(
+      { ...stale, identity: current.identity },
+      { ...context, state: replacement, identity: current.identity },
+    ),
+  ).toBeNull();
+  expect(writes[0]).toMatchObject({
+    exercises: expect.arrayContaining([
+      expect.objectContaining({ sets: expect.arrayContaining([expect.objectContaining({ value: 15 })]) }),
+    ]),
+  });
+});

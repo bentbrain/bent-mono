@@ -5,6 +5,7 @@ import {
   loadWording,
   localDate,
   maximumLoadKg,
+  scheduled,
   settingsId,
   toKg,
 } from "@bent/fitness-contracts/domain";
@@ -141,14 +142,18 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
 /**
  * A replica can replace a queued record with a cloud record at the same
  * revision. Bind wrist actions to the snapshot they show as well as the
- * record revision. Keep the identity when the visible values stay the same.
+ * record revision. A planned workout's prescription can change while
+ * its title and exercise names stay the same. Keep the prescription on
+ * the iPhone and include it when deciding whether to rotate the identity.
  */
 export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID()) {
   let last = "";
   let identity = "";
   return (state: SyncState, hold: Hold | null, now: number) => {
     const snapshot = watchSnapshot(state, scope, hold, now);
-    const serialized = JSON.stringify([state.editorReset, snapshot]);
+    const plan =
+      "plan" in snapshot && snapshot.plan && state.settings ? scheduled(state.settings, snapshot.plan.day) : null;
+    const serialized = JSON.stringify([state.editorReset, snapshot, plan]);
     if (serialized !== last) {
       last = serialized;
       identity = uuid();
