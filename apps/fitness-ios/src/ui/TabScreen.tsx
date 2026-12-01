@@ -19,8 +19,9 @@ import { AppText } from "./Text";
 import { cn } from "./typography";
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
-  if (typeof ref === "function") ref(value);
-  else if (ref) ref.current = value;
+  if (typeof ref === "function") return ref(value);
+  if (ref) ref.current = value;
+  return undefined;
 }
 
 function PageTitle({
@@ -140,7 +141,16 @@ export function TabScreen({
   const setScrollRef = useCallback(
     (node: ScrollHandle | null) => {
       scroll.current = node;
-      assignRef(scrollRef, node);
+      if (!node) {
+        assignRef(scrollRef, null);
+        return;
+      }
+      const cleanup = assignRef(scrollRef, node);
+      return () => {
+        scroll.current = null;
+        if (typeof cleanup === "function") cleanup();
+        else assignRef(scrollRef, null);
+      };
     },
     [scrollRef],
   );
