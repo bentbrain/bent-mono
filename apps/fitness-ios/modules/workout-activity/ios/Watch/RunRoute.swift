@@ -34,6 +34,8 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   private let statusChanged: (Status) -> Void
   private var activeSince: Date?
   private var lastLocationAt: Date?
+  private var fixStatus: Status = .waiting
+  private var fixRequiredAfter = Date.distantPast
   private var updatingLocation = false
   private var coverageInterrupted: Bool
   private var insertion: Task<Void, Never>?
@@ -102,6 +104,12 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   private func stopLocationUpdates() {
     manager.stopUpdatingLocation()
     updatingLocation = false
+    requireNewFix(.waiting)
+  }
+
+  private func requireNewFix(_ status: Status) {
+    fixRequiredAfter = .now
+    fixStatus = status
   }
 
   private var locationAuthorized: Bool {
@@ -119,7 +127,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
       }
       startLocationUpdates()
       if !updatingLocation { coverageInterrupted = true }
-      statusChanged(lastLocationAt != nil && updatingLocation ? .recording : .waiting)
+      statusChanged(fixStatus)
       return
     }
     coverageInterrupted = true
@@ -167,9 +175,11 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
       guard activeSince != nil, isRunning() else { return }
       if code == .locationUnknown {
         if lastLocationAt != nil { coverageInterrupted = true }
+        requireNewFix(.waiting)
         statusChanged(.waiting)
       } else {
         coverageInterrupted = true
+        if code != .denied { requireNewFix(.unavailable) }
         statusChanged(code == .denied ? .locationAccess : .unavailable)
       }
     }
@@ -185,7 +195,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
       accepted.append(location)
       lastLocationAt = location.timestamp
     }
-    guard !accepted.isEmpty else { return }
+    guard let newest = accepted.last else { return }
     let previous = insertion
     insertion = Task { [weak self, builder] in
       await previous?.value
@@ -196,7 +206,10 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
           hasLocations = true
           didStartRecording()
         }
-        if self.activeSince != nil && updatingLocation { statusChanged(.recording) }
+        if newest.timestamp > fixRequiredAfter, self.activeSince != nil, updatingLocation {
+          fixStatus = .recording
+          statusChanged(.recording)
+        }
       } catch {
         insertionFailed = true
       }
