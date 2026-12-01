@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import HealthKit
 import WatchConnectivity
 
 public final class WorkoutWatchModule: Module {
@@ -15,6 +16,12 @@ public final class WorkoutWatchModule: Module {
     OnStopObserving {
       WorkoutWatchBridge.shared.listen(nil)
     }
+    AsyncFunction("startRun") { (day: String) async -> Bool in
+      await WorkoutWatchBridge.shared.startRun(day: day)
+    }
+    Function("setRunVoiceScope") { (scope: String?) in
+      WorkoutWatchBridge.shared.setRunVoiceScope(scope)
+    }
     Function("publish") { (snapshot: String) in
       WorkoutWatchBridge.shared.publish(snapshot)
     }
@@ -28,7 +35,8 @@ public final class WorkoutWatchModule: Module {
 }
 
 /// Delivers wrist actions to the signed-in iPhone app and sends back its latest workout.
-final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
+/// All mutable bridge state is accessed on queue.
+final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
   static let shared = WorkoutWatchBridge()
 
   private let queue = DispatchQueue(label: "build.bent.fitness.watch")
@@ -37,6 +45,21 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
   private var packet: [String: Any] = [:]
   private var snapshot = ""
   private var version = 0.0
+  private let health = HKHealthStore()
+  private static let voiceKey = "watchRunVoiceScope"
+  private var voiceScope = UserDefaults.standard.string(forKey: voiceKey)
+  private struct PublishedRun {
+    let scope: String
+    let day: String
+    let data: Data
+  }
+  private struct RunStart {
+    let id: UUID
+    let scope: String
+    let data: Data
+    let answer: (Bool) -> Void
+  }
+  private var runStart: RunStart?
   private let unavailable = "Open Fitness on iPhone and try again."
 
   func activate() {
@@ -49,6 +72,15 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
     queue.sync { self.listener = listener }
   }
 
+  func setRunVoiceScope(_ scope: String?) {
+    queue.sync {
+      guard voiceScope != scope else { return }
+      voiceScope = scope
+      UserDefaults.standard.set(scope, forKey: Self.voiceKey)
+      DispatchQueue.main.async { RunVoice.shared.cancel() }
+    }
+  }
+
   func publish(_ json: String) {
     queue.sync {
       guard snapshot != json else { return }
@@ -57,6 +89,51 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
       packet = ["snapshot": json, "sequence": version]
       sendContext()
     }
+  }
+
+  private func snapshotFields(_ json: String) -> [String: Any]? {
+    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+  }
+
+  private func currentRun() -> PublishedRun? {
+    guard let fields = snapshotFields(snapshot),
+      let scope = fields["scope"] as? String,
+      let run = fields["running"] as? [String: Any],
+      let day = run["day"] as? String,
+      let expiresAt = run["expiresAt"] as? Double, expiresAt > Date().timeIntervalSince1970 * 1000,
+      let data = try? JSONSerialization.data(withJSONObject: run, options: .sortedKeys)
+    else { return nil }
+    return PublishedRun(scope: scope, day: day, data: data)
+  }
+
+  func startRun(day: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+      queue.async {
+        guard WCSession.isSupported(), WCSession.default.isWatchAppInstalled,
+          self.runStart == nil, let run = self.currentRun(), run.day == day
+        else {
+          continuation.resume(returning: false)
+          return
+        }
+        let id = UUID()
+        self.runStart = RunStart(id: id, scope: run.scope, data: run.data, answer: {
+          continuation.resume(returning: $0)
+        })
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .running
+        configuration.locationType = .outdoor
+        self.health.startWatchApp(with: configuration) { launched, _ in
+          if !launched { self.queue.async { self.failRunStart(id) } }
+        }
+        self.queue.asyncAfter(deadline: .now() + 20) { self.failRunStart(id) }
+      }
+    }
+  }
+
+  private func failRunStart(_ id: UUID) {
+    guard let pending = runStart, pending.id == id else { return }
+    runStart = nil
+    pending.answer(false)
   }
 
   func isPending(_ token: String) -> Bool {
@@ -91,7 +168,9 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
     queue.async { self.sendContext() }
   }
 
-  func sessionDidBecomeInactive(_ session: WCSession) {}
+  func sessionDidBecomeInactive(_ session: WCSession) {
+    DispatchQueue.main.async { RunVoice.shared.cancel() }
+  }
 
   func sessionDidDeactivate(_ session: WCSession) {
     session.activate()
@@ -102,6 +181,42 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
     replyHandler: @escaping ([String: Any]) -> Void
   ) {
     queue.async {
+      if let cue = message["runCue"] as? String {
+        // A locked iPhone can wake in a fresh process. Use the last snapshot
+        // sent to this paired Watch until the account publishes an update.
+        let json = self.snapshot.isEmpty ? (session.applicationContext["snapshot"] as? String ?? "") : self.snapshot
+        let now = Date().timeIntervalSince1970
+        if let scope = self.voiceScope, self.snapshotFields(json)?["voiceScope"] as? String == scope,
+          message["scope"] as? String == scope,
+          let at = message["at"] as? Double, at >= now - 8, at <= now + 2,
+          cue.utf8.count <= 512 {
+          let halfway = message["halfway"] as? Bool == true
+          DispatchQueue.main.async {
+            if cue.isEmpty {
+              RunVoice.shared.cancel()
+            } else {
+              RunVoice.shared.receive(cue, at: at, halfway: halfway)
+            }
+          }
+        }
+        replyHandler([:])
+        return
+      }
+      if message["takeRunStart"] as? Bool == true {
+        guard let pending = self.runStart else {
+          replyHandler([:])
+          return
+        }
+        guard let run = self.currentRun(), run.scope == pending.scope, run.data == pending.data else {
+          self.failRunStart(pending.id)
+          replyHandler([:])
+          return
+        }
+        self.runStart = nil
+        replyHandler(["run": run.data])
+        pending.answer(true)
+        return
+      }
       let refresh = message["refresh"] as? Bool == true
       let request = message["request"] as? String
       let validCommand = request.map { !$0.isEmpty && $0.utf8.count <= 2048 } ?? false

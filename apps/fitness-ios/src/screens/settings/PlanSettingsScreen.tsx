@@ -9,6 +9,7 @@ import { EditorIntro, NumberInput, SaveBar, useDiscardGuard, useFieldFocus, useS
 import { RotationPreview } from "./RotationPreview";
 import { RoutineEditor } from "./RoutineEditor";
 import { newRoutine, weekdayNames, weekdays } from "./rules";
+import { runCopy, runningContract } from "@bent/fitness-contracts/running";
 import { storedExercises } from "@bent/fitness-contracts";
 import { libraryExercises } from "@bent/fitness-contracts/custom";
 
@@ -65,6 +66,11 @@ function PlanEditor() {
 
       <View className="gap-3">
         <SectionTitle>Days</SectionTitle>
+        {editor.sync.storedContract >= runningContract ? (
+          <AppText className="px-1" textRole="footnote" tone="secondary">
+            {runCopy.stepsHelp}
+          </AppText>
+        ) : null}
         <Card>
           {weekdays.map((name, i) => (
             <View key={name} className="flex-row items-center gap-3">
@@ -77,7 +83,7 @@ function PlanEditor() {
                   value={draft.schedule[i] ?? "rest"}
                   options={[
                     { value: "strength", label: "Strength" },
-                    { value: "run", label: "Easy run" },
+                    { value: "run", label: "Run" },
                     { value: "rest", label: "Rest" },
                   ]}
                   onChange={(value) => update({ schedule: draft.schedule.map((day, j) => (i === j ? value : day)) })}

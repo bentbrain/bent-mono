@@ -42,6 +42,7 @@ import {
 } from "@bent/fitness-contracts/catalogue";
 import { guideIllustrated } from "@bent/fitness-contracts/guides";
 import { requiredContract, storedExercises } from "@bent/fitness-contracts";
+import { runningContract } from "@bent/fitness-contracts/running";
 import { reviewPlan, storePlan } from "@bent/fitness-contracts/proposal";
 import type {
   PlanProfile,
@@ -836,6 +837,12 @@ export async function getTrainingPlan(owner: string) {
           goal: settings.goal,
           startDate: settings.startDate,
           schedule: settings.schedule,
+          weeklyRuns: settings.weeklyRuns ?? {},
+          datedRuns: Object.fromEntries(
+            Object.entries(settings.dayPlans ?? {}).flatMap(([date, day]) =>
+              date >= a.today && day.run ? [[date, day.run]] : [],
+            ),
+          ),
           routines: settings.routines.map((routine) => ({
             name: routine.name,
             exercises: routine.exercises.map((e) => ({
@@ -860,6 +867,7 @@ export async function getTrainingPlan(owner: string) {
       : null,
     profileSaved: planningProfileSaved(),
     customExercisesSaved: customExercisesSaved(),
+    structuredRunsSaved: (await minimumAppContract()) >= runningContract,
     pendingProposal: pending ? proposalSummary(pending) : null,
   };
 }
@@ -895,10 +903,18 @@ export function proposePlan(
         );
       const plan = storePlan(proposal);
       const contract = await change.contract();
+      if (
+        (proposal.weeklyRuns || proposal.datedRuns) &&
+        contract < runningContract
+      )
+        throw new AgentError(
+          "Structured runs are available when Fitness stores records contract 6.",
+        );
       // A custom exercise is refused only when the catalogue has an entry
       // Fitness can save in its place.
       const check = reviewPlan(a.settings, plan, a.today, a.records, {
         entries: storedExercises(catalogue, contract),
+        checkActivity: access.read,
       });
       if (!check.ok)
         throw new AgentError(

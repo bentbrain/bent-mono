@@ -195,11 +195,11 @@ export async function proposalById(owner: string, id: string) {
     return row ? proposalOf(row) : null;
   });
 }
-/** The account's workouts and corrections, including hidden ones. */
+/** The account's runs, workouts and corrections, including hidden workouts. */
 async function workoutRecords(sql: TransactionSql, owner: string) {
   const t = await tablesIn(sql);
   const rows =
-    await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('workout','workoutCorrection')`;
+    await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind' IN ('run','workout','workoutCorrection')`;
   return rows.map(entry);
 }
 const decisionNames = {
@@ -249,10 +249,7 @@ export async function decideProposal(
         settings,
         proposal.plan,
         localDate(settings.timezone),
-        // Recorded workouts reserve the custom ids they used.
-        proposal.plan.customExercises?.length
-          ? await workoutRecords(sql, owner)
-          : [],
+        await workoutRecords(sql, owner),
         { stored: true },
       );
       if (!check.ok)

@@ -1,3 +1,5 @@
+import { runCopy, runningContract, runStepCount } from "@bent/fitness-contracts/running";
+import { sessionName } from "@bent/fitness-contracts/week";
 import { View } from "react-native";
 import { effectivePrescription, formatDate, nextSession, sessionMinutes } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
@@ -70,7 +72,7 @@ export function DayPanel({
           accessibilityRole="link"
           onPress={() => openRun(following.date)}
         >
-          Easy run
+          {sessionName(following.plan)}
         </AppText>
       )}
     </AppText>
@@ -126,9 +128,13 @@ export function DayPanel({
             </>
           ) : plan.type === "run" ? (
             <>
-              <Body>Keep it comfortable enough to talk in sentences.</Body>
+              <Body>{plan.run ? runStepCount(plan.run) : runCopy.easy}</Body>
               <Button
-                label={day > today ? "View run plan" : "Record run"}
+                label={
+                  plan.run || day > today || (day === today && sync.storedContract >= runningContract)
+                    ? "View run plan"
+                    : "Record run"
+                }
                 icon="figure.run"
                 onPress={() => openRun(day)}
                 testID="record-run"
@@ -141,6 +147,13 @@ export function DayPanel({
                   ? "A recovery day. Light walking is fine."
                   : "No training days are scheduled. Choose days in Repeating week."}
               </Body>
+              {day >= today && sync.storedContract >= runningContract ? (
+                <Button
+                  label={runCopy.schedule}
+                  tone="secondary"
+                  onPress={() => navigation.navigate("Run", { date: day, editPlan: true })}
+                />
+              ) : null}
               {upcoming ? null : (
                 <Button
                   label="Edit repeating week"

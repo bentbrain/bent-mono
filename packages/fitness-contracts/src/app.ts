@@ -3,6 +3,7 @@
  * with OAuth access tokens issued to its own client.
  */
 import { z } from "zod";
+import { runningContract } from "./running";
 import { nutrients, recordSchema } from "./domain";
 import type { Entity, Exercise, Routine } from "./domain";
 
@@ -21,13 +22,14 @@ import type { Entity, Exercise, Routine } from "./domain";
  * - 5: twenty more catalogue exercises for barbells, machines, cables and
  *   bodyweight, and guides without an illustration, which show their
  *   written steps and tutorial video.
+ * - 6: structured runs in the repeating week and on specific dates.
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
  * declares it. A build declaring a contract declares everything earlier
  * ones add.
  */
-export const appContract = 5;
+export const appContract = 6;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -142,6 +144,11 @@ function exerciseIds(data: Entity): string[] {
 /** The oldest contract that reads every field `data` uses. */
 function dataContract(data: Entity): number {
   if (data.kind === "settings") {
+    if (
+      data.weeklyRuns !== undefined ||
+      Object.values(data.dayPlans ?? {}).some((plan) => plan.run !== undefined)
+    )
+      return runningContract;
     if (data.customExercises !== undefined || data.exerciseLinks !== undefined)
       return 4;
     const three =

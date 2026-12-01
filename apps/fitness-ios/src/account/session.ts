@@ -38,7 +38,11 @@ export type AccountState =
   | { status: "signedOut"; message?: string }
   | { status: "signedIn"; owner: string | null };
 
-const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
+const keys = {
+  refresh: "fitness.account.refresh.v1",
+  owner: "fitness.account.owner.v1",
+  watchVoice: "fitness.account.watch-voice.v1",
+};
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
 
@@ -47,6 +51,7 @@ export class Session {
   private listeners = new Set<() => void>();
   private access: { token: string; expiresAt: number | null } | null = null;
   private refreshing: Promise<string> | null = null;
+  private voiceScope: string | null = null;
   /**
    * Changes at each sign-in and sign-out. Work that began under an earlier
    * generation, such as a refresh or a request, must not act on this one.
@@ -68,6 +73,7 @@ export class Session {
   getState = () => this.state;
   /** The current sign-in generation. */
   generation = () => this.current;
+  watchVoiceScope = () => (this.state.status === "signedIn" ? this.voiceScope : null);
   private set(state: AccountState) {
     this.state = state;
     for (const listener of this.listeners) listener();
@@ -86,9 +92,23 @@ export class Session {
 
   /** Reads the saved sign-in. */
   async restore() {
-    const refresh = await this.secrets.get(keys.refresh).catch(() => null);
-    const owner = await this.secrets.get(keys.owner).catch(() => null);
-    this.set(refresh ? { status: "signedIn", owner } : { status: "signedOut" });
+    const generation = this.current;
+    const saved = await this.exclusive(async () => {
+      const refresh = await this.secrets.get(keys.refresh).catch(() => null);
+      const owner = await this.secrets.get(keys.owner).catch(() => null);
+      if (!refresh || generation !== this.current) return null;
+      const voice = await this.secrets.get(keys.watchVoice).catch(() => null);
+      return { owner, voice: voice ?? (await this.newVoiceScope()) };
+    });
+    if (generation !== this.current) return;
+    this.voiceScope = saved?.voice ?? null;
+    this.set(saved ? { status: "signedIn", owner: saved.owner } : { status: "signedOut" });
+  }
+
+  private async newVoiceScope() {
+    const value = crypto.randomUUID();
+    await this.secrets.set(keys.watchVoice, value).catch(() => undefined);
+    return value;
   }
 
   /** Runs the sign-in and keeps its tokens. Throws when sign-in fails or is cancelled. */
@@ -98,30 +118,37 @@ export class Session {
     if (!tokens.refreshToken)
       throw new Error("Clerk did not return a refresh token. Allow offline access when you sign in.");
     const refreshToken = tokens.refreshToken;
-    await this.exclusive(async () => {
+    const voice = await this.exclusive(async () => {
       if (generation !== this.current) {
         this.revokeLater(refreshToken);
         throw new SessionExpired();
       }
       await this.secrets.set(keys.refresh, refreshToken);
       await this.secrets.remove(keys.owner);
+      return this.newVoiceScope();
     });
     // A sign-out during the Keychain write closed this sign-in; its own
     // cleanup, queued after the write, removes the token again.
     if (generation !== this.current) throw new SessionExpired();
     this.access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
+    this.voiceScope = voice;
     this.set({ status: "signedIn", owner: null });
   }
 
   /** Records the account Fitness reported for the sign-in of `generation`. */
   async setOwner(owner: string, generation: number) {
     if (generation !== this.current || this.state.status !== "signedIn" || this.state.owner === owner) return;
+    const changingAccount = this.state.owner !== null;
     const saved = await this.exclusive(async () => {
-      if (generation !== this.current) return false;
+      if (generation !== this.current) return null;
+      const voice = changingAccount || !this.voiceScope ? await this.newVoiceScope() : this.voiceScope;
       await this.secrets.set(keys.owner, owner);
-      return true;
+      return voice;
     });
-    if (saved && generation === this.current) this.set({ status: "signedIn", owner });
+    if (saved && generation === this.current) {
+      this.voiceScope = saved;
+      this.set({ status: "signedIn", owner });
+    }
   }
 
   /**
@@ -192,6 +219,7 @@ export class Session {
     this.current++;
     this.refreshing = null;
     this.access = null;
+    this.voiceScope = null;
     this.set(state);
   }
 
@@ -200,6 +228,7 @@ export class Session {
     await this.exclusive(async () => {
       await this.secrets.remove(keys.refresh).catch(() => undefined);
       await this.secrets.remove(keys.owner).catch(() => undefined);
+      await this.secrets.remove(keys.watchVoice).catch(() => undefined);
     });
   }
 
@@ -225,6 +254,7 @@ export class Session {
       const token = await this.secrets.get(keys.refresh).catch(() => null);
       await this.secrets.remove(keys.refresh).catch(() => undefined);
       await this.secrets.remove(keys.owner).catch(() => undefined);
+      await this.secrets.remove(keys.watchVoice).catch(() => undefined);
       return token;
     });
     let message: string | undefined;

@@ -9,7 +9,7 @@ import { ApiError, createApi } from "../data/api";
 import type { Api } from "../data/api";
 import { drafts, sqliteStorage } from "../data/storage";
 import { RejectedChange, SyncEngine } from "../data/sync-engine";
-import { clearWatch, connectWatch } from "../data/watch-connection";
+import { clearWatch, connectWatch, setWatchVoiceScope } from "../data/watch-connection";
 import { widget } from "../data/widget";
 import type { SyncState } from "../data/sync-engine";
 import { Session } from "./session";
@@ -36,8 +36,11 @@ export const api = createApi(fitnessOrigin, session);
 session.subscribe(() => {
   const { status } = session.getState();
   if (status === "signingOut" || status === "signedOut") {
+    setWatchVoiceScope(null);
     clearWatch();
     void widget.signOut(session.generation());
+  } else if (status === "signedIn") {
+    setWatchVoiceScope(session.watchVoiceScope());
   }
 });
 export const signInConfigured = settings !== null;
@@ -126,10 +129,15 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
 
   useEffect(() => {
     const generation = session.generation();
-    const disconnectWatch = connectWatch(engine, owner, () => {
-      const state = session.getState();
-      return state.status === "signedIn" && state.owner === owner && session.generation() === generation;
-    });
+    const disconnectWatch = connectWatch(
+      engine,
+      owner,
+      () => {
+        const state = session.getState();
+        return state.status === "signedIn" && state.owner === owner && session.generation() === generation;
+      },
+      session.watchVoiceScope(),
+    );
     void engine.start();
     const appState = AppState.addEventListener("change", (next) => {
       if (next === "active") void engine.refresh();

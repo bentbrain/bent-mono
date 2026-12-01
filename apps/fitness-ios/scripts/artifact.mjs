@@ -158,6 +158,14 @@ export function checkWatchInfoPlist(plist, companion, variant) {
   )
     throw new Error("The embedded Watch app does not match the iPhone companion.");
   if (
+    !plist.WKBackgroundModes?.includes("workout-processing") ||
+    !plist.NSHealthShareUsageDescription ||
+    !plist.NSHealthUpdateUsageDescription
+  )
+    throw new Error("The Watch app requires workout processing and HealthKit purpose strings.");
+  if (!Array.isArray(plist.UIBackgroundModes) || !plist.UIBackgroundModes.includes("audio"))
+    throw new Error("The Watch app requires the Audio background mode for workout haptics.");
+  if (
     plist.CFBundleShortVersionString !== companion.CFBundleShortVersionString ||
     plist.CFBundleVersion !== companion.CFBundleVersion
   )
@@ -165,8 +173,10 @@ export function checkWatchInfoPlist(plist, companion, variant) {
 }
 
 export function checkSignedWatchEntitlements(entitlements, team) {
+  const health = "com.apple.developer.healthkit";
+  if (entitlements[health] !== true) throw new Error("The Watch app needs HealthKit.");
   if (
-    checkSigning(entitlements, [], watchBundleId("production"), "The Watch app") !== team ||
+    checkSigning(entitlements, [health], watchBundleId("production"), "The Watch app") !== team ||
     entitlements["get-task-allow"] === true
   )
     throw new Error("The release Watch app must be signed for production by the iPhone app's team.");
@@ -186,6 +196,8 @@ export function checkInfoPlist(plist, variant) {
     throw new Error(`Expected bundle ID ${bundleIds[variant]}, found ${plist.CFBundleIdentifier}.`);
   if (variant === "production" && plist.NSAppTransportSecurity?.NSAllowsLocalNetworking)
     throw new Error("Production builds must not allow local networking.");
+  if (!Array.isArray(plist.UIBackgroundModes) || !plist.UIBackgroundModes.includes("audio"))
+    throw new Error("The iPhone app needs background audio for run cues.");
   if (plist.NSSupportsLiveActivities !== true) throw new Error("NSSupportsLiveActivities must be true.");
   if (plist.FitnessAppGroup !== appGroup(variant))
     throw new Error(`FitnessAppGroup must be ${appGroup(variant)}, found ${plist.FitnessAppGroup}.`);

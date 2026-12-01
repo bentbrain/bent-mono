@@ -4,7 +4,14 @@ const path = require("node:path");
 
 const targetName = "FitnessWatch";
 const assets = "Assets.xcassets";
-const sourcePaths = ["FitnessWatchApp.swift", "WatchConnection.swift", "WorkoutSnapshot.swift"];
+const sourcePaths = [
+  "FitnessWatchApp.swift",
+  "WatchConnection.swift",
+  "WorkoutSnapshot.swift",
+  "RunProgress.swift",
+  "RunWorkout.swift",
+];
+const watchEntitlements = { "com.apple.developer.healthkit": true };
 
 function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
   if (project.pbxTargetByName(targetName)) return;
@@ -13,6 +20,7 @@ function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
   const settings = {
     PRODUCT_NAME: '"$(TARGET_NAME)"',
     PRODUCT_BUNDLE_IDENTIFIER: `"${appId}.watchkitapp"`,
+    CODE_SIGN_ENTITLEMENTS: `${targetName}/FitnessWatch.entitlements`,
     INFOPLIST_FILE: `${targetName}/Info.plist`,
     GENERATE_INFOPLIST_FILE: "NO",
     MARKETING_VERSION: `"${version}"`,
@@ -61,7 +69,10 @@ function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
   project.addToPbxProjectSection(target);
   root.attributes.TargetAttributes = {
     ...root.attributes.TargetAttributes,
-    [target.uuid]: { CreatedOnToolsVersion: "26.6" },
+    [target.uuid]: {
+      CreatedOnToolsVersion: "26.6",
+      SystemCapabilities: { "com.apple.HealthKit": { enabled: 1 } },
+    },
   };
   // A fresh Expo project has neither of these sections. node-xcode
   // skips the dependency unless both exist, and Xcode cannot infer the
@@ -100,7 +111,7 @@ function withWatchTarget(config, ketExpressions) {
   const ios = config.extra.eas.build.experimental.ios;
   ios.appExtensions = [
     ...ios.appExtensions.filter((item) => item.targetName !== targetName),
-    { targetName, bundleIdentifier: `${appId}.watchkitapp`, entitlements: {} },
+    { targetName, bundleIdentifier: `${appId}.watchkitapp`, entitlements: watchEntitlements },
   ];
   config = withDangerousMod(config, [
     "ios",
@@ -109,6 +120,13 @@ function withWatchTarget(config, ketExpressions) {
       const icon = path.join(dir, "AppIcon.appiconset");
       const info = { author: "xcode", version: 1 };
       fs.mkdirSync(icon, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "..", "FitnessWatch.entitlements"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.developer.healthkit</key><true/></dict></plist>
+`,
+      );
       // EAS writes the assigned App Store version and build number to this
       // file after prebuild, just as it does for the iPhone app.
       const escape = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -134,6 +152,14 @@ function withWatchTarget(config, ketExpressions) {
   <string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>NSHealthShareUsageDescription</key>
+  <string>Fitness reads running distance on Apple Watch to time run steps and coach your pace.</string>
+  <key>NSHealthUpdateUsageDescription</key>
+  <string>Fitness saves runs you record on Apple Watch to Apple Health.</string>
+  <key>WKBackgroundModes</key>
+  <array><string>workout-processing</string></array>
+  <key>UIBackgroundModes</key>
+  <array><string>audio</string></array>
   <key>WKApplication</key>
   <true/>
   <key>WKCompanionAppBundleIdentifier</key>

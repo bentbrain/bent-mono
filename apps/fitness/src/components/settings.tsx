@@ -17,6 +17,7 @@ import {
   toKg,
   withNutrient,
 } from "@bent/fitness-contracts/domain";
+import { runCopy, runningContract } from "@bent/fitness-contracts/running";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
 import { storedExercises } from "@bent/fitness-contracts";
 import { libraryExercises } from "@bent/fitness-contracts/custom";
@@ -134,7 +135,7 @@ function describeIssue(
 }
 const dayTypes = [
   { value: "strength", label: "Strength" },
-  { value: "run", label: "Easy run" },
+  { value: "run", label: "Run" },
   { value: "rest", label: "Rest" },
 ];
 
@@ -596,6 +597,9 @@ export function SettingsEditor({
               />
             </div>
             <h2 className="section-label">Days</h2>
+            {sync.storedContract >= runningContract && (
+              <p>{runCopy.stepsHelp}</p>
+            )}
             <div className="schedule-editor">
               {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d, i) => (
                 <ChoiceField
@@ -1092,7 +1096,7 @@ function RotationPreview({ draft }: { draft: Settings }) {
                     {plan.type === "strength"
                       ? (plan.routine?.name ?? "Strength")
                       : plan.type === "run"
-                        ? "Run"
+                        ? (plan.run?.name ?? "Run")
                         : "Rest"}
                   </b>
                 </li>

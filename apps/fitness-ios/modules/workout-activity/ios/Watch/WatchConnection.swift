@@ -21,6 +21,8 @@ private struct PhonePacket {
 
 @MainActor
 final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
+  static let shared = WatchConnection()
+
   @Published private(set) var snapshot: WorkoutSnapshot?
   @Published private(set) var reachable = false
   @Published private(set) var sending = false
@@ -44,6 +46,37 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
     snapshot = next
+  }
+
+  func runCue(_ text: String, scope: String, halfway: Bool = false) {
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isReachable else { return }
+    session.sendMessage(
+      ["runCue": text, "scope": scope, "at": Date().timeIntervalSince1970, "halfway": halfway],
+      replyHandler: { _ in },
+      errorHandler: nil
+    )
+  }
+
+  func takeRunStart() async -> RunPlan? {
+    let session = WCSession.default
+    // HealthKit can launch the companion before WatchConnectivity activates.
+    for _ in 0..<40 {
+      if reachable {
+        return await withCheckedContinuation { continuation in
+          session.sendMessage(
+            ["takeRunStart": true],
+            replyHandler: { fields in
+              let run = (fields["run"] as? Data).flatMap { try? JSONDecoder().decode(RunPlan.self, from: $0) }
+              continuation.resume(returning: run)
+            },
+            errorHandler: { _ in continuation.resume(returning: nil) }
+          )
+        }
+      }
+      try? await Task.sleep(for: .milliseconds(250))
+    }
+    return nil
   }
 
   func refresh() {

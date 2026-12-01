@@ -1,0 +1,202 @@
+import { useState } from "react";
+import { View } from "react-native";
+import { sameData, settingsId } from "@bent/fitness-contracts/domain";
+import {
+  blankRunStep,
+  duplicateRunStep,
+  maximumRunSteps,
+  moveRunStep,
+  parseRunPlan,
+  runCopy,
+  runDraft,
+  runWeekday,
+} from "@bent/fitness-contracts/running";
+import type { RunStepDraft, StructuredRun } from "@bent/fitness-contracts/running";
+import { saveRunPlan } from "@bent/fitness-contracts/week";
+import { useConfiguredAccount } from "../../account/AccountProvider";
+import { Button } from "../../ui/Button";
+import { Field, NumberField, Segmented, TextField } from "../../ui/Form";
+import { Card, Notice } from "../../ui/Layout";
+import { AppText } from "../../ui/Text";
+
+export function RunPlanEditor({ day, run, onClose }: { day: string; run?: StructuredRun; onClose: () => void }) {
+  const { settings, sync, today } = useConfiguredAccount();
+  const [origin] = useState(() => sync.latest(settingsId));
+  const weekday = runWeekday(day);
+  const weekly = weekday && settings.weeklyRuns?.[weekday];
+  const dated = settings.dayPlans?.[day]?.run;
+  const [repeat, setRepeat] = useState(Boolean(weekly && !settings.dayPlans?.[day]));
+  const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
+  const [error, setError] = useState("");
+  function update(index: number, patch: Partial<RunStepDraft>) {
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.map((step, i) => (i === index ? { ...step, ...patch } : step)),
+    }));
+  }
+  function save(plan: StructuredRun | null) {
+    const latest = sync.latest(settingsId);
+    if (
+      !origin ||
+      latest?.revision !== origin.revision ||
+      latest.data?.kind !== "settings" ||
+      !sameData(latest.data, origin.data)
+    ) {
+      setError(runCopy.conflict);
+      return;
+    }
+    const result = saveRunPlan(latest.data, day, today, sync.records, repeat, plan);
+    if ("error" in result) setError(result.error);
+    else if (sync.put(result.settings, settingsId, origin.revision)) onClose();
+    else setError(runCopy.failed);
+  }
+  return (
+    <Card>
+      <AppText textRole="headline" weight="bold" accessibilityRole="header">
+        {run ? runCopy.edit : runCopy.schedule}
+      </AppText>
+      <TextField
+        label={runCopy.name}
+        maxLength={160}
+        value={draft.name}
+        onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
+      />
+      <Field label={runCopy.frequency}>
+        <Segmented
+          label={runCopy.frequency}
+          value={repeat ? "weekly" : "once"}
+          options={[
+            { value: "once", label: runCopy.once },
+            { value: "weekly", label: runCopy.weekly(weekday) },
+          ]}
+          onChange={(value) => setRepeat(value === "weekly")}
+        />
+      </Field>
+      <NumberField
+        label={runCopy.distance}
+        hint={runCopy.distanceHelp}
+        value={draft.distance}
+        onChangeText={(distance) => setDraft((current) => ({ ...current, distance }))}
+      />
+      <AppText textRole="footnote" tone="secondary">
+        {runCopy.optionalPace}
+      </AppText>
+      {draft.steps.map((step, index) => {
+        const label = `Step ${index + 1}`;
+        const targetLabel = step.metric === "time" ? runCopy.seconds : runCopy.metres;
+        return (
+          <View key={step.id} className="gap-3 border-t border-border pt-3">
+            <AppText textRole="headline" accessibilityRole="header">
+              {label}
+            </AppText>
+            <TextField
+              label={runCopy.stepName}
+              accessibilityLabel={`${runCopy.stepName}, ${label}`}
+              value={step.name}
+              maxLength={80}
+              onChangeText={(name) => update(index, { name })}
+            />
+            <Field label={runCopy.stepTarget}>
+              <Segmented
+                label={`${runCopy.stepTarget}, ${label}`}
+                value={step.metric}
+                options={[
+                  { value: "time", label: "Time" },
+                  { value: "distance", label: "Distance" },
+                ]}
+                onChange={(metric) => update(index, { metric, target: "" })}
+              />
+            </Field>
+            <NumberField
+              label={targetLabel}
+              accessibilityLabel={`${targetLabel}, ${label}`}
+              integer
+              value={step.target}
+              onChangeText={(target) => update(index, { target })}
+            />
+            <TextField
+              label={runCopy.fasterPace}
+              accessibilityLabel={`${runCopy.fasterPace}, ${label}`}
+              keyboardType="numbers-and-punctuation"
+              autoCorrect={false}
+              autoCapitalize="none"
+              value={step.fast}
+              placeholder="4:45"
+              onChangeText={(fast) => update(index, { fast })}
+            />
+            <TextField
+              label={runCopy.slowerPace}
+              accessibilityLabel={`${runCopy.slowerPace}, ${label}`}
+              keyboardType="numbers-and-punctuation"
+              autoCorrect={false}
+              autoCapitalize="none"
+              value={step.slow}
+              placeholder="5:00"
+              onChangeText={(slow) => update(index, { slow })}
+            />
+            <View className="flex-row flex-wrap gap-2">
+              <Button
+                label={runCopy.up}
+                accessibilityLabel={`${runCopy.up}, ${label}`}
+                tone="secondary"
+                size="compact"
+                disabled={index === 0}
+                onPress={() => setDraft((current) => ({ ...current, steps: moveRunStep(current.steps, index, -1) }))}
+              />
+              <Button
+                label={runCopy.down}
+                accessibilityLabel={`${runCopy.down}, ${label}`}
+                tone="secondary"
+                size="compact"
+                disabled={index + 1 === draft.steps.length}
+                onPress={() => setDraft((current) => ({ ...current, steps: moveRunStep(current.steps, index, 1) }))}
+              />
+              <Button
+                label={runCopy.duplicate}
+                accessibilityLabel={`${runCopy.duplicate}, ${label}`}
+                tone="secondary"
+                size="compact"
+                disabled={draft.steps.length >= maximumRunSteps}
+                onPress={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    steps: duplicateRunStep(current.steps, index),
+                  }))
+                }
+              />
+              <Button
+                label={runCopy.remove}
+                accessibilityLabel={`${runCopy.remove}, ${label}`}
+                tone="secondary"
+                size="compact"
+                disabled={draft.steps.length <= 1}
+                onPress={() =>
+                  setDraft((current) => ({ ...current, steps: current.steps.filter((_, i) => i !== index) }))
+                }
+              />
+            </View>
+          </View>
+        );
+      })}
+      <Button
+        label={runCopy.add}
+        tone="secondary"
+        disabled={draft.steps.length >= maximumRunSteps}
+        onPress={() => setDraft((current) => ({ ...current, steps: [...current.steps, blankRunStep()] }))}
+      />
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <Button
+        label={runCopy.save}
+        onPress={() => {
+          const result = parseRunPlan(draft.name, draft.steps, draft.distance);
+          if (result.run) save(result.run);
+          else setError(result.error);
+        }}
+      />
+      {(repeat ? weekly : dated) ? (
+        <Button label={repeat ? runCopy.clear : runCopy.reset} tone="secondary" onPress={() => save(null)} />
+      ) : null}
+      <Button label="Cancel" tone="secondary" onPress={onClose} />
+    </Card>
+  );
+}

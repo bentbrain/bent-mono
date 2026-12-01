@@ -6,6 +6,9 @@ import {
   sameData,
   scheduled,
 } from "./domain";
+import { runCopy, runWeekday, weekdays } from "./running";
+import type { StructuredRun } from "./running";
+import { settingsSchema } from "./domain";
 import type { DayActivity, Entity, RecordEntry, Settings } from "./domain";
 
 /*
@@ -25,7 +28,7 @@ export function sessionName(plan: Plan) {
   return plan.type === "strength"
     ? (plan.routine?.name ?? "Strength")
     : plan.type === "run"
-      ? "Easy run"
+      ? (plan.run?.name ?? "Easy run")
       : "Rest";
 }
 
@@ -150,6 +153,7 @@ export function resetWeek(settings: Settings, days: string[]): Settings {
 function samePlan(a: Plan, b: Plan) {
   return (
     a.type === b.type &&
+    (a.type !== "run" || sameData(a.run ?? null, b.run ?? null)) &&
     (a.type !== "strength" || sameData(a.routine ?? null, b.routine ?? null))
   );
 }
@@ -348,4 +352,50 @@ export function planWeek(
         problem instanceof Error ? problem.message : "Check the selected days.",
     };
   }
+}
+
+/** Updates one calendar date or its weekday's repeating run. */
+export function saveRunPlan(
+  settings: Settings,
+  day: string,
+  today: string,
+  records: RecordEntry[],
+  repeat: boolean,
+  run: StructuredRun | null,
+): { settings: Settings } | { error: string } {
+  if (lockedDay(day, today, records)) return { error: runCopy.blocked };
+  if (scheduled(settings, day).type === "strength")
+    return { error: runCopy.strength };
+  const dayPlans = { ...settings.dayPlans };
+  const weekday = runWeekday(day);
+  if (!weekday) return { error: runCopy.blocked };
+  const index = weekdays.indexOf(weekday);
+  let next: Settings;
+  if (repeat) {
+    if (settings.schedule[index] === "strength")
+      return { error: runCopy.weeklyStrength };
+    const weeklyRuns = { ...settings.weeklyRuns };
+    if (run) {
+      weeklyRuns[weekday] = run;
+      delete dayPlans[day];
+    } else {
+      delete weeklyRuns[weekday];
+    }
+    next = {
+      ...settings,
+      dayPlans,
+      weeklyRuns: Object.keys(weeklyRuns).length ? weeklyRuns : undefined,
+      schedule: run
+        ? settings.schedule.map((type, i) => (i === index ? "run" : type))
+        : settings.schedule,
+    };
+  } else {
+    if (run) dayPlans[day] = { type: "run", routine: null, run };
+    else delete dayPlans[day];
+    next = { ...settings, dayPlans };
+  }
+  const result = settingsSchema.safeParse(next);
+  return result.success
+    ? { settings: result.data }
+    : { error: result.error.issues[0]?.message ?? runCopy.failed };
 }

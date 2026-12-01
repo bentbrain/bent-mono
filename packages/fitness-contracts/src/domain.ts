@@ -1,3 +1,4 @@
+import { runWeekday, structuredRunSchema, weeklyRunsSchema } from "./running";
 import { z } from "zod";
 import {
   catalogue,
@@ -196,6 +197,7 @@ export const settingsSchema = z
     startDate: daySchema,
     introductionWeeks: z.number().int().min(0).max(8),
     schedule: z.array(z.enum(["strength", "run", "rest"])).length(7),
+    weeklyRuns: weeklyRunsSchema.optional(),
     dayPlans: z
       .record(
         daySchema,
@@ -203,6 +205,7 @@ export const settingsSchema = z
           .object({
             type: z.enum(["strength", "run", "rest"]),
             routine: routineSchema.nullable(),
+            run: structuredRunSchema.optional(),
           })
           .strict()
           .refine(
@@ -211,6 +214,10 @@ export const settingsSchema = z
                 ? plan.routine !== null
                 : plan.routine === null,
             "Strength days need a routine; runs and rest days do not.",
+          )
+          .refine(
+            (plan) => plan.run === undefined || plan.type === "run",
+            "Run steps belong on a run day.",
           ),
       )
       .refine(
@@ -719,9 +726,14 @@ function repeatingPlan(settings: Settings, date: string) {
       ((ordinal % settings.routines.length) + settings.routines.length) %
         settings.routines.length
     ];
+  const weekdayName = runWeekday(date);
   return {
     type,
     routine,
+    run:
+      type === "run" && weekdayName
+        ? settings.weeklyRuns?.[weekdayName]
+        : undefined,
     intro: days >= 0 && days < settings.introductionWeeks * 7,
   };
 }
@@ -734,6 +746,7 @@ export function scheduled(settings: Settings, date: string) {
         ...repeating,
         type: override.type,
         routine: override.routine ?? undefined,
+        run: override.run,
       }
     : repeating;
 }
@@ -774,6 +787,7 @@ export function reorganiseDays(
       ...settings.dayPlans,
       [from]: {
         type: destination.type,
+        ...(destination.run ? { run: destination.run } : {}),
         routine:
           destination.type === "strength"
             ? (destination.routine ?? null)
@@ -781,6 +795,7 @@ export function reorganiseDays(
       },
       [to]: {
         type: source.type,
+        ...(source.run ? { run: source.run } : {}),
         routine: source.type === "strength" ? (source.routine ?? null) : null,
       },
     },

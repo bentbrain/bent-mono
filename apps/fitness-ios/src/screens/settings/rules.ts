@@ -151,7 +151,12 @@ export function rotationPreview(draft: Settings, today: string): { label: string
         day,
         weekday,
         type: plan.type,
-        title: plan.type === "strength" ? (plan.routine?.name ?? "Strength") : plan.type === "run" ? "Run" : "Rest",
+        title:
+          plan.type === "strength"
+            ? (plan.routine?.name ?? "Strength")
+            : plan.type === "run"
+              ? (plan.run?.name ?? "Run")
+              : "Rest",
       };
     }),
   }));

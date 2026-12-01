@@ -78,10 +78,15 @@ function Privacy() {
       </ul>
       <p>
         The app asks Apple Health for read access to body mass, workouts and
-        walking and running distance, which it uses to find a run's distance. It
-        reads only those types and writes nothing to Apple Health. You choose
-        what to share on the Health permission screen and can change it at any
-        time.
+        walking and running distance, which it uses to find a run's distance.
+        You choose what to share on the Health permission screen and can change
+        it at any time.
+      </p>
+      <p>
+        During a structured run, Fitness on Apple Watch reads running distance
+        to track steps and give pace feedback. With your permission, it saves
+        the workout to Apple Health. Apple Health sync imports that run to your
+        Fitness account if you have connected it in Settings.
       </p>
 
       <h2>Where it goes</h2>

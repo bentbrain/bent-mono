@@ -1,3 +1,9 @@
+import {
+  runningContract,
+  runCopy,
+  runStepCount,
+} from "@bent/fitness-contracts/running";
+import { sessionName } from "@bent/fitness-contracts/week";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -260,10 +266,10 @@ function DayPanel({
         </Button>
       ) : (
         <Button
-          aria-label={`Easy run, next on ${formatDate(following.date)}`}
+          aria-label={`${sessionName(following.plan)}, next on ${formatDate(following.date)}`}
           render={<Link to="/run" search={dateSearch(following.date, today)} />}
         >
-          Easy run
+          {sessionName(following.plan)}
         </Button>
       )}
     </p>
@@ -321,13 +327,17 @@ function DayPanel({
             </>
           ) : plan.type === "run" ? (
             <>
-              <p>Keep it comfortable enough to talk in sentences.</p>
+              <p>{plan.run ? runStepCount(plan.run) : runCopy.easy}</p>
               <div className="now-actions">
                 <Button
                   className="bent-button bent-button--primary"
                   render={<Link to="/run" search={dateSearch(day, today)} />}
                 >
-                  {day > today ? "View run plan" : "Record run"}
+                  {plan.run ||
+                  day > today ||
+                  (day === today && sync.storedContract >= runningContract)
+                    ? "View run plan"
+                    : "Record run"}
                 </Button>
               </div>
             </>
@@ -338,6 +348,21 @@ function DayPanel({
                   ? "A recovery day. Light walking is fine."
                   : "No training days are scheduled. Choose days in Repeating week."}
               </p>
+              {day >= today && sync.storedContract >= runningContract && (
+                <div className="now-actions">
+                  <Button
+                    appearance="outline"
+                    render={
+                      <Link
+                        to="/run"
+                        search={{ ...dateSearch(day, today), editPlan: true }}
+                      />
+                    }
+                  >
+                    {runCopy.schedule}
+                  </Button>
+                </div>
+              )}
               {next}
               {day <= today && (
                 <div className="now-actions">

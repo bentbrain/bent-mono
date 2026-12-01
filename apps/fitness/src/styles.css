@@ -2851,6 +2851,38 @@ small,
 .form-grid h2 {
   margin-bottom: 0;
 }
+.run-plan-editor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 680px) {
+  .run-plan-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.run-plan-editor > :is(.run-step-editor, .subtitle, .now-actions),
+.run-step-editor > .now-actions {
+  grid-column: 1 / -1;
+}
+.run-step-editor {
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+}
+.run-step-editor legend {
+  padding-inline: 6px;
+  font-weight: 650;
+}
+.run-plan-editor > .now-actions {
+  margin-bottom: 0;
+}
+.run-plan-actions {
+  margin-block: 14px;
+}
+.run-record-form[hidden] {
+  display: none;
+}
 .bent-field > label,
 label.bent-field {
   font-size: 0.8125rem;

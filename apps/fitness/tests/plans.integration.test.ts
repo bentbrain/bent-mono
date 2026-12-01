@@ -27,6 +27,7 @@ import {
 import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { storedExercises } from "@bent/fitness-contracts";
+import type { StructuredRun } from "@bent/fitness-contracts/running";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -306,7 +307,7 @@ test.skipIf(!configured)(
   "assistants are refused while Fitness stores a newer contract than this deployment understands",
   async () => {
     const { failure } = await connect(planner);
-    await storeContractForTests(6);
+    await storeContractForTests(7);
     try {
       for (const [name, args] of [
         ["fitness_get_training_plan", {}],
@@ -440,7 +441,7 @@ test.skipIf(!configured)(
     expect(after.data.schedule).toEqual(proposal.schedule);
     expect(after.data.goal).toBe("Get stronger");
     expect(after.data.routines.map((r) => r.id)).toEqual(
-      accepted.plan.routines.map((r) => r.id),
+      accepted.plan.routines?.map((r) => r.id) ?? [],
     );
     expect(after.data.routines[0]?.exercises.map((e) => e.name)).toEqual([
       "Goblet squat",
@@ -755,5 +756,91 @@ test.skipIf(!configured)(
       "first_requested",
       "last_requested",
     ]);
+  },
+);
+
+test.skipIf(!configured)(
+  "an assistant can propose dated and recurring runs without replacing strength routines",
+  async () => {
+    const { call, failure } = await connect(planner);
+    const before = await settingsOf(planner);
+    if (before?.data.kind !== "settings") throw new Error("Expected settings.");
+    const run: StructuredRun = {
+      name: "Track repeats",
+      steps: [
+        { name: "Warm up", metric: "time", target: 600 },
+        {
+          name: "Repeat",
+          metric: "distance",
+          target: 400,
+          pace: { fast: 275, slow: 300 },
+        },
+      ],
+    };
+    const date = addDays(today, 7);
+    const proposal = {
+      summary: "Speed before the relay.",
+      weeklyRuns: { Sunday: run },
+      datedRuns: { [date]: run },
+    };
+    expect(
+      await failure("fitness_propose_plan", { requestId: key(), ...proposal }),
+    ).toContain("records contract 6");
+    await storeContractForTests(6);
+    try {
+      const result = await call(
+        "fitness_propose_plan",
+        { requestId: key(), ...proposal },
+        proposed,
+      );
+      expect(await settingsOf(planner)).toEqual(before);
+      await accept(planner, result.proposal.id);
+      const saved = await settingsOf(planner);
+      if (saved?.data.kind !== "settings")
+        throw new Error("Expected settings.");
+      expect(saved.data.routines).toEqual(before.data.routines);
+      expect(saved.data.weeklyRuns?.Sunday).toEqual(run);
+      expect(saved.data.dayPlans?.[date]?.run).toEqual(run);
+
+      const next = today;
+      const result2 = await call(
+        "fitness_propose_plan",
+        {
+          requestId: key(),
+          summary: "Another session.",
+          datedRuns: { [next]: run },
+        },
+        proposed,
+      );
+      await saveRecord(planner, {
+        operationId: key(),
+        id: key(),
+        revision: 0,
+        data: { kind: "run", date: next, minutes: 5, distanceKm: 1, notes: "" },
+      });
+      await expect(accept(planner, result2.proposal.id)).rejects.toThrow(
+        "started workout or recorded run",
+      );
+      const occupied = {
+        requestId: key(),
+        summary: "Another session.",
+        datedRuns: { [next]: run },
+      };
+      const canRead = await connect(planner, { ...plan, read: true });
+      expect(await canRead.failure("fitness_propose_plan", occupied)).toContain(
+        "started workout or recorded run",
+      );
+      const hidden = await call(
+        "fitness_propose_plan",
+        { ...occupied, requestId: key() },
+        proposed,
+      );
+      expect(hidden.proposal.status).toBe("pending");
+      await expect(accept(planner, hidden.proposal.id)).rejects.toThrow(
+        "started workout or recorded run",
+      );
+    } finally {
+      await storeContractForTests(4);
+    }
   },
 );

@@ -1,25 +1,51 @@
+import HealthKit
 import SwiftUI
 import WatchKit
 
 @main
 struct FitnessWatchApp: App {
-  @StateObject private var phone = WatchConnection()
+  @WKApplicationDelegateAdaptor private var delegate: FitnessWatchDelegate
 
   var body: some Scene {
     WindowGroup {
-      WorkoutView(phone: phone)
+      WorkoutView(phone: .shared, run: delegate.run)
+    }
+  }
+}
+
+@MainActor
+final class FitnessWatchDelegate: NSObject, WKApplicationDelegate {
+  let run = RunWorkout()
+
+  func handleActiveWorkoutRecovery() {
+    Task { await run.recover() }
+  }
+
+  func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+    guard workoutConfiguration.activityType == .running else { return }
+    Task {
+      guard let plan = await WatchConnection.shared.takeRunStart() else {
+        run.startFailed()
+        return
+      }
+      await run.start(plan)
     }
   }
 }
 
 private struct WorkoutView: View {
   @ObservedObject var phone: WatchConnection
+  @ObservedObject var run: RunWorkout
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
-        if let snapshot = phone.snapshot {
+        if let plan = run.plan {
+          RunWorkoutView(run: run, plan: plan)
+        } else if run.starting {
+          ProgressView("Starting run…")
+        } else if let snapshot = phone.snapshot {
           if let workout = snapshot.workout {
             activeWorkout(workout, snapshot: snapshot)
           } else {
@@ -28,7 +54,9 @@ private struct WorkoutView: View {
         } else {
           Text("Open Fitness on iPhone").font(.headline)
         }
-        if let message = phone.message {
+        if let message = run.message {
+          Text(message).font(.footnote)
+        } else if let message = phone.message {
           Text(message).font(.footnote)
         } else if !phone.reachable, phone.snapshot?.scope != nil {
           Text("iPhone out of reach").font(.footnote).foregroundStyle(.secondary)
@@ -61,6 +89,10 @@ private struct WorkoutView: View {
         Text(plan.exercises[index]).font(.footnote).foregroundStyle(.secondary)
       }
       action("Start workout", .start(plan), from: snapshot)
+    }
+    if let plan = snapshot.running, plan.isCurrent {
+      Button("Start run") { Task { await run.start(plan) } }
+        .buttonStyle(.borderedProminent)
     }
     if let food = snapshot.food {
       FoodToday(food: food)

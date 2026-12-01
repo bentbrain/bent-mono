@@ -70,7 +70,18 @@ A plan names catalogue exercises by `id` with `sets`, `min` and `max` reps (seco
 
 `fitness_propose_plan` refuses unknown fields, exercises outside the catalogue and the custom exercises, and rep ranges that aren't whole numbers, listing every problem. Warnings, such as an exercise listed twice or equipment the profile doesn't have, come back with the proposal. The owner must have set up Fitness first, so proposals fail on an account without settings. An account keeps one pending proposal; a new one replaces it.
 
-Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting replaces the routines, the repeating week and dated plans from that day on, and sets the goal, dumbbell weights and planning profile fields the proposal supplies. A supplied `incrementsKg` replaces all the weight increments, so load types it leaves out go back to their defaults. Other values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
+Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting a proposal with routines or a repeating week resets future dated overrides for strength, easy runs and rest. It applies the goal, dumbbell weights and planning profile fields the proposal supplies. A supplied `incrementsKg` replaces all the weight increments, so load types it leaves out go back to their defaults. Other values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
+
+### Structured runs
+
+Read the current plan with `fitness_get_training_plan`. When `structuredRunsSaved` is true, ask the runner about their goal and propose workouts with `fitness_propose_plan`. A running-only proposal needs a `summary` and either `weeklyRuns` or `datedRuns`. Use `goal` for the runner's own wording if they want to update their profile goal.
+
+Each run has a `name` and ordered `steps`, each with a `name`, a `metric` of `time` or `distance`, and a whole-number `target` in seconds or metres. A step can have a `pace` range with `fast` and `slow` bounds in seconds per kilometre. Include every repeat in order. For a halfway cue, set `distanceGoalMetres`. If every step ends at a distance, Fitness can add the steps to find the run distance.
+
+- `weeklyRuns` replaces the recurring run steps when supplied. Key entries by weekday name, such as `Tuesday`. With no `schedule` field, a recurring run can use an existing run day or turn a rest day into a run day.
+- `datedRuns` adds or replaces individual runs on dates written as `YYYY-MM-DD`. Each date overrides that day's repeating plan. Choose today or a future date without a recorded run or started workout.
+
+The owner reviews the steps on the website before accepting. A running-only proposal keeps existing routines and unrelated dated plans. Accepted sessions appear in the week on the website and iPhone.
 
 ### Custom exercises
 

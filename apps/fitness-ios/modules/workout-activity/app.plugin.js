@@ -192,6 +192,7 @@ function withWorkoutActivity(config) {
 
   config = withInfoPlist(config, (mod) => {
     mod.modResults.NSSupportsLiveActivities = true;
+    mod.modResults.UIBackgroundModes = [...new Set([...(mod.modResults.UIBackgroundModes ?? []), "audio"])];
     mod.modResults.FitnessAppGroup = group;
     return mod;
   });

@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { createWorkout, defaultSettings, settingsId, withNutrient } from "@bent/fitness-contracts/domain";
+import {
+  createWorkout,
+  defaultSettings,
+  settingsId,
+  settingsSchema,
+  withNutrient,
+} from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { startHold } from "../src/screens/week/workout/hold";
 import { applyWatchCommand, createWatchSnapshot, watchSnapshot } from "../src/data/watch-workout";
@@ -349,4 +355,41 @@ test("Start rejects a same-revision replacement plan with different prescribed r
       expect.objectContaining({ sets: expect.arrayContaining([expect.objectContaining({ value: 15 })]) }),
     ]),
   });
+});
+
+test("the Watch receives today's structured run with a sign-in scope and an expiry", () => {
+  const { context } = setup();
+  const run = {
+    name: "Trail intervals",
+    distanceGoalMetres: 5000,
+    steps: [{ name: "Warm up", metric: "time", target: 300 }],
+  };
+  const settings = settingsSchema.parse({
+    ...context.state.settings,
+    dayPlans: { [day]: { type: "run", routine: null, run } },
+  });
+  const state: SyncState = { ...context.state, settings, records: [] };
+  expect(watchSnapshot(state, scope, null, now)).toMatchObject({
+    title: "Trail intervals",
+    running: { day, scope, expiresAt: Date.parse("2026-01-06T00:00:00Z"), run, distanceGoalMetres: 5000 },
+  });
+  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("running");
+  expect(
+    watchSnapshot(
+      {
+        ...state,
+        records: [
+          {
+            id: requestId,
+            revision: 1,
+            updatedAt: new Date(now).toISOString(),
+            data: { kind: "run", date: day, minutes: 10, distanceKm: 1, notes: "" },
+          },
+        ],
+      },
+      scope,
+      null,
+      now,
+    ),
+  ).not.toHaveProperty("running");
 });

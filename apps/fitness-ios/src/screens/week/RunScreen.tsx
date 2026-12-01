@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
-import { formatDate } from "@bent/fitness-contracts/domain";
+import { WorkoutWatch } from "../../../modules/workout-activity";
+import { formatDate, scheduled } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { DateField, NumberField, TextField } from "../../ui/Form";
@@ -12,16 +13,19 @@ import { editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
+import { runCopy, runDistanceGoal, runningContract, runStepDetail } from "@bent/fitness-contracts/running";
+import { lockedDay } from "@bent/fitness-contracts/week";
+import { RunPlanEditor } from "./RunPlanEditor";
 
 /**
  * Records a completed run, or edits one. Saving checks the run still
  * matches the version the form opened with, so a change made on another
  * device is never overwritten without a choice.
  */
-export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: string }>) {
-  const { sync, date: selectedDate, today, setDate } = useConfiguredAccount();
+export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: string; editPlan?: boolean }>) {
+  const { sync, settings, date: selectedDate, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
-  const { runId } = route.params;
+  const { runId, editPlan } = route.params;
   const live = sync.records.find((record) => record.id === runId);
   // The run version the form opened with. Saving checks it is still current.
   const [editing, setEditing] = useState<Opened<Run> | undefined>(() =>
@@ -35,9 +39,34 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
   const day = run?.date || route.params.date || selectedDate;
   const [values, setValues] = useState(() => runForm(run, day, today));
   const [error, setError] = useState("");
+  const [editingPlan, setEditingPlan] = useState(Boolean(editPlan && !runId && sync.storedContract >= runningContract));
+  const [openingWatch, setOpeningWatch] = useState(false);
+  const [watchStatus, setWatchStatus] = useState<"delivered" | "failed">();
+
+  async function startRun() {
+    if (openingWatch || !WorkoutWatch) return;
+    setOpeningWatch(true);
+    setWatchStatus(undefined);
+    try {
+      const delivered = await WorkoutWatch.startRun(day);
+      setWatchStatus(delivered ? "delivered" : "failed");
+    } catch {
+      setWatchStatus("failed");
+    } finally {
+      setOpeningWatch(false);
+    }
+  }
 
   if (!isDay(day) || (runId && !editing)) return <Unavailable title="Run unavailable" />;
 
+  const plan = scheduled(settings, day);
+  const distance = plan.run && runDistanceGoal(plan.run);
+  const canEdit =
+    !run && !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract;
+  function closePlan() {
+    if (editPlan) navigation.goBack();
+    else setEditingPlan(false);
+  }
   const update = (field: keyof typeof values) => (text: string) => {
     setValues((current) => ({ ...current, [field]: text }));
     setError("");
@@ -85,97 +114,144 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </AppText>
         <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
-          Easy run
+          {run ? "Run" : (plan.run?.name ?? (editPlan ? "Run" : "Easy run"))}
         </AppText>
-        <AppText textRole="footnote" tone="secondary">
-          Keep a conversational pace. You should be able to talk in sentences.
-        </AppText>
+        {!run && plan.type === "run" && !plan.run && !editingPlan ? (
+          <AppText textRole="footnote" tone="secondary">
+            {runCopy.easy}
+          </AppText>
+        ) : null}
       </View>
-
-      <Card testID="run-form">
-        <AppText textRole="headline" weight="bold" accessibilityRole="header">
-          {run ? "Edit your run" : "Record your completed run"}
-        </AppText>
-        <DateField label="Date" value={values.date} maximum={today} onChange={update("date")} testID="run-date" />
-        <NumberField
-          label="Duration"
-          unit="min"
-          value={values.minutes}
-          onChangeText={update("minutes")}
-          hint="Up to 1,440 minutes."
-          testID="run-minutes"
-        />
-        <NumberField
-          label="Distance"
-          unit="km"
-          value={values.distance}
-          onChangeText={update("distance")}
-          hint="Up to 500 km."
-          testID="run-distance"
-        />
-        <TextField
-          label="Notes"
-          value={values.notes}
-          onChangeText={update("notes")}
-          maxLength={2000}
-          multiline
-          className="min-h-24"
-          textAlignVertical="top"
-          testID="run-notes"
-        />
-        {status ? (
-          <Notice
-            tone="warning"
-            testID="run-conflict"
-            action={
-              status === "changed" ? (
-                <View className="gap-2">
-                  <Button
-                    label="Save my changes instead"
-                    onPress={() => {
-                      const next = savedVersion();
-                      if (!next) return;
-                      setEditing(next);
-                      setChecked(undefined);
-                      save(next);
-                    }}
-                    testID="run-keep-mine"
-                  />
-                  <Button
-                    label="Load saved version"
-                    tone="secondary"
-                    onPress={() => {
-                      const next = savedVersion();
-                      setEditing(next);
-                      setChecked(undefined);
-                      setValues(runForm(next?.data, next?.data.date ?? day, today));
-                      setError("");
-                    }}
-                    testID="run-use-saved"
-                  />
-                </View>
-              ) : (
-                <Button label="Save my changes as a new run" onPress={() => save(undefined)} testID="run-save-new" />
-              )
-            }
-          >
-            {status === "changed"
-              ? `This run changed on another device after you opened it. Saved version: ${saved ? runSummary(saved) : "unknown"}. Your changes are still in the form.`
-              : "This run was removed on another device. Your changes are still in the form."}
-          </Notice>
-        ) : null}
+      {!run && plan.run && !editingPlan ? (
+        <Card>
+          <AppText textRole="headline" weight="bold" accessibilityRole="header">
+            {runCopy.steps}
+          </AppText>
+          {distance === undefined ? null : (
+            <AppText textRole="footnote" tone="secondary">
+              {distance / 1000} km total
+            </AppText>
+          )}
+          {plan.run.steps.map((step, index) => (
+            <AppText key={index}>
+              <AppText weight="semibold" tone="primary">
+                {index + 1}.{" "}
+              </AppText>
+              <AppText weight="semibold">{step.name}</AppText> · {runStepDetail(step)}
+            </AppText>
+          ))}
+        </Card>
+      ) : null}
+      {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
+        <Card>
+          <Button
+            label={openingWatch ? "Opening Apple Watch…" : "Start on Apple Watch"}
+            busy={openingWatch}
+            onPress={() => void startRun()}
+          />
+          {watchStatus === "failed" ? (
+            <Notice tone="danger">Open Fitness on Apple Watch and try again.</Notice>
+          ) : watchStatus === "delivered" ? (
+            <Notice>Continue on Apple Watch.</Notice>
+          ) : null}
+        </Card>
+      ) : null}
+      {editingPlan ? (
+        <RunPlanEditor day={day} run={plan.run} onClose={closePlan} />
+      ) : canEdit ? (
         <Button
-          label={run ? "Save run changes" : "Save run"}
-          disabled={Boolean(status)}
-          onPress={() => save(editing)}
-          testID="save-run"
+          label={plan.run ? runCopy.edit : runCopy.schedule}
+          tone="secondary"
+          onPress={() => setEditingPlan(true)}
         />
-        {error ? (
-          <Notice tone="danger" testID="run-error">
-            {error}
-          </Notice>
-        ) : null}
-      </Card>
+      ) : null}
+
+      {!editingPlan ? (
+        <Card testID="run-form">
+          <AppText textRole="headline" weight="bold" accessibilityRole="header">
+            {run ? "Edit your run" : "Record your completed run"}
+          </AppText>
+          <DateField label="Date" value={values.date} maximum={today} onChange={update("date")} testID="run-date" />
+          <NumberField
+            label="Duration"
+            unit="min"
+            value={values.minutes}
+            onChangeText={update("minutes")}
+            hint="Up to 1,440 minutes."
+            testID="run-minutes"
+          />
+          <NumberField
+            label="Distance"
+            unit="km"
+            value={values.distance}
+            onChangeText={update("distance")}
+            hint="Up to 500 km."
+            testID="run-distance"
+          />
+          <TextField
+            label="Notes"
+            value={values.notes}
+            onChangeText={update("notes")}
+            maxLength={2000}
+            multiline
+            className="min-h-24"
+            textAlignVertical="top"
+            testID="run-notes"
+          />
+          {status ? (
+            <Notice
+              tone="warning"
+              testID="run-conflict"
+              action={
+                status === "changed" ? (
+                  <View className="gap-2">
+                    <Button
+                      label="Save my changes instead"
+                      onPress={() => {
+                        const next = savedVersion();
+                        if (!next) return;
+                        setEditing(next);
+                        setChecked(undefined);
+                        save(next);
+                      }}
+                      testID="run-keep-mine"
+                    />
+                    <Button
+                      label="Load saved version"
+                      tone="secondary"
+                      onPress={() => {
+                        const next = savedVersion();
+                        setEditing(next);
+                        setChecked(undefined);
+                        setValues(runForm(next?.data, next?.data.date ?? day, today));
+                        setError("");
+                      }}
+                      testID="run-use-saved"
+                    />
+                  </View>
+                ) : (
+                  <Button label="Save my changes as a new run" onPress={() => save(undefined)} testID="run-save-new" />
+                )
+              }
+            >
+              {status === "changed"
+                ? `This run changed on another device after you opened it. Saved version: ${saved ? runSummary(saved) : "unknown"}. Your changes are still in the form.`
+                : "This run was removed on another device. Your changes are still in the form."}
+            </Notice>
+          ) : null}
+          <Button
+            label={run ? "Save run changes" : "Save run"}
+            disabled={Boolean(status)}
+            onPress={() => save(editing)}
+            testID="save-run"
+          />
+          {error ? (
+            <Notice tone="danger" testID="run-error">
+              {error}
+            </Notice>
+          ) : null}
+        </Card>
+      ) : null}
     </Screen>
   );
 }

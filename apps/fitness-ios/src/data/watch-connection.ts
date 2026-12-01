@@ -13,12 +13,16 @@ export function clearWatch() {
   WorkoutWatch?.publish(signedOut);
 }
 
+export function setWatchVoiceScope(scope: string | null) {
+  WorkoutWatch?.setRunVoiceScope(scope);
+}
+
 /** Keeps the companion in step with this sign-in, including edits made outside the logger. */
-export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => boolean) {
+export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => boolean, voiceScope: string | null) {
   const native = WorkoutWatch;
   if (!native) return () => {};
   const scope = crypto.randomUUID();
-  const snapshotFor = createWatchSnapshot(scope);
+  const snapshotFor = createWatchSnapshot(scope, undefined, voiceScope);
   const recent: string[] = [];
   const holdFor = () => {
     const active = activeWorkout(engine.getState().records);

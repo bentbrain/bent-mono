@@ -9,8 +9,8 @@
 // - modules: the fitness-health module's Core, Platform and Module sources,
 //   the fitness-charts module, and the workout-activity module's Module and
 //   shared sources.
-// - tools: the fitness-health module's Core sources and XCTest suite, and the
-//   seeder with its UI tests.
+// - tools: the fitness-health module's Core sources and XCTest suite, the
+//   workout-activity XCTest suite, and the seeder with its UI tests.
 // - all: every scope.
 //
 //   node scripts/codeql-coverage.mjs [--scope all|app|modules|tools] <database> [<derived data>]
@@ -37,7 +37,12 @@ const partition = {
     `${activityModule}/Module/`,
     `${activityModule}/Shared/`,
   ],
-  tools: [`${healthModule}/Core/`, `${healthModule}/Tests/`, "apps/fitness-ios/tools/health-seed/"],
+  tools: [
+    `${healthModule}/Core/`,
+    `${healthModule}/Tests/`,
+    `${activityModule}/Tests/`,
+    "apps/fitness-ios/tools/health-seed/",
+  ],
 };
 const scopes = Object.keys(partition);
 const usage = "Usage: node scripts/codeql-coverage.mjs [--scope all|app|modules|tools] <database> [<derived data>]";
