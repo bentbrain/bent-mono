@@ -2880,6 +2880,118 @@ describe("device import", () => {
       }
     },
   );
+  test.skipIf(!configured)(
+    "rechecks a legacy distance match before assigning Watch session metadata",
+    async () => {
+      const cases = [
+        { date: "2026-11-06", minutes: 48, occupied: false },
+        { date: "2026-11-13", minutes: 25, occupied: false },
+        { date: "2026-11-20", minutes: 48, occupied: true },
+      ];
+      const separate = isolatedSchema("fitness_late_run_metadata", {
+        database: true,
+      });
+      await separate.create();
+      try {
+        await applySchema(database());
+        await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        const settings = defaultSettings("2026-11-01", timezone);
+        const saved = await saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id: settingsId,
+          revision: 0,
+          data: {
+            ...settings,
+            schedule: settings.schedule.map((type, index) =>
+              index === 4 ? "run" : type,
+            ),
+          },
+        });
+        expect(saved.status).toBe("saved");
+        const key = await deviceKey();
+        for (const { date, minutes, occupied } of cases) {
+          const manualId = crypto.randomUUID();
+          const manual = {
+            kind: "run",
+            date,
+            minutes: 25,
+            distanceKm: 5,
+            notes: "Manual run",
+          } as const;
+          expect(
+            (
+              await saveRecord(owner, {
+                operationId: crypto.randomUUID(),
+                id: manualId,
+                revision: 0,
+                data: manual,
+              })
+            ).status,
+          ).toBe("saved");
+          if (occupied) {
+            expect(
+              (
+                await saveRecord(owner, {
+                  operationId: crypto.randomUUID(),
+                  id: crypto.randomUUID(),
+                  revision: 0,
+                  data: {
+                    ...manual,
+                    minutes: 30,
+                    planSessionId: regularSessionId,
+                  },
+                })
+              ).status,
+            ).toBe("saved");
+          }
+          const sample = {
+            ref: ref("r", 1),
+            name: "Running",
+            start: `${date}T06:00:00+10:00`,
+            duration: minutes * 60,
+            distance: { qty: 5, units: "km" },
+          };
+          const untagged = await post(key, { data: { workouts: [sample] } });
+          expect(await untagged.json()).toMatchObject({
+            outcomes: [{ code: "matched_existing" }],
+          });
+          const exact = minutes === manual.minutes;
+          const body = {
+            data: {
+              workouts: [{ ...sample, planSessionId: regularSessionId }],
+            },
+          };
+          const tagged = await post(key, body);
+          expect(await tagged.json()).toMatchObject({
+            outcomes: [{ code: exact ? "matched_existing" : "new" }],
+          });
+          const replay = await post(key, body);
+          expect(await replay.json()).toMatchObject({
+            outcomes: [
+              { code: exact ? "matched_existing" : "already_imported" },
+            ],
+          });
+          const runs = (await loadRecords(owner)).filter(
+            ({ data }) => data.kind === "run" && data.date === date,
+          );
+          expect(runs).toHaveLength(exact ? 1 : occupied ? 3 : 2);
+          expect(runs.find(({ id }) => id === manualId)?.data).toEqual(
+            exact ? { ...manual, planSessionId: regularSessionId } : manual,
+          );
+          if (!exact)
+            expect(runs.map(({ data }) => data)).toContainEqual({
+              ...manual,
+              minutes,
+              notes: "Apple Health",
+              ...(occupied ? {} : { planSessionId: regularSessionId }),
+            });
+        }
+      } finally {
+        await separate.drop();
+        setDatabaseForTests(isolated.pool());
+      }
+    },
+  );
   const weighIns = (data: object[]) => ({
     data: { metrics: [{ name: "weight_body_mass", units: "kg", data }] },
   });

@@ -297,6 +297,16 @@ async function decide(
     )
       continue;
     const slot = `${run.date}:${id}`;
+    const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
+    const matchesMetrics = (data: { minutes: number; distanceKm: number }) =>
+      runMetrics(run.date, data.minutes, data.distanceKm) === metrics;
+    const uniqueSample = !candidatesByMetrics
+      .get(metrics)
+      ?.some(
+        (other) =>
+          other.sample !== sample &&
+          (other.planSessionId === undefined || other.planSessionId === id),
+      );
     const existing = entered.find(
       ({ data }) =>
         data.kind === "run" &&
@@ -305,64 +315,55 @@ async function decide(
     );
     if (existing?.data.kind === "run") {
       reserved.add(slot);
-      const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
       if (
-        linkedIds.has(existing.id) ||
-        runMetrics(
-          run.date,
-          existing.data.minutes,
-          existing.data.distanceKm,
-        ) !== metrics ||
-        candidatesByMetrics
-          .get(metrics)
-          ?.some(
-            (other) =>
-              other.sample !== sample &&
-              (other.planSessionId === undefined || other.planSessionId === id),
-          ) ||
-        (link &&
-          !link.matched &&
-          linked?.data.kind === "run" &&
-          runMetrics(run.date, linked.data.minutes, linked.data.distanceKm) !==
-            metrics)
-      )
-        continue;
-      linkedIds.add(existing.id);
-      if (link && linked) {
-        // Retire the unchanged duplicate that this same sample imported.
-        // The owner's manually entered result and any edited imports stay.
-        if (
-          !link.matched &&
-          toEntered.every(
-            (other) => other.recordId !== linked.id || other.sample === sample,
-          )
-        ) {
-          await change.save({
-            operationId: crypto.randomUUID(),
-            id: linked.id,
-            revision: linked.revision,
-            data: null,
-          });
-          live.delete(linked.id);
+        !linkedIds.has(existing.id) &&
+        uniqueSample &&
+        matchesMetrics(existing.data) &&
+        (!link ||
+          link.matched ||
+          (linked?.data.kind === "run" && matchesMetrics(linked.data)))
+      ) {
+        linkedIds.add(existing.id);
+        if (link && linked) {
+          // Retire the unchanged duplicate that this same sample imported.
+          // The owner's manually entered result and any edited imports stay.
+          if (
+            !link.matched &&
+            toEntered.every(
+              (other) =>
+                other.recordId !== linked.id || other.sample === sample,
+            )
+          ) {
+            await change.save({
+              operationId: crypto.randomUUID(),
+              id: linked.id,
+              revision: linked.revision,
+              data: null,
+            });
+            live.delete(linked.id);
+          }
+          const replacement = {
+            ...link,
+            recordId: existing.id,
+            revision: existing.revision,
+            matched: true,
+          };
+          links.set(sample, replacement);
+          moved.push(replacement);
+        } else {
+          pairs.set(run.start, existing);
         }
-        const replacement = {
-          ...link,
-          recordId: existing.id,
-          revision: existing.revision,
-          matched: true,
-        };
-        links.set(sample, replacement);
-        moved.push(replacement);
-      } else {
-        pairs.set(run.start, existing);
+        continue;
       }
     } else if (!reserved.has(slot)) {
       reserved.add(slot);
       if (
         link &&
-        (!link.matched || id === regularSessionId) &&
         linked?.data.kind === "run" &&
-        !linked.data.planSessionId
+        (!link.matched ||
+          (id === regularSessionId &&
+            uniqueSample &&
+            matchesMetrics(linked.data)))
       ) {
         const saved = await change.save({
           operationId: crypto.randomUUID(),
@@ -375,13 +376,15 @@ async function decide(
         const replacement = { ...link, revision: saved.revision };
         links.set(sample, replacement);
         moved.push(replacement);
-      } else {
-        if (link) {
-          links.delete(sample);
-          replacedLinks.add(sample);
-        }
-        sessionIds.set(run.start, id);
+        continue;
       }
+      sessionIds.set(run.start, id);
+    }
+    if (link?.matched) {
+      // A distance-only match did not identify this planned run. Keep the
+      // earlier entry and give the sample its own result and ledger link.
+      links.delete(sample);
+      replacedLinks.add(sample);
     }
   }
   const exactSamples = new Set([...identified.keys()].map(runKey));
