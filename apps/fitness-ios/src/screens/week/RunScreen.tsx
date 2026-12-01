@@ -152,7 +152,7 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           {watchStatus === "failed" ? (
             <Notice tone="danger">Open Fitness on Apple Watch and try again.</Notice>
           ) : watchStatus === "delivered" ? (
-            <Notice>Continue on Apple Watch.</Notice>
+            <Notice>Open Fitness on Apple Watch to begin recording.</Notice>
           ) : null}
         </Card>
       ) : null}

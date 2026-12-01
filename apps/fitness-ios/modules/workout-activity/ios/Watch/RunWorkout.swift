@@ -31,6 +31,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var route: RunRoute?
   private var pendingRoutes: [String: RunRoute] = [:]
   private var pendingRouteTask: Task<Void, Never>?
+  private var pendingStart: (plan: RunPlan, expiresAt: Date)?
   private var watchForeground = false
   private var startedAt: Date?
   private let halfwayLegKey = "build.bent.fitness.halfwayLeg"
@@ -85,6 +86,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 
   func start(_ run: RunPlan) async {
     guard !starting, session == nil, !saving, run.isCurrent else { return }
+    guard readyToStart(run) else { return }
     starting = true
     message = nil
     defer { starting = false }
@@ -94,13 +96,18 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
     do {
       let workoutType = HKObjectType.workoutType()
-      try await health.requestAuthorization(toShare: [workoutType, routeType], read: [workoutType, distance])
+      try await health.requestAuthorization(toShare: [workoutType, routeType], read: [workoutType, distance, routeType])
       guard health.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
         message = "Allow Fitness to save workouts in Apple Health, then try again."
         return
       }
-      prepareRoute(recoveredLocations: false)
+      guard session == nil, readyToStart(run) else { return }
+      prepareRoute()
       await route?.requestPermissionBeforeStart()
+      guard session == nil, readyToStart(run) else {
+        route = nil
+        return
+      }
       guard run.isCurrent else {
         route = nil
         message = "Open Fitness on iPhone to load today's run."
@@ -122,6 +129,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       metres = 0
       paused = false
       saveCheckpoint()
+      route?.startLocationUpdates()
       workout.startActivity(with: start)
       try await live.beginCollection(at: start)
       guard session === workout, !saving else { return }
@@ -148,12 +156,12 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     return live
   }
 
-  private func prepareRoute(recoveredLocations: Bool) {
+  private func prepareRoute(recoveredLocations: Bool = false, recovering: Bool = false) {
     guard health.authorizationStatus(for: routeType) == .sharingAuthorized else {
       routeStatus = .healthAccess
       return
     }
-    route = RunRoute(recoveredLocations: recoveredLocations,
+    route = RunRoute(recoveredLocations: recoveredLocations, recovering: recovering,
       isRunning: { [weak self] in self?.session?.state == .running && self?.pauseRequested == false },
       isForeground: { [weak self] in self?.watchForeground == true },
       didStartRecording: { [weak self] in self?.saveCheckpoint() },
@@ -165,6 +173,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private func connectRoute(to live: HKLiveWorkoutBuilder) {
     guard let route else { return }
     guard let routeBuilder = live.seriesBuilder(for: routeType) as? HKWorkoutRouteBuilder else {
+      route.stop()
       self.route = nil
       routeStatus = .unavailable
       return
@@ -177,6 +186,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if foreground {
       route?.refreshRecording()
       finishPendingRoutes()
+      startPendingRun()
     }
   }
 
@@ -212,7 +222,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       }
       lastInstructionSeconds = seconds
       collecting = true
-      prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false)
+      prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
       connectRoute(to: live)
       saveCheckpoint()
       if workout.state == .ended || workout.state == .stopped {
@@ -279,7 +289,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     guard collecting, !saving else { return }
     saving = true
     clock?.cancel()
-    route?.pause()
+    route?.stop()
     session?.stopActivity(with: .now)
   }
 
@@ -287,6 +297,10 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if session == nil {
       message = "Open Fitness on iPhone and try again."
     }
+  }
+
+  func dismissMessage() {
+    message = nil
   }
 
   private func announceStep() {
@@ -401,7 +415,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     saving = true
     collecting = false
     clock?.cancel()
-    route?.pause()
+    route?.stop()
     await route?.drain()
     if step != nil {
       progress.endStep(at: date, seconds: builder.elapsedTime(at: date), metres: recordedDistance(builder), ending: .runEnded)
@@ -421,7 +435,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
         if let routeIdentifier, let route {
           pendingRoutes[routeIdentifier] = route
         } else {
-          routeResult = .incomplete
+          routeResult = .failed
         }
       }
       showSaveResult(segmentsSaved: segmentsSaved, routeResult: routeResult)
@@ -441,7 +455,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     startedAt = nil
     session = nil
     builder = nil
-    route?.pause()
+    route?.stop()
     route = nil
     routeStatus = nil
     plan = nil
@@ -505,6 +519,30 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 }
 
 private extension RunWorkout {
+  func readyToStart(_ run: RunPlan) -> Bool {
+    if let snapshot = WatchConnection.shared.snapshot, snapshot.scope != run.scope {
+      message = "Open Fitness on iPhone to load today's run."
+      return false
+    }
+    guard watchForeground else {
+      pendingStart = (run, .now.addingTimeInterval(45))
+      return false
+    }
+    pendingStart = nil
+    return true
+  }
+
+  func startPendingRun() {
+    guard let pendingStart else { return }
+    self.pendingStart = nil
+    guard session == nil else { return }
+    guard pendingStart.expiresAt > .now else {
+      message = "Start the run on Apple Watch or try again on iPhone."
+      return
+    }
+    Task { await start(pendingStart.plan) }
+  }
+
   func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {
     guard route != nil else { return nil }
     if let identifier = builder.metadata[HKMetadataKeyExternalUUID] as? String { return identifier }
@@ -537,9 +575,7 @@ private extension RunWorkout {
         guard let workout = await savedRouteWorkout(identifier: identifier) else { continue }
         let result = await collector.finish(with: workout)
         pendingRoutes.removeValue(forKey: identifier)
-        if plan == nil {
-          message = result == .saved ? "GPS route saved to Apple Health." : "The GPS route could not be fully saved."
-        }
+        if plan == nil { message = routeSaveMessage(result) }
       }
     }
   }
@@ -547,16 +583,21 @@ private extension RunWorkout {
   func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult) {
     var details = ["Run saved to Apple Health."]
     if !segmentsSaved { details.append("Run steps could not be saved.") }
-    switch routeResult {
-    case .saved: details.append("GPS route saved.")
-    case .notRecorded: details.append("No GPS route was recorded.")
-    case .incomplete: details.append("The GPS route could not be fully saved.")
-    case .pending: details.append("Unlock your Watch and open Fitness to finish saving the GPS route.")
-    }
+    details.append(routeSaveMessage(routeResult))
     message = details.joined(separator: " ")
     let fullySaved = segmentsSaved && routeResult == .saved
     WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
     say(fullySaved ? "Run complete." : "Run saved. Check your Watch for details.")
+  }
+
+  func routeSaveMessage(_ result: RunRoute.SaveResult) -> String {
+    switch result {
+    case .saved: "GPS route saved."
+    case .partial: "GPS route saved. Some locations may be missing."
+    case .notRecorded: "No GPS route was recorded."
+    case .failed: "The GPS route could not be saved."
+    case .pending: "Unlock your Watch and open Fitness to finish saving the GPS route."
+    }
   }
 }
 
@@ -566,46 +607,16 @@ struct RunWorkoutView: View {
   @State private var confirmFinish = false
 
   var body: some View {
-    Text(plan.run.name).font(.headline).accessibilityAddTraits(.isHeader)
-    if run.paused {
-      Text("Run paused").font(.footnote)
-    } else if let status = run.routeStatus {
-      Text(status.rawValue).font(.footnote)
+    VStack(alignment: .leading, spacing: 3) {
+      Text(plan.run.name).font(.headline).accessibilityAddTraits(.isHeader)
+      stepStatus
     }
-    if let step = run.step {
-      Text("Step \(run.progress.index + 1) of \(plan.run.steps.count)").font(.footnote)
-      Text(step.name).font(.headline)
-      let remaining = Int(ceil(run.progress.remaining(step, seconds: run.seconds, metres: run.metres)))
-      if step.metric == .time {
-        Text(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))
-          .font(.system(.largeTitle, design: .rounded, weight: .semibold))
-          .monospacedDigit()
-          .accessibilityLabel("\(spokenDuration(remaining)) remaining")
-      } else {
-        Text("\(remaining) m left").font(.title2).monospacedDigit()
-          .accessibilityLabel("\(remaining) metres remaining")
-        if run.seconds >= 15, run.metres == 0 {
-          Text("Waiting for running distance.").font(.footnote)
-        }
-      }
-      if let pace = run.progress.averagePace(seconds: run.seconds, metres: run.metres) {
-        Text("\(Duration.seconds(Int(pace)).formatted(.time(pattern: .minuteSecond))) /km")
-          .font(.footnote)
-          .monospacedDigit()
-          .accessibilityLabel("\(spokenDuration(Int(pace))) per kilometre")
-      }
-    } else {
-      if !plan.run.steps.isEmpty { Text("Run steps complete").font(.headline) }
-      Text("\((run.metres / 1000).formatted(.number.precision(.fractionLength(2)))) km")
-        .font(.footnote)
-        .monospacedDigit()
-    }
-    if let feedback = run.paceFeedback { Text(feedback).font(.footnote) }
     if run.saving {
       ProgressView("Saving run…")
     } else {
       Button(run.paused ? "Resume run" : "Pause run") { run.pauseOrResume() }
         .accessibilityHint("Pauses or resumes the workout, steps and GPS recording.")
+      recordingStatus
       if run.progress.index + 1 < plan.run.steps.count {
         Button("Next step") { run.nextStep() }.disabled(run.paused)
       }
@@ -623,6 +634,7 @@ struct RunWorkoutView: View {
             Text("Detour in progress. Workout recording continues.").font(.footnote)
           }
         }
+        Divider()
       }
       Button("Finish run", role: .destructive) { confirmFinish = true }
         .confirmationDialog("Finish this run?", isPresented: $confirmFinish) {
@@ -630,6 +642,50 @@ struct RunWorkoutView: View {
         }
       Toggle("Spoken cues on iPhone", isOn: $run.voice)
     }
+  }
+
+  @ViewBuilder
+  private var stepStatus: some View {
+    if let step = run.step {
+      Text("Step \(run.progress.index + 1) of \(plan.run.steps.count)").font(.footnote)
+      Text(step.name).font(.headline)
+      let remaining = Int(ceil(run.progress.remaining(step, seconds: run.seconds, metres: run.metres)))
+      if step.metric == .time {
+        Text(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))
+          .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+          .monospacedDigit()
+          .accessibilityLabel("\(spokenDuration(remaining)) remaining")
+      } else {
+        Text("\(remaining) m left").font(.title2).monospacedDigit()
+          .accessibilityLabel(remaining == 1 ? "1 metre remaining" : "\(remaining) metres remaining")
+      }
+    } else {
+      Text("Run steps complete").font(.headline)
+      Text("\((run.metres / 1000).formatted(.number.precision(.fractionLength(2)))) km")
+        .font(.footnote)
+        .monospacedDigit()
+    }
+  }
+
+  @ViewBuilder
+  private var recordingStatus: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      if run.paused {
+        Text("Run paused")
+      } else if let status = run.routeStatus {
+        Text(status.rawValue)
+      }
+      if run.step?.metric == .distance, run.seconds >= 15, run.metres == 0 {
+        Text("Waiting for running distance.")
+      }
+      if run.step != nil, let pace = run.progress.averagePace(seconds: run.seconds, metres: run.metres) {
+        Text("\(Duration.seconds(Int(pace)).formatted(.time(pattern: .minuteSecond))) /km")
+          .monospacedDigit()
+          .accessibilityLabel("\(spokenDuration(Int(pace))) per kilometre")
+      }
+      if let feedback = run.paceFeedback { Text(feedback) }
+    }
+    .font(.footnote)
   }
 
   private func spokenDuration(_ seconds: Int) -> String {

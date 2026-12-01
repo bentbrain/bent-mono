@@ -41,10 +41,16 @@ private struct WorkoutView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
-        if let message = run.message {
+        if let message = phone.message, run.plan == nil {
           Text(message).font(.footnote)
-        } else if let message = phone.message {
-          Text(message).font(.footnote)
+        } else if let message = run.message, run.plan == nil, phone.snapshot?.workout == nil {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(message).font(.footnote)
+            Button("Dismiss") { run.dismissMessage() }
+              .buttonStyle(.plain)
+              .font(.footnote)
+              .foregroundStyle(.tint)
+          }
         }
         if let plan = run.plan {
           RunWorkoutView(run: run, plan: plan)
@@ -67,6 +73,7 @@ private struct WorkoutView: View {
       .padding(.horizontal, 4)
       .padding(.bottom, 8)
     }
+    .id(run.plan != nil)
     .tint(Color(red: 0.16, green: 0.44, blue: 1))
     .onChange(of: scenePhase, initial: true) { previous, phase in
       run.setWatchForeground(phase == .active)
@@ -159,7 +166,10 @@ private struct WorkoutView: View {
   }
 
   private func action(_ title: String, _ command: WorkoutCommand, from snapshot: WorkoutSnapshot) -> some View {
-    Button(title) { phone.send(command, from: snapshot) }
+    Button(title) {
+      run.dismissMessage()
+      phone.send(command, from: snapshot)
+    }
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
       .disabled(!phone.reachable || phone.sending)
