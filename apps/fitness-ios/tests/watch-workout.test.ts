@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { createWorkout, defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { startHold } from "../src/screens/week/workout/hold";
-import { applyWatchCommand, watchSnapshot } from "../src/data/watch-workout";
+import { applyWatchCommand, createWatchSnapshot, watchSnapshot } from "../src/data/watch-workout";
 import type { SyncState } from "../src/data/sync-engine";
 
 const scope = "015b773b-464e-440f-8337-af9c40020001";
 const workoutId = "015b773b-464e-440f-8337-af9c40020002";
 const requestId = "015b773b-464e-440f-8337-af9c40020003";
+const identity = "015b773b-464e-440f-8337-af9c40020004";
 const day = "2026-01-05";
 const now = Date.parse(`${day}T10:09:00.000Z`);
 
@@ -46,10 +47,14 @@ function setup() {
     removeWorkout: () => {
       records = [settingsRecord];
     },
+    replaceWorkout: (data: typeof workout) => {
+      records = [settingsRecord, { ...record, data }];
+    },
     context: {
       state,
       now,
       scope,
+      identity,
       hold: null,
       hasDraft: () => false,
       latest: (id: string) => {
@@ -70,6 +75,7 @@ const request = <Command>(command: Command, id = requestId, accountScope = scope
   version: 1,
   id,
   scope: accountScope,
+  identity,
   command,
 });
 
@@ -152,4 +158,69 @@ test("a phone draft, a stale weight unit and a running hold protect the active s
   );
   expect(applyWatchCommand(done, { ...context, hold })).toContain("hold");
   expect(writes).toHaveLength(0);
+});
+
+test("a cloud replacement at the same revision invalidates the set displayed on the watch", () => {
+  const { context, workout, replaceWorkout, writes } = setup();
+  const snapshotFor = createWatchSnapshot(scope);
+  const original = snapshotFor(context.state, null, now);
+  expect(snapshotFor(context.state, null, now + 1000).identity).toBe(original.identity);
+  const replacement = structuredClone(workout);
+  const firstSet = replacement.exercises[0]?.sets[0];
+  if (!firstSet) throw new Error("Missing set");
+  firstSet.value = 18;
+  replaceWorkout(replacement);
+  const current = snapshotFor(context.state, null, now);
+  expect(current.identity).not.toBe(original.identity);
+  expect("workout" in current && current.workout).toMatchObject({ revision: 3, next: { value: 18 } });
+
+  const stale = request({
+    action: "done",
+    workoutId,
+    revision: 3,
+    exerciseIndex: 0,
+    setIndex: 0,
+    units: "lb",
+    value: 8,
+  });
+  expect(
+    applyWatchCommand({ ...stale, identity: original.identity }, { ...context, identity: current.identity }),
+  ).toContain("Workout changed");
+  expect(writes).toHaveLength(0);
+});
+
+test("an unfinished two-sided set can show an empty right side and requires a result on that side", () => {
+  const { context, workout, replaceWorkout, writes } = setup();
+  const replacement = structuredClone(workout);
+  const exercise = replacement.exercises[0];
+  const firstSet = exercise?.sets[0];
+  if (!exercise || !firstSet) throw new Error("Missing set");
+  exercise.prescription.side = true;
+  firstSet.right = null;
+  replaceWorkout(replacement);
+
+  const snap = watchSnapshot(context.state, scope, null, now);
+  expect("workout" in snap && snap.workout.next).toMatchObject({ side: true, right: null });
+  const done = { action: "done", workoutId, revision: 3, exerciseIndex: 0, setIndex: 0, units: "lb", value: 8 };
+  expect(applyWatchCommand(request(done), context)).toContain("Workout changed");
+  expect(writes).toHaveLength(0);
+  expect(applyWatchCommand(request({ ...done, right: 7 }), context)).toBeNull();
+  expect(writes[0]).toMatchObject({
+    exercises: expect.arrayContaining([
+      expect.objectContaining({
+        sets: expect.arrayContaining([expect.objectContaining({ value: 8, right: 7, done: true })]),
+      }),
+    ]),
+  });
+});
+
+test("refresh computes the plan for the current account day", () => {
+  const { context, removeWorkout } = setup();
+  removeWorkout();
+  const snapshotFor = createWatchSnapshot(scope);
+  const morning = snapshotFor(context.state, null, now);
+  const nextDay = snapshotFor(context.state, null, now + 86_400_000);
+  expect("plan" in morning && morning.plan).toMatchObject({ day });
+  expect(nextDay.identity).not.toBe(morning.identity);
+  expect("plan" in nextDay && nextDay.plan?.day).not.toBe(day);
 });

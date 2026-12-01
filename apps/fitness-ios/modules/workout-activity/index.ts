@@ -78,7 +78,10 @@ type WorkoutWatchNative = {
   publish(snapshot: string): void;
   isPending(token: string): boolean;
   reply(token: string, message: string | null): void;
-  addListener(event: "onCommand", listener: (message: { token: string; request: string }) => void): EventSubscription;
+  addListener(
+    event: "onCommand",
+    listener: (message: { token: string; request?: string | null }) => void,
+  ): EventSubscription;
 };
 
 /** The iPhone side of the watch companion. */

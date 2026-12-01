@@ -32,7 +32,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
   static let shared = WorkoutWatchBridge()
 
   private let queue = DispatchQueue(label: "build.bent.fitness.watch")
-  private var listener: ((String, String) -> Void)?
+  private var listener: ((String, String?) -> Void)?
   private var pending: [String: ([String: Any]) -> Void] = [:]
   private var packet: [String: Any] = [:]
   private var snapshot = ""
@@ -45,7 +45,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
     WCSession.default.activate()
   }
 
-  func listen(_ listener: ((String, String) -> Void)?) {
+  func listen(_ listener: ((String, String?) -> Void)?) {
     queue.sync { self.listener = listener }
   }
 
@@ -102,21 +102,20 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate {
     replyHandler: @escaping ([String: Any]) -> Void
   ) {
     queue.async {
-      if message["refresh"] as? Bool == true {
-        replyHandler(self.packet)
-        return
-      }
-      guard let request = message["request"] as? String, request.utf8.count <= 2048,
+      let refresh = message["refresh"] as? Bool == true
+      let request = message["request"] as? String
+      let validCommand = request.map { !$0.isEmpty && $0.utf8.count <= 2048 } ?? false
+      guard refresh || validCommand,
         let listener = self.listener, self.pending.count < 8
       else {
-        replyHandler(["error": self.unavailable])
+        replyHandler(refresh ? self.packet : ["error": self.unavailable])
         return
       }
       let token = UUID().uuidString
       self.pending[token] = replyHandler
-      listener(token, request)
-      self.queue.asyncAfter(deadline: .now() + 4) {
-        self.complete(token, message: self.unavailable)
+      listener(token, refresh ? nil : request)
+      self.queue.asyncAfter(deadline: .now() + (refresh ? 1.5 : 4)) {
+        self.complete(token, message: refresh ? nil : self.unavailable)
       }
     }
   }

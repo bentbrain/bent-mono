@@ -66,17 +66,19 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     )
   }
 
-  func send(_ command: WorkoutCommand) {
-    guard !sending, let scope = snapshot?.scope else { return }
+  func send(_ command: WorkoutCommand, from shown: WorkoutSnapshot) {
+    guard !sending, let scope = shown.scope, let identity = shown.identity,
+      scope == snapshot?.scope, identity == snapshot?.identity
+    else { return }
     guard reachable else {
       message = disconnected
       return
     }
     let request: WorkoutRequest
-    if let retry, retry.scope == scope, retry.command == command {
+    if let retry, retry.scope == scope, retry.identity == identity, retry.command == command {
       request = retry
     } else {
-      request = WorkoutRequest(scope: scope, command: command)
+      request = WorkoutRequest(scope: scope, identity: identity, command: command)
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys

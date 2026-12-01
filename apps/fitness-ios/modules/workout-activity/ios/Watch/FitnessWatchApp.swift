@@ -21,7 +21,7 @@ private struct WorkoutView: View {
       VStack(alignment: .leading, spacing: 10) {
         if let snapshot = phone.snapshot {
           if let workout = snapshot.workout {
-            activeWorkout(workout)
+            activeWorkout(workout, snapshot: snapshot)
           } else {
             today(snapshot)
           }
@@ -51,13 +51,13 @@ private struct WorkoutView: View {
       ForEach(plan.exercises.indices, id: \.self) { index in
         Text(plan.exercises[index]).font(.footnote).foregroundStyle(.secondary)
       }
-      action("Start workout", .start(plan))
+      action("Start workout", .start(plan), from: snapshot)
     } else if let status = snapshot.status {
       Text(status).foregroundStyle(.secondary)
     }
   }
 
-  private func activeWorkout(_ workout: WorkoutSnapshot.Workout) -> some View {
+  private func activeWorkout(_ workout: WorkoutSnapshot.Workout, snapshot: WorkoutSnapshot) -> some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let now = context.date.timeIntervalSince1970 * 1000
       let resting = (workout.restUntil ?? 0) > now
@@ -76,16 +76,18 @@ private struct WorkoutView: View {
             Text("Next: \(next.name)").font(.headline)
             Text("Set \(next.setIndex + 1) of \(next.count)").font(.footnote)
           }
-          action("Skip rest", .workout("skipRest", workout))
+          action("Skip rest", .workout("skipRest", workout), from: snapshot)
         } else if let next = workout.next {
           if let end = workout.restUntil, now - end < 600_000 {
             Text("Rest done").font(.footnote).foregroundStyle(.secondary)
           }
-          SetEditor(workout: workout, target: next, enabled: phone.reachable && !phone.sending, send: phone.send)
-            .id("\(workout.workoutId):\(workout.revision):\(workout.units)")
+          SetEditor(workout: workout, target: next, enabled: phone.reachable && !phone.sending) {
+            phone.send($0, from: snapshot)
+          }
+          .id(snapshot.identity)
         } else {
           Text("\(workout.completed)/\(workout.total) sets done").font(.footnote)
-          action("Finish workout", .workout("finish", workout))
+          action("Finish workout", .workout("finish", workout), from: snapshot)
         }
       }
       .onChange(of: resting) { wasResting, isResting in
@@ -108,8 +110,8 @@ private struct WorkoutView: View {
     .accessibilityElement(children: .combine)
   }
 
-  private func action(_ title: String, _ command: WorkoutCommand) -> some View {
-    Button(title) { phone.send(command) }
+  private func action(_ title: String, _ command: WorkoutCommand, from snapshot: WorkoutSnapshot) -> some View {
+    Button(title) { phone.send(command, from: snapshot) }
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
       .disabled(!phone.reachable || phone.sending)
@@ -149,7 +151,7 @@ private struct SetEditor: View {
       if let load = target.weight {
         Adjustment(label: load.label, value: $weight, increment: load.step, minimum: 0, maximum: load.maximum)
       }
-      if target.right == nil {
+      if !target.side {
         Adjustment(label: measure, value: $value, increment: 1, minimum: 0, maximum: 600)
       } else {
         Adjustment(label: "Left \(measure.lowercased())", value: $value, increment: 1, minimum: 0, maximum: 600)
@@ -160,12 +162,12 @@ private struct SetEditor: View {
         command.units = workout.units
         command.weight = target.weight == nil ? nil : weight
         command.value = value
-        command.right = target.right == nil ? nil : right
+        command.right = !target.side ? nil : right
         send(command)
       }
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
-      .disabled(!enabled || value <= 0 || (target.right != nil && right <= 0))
+      .disabled(!enabled || value <= 0 || (target.side && right <= 0))
 
       Button("Skip set") { confirmSkip = true }
         .buttonStyle(.plain)

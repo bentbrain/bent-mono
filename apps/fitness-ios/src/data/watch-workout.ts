@@ -40,7 +40,13 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("skipRest"), ...workoutKey }),
   z.object({ action: z.literal("finish"), ...workoutKey }),
 ]);
-const requestSchema = z.object({ version: z.literal(1), scope: z.uuid(), id: z.uuid(), command: commandSchema });
+const requestSchema = z.object({
+  version: z.literal(1),
+  scope: z.uuid(),
+  identity: z.uuid(),
+  id: z.uuid(),
+  command: commandSchema,
+});
 
 function currentSet(workout: Workout) {
   const exerciseIndex = currentExercise(workout);
@@ -115,7 +121,8 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
             count: next.exercise.sets.length,
             name: next.exercise.prescription.name,
             value: next.set.value,
-            right: next.exercise.prescription.side ? (next.set.right ?? next.set.value) : undefined,
+            side: next.exercise.prescription.side,
+            right: next.exercise.prescription.side ? next.set.right : undefined,
             timed: next.exercise.prescription.mode === "seconds",
             weight: wording?.weighed
               ? {
@@ -131,6 +138,25 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
   };
 }
 
+/**
+ * A replica can replace a queued record with a cloud record at the same
+ * revision. Bind wrist actions to the snapshot they show as well as the
+ * record revision. Keep the identity when the visible values stay the same.
+ */
+export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID()) {
+  let last = "";
+  let identity = "";
+  return (state: SyncState, hold: Hold | null, now: number) => {
+    const snapshot = watchSnapshot(state, scope, hold, now);
+    const serialized = JSON.stringify([state.editorReset, snapshot]);
+    if (serialized !== last) {
+      last = serialized;
+      identity = uuid();
+    }
+    return { ...snapshot, identity };
+  };
+}
+
 const changed = "Workout changed. Check the current set and try again.";
 
 /** Applies one wrist action to the same record and queue the iPhone logger uses. */
@@ -139,6 +165,7 @@ export function applyWatchCommand(
   {
     state,
     scope,
+    identity,
     now,
     hold,
     hasDraft,
@@ -147,6 +174,7 @@ export function applyWatchCommand(
   }: {
     state: SyncState;
     scope: string;
+    identity: string;
     now: number;
     hold: Hold | null;
     hasDraft: (id: string) => boolean;
@@ -157,6 +185,7 @@ export function applyWatchCommand(
   const request = requestSchema.safeParse(input);
   if (!request.success) return "Update Fitness on both devices and try again.";
   if (request.data.scope !== scope || !state.ready || !state.settings) return "Open Fitness on iPhone.";
+  if (request.data.identity !== identity) return changed;
   const { command, id } = request.data;
   const record = activeWorkout(state.records);
 

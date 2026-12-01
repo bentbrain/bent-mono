@@ -5,7 +5,7 @@ import { subscribeToHolds, workoutHold } from "../screens/week/workout/HoldTimer
 import { workoutInputKeys } from "../screens/week/workout/inputs";
 import { drafts } from "./storage";
 import type { SyncEngine } from "./sync-engine";
-import { applyWatchCommand, watchSnapshot } from "./watch-workout";
+import { applyWatchCommand, createWatchSnapshot } from "./watch-workout";
 
 const signedOut = JSON.stringify({ version: 1, title: "Open Fitness on iPhone" });
 
@@ -18,6 +18,7 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
   const native = WorkoutWatch;
   if (!native) return () => {};
   const scope = crypto.randomUUID();
+  const snapshotFor = createWatchSnapshot(scope);
   const recent: string[] = [];
   const holdFor = () => {
     const active = activeWorkout(engine.getState().records);
@@ -25,21 +26,31 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
   };
   const publish = () => {
     if (!signedIn()) clearWatch();
-    else native.publish(JSON.stringify(watchSnapshot(engine.getState(), scope, holdFor(), Date.now())));
+    else native.publish(JSON.stringify(snapshotFor(engine.getState(), holdFor(), Date.now())));
   };
 
   const commands = native.addListener("onCommand", ({ token, request }) => {
+    if (request == null) {
+      publish();
+      native.reply(token, null);
+      return;
+    }
     if (!native.isPending(token)) return;
     let message = "Open Fitness on iPhone and try again.";
     if (signedIn()) {
       try {
+        const state = engine.getState();
+        const hold = holdFor();
+        const now = Date.now();
+        const { identity } = snapshotFor(state, hold, now);
         const result = recent.includes(request)
           ? null
           : applyWatchCommand(JSON.parse(request), {
-              state: engine.getState(),
+              state,
               scope,
-              hold: holdFor(),
-              now: Date.now(),
+              hold,
+              now,
+              identity,
               hasDraft: (id) => Object.values(workoutInputKeys(id)).some((key) => drafts.get(owner, key) !== null),
               put: (data, id, revision) => engine.put(data, id, revision),
               latest: (id) => engine.latest(id),

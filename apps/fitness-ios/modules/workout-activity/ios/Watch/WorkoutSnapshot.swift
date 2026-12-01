@@ -3,6 +3,7 @@ import Foundation
 struct WorkoutSnapshot: Decodable {
   let version: Int
   let scope: String?
+  let identity: String?
   let title: String
   let status: String?
   let plan: Plan?
@@ -41,6 +42,7 @@ struct WorkoutSnapshot: Decodable {
     let count: Int
     let name: String
     let value: Double
+    let side: Bool
     let right: Double?
     let timed: Bool
     let weight: Weight?
@@ -89,5 +91,6 @@ struct WorkoutRequest: Encodable {
   let version = 1
   let id = UUID().uuidString
   let scope: String
+  let identity: String
   let command: WorkoutCommand
 }
