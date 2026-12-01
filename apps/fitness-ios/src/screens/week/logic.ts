@@ -9,7 +9,6 @@ import {
   scheduled,
   scheduledSessions,
   sessionMinutes,
-  trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
 import { sessionName } from "@bent/fitness-contracts/week";
@@ -113,17 +112,6 @@ export function planRoutine(settings: Settings, date: string, routineId?: string
         ? planned.routine
         : undefined;
   return routine ? { routine, intro: planned?.intro ?? false } : undefined;
-}
-
-/** A finished workout of this routine recorded for the date. */
-export function recordedWorkout(records: RecordEntry[], date: string, routineId: string) {
-  return trainingRecords(records).find(
-    (record) =>
-      record.data.kind === "workout" &&
-      Boolean(record.data.finishedAt) &&
-      record.data.date === date &&
-      record.data.routineId === routineId,
-  );
 }
 
 /** The plan page's main action and the note under it. */

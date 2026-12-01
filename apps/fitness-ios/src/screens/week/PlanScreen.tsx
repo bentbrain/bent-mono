@@ -1,7 +1,6 @@
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
-  completedActivity,
   displayLoad,
   effectivePrescription,
   formatDate,
@@ -13,7 +12,6 @@ import {
   progression,
   scheduledSessions,
   sessionMinutes,
-  sessionResults,
   setResult,
 } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
@@ -22,7 +20,8 @@ import { Card, Notice, Screen } from "../../ui/Layout";
 import { ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
-import { planAction, planRoutine, recordedWorkout } from "./logic";
+import { workoutPlanResultId } from "@bent/fitness-contracts/week";
+import { planAction, planRoutine } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, Unavailable } from "./parts";
 import { useStartWorkout } from "./useStartWorkout";
@@ -39,13 +38,10 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
   const { routine, intro } = plan;
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
   const sessions = scheduledSessions(settings, date);
-  const recorded =
-    sessionId || sessions.length > 1
-      ? sessionResults(sessions, completedActivity(sync.records).get(date)).has(sessionId)
-      : recordedWorkout(sync.records, date, routine.id);
+  const recordedId = workoutPlanResultId(settings, date, routine.id, sessionId, sync.records);
   const linkedId =
     sessionId ??
-    (!recorded &&
+    (!recordedId &&
     sync.storedContract >= multipleSessionsContract &&
     sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
       ? regularSessionId
@@ -71,7 +67,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
         Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
         {loadNote(routine.exercises, settings.units)}
       </Notice>
-      {recorded ? (
+      {recordedId ? (
         <Notice
           tone="success"
           action={
@@ -81,7 +77,11 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               size="compact"
               onPress={() => {
                 setDate(date);
-                navigation.navigate("ProgressTab", { screen: "History", initial: false });
+                navigation.navigate("ProgressTab", {
+                  screen: "History",
+                  params: { recordId: recordedId },
+                  initial: false,
+                });
               }}
               testID="plan-view-results"
             />

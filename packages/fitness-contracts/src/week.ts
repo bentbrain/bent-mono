@@ -10,6 +10,7 @@ import {
   scheduled,
   scheduledSessions,
   sessionResults,
+  trainingRecords,
 } from "./domain";
 import { runCopy, runWeekday, weekdays } from "./running";
 import type { StructuredRun } from "./running";
@@ -117,6 +118,51 @@ export function dayCards(
       (active.planSessionId ?? regularSessionId) !==
         (plan.id ?? regularSessionId),
   );
+}
+
+/** The completed workout for this routine and date, with corrections applied. */
+export function recordedWorkout(
+  records: RecordEntry[],
+  date: string,
+  routineId: string,
+) {
+  return trainingRecords(records).find(
+    ({ data }) =>
+      data.kind === "workout" &&
+      Boolean(data.finishedAt) &&
+      data.date === date &&
+      data.routineId === routineId,
+  );
+}
+
+export function workoutPlanResultId(
+  settings: Settings,
+  date: string,
+  routineId: string,
+  sessionId: string | undefined,
+  records: RecordEntry[],
+) {
+  const sessions = scheduledSessions(settings, date);
+  if (
+    sessionId ||
+    (sessions.length > 1 &&
+      sessions.some(
+        ({ id, type, routine }) =>
+          !id && type === "strength" && routine?.id === routineId,
+      ))
+  ) {
+    const id = sessionResults(
+      sessions,
+      completedActivity(records).get(date),
+    ).get(sessionId);
+    return records.find(
+      (record) =>
+        record.id === id &&
+        record.data.kind === "workout" &&
+        record.data.routineId === routineId,
+    )?.id;
+  }
+  return recordedWorkout(records, date, routineId)?.id;
 }
 
 /** The recorded activity, including on days when the plan still needs doing. */

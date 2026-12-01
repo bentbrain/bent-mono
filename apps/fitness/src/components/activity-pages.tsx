@@ -23,7 +23,6 @@ import {
   multipleSessionsContract,
   sessionMinutes,
   setResult,
-  trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import { useAccount } from "./account-context";
 import { ExerciseHelp, ExerciseThumb, prescriptionText } from "./exercises";
@@ -37,6 +36,7 @@ import {
   extraSessionLocked,
   lockedDay,
   sessionCopy,
+  workoutPlanResultId,
 } from "@bent/fitness-contracts/week";
 import { RunPlanEditor, RunSteps } from "./run-plan";
 import { EditConflict, editStatus } from "./record-edit";
@@ -77,21 +77,16 @@ export function PlanScreen({
   // A future plan is done today, so it uses today's introduction setting.
   const workoutDate = date > today ? today : date;
   const workoutIntro = scheduled(settings, workoutDate).intro;
-  const recorded =
-    sessionId || sessions.length > 1
-      ? sessionResults(sessions, completedActivity(sync.records).get(date)).has(
-          sessionId,
-        )
-      : trainingRecords(sync.records).find(
-          (record) =>
-            record.data.kind === "workout" &&
-            Boolean(record.data.finishedAt) &&
-            record.data.date === date &&
-            record.data.routineId === routine.id,
-        );
+  const recordedId = workoutPlanResultId(
+    settings,
+    date,
+    routine.id,
+    sessionId,
+    sync.records,
+  );
   const linkedId =
     sessionId ??
-    (!recorded &&
+    (!recordedId &&
     sync.storedContract >= multipleSessionsContract &&
     planned?.type === "strength" &&
     planned.routine?.id === routine.id
@@ -132,11 +127,17 @@ export function PlanScreen({
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in
           reserve. {loadNote(routine.exercises, settings.units)}
         </p>
-        {recorded && (
+        {recordedId && (
           <p>
             You recorded {routine.name} for {formatDate(date)}.{" "}
             <Button
-              render={<Link to="/history" search={dateSearch(date, today)} />}
+              render={
+                <Link
+                  to="/history"
+                  search={dateSearch(date, today)}
+                  hash={`result-${recordedId}`}
+                />
+              }
             >
               View results
             </Button>

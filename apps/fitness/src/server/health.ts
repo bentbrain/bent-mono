@@ -257,7 +257,27 @@ async function decide(
         data.planSessionId === id,
     );
     if (existing) {
-      if (link) {
+      reserved.add(slot);
+      // A separate sample whose slot is taken keeps its own result and link.
+      if (linkedIds.has(existing.id)) continue;
+      linkedIds.add(existing.id);
+      if (link && linked) {
+        // Retire the unchanged duplicate that this same sample imported.
+        // The owner's manually entered result and any edited imports stay.
+        if (
+          !link.matched &&
+          toEntered.every(
+            (other) => other.recordId !== linked.id || other.sample === sample,
+          )
+        ) {
+          await change.save({
+            operationId: crypto.randomUUID(),
+            id: linked.id,
+            revision: linked.revision,
+            data: null,
+          });
+          live.delete(linked.id);
+        }
         const replacement = {
           ...link,
           recordId: existing.id,
@@ -266,12 +286,9 @@ async function decide(
         };
         links.set(sample, replacement);
         moved.push(replacement);
-      } else if (!linkedIds.has(existing.id)) {
-        linkedIds.add(existing.id);
+      } else {
         pairs.set(run.start, existing);
       }
-      // A separate sample with an already claimed slot still has a result.
-      reserved.add(slot);
     } else if (!reserved.has(slot)) {
       reserved.add(slot);
       if (
@@ -311,6 +328,7 @@ async function decide(
     const candidates = entered.filter(
       (r) =>
         r.data.kind === "run" &&
+        live.has(r.id) &&
         r.data.date === date &&
         (!r.data.planSessionId ||
           (r.data.planSessionId === regularSessionId &&

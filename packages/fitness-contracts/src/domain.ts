@@ -241,10 +241,6 @@ export const settingsSchema = z
             "Use a different ID for each session.",
           ),
       )
-      .refine(
-        (value) => Object.keys(value).length <= 180,
-        "Keep up to 180 dates with added sessions.",
-      )
       .optional(),
     dayPlans: z
       .record(

@@ -2613,6 +2613,20 @@ describe("device import", () => {
             })
           ).status,
         ).toBe("saved");
+        const key = await deviceKey();
+        const firstSample = {
+          ref: ref("r", 6),
+          name: "Running",
+          start: date + "T07:00:00+10:00",
+          duration: 1500,
+          distance: { qty: 5, units: "km" },
+        };
+        const beforeMetadata = await post(key, {
+          data: { workouts: [firstSample] },
+        });
+        expect(await beforeMetadata.json()).toMatchObject({
+          outcomes: [{ code: "new" }],
+        });
         const firstRecord = crypto.randomUUID();
         expect(
           (
@@ -2632,7 +2646,18 @@ describe("device import", () => {
           ).status,
         ).toBe("saved");
 
-        const key = await deviceKey();
+        const firstWithId = { ...firstSample, planSessionId: first };
+        const reconciled = await post(key, {
+          data: { workouts: [firstWithId] },
+        });
+        expect(await reconciled.json()).toMatchObject({
+          outcomes: [{ code: "matched_existing" }],
+        });
+        expect(
+          (await loadRecords(owner))
+            .filter(({ data }) => data.kind === "run")
+            .map(({ id }) => id),
+        ).toEqual([firstRecord]);
         const body = {
           data: {
             workouts: [
@@ -2678,6 +2703,30 @@ describe("device import", () => {
           data.kind === "run" ? [data.planSessionId] : [],
         );
         expect(plans.sort()).toEqual([regularSessionId, first, second].sort());
+
+        const separateRun = {
+          ...firstWithId,
+          ref: ref("r", 7),
+          start: date + "T09:00:00+10:00",
+        };
+        const separateBody = { data: { workouts: [separateRun] } };
+        const another = await post(key, separateBody);
+        expect(await another.json()).toMatchObject({
+          outcomes: [{ code: "new" }],
+        });
+        const repeated = await post(key, separateBody);
+        expect(await repeated.json()).toMatchObject({
+          outcomes: [{ code: "already_imported" }],
+        });
+        const keys = [firstSample, separateRun].map(
+          ({ start }) => "run:" + new Date(start).toISOString(),
+        );
+        const links = await store.changeHealth(owner, (change) =>
+          change.links(keys),
+        );
+        expect(links.get(keys[0] ?? "")?.recordId).toBe(firstRecord);
+        expect(links.get(keys[1] ?? "")?.recordId).toBeDefined();
+        expect(links.get(keys[1] ?? "")?.recordId).not.toBe(firstRecord);
       } finally {
         await separate.drop();
         setDatabaseForTests(isolated.pool());

@@ -30,6 +30,7 @@ import {
   saveExtraSession,
   weekDays,
   weekSlots,
+  workoutPlanResultId,
 } from "../src/week";
 
 // Synthetic plan: Monday 23 Nov 2026 starts a week of
@@ -132,6 +133,9 @@ describe("additional sessions on a date", () => {
     };
     const day = dayInfo(added, completedActivity(records), monday, monday);
     expect(day.sessions.map(({ state }) => state)).toEqual(["done", "planned"]);
+    expect(
+      workoutPlanResultId(added, monday, routineA.id, undefined, records),
+    ).toBeUndefined();
   });
 
   test("extra results do not complete other sessions or fill the weekly plan bar", () => {
@@ -146,6 +150,52 @@ describe("additional sessions on a date", () => {
       met: false,
       fraction: 0.25,
     });
+  });
+
+  test("workout plans identify the specific completed result among copies of one routine", () => {
+    const regular = record(finishedWorkout(monday));
+    const extra = record({
+      ...finishedWorkout(monday),
+      planSessionId: strength.id,
+    });
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, strength.id, [
+        regular,
+      ]),
+    ).toBeUndefined();
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, strength.id, [
+        regular,
+        extra,
+      ]),
+    ).toBe(extra.id);
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, undefined, [
+        regular,
+        extra,
+      ]),
+    ).toBe(regular.id);
+  });
+
+  test("adding a session keeps historical dates beyond the old count limit", () => {
+    const extraSessions = Object.fromEntries(
+      Array.from({ length: 180 }, (_, index) => [
+        new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10),
+        [{ ...easy, id: crypto.randomUUID() }],
+      ]),
+    );
+    const result = saveExtraSession(
+      { ...settings, extraSessions },
+      monday,
+      monday,
+      [],
+      { add: strength },
+    );
+    if ("error" in result) throw Error(result.error);
+    expect(Object.keys(result.settings.extraSessions ?? {})).toHaveLength(181);
+    expect(
+      scheduledSessions(result.settings, monday).map(({ id }) => id),
+    ).toContain(strength.id);
   });
 
   test("rejects a large UTF-8 plan before its mutation can exceed the request limit", () => {
