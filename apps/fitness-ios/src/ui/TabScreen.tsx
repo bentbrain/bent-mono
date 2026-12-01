@@ -131,6 +131,7 @@ export function TabScreen({
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const headerHeight = useHeaderHeight();
   const scroll = useRef<ScrollHandle>(null);
+  const attachedRef = useRef<{ ref: Ref<ScrollHandle> | undefined; cleanup?: () => void } | null>(null);
   const safeAreaTop = useRef<number | null>(null);
   const contentInsetTop = useRef(props.contentInset?.top ?? 0);
   const offset = useRef(-Infinity);
@@ -140,17 +141,25 @@ export function TabScreen({
 
   const setScrollRef = useCallback(
     (node: ScrollHandle | null) => {
-      scroll.current = node;
-      if (!node) {
-        assignRef(scrollRef, null);
-        return;
-      }
-      const cleanup = assignRef(scrollRef, node);
-      return () => {
+      const detach = () => {
+        const previous = attachedRef.current;
+        if (!previous) return;
+        attachedRef.current = null;
         scroll.current = null;
-        if (typeof cleanup === "function") cleanup();
-        else assignRef(scrollRef, null);
+        if (previous.cleanup) previous.cleanup();
+        else assignRef(previous.ref, null);
       };
+
+      detach();
+      if (!node) return;
+
+      scroll.current = node;
+      const cleanup = assignRef(scrollRef, node);
+      attachedRef.current = {
+        ref: scrollRef,
+        cleanup: typeof cleanup === "function" ? cleanup : undefined,
+      };
+      return detach;
     },
     [scrollRef],
   );
