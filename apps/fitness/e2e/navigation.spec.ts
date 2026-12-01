@@ -4481,7 +4481,7 @@ test("a running proposal separates dated blocks from ongoing weekly runs and ren
     page.locator(".proposal-week-stack .run-timeline-readout"),
   ).toContainText("4:10–4:20 /km");
   // Switching to the desktop Calendar view renders the matrix and inline inspector.
-  await page.getByRole("tab", { name: "Calendar" }).click();
+  await page.getByRole("button", { name: "Calendar" }).click();
   await expect(page.locator(".proposal-calendar")).toBeVisible();
   await expect(page.locator(".proposal-calendar-inspector")).toContainText(
     "400m Speed Intro",

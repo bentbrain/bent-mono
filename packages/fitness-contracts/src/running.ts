@@ -98,7 +98,7 @@ export function runStepTarget(step: RunStep) {
   return step.metric === "distance"
     ? step.target < 1000
       ? `${step.target} m`
-      : `${roundMetric(step.target / 1000)} km`
+      : `${step.target / 1000} km`
     : step.target % 60 === 0
       ? `${step.target / 60} min`
       : `${step.target} sec`;
@@ -430,7 +430,9 @@ export function formatRunClock(seconds: number) {
 }
 
 export function formatRunDuration(seconds: number) {
-  const mins = Math.max(1, Math.round(seconds / 60));
+  const rounded = Math.max(1, Math.round(seconds));
+  if (rounded < 60) return `${rounded} sec`;
+  const mins = Math.round(rounded / 60);
   if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
   const m = mins % 60;
@@ -440,9 +442,17 @@ export function formatRunDuration(seconds: number) {
 export function formatRunSummaryStats(timeline: RunTimeline) {
   const parts: string[] = [];
   if (timeline.distanceMetres !== undefined) {
-    parts.push(`${roundMetric(timeline.distanceMetres / 1000)} km`);
+    parts.push(
+      timeline.distanceMetres < 1000
+        ? `${timeline.distanceMetres} m`
+        : `${timeline.distanceMetres / 1000} km`,
+    );
   } else if (timeline.estimatedDistanceMetres !== undefined) {
-    parts.push(`~${roundMetric(timeline.estimatedDistanceMetres / 1000)} km`);
+    parts.push(
+      timeline.estimatedDistanceMetres < 1000
+        ? `~${Math.max(1, Math.round(timeline.estimatedDistanceMetres))} m`
+        : `~${roundMetric(timeline.estimatedDistanceMetres / 1000)} km`,
+    );
   }
   if (timeline.exactSeconds !== undefined) {
     parts.push(formatRunDuration(timeline.exactSeconds));
@@ -472,8 +482,8 @@ function compressRunSteps(steps: readonly RunStep[]): CompressedBlock[] {
   while (i < steps.length) {
     let matched: CompressedBlock | null = null;
     for (let len = 1; len <= 3; len++) {
-      if (i + len * 2 > steps.length) continue;
       const pattern = steps.slice(i, i + len);
+      if (pattern.length < len) continue;
       let count = 1;
       while (
         i + (count + 1) * len <= steps.length &&
@@ -483,11 +493,12 @@ function compressRunSteps(steps: readonly RunStep[]): CompressedBlock[] {
       ) {
         count++;
       }
-      if (count < 2) continue;
 
-      // Common interval pattern: N × A separated by (N - 1) × B (no trailing B).
+      // Common interval pattern: N × A separated by (N - 1) × B (no trailing B),
+      // including N = 2 (A → B → A) when A and B differ.
       const trailingPrimary =
         len === 2 &&
+        !sameRunStep(pattern[0]!, pattern[1]!) &&
         i + count * 2 < steps.length &&
         sameRunStep(pattern[0]!, steps[i + count * 2]!);
       if (trailingPrimary) {
@@ -513,6 +524,8 @@ function compressRunSteps(steps: readonly RunStep[]): CompressedBlock[] {
         };
         break;
       }
+
+      if (count < 2) continue;
 
       const consumed = count * len;
       const indices = Array.from({ length: consumed }, (_, k) => i + k);

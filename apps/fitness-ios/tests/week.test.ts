@@ -14,6 +14,7 @@ import {
   runForm,
   runSummary,
   saveStatus,
+  segmentIndexAtOffset,
   segmentIndexAtPosition,
   workoutProgress,
 } from "../src/screens/week/logic";
@@ -212,5 +213,24 @@ describe("recording a run", () => {
     expect(segmentIndexAtPosition(segments, 0.76)).toBe(2);
     expect(segmentIndexAtPosition(segments, 1.5)).toBe(2);
     expect(segmentIndexAtPosition([], 0.5)).toBe(0);
+  });
+
+  test("segmentIndexAtOffset hit-tests measured segment bounds before falling back to fractions", () => {
+    const segments = [{ fraction: 0.9 }, { fraction: 0.05 }, { fraction: 0.05 }];
+    // Rendered with min-widths and 2px gaps in a 100px track: seg0=0..76, seg1=78..88, seg2=90..100.
+    const bounds = [
+      { x: 0, width: 76 },
+      { x: 78, width: 10 },
+      { x: 90, width: 10 },
+    ];
+    expect(segmentIndexAtOffset(bounds, 40, segments, 100)).toBe(0);
+    // Offset 82 would map to segment 0 by raw fraction (0.82 < 0.9), but hits measured segment 1.
+    expect(segmentIndexAtOffset(bounds, 82, segments, 100)).toBe(1);
+    // Offset in the 2px gap between seg1 (center 83) and seg2 (center 95) picks the closer segment.
+    expect(segmentIndexAtOffset(bounds, 88.8, segments, 100)).toBe(1);
+    expect(segmentIndexAtOffset(bounds, 89.2, segments, 100)).toBe(2);
+    expect(segmentIndexAtOffset(bounds, 94, segments, 100)).toBe(2);
+    // Unmeasured bounds fall back to proportional fractions.
+    expect(segmentIndexAtOffset([], 92, segments, 100)).toBe(1);
   });
 });

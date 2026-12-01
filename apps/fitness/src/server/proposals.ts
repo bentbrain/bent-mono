@@ -51,6 +51,7 @@ export const planProposal = createServerFn({ method: "GET" })
         ok: check.ok,
         errors: check.ok ? [] : check.errors,
         warnings: check.warnings,
+        accepted: check.ok ? check.settings : undefined,
         changes: planChanges(
           settings,
           proposal.plan,

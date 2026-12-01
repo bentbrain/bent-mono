@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@bent/ui/sdk/button";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 import { sameData, settingsId } from "@bent/fitness-contracts/domain";
@@ -72,7 +72,10 @@ export function RunTimelineBar({
 }) {
   const [internalActive, setInternalActive] = useState<number | null>(null);
   const [pinned, setPinned] = useState(false);
+  const [popoverLeft, setPopoverLeft] = useState<number | null>(null);
   const segRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const trackWrapRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const active =
     controlledActive !== undefined ? controlledActive : internalActive;
   const setActive = (next: number | null) => {
@@ -92,8 +95,24 @@ export function RunTimelineBar({
   }, [timeline.segments]);
 
   const activeMid = active !== null ? (midpoints[active] ?? 0.5) : 0.5;
-  const alignClass =
-    activeMid < 0.22 ? "is-left" : activeMid > 0.78 ? "is-right" : "is-center";
+  const showFloatingPopover =
+    interactive && Boolean(activeSegment) && !showInlineReadout;
+
+  useLayoutEffect(() => {
+    if (!showFloatingPopover || active === null) return;
+    const wrap = trackWrapRef.current;
+    const pop = popoverRef.current;
+    if (!wrap || !pop) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const segRect = segRefs.current[active]?.getBoundingClientRect();
+    const anchorX = segRect
+      ? segRect.left - wrapRect.left + segRect.width / 2
+      : activeMid * wrapRect.width;
+    const popWidth = pop.offsetWidth;
+    const maxLeft = Math.max(0, wrapRect.width - popWidth);
+    const clamped = Math.max(0, Math.min(maxLeft, anchorX - popWidth / 2));
+    setPopoverLeft(clamped);
+  }, [showFloatingPopover, active, activeMid]);
 
   const hasRepeats = timeline.groups.some((group) => group.repeats > 1);
 
@@ -104,7 +123,7 @@ export function RunTimelineBar({
         if (event.pointerType === "mouse" && !pinned) setActive(null);
       }}
     >
-      <div className="run-timeline-track-wrap">
+      <div className="run-timeline-track-wrap" ref={trackWrapRef}>
         <div
           className="run-timeline-bar"
           role="group"
@@ -186,10 +205,11 @@ export function RunTimelineBar({
           })}
         </div>
 
-        {interactive && activeSegment && !showInlineReadout && (
+        {showFloatingPopover && activeSegment && (
           <div
-            className={`run-timeline-popover ${alignClass}`}
-            style={{ left: `${Math.round(activeMid * 100)}%` }}
+            ref={popoverRef}
+            className="run-timeline-popover"
+            style={{ left: popoverLeft === null ? 0 : `${popoverLeft}px` }}
             role="tooltip"
           >
             <p className="run-timeline-popover-head">

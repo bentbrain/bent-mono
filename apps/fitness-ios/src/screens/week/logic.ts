@@ -206,3 +206,39 @@ export function segmentIndexAtPosition(segments: readonly { fraction: number }[]
   }
   return segments.length - 1;
 }
+
+export type SegmentBounds = { x: number; width: number };
+
+/**
+ * Hit-tests a track-relative horizontal offset against measured segment bounds
+ * (accounting for min-widths and gaps), falling back to proportional fractions
+ * when bounds have not been measured yet.
+ */
+export function segmentIndexAtOffset(
+  bounds: readonly (SegmentBounds | undefined)[],
+  offsetX: number,
+  segments: readonly { fraction: number }[],
+  trackWidth: number,
+) {
+  if (!segments.length) return 0;
+  const measured = segments.every((_, index) => {
+    const rect = bounds[index];
+    return rect !== undefined && rect.width > 0;
+  });
+  if (!measured) {
+    return trackWidth > 0 ? segmentIndexAtPosition(segments, offsetX / trackWidth) : 0;
+  }
+  let nearest = 0;
+  let nearestDist = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < segments.length; index++) {
+    const rect = bounds[index]!;
+    if (offsetX >= rect.x && offsetX <= rect.x + rect.width) return index;
+    const center = rect.x + rect.width / 2;
+    const dist = Math.abs(offsetX - center);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearest = index;
+    }
+  }
+  return nearest;
+}

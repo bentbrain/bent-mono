@@ -718,6 +718,8 @@ export type ProposalWeeklyRunItem = {
   timeline?: RunTimeline;
   previous?: StructuredRun;
   status: "added" | "updated" | "unchanged" | "removed";
+  resultingType: "strength" | "run" | "rest";
+  resultingTitle: string;
   firstEffectiveDate?: string;
   startsAfterBlock: boolean;
   overriddenDatesCount: number;
@@ -754,9 +756,10 @@ function previewSettingsForProposal(
   plan: StoredPlan,
   today: string,
   accepted?: Settings,
+  records: readonly RecordEntry[] = [],
 ): Settings {
   if (accepted) return accepted;
-  const checked = reviewPlan(current, plan, today, [], {
+  const checked = reviewPlan(current, plan, today, records, {
     stored: true,
     checkActivity: false,
   });
@@ -792,7 +795,16 @@ function firstUncoveredWeekdayDate(
   const startMonday = mondayOf(fromDate);
   let cursor = addDays(startMonday, weekdayIndex);
   if (cursor < fromDate) cursor = addDays(cursor, 7);
-  for (let week = 0; week < 60; week++) {
+  const overrideDates = Object.keys(preview.dayPlans ?? {}).sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const lastOverride = overrideDates[overrideDates.length - 1];
+  const extraWeeks =
+    lastOverride && lastOverride >= fromDate
+      ? Math.ceil(daysBetweenDates(fromDate, lastOverride) / 7) + 4
+      : 0;
+  const limit = Math.max(60, extraWeeks);
+  for (let week = 0; week < limit; week++) {
     if (!preview.dayPlans?.[cursor]) return cursor;
     cursor = addDays(cursor, 7);
   }
@@ -809,8 +821,15 @@ export function proposalRunSchedule(
   plan: StoredPlan,
   today: string,
   accepted?: Settings,
+  records: readonly RecordEntry[] = [],
 ): ProposalRunSchedule {
-  const preview = previewSettingsForProposal(current, plan, today, accepted);
+  const preview = previewSettingsForProposal(
+    current,
+    plan,
+    today,
+    accepted,
+    records,
+  );
   const datedEntries = Object.entries(plan.datedRuns ?? {}).sort(([a], [b]) =>
     a.localeCompare(b),
   );
@@ -822,10 +841,9 @@ export function proposalRunSchedule(
       current.schedule[index] === "run"
         ? current.weeklyRuns?.[weekday]
         : undefined;
+    const resultingType = preview.schedule[index] ?? "rest";
     const after =
-      preview.schedule[index] === "run"
-        ? preview.weeklyRuns?.[weekday]
-        : undefined;
+      resultingType === "run" ? preview.weeklyRuns?.[weekday] : undefined;
     const proposed = plan.weeklyRuns?.[weekday];
     const changed = !sameValues(before, after);
     if (proposed === undefined && !changed) continue;
@@ -837,6 +855,12 @@ export function proposalRunSchedule(
           : changed
             ? "updated"
             : "unchanged";
+    const resultingTitle =
+      resultingType === "strength"
+        ? "Strength"
+        : resultingType === "run"
+          ? (after?.name ?? "Easy run")
+          : "Rest";
     const firstEffectiveDate = after
       ? firstUncoveredWeekdayDate(preview, index, today)
       : undefined;
@@ -860,6 +884,8 @@ export function proposalRunSchedule(
       ...(after ? { run: after, timeline: runTimeline(after) } : {}),
       ...(before ? { previous: before } : {}),
       status,
+      resultingType,
+      resultingTitle,
       ...(firstEffectiveDate ? { firstEffectiveDate } : {}),
       startsAfterBlock,
       overriddenDatesCount,
@@ -902,7 +928,8 @@ export function proposalRunSchedule(
             : "Rest";
       const runSource: ProposalWeekDay["runSource"] = datedRun
         ? "dated"
-        : dayPlan.type === "run" &&
+        : date >= today &&
+            dayPlan.type === "run" &&
             dayPlan.run &&
             !preview.dayPlans?.[date] &&
             plan.weeklyRuns?.[weekday]

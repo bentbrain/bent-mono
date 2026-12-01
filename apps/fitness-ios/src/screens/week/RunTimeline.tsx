@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PanResponder, Pressable, View } from "react-native";
 import {
   formatRunClock,
   formatRunSummaryStats,
@@ -16,7 +16,8 @@ import type {
 import { haptic } from "../../ui/haptics";
 import { AppText } from "../../ui/Text";
 import { cn, shape } from "../../ui/typography";
-import { segmentIndexAtPosition } from "./logic";
+import { segmentIndexAtOffset } from "./logic";
+import type { SegmentBounds } from "./logic";
 
 const zoneBackground: Record<RunEffortZone, string> = {
   warmup: "bg-run-warmup",
@@ -53,6 +54,7 @@ export function RunTimelineBar({
   showFormula = false,
   showLegend = false,
   showBreakdown = false,
+  onSelectStep,
 }: {
   timeline: RunTimelineModel;
   size?: "default" | "compact" | "micro";
@@ -61,38 +63,83 @@ export function RunTimelineBar({
   showFormula?: boolean;
   showLegend?: boolean;
   showBreakdown?: boolean;
+  onSelectStep?: (index: number) => void;
 }) {
   const [selected, setSelected] = useState<number | null>(showReadout ? 0 : null);
   const [showAllSteps, setShowAllSteps] = useState(false);
+  const selectedRef = useRef<number | null>(selected);
   const trackWidth = useRef(0);
+  const segmentBounds = useRef<(SegmentBounds | undefined)[]>([]);
+  const segmentsRef = useRef(timeline.segments);
+  const onSelectStepRef = useRef(onSelectStep);
+  const interactiveRef = useRef(interactive);
+
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+  useEffect(() => {
+    segmentsRef.current = timeline.segments;
+    segmentBounds.current = segmentBounds.current.slice(0, timeline.segments.length);
+  }, [timeline.segments]);
+  useEffect(() => {
+    onSelectStepRef.current = onSelectStep;
+  }, [onSelectStep]);
+  useEffect(() => {
+    interactiveRef.current = interactive;
+  }, [interactive]);
 
   const current = selected !== null && selected < timeline.segments.length ? selected : null;
   const activeSegment = current !== null ? timeline.segments[current] : undefined;
   const hasRepeats = timeline.groups.some((group) => group.repeats > 1);
 
-  const pickAt = (locationX: number) => {
-    if (!interactive || trackWidth.current <= 0) return;
-    const next = segmentIndexAtPosition(timeline.segments, locationX / trackWidth.current);
-    setSelected((prev) => {
-      if (prev !== next) haptic("selection");
-      return next;
-    });
+  const selectIndex = (next: number) => {
+    const changed = selectedRef.current !== next;
+    selectedRef.current = next;
+    setSelected(next);
+    if (changed) haptic("selection");
+    onSelectStepRef.current?.(next);
   };
 
+  const pickAt = (locationX: number) => {
+    if (!interactiveRef.current) return;
+    const next = segmentIndexAtOffset(segmentBounds.current, locationX, segmentsRef.current, trackWidth.current);
+    selectIndex(next);
+  };
+
+  const pickAtRef = useRef(pickAt);
+  useEffect(() => {
+    pickAtRef.current = pickAt;
+  });
+
+  // Claim only horizontal scrubs so vertical ScrollView scrolling is never blocked.
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          interactiveRef.current && Math.abs(gesture.dx) > Math.abs(gesture.dy) && Math.abs(gesture.dx) > 6,
+        onPanResponderGrant: (event) => pickAtRef.current(event.nativeEvent.locationX),
+        onPanResponderMove: (event) => pickAtRef.current(event.nativeEvent.locationX),
+        onPanResponderTerminationRequest: () => true,
+      }),
+    [],
+  );
+
+  const dense = timeline.segments.length > 20;
   const height = size === "micro" ? 7 : size === "compact" ? 15 : 24;
   const radius = size === "micro" ? 3 : size === "compact" ? 5 : 7;
-  const gap = size === "micro" ? 1 : 2;
+  const gap = size === "micro" || dense ? 1 : 2;
+  const minSegWidth = size === "micro" ? 2 : dense ? 2 : 5;
 
   return (
     <View className={size === "micro" ? "w-full" : "gap-2.5"}>
-      <View
+      <Pressable
+        {...(interactive ? panResponder.panHandlers : {})}
+        disabled={!interactive}
         onLayout={(event) => {
           trackWidth.current = event.nativeEvent.layout.width;
         }}
-        onStartShouldSetResponder={() => interactive}
-        onMoveShouldSetResponder={() => interactive}
-        onResponderGrant={(event) => pickAt(event.nativeEvent.locationX)}
-        onResponderMove={(event) => pickAt(event.nativeEvent.locationX)}
+        onPress={(event) => pickAt(event.nativeEvent.locationX)}
         accessible={interactive}
         accessibilityRole={interactive ? "adjustable" : undefined}
         accessibilityLabel={interactive ? "Run workout timeline" : undefined}
@@ -110,8 +157,7 @@ export function RunTimelineBar({
           const delta = event.nativeEvent.actionName === "increment" ? 1 : -1;
           const base = current ?? (delta > 0 ? -1 : timeline.segments.length);
           const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
-          setSelected(next);
-          haptic("selection");
+          selectIndex(next);
         }}
         className="w-full flex-row overflow-hidden bg-card-alt"
         style={{ height, borderRadius: radius, gap }}
@@ -122,17 +168,22 @@ export function RunTimelineBar({
           return (
             <View
               key={index}
+              pointerEvents="none"
+              onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                segmentBounds.current[index] = { x, width };
+              }}
               className={cn(zoneBackground[segment.zone], dimmed && "opacity-35")}
               style={{
                 flexGrow: segment.fraction,
                 flexBasis: 0,
-                minWidth: size === "micro" ? 3 : 6,
+                minWidth: minSegWidth,
                 borderRadius: size === "micro" ? 1 : 2,
               }}
             />
           );
         })}
-      </View>
+      </Pressable>
 
       {interactive && activeSegment && (showReadout || current !== null) ? (
         <View
@@ -190,12 +241,11 @@ export function RunTimelineBar({
             return (
               <Pressable
                 key={group.index}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isGroupActive }}
                 onPress={() => {
                   const first = group.stepIndices[0];
-                  if (first !== undefined) {
-                    setSelected(first);
-                    haptic("selection");
-                  }
+                  if (first !== undefined) selectIndex(first);
                 }}
                 className={cn(
                   "flex-row items-center justify-between gap-2 px-2.5 py-2",
@@ -217,7 +267,12 @@ export function RunTimelineBar({
           })}
           {hasRepeats ? (
             <View className="mt-1 border-t border-border pt-2">
-              <Pressable onPress={() => setShowAllSteps((value) => !value)} className="py-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showAllSteps }}
+                onPress={() => setShowAllSteps((value) => !value)}
+                className="py-1"
+              >
                 <AppText textRole="footnote" weight="semibold" tone="primary">
                   {showAllSteps ? "Hide individual steps" : `Show all ${timeline.segments.length} steps`}
                 </AppText>

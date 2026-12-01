@@ -11,6 +11,7 @@ import {
 import type {
   CustomExercise,
   Exercise,
+  RecordEntry,
   Settings,
 } from "@bent/fitness-contracts/domain";
 import {
@@ -187,7 +188,7 @@ function WeeklyRunsList({
                   <span className="proposal-run-when is-removed">
                     Every {item.weekday}
                   </span>
-                  <h3>Easy run</h3>
+                  <h3>{item.resultingTitle}</h3>
                 </div>
               </div>
               {diffNote && <p className="proposal-run-note">{diffNote}</p>}
@@ -243,9 +244,10 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
       string,
       {
         when: string;
-        whenTone: "dated" | "weekly";
-        run: StructuredRun;
-        timeline: RunTimeline;
+        whenTone: "dated" | "weekly" | "removed";
+        title: string;
+        run?: StructuredRun;
+        timeline?: RunTimeline;
         note?: string;
       }
     >();
@@ -254,6 +256,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         map.set(`d:${item.date}`, {
           when: `Week ${week.weekNumber} · ${formatDate(item.date)}`,
           whenTone: item.source,
+          title: item.run.name,
           run: item.run,
           timeline: item.timeline,
           note:
@@ -271,14 +274,30 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
               ? `Every ${item.weekday} · from ${formatDate(item.firstEffectiveDate)}`
               : `Every ${item.weekday}`,
           whenTone: "weekly",
+          title: item.run.name,
           run: item.run,
           timeline: item.timeline,
+          note: weeklyRunDiffNote(item),
+        });
+      } else if (item.status === "removed") {
+        map.set(`w:${item.weekday}`, {
+          when: `Every ${item.weekday}`,
+          whenTone: "removed",
+          title: item.resultingTitle,
           note: weeklyRunDiffNote(item),
         });
       }
     }
     return map;
   }, [schedule]);
+  const removedWeekly = useMemo(
+    () => schedule.weekly.filter((item) => item.status === "removed"),
+    [schedule.weekly],
+  );
+  const removedByWeekday = useMemo(
+    () => new Map(removedWeekly.map((item) => [item.weekday, item])),
+    [removedWeekly],
+  );
 
   const firstKey = calendarItems.keys().next().value ?? null;
   const currentInspectKey =
@@ -411,21 +430,19 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         </div>
         <div
           className="proposal-view-toggle"
-          role="tablist"
+          role="group"
           aria-label="Run schedule view"
         >
           <Button
             type="button"
-            role="tab"
-            aria-selected={view === "weeks"}
+            aria-pressed={view === "weeks"}
             onClick={() => setView("weeks")}
           >
             Weeks
           </Button>
           <Button
             type="button"
-            role="tab"
-            aria-selected={view === "calendar"}
+            aria-pressed={view === "calendar"}
             onClick={() => setView("calendar")}
           >
             Calendar
@@ -590,7 +607,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                                 <span className="proposal-cal-run-name">
                                   {day.run.name}
                                 </span>
-                                {entry && (
+                                {entry?.timeline && (
                                   <RunTimelineBar
                                     timeline={entry.timeline}
                                     size="micro"
@@ -645,7 +662,8 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       {schedule.ongoingWeek.map((day) => {
                         const key = `w:${day.weekday}`;
                         const entry = calendarItems.get(key);
-                        if (day.type === "run" && day.run && entry) {
+                        const removed = removedByWeekday.get(day.weekday);
+                        if (day.type === "run" && day.run && entry?.timeline) {
                           const isSelected = currentInspectKey === key;
                           return (
                             <td key={day.weekday} className="proposal-cal-cell">
@@ -663,6 +681,26 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                                   size="micro"
                                   interactive={false}
                                 />
+                              </Button>
+                            </td>
+                          );
+                        }
+                        if (removed) {
+                          const isSelected = currentInspectKey === key;
+                          return (
+                            <td key={day.weekday} className="proposal-cal-cell">
+                              <Button
+                                type="button"
+                                className={`proposal-cal-run is-removed${isSelected ? " is-selected" : ""}`}
+                                aria-pressed={isSelected}
+                                onClick={() => setInspectedKey(key)}
+                              >
+                                <span className="proposal-cal-run-name">
+                                  {removed.resultingTitle}
+                                </span>
+                                <span className="proposal-cal-removed-tag">
+                                  Steps removed
+                                </span>
                               </Button>
                             </td>
                           );
@@ -700,13 +738,42 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
 
           {inspected && (
             <div className="proposal-calendar-inspector">
-              <ProposalRunRow
-                when={inspected.when}
-                whenTone={inspected.whenTone}
-                run={inspected.run}
-                timeline={inspected.timeline}
-                note={inspected.note}
-              />
+              {inspected.run &&
+              inspected.timeline &&
+              inspected.whenTone !== "removed" ? (
+                <ProposalRunRow
+                  when={inspected.when}
+                  whenTone={inspected.whenTone}
+                  run={inspected.run}
+                  timeline={inspected.timeline}
+                  note={inspected.note}
+                />
+              ) : (
+                <div className="proposal-run-row is-removed">
+                  <div className="proposal-run-head">
+                    <div className="proposal-run-title">
+                      <span className="proposal-run-when is-removed">
+                        {inspected.when}
+                      </span>
+                      <h3>{inspected.title}</h3>
+                    </div>
+                  </div>
+                  {inspected.note && (
+                    <p className="proposal-run-note">{inspected.note}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {removedWeekly.length > 0 && (
+            <div className="proposal-cal-removed-summary">
+              {removedWeekly.map((item) => (
+                <p key={item.weekday}>
+                  <strong>Every {item.weekday}:</strong>{" "}
+                  {weeklyRunDiffNote(item)} → {item.resultingTitle}.
+                </p>
+              ))}
             </div>
           )}
         </div>
@@ -762,14 +829,18 @@ function ProposalRunsContainer({
   settings,
   plan,
   today,
+  accepted,
+  records,
 }: {
   settings: Settings;
   plan: StoredPlan;
   today: string;
+  accepted?: Settings;
+  records: readonly RecordEntry[];
 }) {
   const schedule = useMemo(
-    () => proposalRunSchedule(settings, plan, today),
-    [settings, plan, today],
+    () => proposalRunSchedule(settings, plan, today, accepted, records),
+    [settings, plan, today, accepted, records],
   );
   return <ProposalRuns schedule={schedule} />;
 }
@@ -910,7 +981,13 @@ export function ProposalScreen() {
           </ul>
         </>
       )}
-      <ProposalRunsContainer settings={settings} plan={plan} today={today} />
+      <ProposalRunsContainer
+        settings={settings}
+        plan={plan}
+        today={today}
+        accepted={check?.accepted}
+        records={sync.records}
+      />
       {plan.routines?.map((routine) => {
         const exercises = routineExercises(routine, library);
         return (

@@ -3711,6 +3711,8 @@ legend {
 .run-timeline {
   display: grid;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 .run-timeline.is-micro {
   gap: 0;
@@ -3719,6 +3721,8 @@ legend {
 }
 .run-timeline-track-wrap {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .run-timeline-bar {
   display: flex;
@@ -3726,6 +3730,7 @@ legend {
   gap: 2px;
   height: 22px;
   width: 100%;
+  max-width: 100%;
   border-radius: 7px;
   overflow: hidden;
   background: var(--surface-2);
@@ -3741,7 +3746,8 @@ legend {
 }
 .run-timeline-seg {
   display: block;
-  min-width: 8px;
+  min-width: 3px;
+  flex-shrink: 1;
   height: 100%;
   padding: 0;
   border: 0;
@@ -3751,8 +3757,16 @@ legend {
     opacity 0.12s,
     filter 0.12s;
 }
+@media (max-width: 560px) {
+  .run-timeline-bar {
+    gap: 1px;
+  }
+  .run-timeline-seg {
+    min-width: 2px;
+  }
+}
 .run-timeline.is-micro .run-timeline-seg {
-  min-width: 3px;
+  min-width: 2px;
   border-radius: 1px;
 }
 .run-timeline-seg.is-warmup,
@@ -3796,24 +3810,15 @@ legend {
   position: absolute;
   bottom: calc(100% + 8px);
   z-index: 30;
-  min-width: 190px;
-  max-width: min(260px, 85vw);
+  min-width: 180px;
+  max-width: min(260px, 100%);
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--ink);
   color: #fff;
   box-shadow: var(--shadow-lift);
   pointer-events: none;
-  transform: translateX(-50%);
-}
-.run-timeline-popover.is-left {
-  left: 0 !important;
-  transform: none;
-}
-.run-timeline-popover.is-right {
-  left: auto !important;
-  right: 0;
-  transform: none;
+  overflow-wrap: anywhere;
 }
 .run-timeline-popover-head {
   display: flex;
@@ -3822,6 +3827,10 @@ legend {
   gap: 6px;
   margin: 0 0 6px;
   font-size: 0.8125rem;
+}
+.run-timeline-popover-head strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .run-timeline-popover-head span {
   font-size: 0.75rem;
@@ -3862,6 +3871,8 @@ legend {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .run-timeline-readout-rep {
   color: var(--muted);
@@ -3877,6 +3888,7 @@ legend {
   font-size: 0.8125rem;
   color: var(--muted);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .run-zone-dot {
   display: inline-block;
@@ -4044,7 +4056,7 @@ legend {
   border-radius: 999px;
   min-height: 32px;
 }
-.proposal-view-toggle button[aria-selected="true"] {
+.proposal-view-toggle button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow);
@@ -4155,6 +4167,7 @@ legend {
 .proposal-run-row {
   display: grid;
   gap: 8px;
+  min-width: 0;
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
@@ -4291,6 +4304,32 @@ legend {
 }
 .proposal-cal-run.is-weekly {
   border-style: dashed;
+}
+.proposal-cal-run.is-removed {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--missed) 45%, transparent);
+  background: var(--missed-soft);
+}
+.proposal-cal-removed-tag {
+  font-size: 0.625rem;
+  font-weight: 650;
+  color: var(--missed-ink);
+}
+.proposal-cal-removed-summary {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--missed-soft);
+  border: 1px solid color-mix(in srgb, var(--missed) 30%, transparent);
+  font-size: 0.8125rem;
+  color: var(--ink);
+}
+.proposal-cal-removed-summary p {
+  margin: 0;
+}
+.proposal-cal-removed-summary strong {
+  color: var(--missed-ink);
 }
 .proposal-cal-run-name {
   font-size: 0.6875rem;

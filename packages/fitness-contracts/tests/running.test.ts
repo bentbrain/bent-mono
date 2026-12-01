@@ -435,3 +435,154 @@ test("proposalRunSchedule handles hybrid overrides, weekly-only, compact dated a
     proposalRunSchedule(settings, oneOff, monday, oneOffCheck.settings).mode,
   ).toBe("dated-compact");
 });
+
+test("runTimeline compresses 2-rep intervals and preserves exact metre and short duration precision", () => {
+  const twoReps = structuredRunSchema.parse({
+    name: "Two repeats",
+    steps: [
+      { name: "Warm up", metric: "time", target: 600 },
+      {
+        name: "Fast",
+        metric: "distance",
+        target: 400,
+        pace: { fast: 250, slow: 260 },
+      },
+      { name: "Jog recovery", metric: "time", target: 90 },
+      {
+        name: "Fast",
+        metric: "distance",
+        target: 400,
+        pace: { fast: 250, slow: 260 },
+      },
+      { name: "Cool down", metric: "time", target: 480 },
+    ],
+  });
+  const timeline = runTimeline(twoReps);
+  expect(timeline.groups).toHaveLength(3);
+  expect(timeline.groups[1]?.repeats).toBe(2);
+  expect(timeline.formula).toBe(
+    "Warm up 10 min → 2 × Fast 400 m (Jog recovery 90 sec between) → Cool down 8 min",
+  );
+  expect(timeline.segments[1]?.repeatLabel).toBe("Rep 1 of 2");
+  expect(timeline.segments[2]?.repeatLabel).toBe("After rep 1");
+  expect(timeline.segments[3]?.repeatLabel).toBe("Rep 2 of 2");
+
+  const exactMetres = structuredRunSchema.parse({
+    name: "Exact targets",
+    steps: [
+      { name: "First", metric: "distance", target: 1001 },
+      { name: "Second", metric: "distance", target: 1004 },
+    ],
+  });
+  const exactTimeline = runTimeline(exactMetres);
+  expect(exactTimeline.segments[0]?.targetText).toBe("1.001 km");
+  expect(exactTimeline.segments[1]?.targetText).toBe("1.004 km");
+  expect(formatRunSummaryStats(exactTimeline)).toBe("2.005 km");
+
+  const tinyTimed = structuredRunSchema.parse({
+    name: "Tiny run",
+    distanceGoalMetres: 1,
+    steps: [{ name: "Sprint", metric: "time", target: 1 }],
+  });
+  expect(formatRunSummaryStats(runTimeline(tinyTimed))).toBe("1 m · 1 sec");
+});
+
+test("proposalRunSchedule respects occupied overrides, excludes past weekday runs, searches past 60 overrides and names removed day types", () => {
+  // Occupied Tuesday override preserved by acceptance pushes first effective weekly Tuesday to next week.
+  const currentWithOccupied = settingsSchema.parse({
+    ...settings,
+    weeklyRuns: { Tuesday: intervals, Thursday: tempo },
+    dayPlans: { [tuesday]: { type: "rest", routine: null } },
+  });
+  const hybrid = storePlan({
+    summary: "New strength and run schedule.",
+    schedule: ["strength", "run", "rest", "strength", "rest", "rest", "rest"],
+    routines: settings.routines.map((r) => ({
+      name: r.name,
+      exercises: r.exercises.map((e) => ({
+        id: e.id,
+        sets: e.sets,
+        min: e.min,
+        max: e.max,
+        rest: e.rest,
+      })),
+    })),
+    weeklyRuns: { Tuesday: tempo },
+  });
+  const recordedRun = {
+    id: "00000000-0000-4000-8000-000000000010",
+    revision: 1,
+    updatedAt: "2026-12-01T00:00:00Z",
+    data: {
+      kind: "run" as const,
+      date: tuesday,
+      minutes: 25,
+      distanceKm: 4,
+      notes: "",
+    },
+  };
+  const checked = reviewPlan(currentWithOccupied, hybrid, monday, [
+    recordedRun,
+  ]);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  const view = proposalRunSchedule(
+    currentWithOccupied,
+    hybrid,
+    monday,
+    checked.settings,
+    [recordedRun],
+  );
+  expect(
+    view.weekly.find((w) => w.weekday === "Tuesday")?.firstEffectiveDate,
+  ).toBe("2026-12-08");
+  // Thursday became Strength, so removal names Strength rather than Easy run.
+  const removedThu = view.weekly.find((w) => w.weekday === "Thursday");
+  expect(removedThu?.status).toBe("removed");
+  expect(removedThu?.resultingType).toBe("strength");
+  expect(removedThu?.resultingTitle).toBe("Strength");
+
+  // Past Tuesday in the opening week (when today is Wednesday) is excluded from Week 1 proposed runs.
+  const wednesday = "2026-12-02";
+  const midWeekPlan = storePlan({
+    summary: "Dated Thursday plus weekly Tuesday.",
+    weeklyRuns: { Tuesday: intervals },
+    datedRuns: { "2026-12-03": tempo, "2026-12-10": tempo },
+  });
+  const midWeekCheck = reviewPlan(settings, midWeekPlan, wednesday);
+  if (!midWeekCheck.ok) throw new Error(JSON.stringify(midWeekCheck.errors));
+  const midWeekView = proposalRunSchedule(
+    settings,
+    midWeekPlan,
+    wednesday,
+    midWeekCheck.settings,
+  );
+  expect(midWeekView.weeks[0]?.runs.map((r) => r.date)).toEqual(["2026-12-03"]);
+  expect(midWeekView.weeks[1]?.runs.map((r) => r.date)).toEqual([
+    "2026-12-08",
+    "2026-12-10",
+  ]);
+
+  // Searching beyond 60 consecutive weekly dated overrides finds the true post-block handoff date.
+  const seventyWeeks: Record<string, typeof intervals> = {};
+  for (let w = 0; w < 65; w++) {
+    const d = new Date(Date.parse("2026-12-01T12:00:00Z") + w * 7 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    seventyWeeks[d] = intervals;
+  }
+  const longBlock = storePlan({
+    summary: "65-week dated Tuesday progression.",
+    weeklyRuns: { Tuesday: tempo },
+    datedRuns: seventyWeeks,
+  });
+  const longCheck = reviewPlan(settings, longBlock, monday);
+  if (!longCheck.ok) throw new Error(JSON.stringify(longCheck.errors));
+  const longView = proposalRunSchedule(
+    settings,
+    longBlock,
+    monday,
+    longCheck.settings,
+  );
+  expect(longView.allWeeklyAfterBlock).toBe(true);
+  expect(longView.handoffDate).toBe("2028-02-29");
+});
