@@ -228,6 +228,7 @@ public final class WorkoutActivityAppDelegate: ExpoAppDelegateSubscriber {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = NotificationResponder.shared
+    WorkoutWatchBridge.shared.activate()
     return true
   }
 }

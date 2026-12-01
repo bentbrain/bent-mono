@@ -141,6 +141,37 @@ export function checkExtensionInfoPlist(plist, variant) {
 /** The extension's executable inside the app bundle. */
 export const extensionBinary = "PlugIns/WorkoutActivityExtension.appex/WorkoutActivityExtension";
 
+export const watchBundle = "Watch/FitnessWatch.app";
+
+export function watchBundleId(variant) {
+  return `${bundleIds[variant]}.watchkitapp`;
+}
+
+/** The embedded companion targets the same app and release. */
+export function checkWatchInfoPlist(plist, companion, variant) {
+  if (
+    plist.CFBundleIdentifier !== watchBundleId(variant) ||
+    plist.WKCompanionAppBundleIdentifier !== companion.CFBundleIdentifier ||
+    plist.WKApplication !== true ||
+    plist.WKRunsIndependentlyOfCompanionApp === true ||
+    plist.CFBundleExecutable !== "FitnessWatch"
+  )
+    throw new Error("The embedded Watch app does not match the iPhone companion.");
+  if (
+    plist.CFBundleShortVersionString !== companion.CFBundleShortVersionString ||
+    plist.CFBundleVersion !== companion.CFBundleVersion
+  )
+    throw new Error("The Watch app and iPhone companion must have the same version and build number.");
+}
+
+export function checkSignedWatchEntitlements(entitlements, team) {
+  if (
+    checkSigning(entitlements, [], watchBundleId("production"), "The Watch app") !== team ||
+    entitlements["get-task-allow"] === true
+  )
+    throw new Error("The release Watch app must be signed for production by the iPhone app's team.");
+}
+
 /**
  * Throws unless the Info.plist reads Health data only and matches the variant.
  * Apple requires a write purpose string, so it must be the one that says the
@@ -163,7 +194,7 @@ export function checkInfoPlist(plist, variant) {
 /**
  * Throws if the seeder shipped in the app, or the fitness-health module, the
  * fitness-charts module, the workout-activity module with its reminders and
- * widget snapshot, or the widget extension is missing. `files` are the app bundle's paths; `code` is text
+ * widget snapshot, the Watch bridge, the widget extension or the Watch app is missing. `files` are the app bundle's paths; `code` is text
  * from the main binary, such as its symbol table or its raw bytes.
  */
 export function checkAppContents({ files, code }) {
@@ -178,6 +209,10 @@ export function checkAppContents({ files, code }) {
   if (!/WorkoutWidgetModule/.test(code)) throw new Error("The widget snapshot module is not linked.");
   if (!files.some((file) => file === extensionBinary || file.endsWith(`/${extensionBinary}`)))
     throw new Error("The Live Activity extension is not in the app.");
+  if (!/WorkoutWatchModule/.test(code)) throw new Error("The Watch bridge is not linked.");
+  const watchBinary = `${watchBundle}/FitnessWatch`;
+  if (!files.some((file) => file === watchBinary || file.endsWith(`/${watchBinary}`)))
+    throw new Error("The Watch app is not embedded in the iPhone app.");
 }
 
 /** Throws unless the extension's binary, read as raw bytes, holds the Live Activity and the Today widget. */

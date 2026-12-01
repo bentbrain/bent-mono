@@ -27,8 +27,10 @@ import {
   checkExtensionEntitlements,
   checkExtensionInfoPlist,
   checkInfoPlist,
+  checkWatchInfoPlist,
   extensionBinary,
   otoolSectionBytes,
+  watchBundle,
 } from "./artifact.mjs";
 
 const app = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -89,7 +91,7 @@ const extraSettings = (process.env.XCODEBUILD_SETTINGS ?? "").split(/\s+/).filte
 
 /**
  * The builds a replay-swift scope reads, with the targets each must show.
- * The app scope is the app target and the widget extension; the modules scope
+ * The app scope is the app target, the widget extension and the Watch companion; the modules scope
  * is the fitness-health, fitness-charts and workout-activity modules from the
  * same app build, which balances the two jobs' replay times; the seeder scope
  * is the seeder and its UI tests. `project` names the generated app project
@@ -99,7 +101,7 @@ const extraSettings = (process.env.XCODEBUILD_SETTINGS ?? "").split(/\s+/).filte
 export function replayBuilds(scope, project) {
   const app = [];
   if (scope === "all" || scope === "modules") app.push("FitnessHealth", "FitnessCharts", "WorkoutActivity");
-  if (scope === "all" || scope === "app") app.push("WorkoutActivityExtension", project());
+  if (scope === "all" || scope === "app") app.push("WorkoutActivityExtension", "FitnessWatch", project());
   const builds = app.length ? [{ log: "app-build.log", targets: app }] : [];
   if (scope === "all" || scope === "seeder")
     builds.push({ log: "seeder-build.log", targets: ["HealthSeed", "SimulatorFlows"] });
@@ -260,6 +262,11 @@ const commands = {
     );
     // The widget types are named in the binary's Swift metadata, not its exported symbols.
     checkExtensionContents(readFileSync(extension).toString("latin1"));
+    checkWatchInfoPlist(
+      JSON.parse(output("plutil", ["-convert", "json", "-o", "-", join(appPath(), watchBundle, "Info.plist")])),
+      plist,
+      variant,
+    );
     console.log(
       `Artifact: ${plist.CFBundleIdentifier} reads Health data only, with ${health.join(", ")}, and shares ${plist.FitnessAppGroup} with its widget extension.`,
     );

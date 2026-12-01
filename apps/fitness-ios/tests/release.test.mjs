@@ -23,6 +23,8 @@ import {
   checkExtensionInfoPlist,
   checkHealthEntitlements,
   checkInfoPlist,
+  checkSignedWatchEntitlements,
+  checkWatchInfoPlist,
   extensionBundleId,
   otoolSectionBytes,
 } from "../scripts/artifact.mjs";
@@ -992,9 +994,13 @@ describe("the built app", () => {
     expect(() => checkInfoPlist({ ...plist, NSSupportsLiveActivities: false }, "production")).toThrow("Live");
     const extension = "PlugIns/WorkoutActivityExtension.appex/WorkoutActivityExtension";
     const code =
-      "FitnessHealthModule FitnessChartsModule WorkoutActivityModule WorkoutRemindersModule WorkoutWidgetModule";
-    expect(() => checkAppContents({ files: ["Info.plist", extension], code })).not.toThrow();
-    expect(() => checkAppContents({ files: [`/tmp/derived/bentFitness.app/${extension}`], code })).not.toThrow();
+      "FitnessHealthModule FitnessChartsModule WorkoutActivityModule WorkoutRemindersModule WorkoutWidgetModule WorkoutWatchModule";
+    const watch = "Watch/FitnessWatch.app/FitnessWatch";
+    expect(() => checkAppContents({ files: ["Info.plist", extension, watch], code })).not.toThrow();
+    expect(() =>
+      checkAppContents({ files: [extension, watch].map((part) => `/tmp/derived/bentFitness.app/${part}`), code }),
+    ).not.toThrow();
+    expect(() => checkAppContents({ files: [extension], code })).toThrow("Watch app is not embedded");
     expect(() => checkAppContents({ files: ["HealthSeed.bundle", extension], code })).toThrow("seeder");
     expect(() => checkAppContents({ files: [extension], code: "" })).toThrow("fitness-health module is not linked");
     expect(() => checkAppContents({ files: [extension], code: "FitnessHealthModule WorkoutActivityModule" })).toThrow(
@@ -1018,6 +1024,34 @@ describe("the built app", () => {
     expect(() => checkAppContents({ files: ["Info.plist"], code })).toThrow("Live Activity extension");
     expect(() => checkAppContents({ files: [`Other${extension}`], code })).toThrow("Live Activity extension");
   });
+});
+
+test("the signed companion matches the iPhone app and adds no signing capabilities", () => {
+  const companion = {
+    CFBundleIdentifier: "build.bent.fitness",
+    CFBundleShortVersionString: "1.0.0",
+    CFBundleVersion: "42",
+  };
+  const watch = {
+    ...companion,
+    CFBundleIdentifier: "build.bent.fitness.watchkitapp",
+    CFBundleExecutable: "FitnessWatch",
+    WKApplication: true,
+    WKCompanionAppBundleIdentifier: companion.CFBundleIdentifier,
+  };
+  expect(() => checkWatchInfoPlist(watch, companion, "production")).not.toThrow();
+  expect(() => checkWatchInfoPlist({ ...watch, CFBundleVersion: "1" }, companion, "production")).toThrow(
+    "same version",
+  );
+  expect(() =>
+    checkWatchInfoPlist({ ...watch, WKCompanionAppBundleIdentifier: "other" }, companion, "production"),
+  ).toThrow("companion");
+  const entitlements = { "application-identifier": "ABCDEFGHIJ.build.bent.fitness.watchkitapp" };
+  expect(() => checkSignedWatchEntitlements(entitlements, "ABCDEFGHIJ")).not.toThrow();
+  expect(() => checkSignedWatchEntitlements(entitlements, "ZZZZZZZZZZ")).toThrow("team");
+  expect(() => checkSignedWatchEntitlements({ ...entitlements, "get-task-allow": true }, "ABCDEFGHIJ")).toThrow(
+    "release",
+  );
 });
 
 describe("the Deploy Fitness iOS workflow", () => {
@@ -2410,7 +2444,7 @@ describe("the CodeQL Swift scopes", () => {
     const noProject = () => {
       throw new Error("The scope read the app project.");
     };
-    const app = { log: "app-build.log", targets: ["WorkoutActivityExtension", "bentFitness"] };
+    const app = { log: "app-build.log", targets: ["WorkoutActivityExtension", "FitnessWatch", "bentFitness"] };
     const modules = { log: "app-build.log", targets: ["FitnessHealth", "FitnessCharts", "WorkoutActivity"] };
     const seeder = { log: "seeder-build.log", targets: ["HealthSeed", "SimulatorFlows"] };
     expect(replayBuilds("seeder", noProject)).toEqual([seeder]);

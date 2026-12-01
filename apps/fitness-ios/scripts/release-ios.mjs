@@ -39,8 +39,11 @@ import {
   checkExtensionEntitlements,
   checkExtensionInfoPlist,
   checkInfoPlist,
+  checkSignedWatchEntitlements,
+  checkWatchInfoPlist,
   extensionBinary,
   extensionBundleId,
+  watchBundle,
 } from "./artifact.mjs";
 
 const app = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -559,6 +562,13 @@ async function checkArchive(archive, directory, oauth) {
     "production",
   );
   checkExtensionContents((await readFile(join(bundle, extensionBinary))).toString("latin1"));
+  const watch = join(bundle, watchBundle);
+  checkWatchInfoPlist(
+    JSON.parse(tool("plutil", ["-convert", "json", "-o", "-", join(watch, "Info.plist")])),
+    plist,
+    "production",
+  );
+  checkSignedWatchEntitlements(signedEntitlements(watch), team);
   const configs = contents.filter((path) => path.endsWith("EXConstants.bundle/app.config"));
   if (configs.length !== 1) fail("The archive must embed exactly one app config.");
   checkEmbeddedConfig(JSON.parse(await readFile(join(bundle, configs[0]), "utf8")), oauth);

@@ -9,6 +9,7 @@
 const { withDangerousMod, withEntitlementsPlist, withInfoPlist, withXcodeProject } = require("expo/config-plugins");
 const fs = require("node:fs");
 const path = require("node:path");
+const { withWatchTarget } = require("./watch-target");
 
 const targetName = "WorkoutActivityExtension";
 const sources = [
@@ -243,7 +244,7 @@ function withWorkoutActivity(config) {
     });
     return mod;
   });
-  return config;
+  return withWatchTarget(config);
 }
 
 module.exports = withWorkoutActivity;

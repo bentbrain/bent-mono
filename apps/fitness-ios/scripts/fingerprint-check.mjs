@@ -24,6 +24,7 @@ const cases = [
   ["src/App.tsx", "\n// fingerprint check\n", false],
   ["modules/fitness-health/ios/Core/Version.swift", "\n// fingerprint check\n", true],
   ["modules/fitness-health/app.plugin.js", "\n// fingerprint check\n", true],
+  ["modules/workout-activity/ios/Watch/FitnessWatchApp.swift", "\n// fingerprint check\n", true],
 ];
 const failures = [];
 for (const [path, line, moves] of cases) {
