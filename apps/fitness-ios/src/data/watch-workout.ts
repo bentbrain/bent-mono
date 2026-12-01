@@ -1,4 +1,5 @@
 import {
+  addDays,
   completedActivity,
   createWorkout,
   displayLoad,
@@ -10,8 +11,11 @@ import {
   toKg,
 } from "@bent/fitness-contracts/domain";
 import type { Workout } from "@bent/fitness-contracts/domain";
+import { dayKet } from "@bent/fitness-contracts/ket";
 import { dayInfo } from "@bent/fitness-contracts/week";
 import { z } from "zod";
+import { zonedTime } from "../logic/reminders";
+import { dayFood } from "../logic/widget";
 import { activeWorkout } from "../screens/week/logic";
 import { holdEndsAt, holdPhase, phaseTitle } from "../screens/week/workout/hold";
 import type { Hold } from "../screens/week/workout/hold";
@@ -89,6 +93,7 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
     return {
       ...base,
       title: plan.info.name,
+      ket: dayKet(plan.info.state),
       status: plan.info.state === "done" ? plan.info.status : undefined,
       plan: plan.routine
         ? {
@@ -145,20 +150,42 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
  * record revision. A planned workout's prescription can change while
  * its title and exercise names stay the same. Keep the prescription on
  * the iPhone and include it when deciding whether to rotate the identity.
+ * The version 1 packet carries the settings revision for older Watch apps.
+ * Start uses the identity, so nutrition settings saves keep it valid.
  */
 export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID()) {
   let last = "";
   let identity = "";
   return (state: SyncState, hold: Hold | null, now: number) => {
     const snapshot = watchSnapshot(state, scope, hold, now);
+    const { plan: shownPlan, ...visible } = "plan" in snapshot ? snapshot : { ...snapshot, plan: undefined };
+    const { settings } = state;
     const plan =
-      "plan" in snapshot && snapshot.plan && state.settings ? scheduled(state.settings, snapshot.plan.day) : null;
-    const serialized = JSON.stringify([state.editorReset, snapshot, plan]);
+      shownPlan && settings
+        ? {
+            day: shownPlan.day,
+            session: scheduled(settings, shownPlan.day),
+            timezone: settings.timezone,
+            units: settings.units,
+            exerciseLinks: settings.exerciseLinks,
+            dumbbellsKg: settings.dumbbellsKg,
+            kettlebellsKg: settings.kettlebellsKg,
+            incrementsKg: settings.incrementsKg,
+          }
+        : null;
+    const serialized = JSON.stringify([state.editorReset, visible, plan]);
     if (serialized !== last) {
       last = serialized;
       identity = uuid();
     }
-    return { ...snapshot, identity };
+    const result = { ...snapshot, identity };
+    if (!state.ready || !settings || "workout" in snapshot) return result;
+    const { timezone } = settings;
+    const day = localDate(timezone, new Date(now));
+    return {
+      ...result,
+      food: { ...dayFood(settings, state.records, day), end: zonedTime(addDays(day, 1), 0, timezone) },
+    };
   };
 }
 
@@ -197,14 +224,7 @@ export function applyWatchCommand(
   if (command.action === "start") {
     if (record?.id === id) return null;
     const plan = todayPlan(state, now);
-    if (
-      !plan?.routine ||
-      plan.day !== command.day ||
-      plan.planRevision !== command.planRevision ||
-      record ||
-      latest(id).revision
-    )
-      return changed;
+    if (!plan?.routine || plan.day !== command.day || record || latest(id).revision) return changed;
     const workout = createWorkout(state.settings, plan.routine, plan.day, plan.info.plan.intro, state.records);
     return put(workout, id, 0) ? null : "Open Fitness on iPhone to check the save status.";
   }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createWorkout, defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
+import { createWorkout, defaultSettings, settingsId, withNutrient } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { startHold } from "../src/screens/week/workout/hold";
 import { applyWatchCommand, createWatchSnapshot, watchSnapshot } from "../src/data/watch-workout";
@@ -223,6 +223,91 @@ test("refresh computes the plan for the current account day", () => {
   expect("plan" in morning && morning.plan).toMatchObject({ day });
   expect(nextDay.identity).not.toBe(morning.identity);
   expect("plan" in nextDay && nextDay.plan?.day).not.toBe(day);
+});
+
+test("Ket celebrates a finished run and food totals follow the account day", () => {
+  const { context, removeWorkout } = setup();
+  const { state } = context;
+  const snapshotFor = createWatchSnapshot(scope);
+  expect(snapshotFor(state, null, now)).not.toHaveProperty("food");
+  removeWorkout();
+  const settings = withNutrient(defaultSettings(day, "Australia/Brisbane"), "fibre", 30);
+  settings.dayPlans = { [day]: { type: "run", routine: null }, "2026-01-06": { type: "rest", routine: null } };
+  const run: RecordEntry = {
+    id: workoutId,
+    revision: 1,
+    updatedAt: new Date(now).toISOString(),
+    data: { kind: "run", date: day, minutes: 30, distanceKm: 5, notes: "" },
+  };
+  const meal: RecordEntry = {
+    ...run,
+    id: requestId,
+    data: { kind: "meal", date: day, name: "Synthetic meal", calories: 450, protein: 32, fibre: 8 },
+  };
+  const withoutFood = snapshotFor({ ...state, settings, records: [run] }, null, now);
+  const fed = { ...state, settings, records: [run, meal] };
+  const end = Date.parse("2026-01-05T14:00:00Z");
+  expect(snapshotFor(fed, null, now)).toMatchObject({
+    identity: withoutFood.identity,
+    title: "Easy run",
+    status: "Done",
+    ket: "celebrate",
+    food: {
+      end,
+      calories: { value: 450 },
+      protein: { value: 32 },
+      nutrients: [{ label: "Fibre", value: 8, target: 30 }],
+    },
+  });
+  expect(snapshotFor(fed, null, end)).toMatchObject({
+    title: "Rest",
+    ket: "rest",
+    food: { calories: { value: 0 }, protein: { value: 0 }, nutrients: [{ value: 0 }] },
+  });
+  expect(snapshotFor({ ...fed, ready: false }, null, now)).not.toHaveProperty("food");
+});
+
+test("a meal edit and a nutrition settings save leave the displayed Start button valid", () => {
+  const { context, removeWorkout } = setup();
+  removeWorkout();
+  const { state } = context;
+  const snapshotFor = createWatchSnapshot(scope);
+  const before = snapshotFor(state, null, now);
+  const meal: RecordEntry = {
+    id: workoutId,
+    revision: 1,
+    updatedAt: new Date(now).toISOString(),
+    data: { kind: "meal", date: day, name: "Synthetic meal", calories: 450, protein: 32 },
+  };
+  const withMeal = { ...state, records: [...state.records, meal] };
+  expect(snapshotFor(withMeal, null, now)).toMatchObject({
+    identity: before.identity,
+    ket: "nudge",
+    plan: { day, planRevision: 2 },
+    food: { calories: { value: 450 } },
+  });
+  if (!state.settings) throw new Error("Missing settings");
+  const settings = { ...withNutrient(state.settings, "fibre", 30), calories: 2200, protein: 150 };
+  const updated = {
+    ...withMeal,
+    settings,
+    records: withMeal.records.map((record) =>
+      record.id === settingsId ? { ...record, revision: record.revision + 1, data: settings } : record,
+    ),
+  };
+  const after = snapshotFor(updated, null, now);
+  expect(after).toMatchObject({
+    identity: before.identity,
+    plan: { day, planRevision: 3 },
+    food: { calories: { target: 2200 }, protein: { target: 150 }, nutrients: [{ label: "Fibre", target: 30 }] },
+  });
+  const start = request({ action: "start", day, planRevision: 2 });
+  expect(
+    applyWatchCommand(
+      { ...start, identity: before.identity },
+      { ...context, state: updated, identity: after.identity },
+    ),
+  ).toBeNull();
 });
 
 test("Start rejects a same-revision replacement plan with different prescribed reps", () => {

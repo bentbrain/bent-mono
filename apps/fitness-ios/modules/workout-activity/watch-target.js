@@ -94,7 +94,7 @@ function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
 }
 
 /** Adds the native companion and declares its bundle ID for EAS signing. */
-function withWatchTarget(config) {
+function withWatchTarget(config, ketExpressions) {
   const appId = config.ios?.bundleIdentifier;
   if (!appId) throw new Error("Fitness Watch needs ios.bundleIdentifier.");
   const ios = config.extra.eas.build.experimental.ios;
@@ -153,6 +153,17 @@ function withWatchTarget(config) {
         }),
       );
       fs.copyFileSync(path.join(mod.modRequest.projectRoot, config.icon), path.join(icon, "AppIcon.png"));
+      const artwork = ketExpressions.flatMap((expression) => [`ket-${expression}`, `ket-${expression}-watch`]);
+      for (const name of artwork) {
+        const filename = `${name}.png`;
+        const image = path.join(dir, `${name}.imageset`);
+        fs.mkdirSync(image, { recursive: true });
+        fs.writeFileSync(
+          path.join(image, "Contents.json"),
+          JSON.stringify({ info, images: [{ filename, idiom: "universal" }] }),
+        );
+        fs.copyFileSync(require.resolve(`@bent/fitness-contracts/ket-assets/${filename}`), path.join(image, filename));
+      }
       return mod;
     },
   ]);

@@ -46,14 +46,25 @@ private struct WorkoutView: View {
 
   @ViewBuilder
   private func today(_ snapshot: WorkoutSnapshot) -> some View {
-    Text(snapshot.title).font(.headline).accessibilityAddTraits(.isHeader)
+    HStack(spacing: 6) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(snapshot.title).font(.headline).accessibilityAddTraits(.isHeader)
+        if let status = snapshot.status {
+          Text(status).font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+      Spacer(minLength: 0)
+      WatchKet(expression: snapshot.ket ?? "default")
+    }
     if let plan = snapshot.plan {
       ForEach(plan.exercises.indices, id: \.self) { index in
         Text(plan.exercises[index]).font(.footnote).foregroundStyle(.secondary)
       }
       action("Start workout", .start(plan), from: snapshot)
-    } else if let status = snapshot.status {
-      Text(status).foregroundStyle(.secondary)
+    }
+    if let food = snapshot.food {
+      FoodToday(food: food)
+        .id(food.end)
     }
   }
 
@@ -115,6 +126,109 @@ private struct WorkoutView: View {
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
       .disabled(!phone.reachable || phone.sending)
+  }
+}
+
+private struct WatchKet: View {
+  let expression: String
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var startedAt = Date.now
+
+  // The animation is rendered from the shared mesh by render-watch.mjs.
+  private let columns = 8
+  private let rows = 4
+  private let framesPerSecond = 16.0
+
+  var body: some View {
+    Group {
+      if scenePhase == .active, !reduceMotion {
+        TimelineView(.animation(minimumInterval: 1 / framesPerSecond)) { context in
+          if context.cadence == .live {
+            animated(at: context.date)
+          } else {
+            still
+          }
+        }
+      } else {
+        still
+      }
+    }
+    .frame(width: 52, height: 52)
+    .accessibilityHidden(true)
+  }
+
+  private var still: some View {
+    Image("ket-\(expression)").resizable().scaledToFit()
+  }
+
+  private func animated(at date: Date) -> some View {
+    let lastFrame = columns * rows - 1
+    let elapsed = max(0, date.timeIntervalSince(startedAt))
+    let step = Int(elapsed * framesPerSecond) % (2 * lastFrame)
+    let frame = min(step, 2 * lastFrame - step)
+    return Canvas { context, size in
+      let strip = context.resolve(Image("ket-\(expression)-watch"))
+      let rect = CGRect(
+        x: -CGFloat(frame % columns) * size.width,
+        y: -CGFloat(frame / columns) * size.height,
+        width: CGFloat(columns) * size.width,
+        height: CGFloat(rows) * size.height
+      )
+      context.draw(strip, in: rect)
+    }
+    .clipped()
+  }
+}
+
+private struct FoodToday: View {
+  let food: WorkoutSnapshot.Food
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var now = Date.now
+
+  var body: some View {
+    let end = Date(timeIntervalSince1970: food.end / 1000)
+    Group {
+      if now < end {
+        VStack(alignment: .leading, spacing: 8) {
+          Divider()
+          Text("Food today").font(.headline).accessibilityAddTraits(.isHeader)
+          ForEach([food.calories, food.protein] + food.nutrients, id: \.label) { amount in
+            foodRow(amount)
+          }
+        }
+      }
+    }
+    .task(id: scenePhase) {
+      now = .now
+      let remaining = end.timeIntervalSince(now)
+      guard remaining > 0 else { return }
+      do {
+        try await Task.sleep(for: .seconds(remaining))
+        now = .now
+      } catch {
+        // The view schedules a new check after a scene change.
+      }
+    }
+  }
+
+  private func foodRow(_ amount: WorkoutSnapshot.FoodAmount) -> some View {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1))
+    let value = amount.value.formatted(format)
+    let total = amount.target.map { "\(value) / \($0.formatted(format))" } ?? value
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        Text(amount.label)
+        Spacer(minLength: 0)
+        Text("\(total) \(amount.unit)").monospacedDigit()
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(amount.label)
+        Text("\(total) \(amount.unit)").monospacedDigit()
+      }
+    }
+    .font(.footnote)
+    .accessibilityElement(children: .combine)
   }
 }
 
