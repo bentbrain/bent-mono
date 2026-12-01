@@ -118,139 +118,67 @@ struct RunProgress: Codable {
   }
 }
 
-struct RunDistanceSample: Codable {
-  let id: UUID
-  let start: Date
-  let end: Date
-  let metres: Double
-}
-
 /// Splits the remaining run distance between the outbound route and its return.
 struct HalfwayTracking: Codable {
-  struct WorkoutPause: Codable, Hashable {
+  struct LegChange: Codable {
+    let number: Int
     let date: Date
-    let paused: Bool
   }
 
-  struct WorkoutReading {
-    let date: Date
-    let elapsed: TimeInterval
+  struct LegDistance {
+    let number: Int
     let metres: Double
   }
 
-  enum Turnaround: Equatable {
-    case ahead, awaitingDistance, reached
-  }
-
-  private enum Leg {
-    case main, detour, workoutPaused
-  }
-
-  private struct LegInterval {
-    let leg: Leg
-    let start: Date
-    let end: Date
-  }
-
   let goalMetres: Double
-  let start: Date
-  private(set) var paused = false
   private(set) var announced = false
-  private var detourBoundaries: [Date] = []
-  private var workoutPauses: Set<WorkoutPause> = []
-  private var samples: [UUID: RunDistanceSample] = [:]
+  private(set) var pendingLeg: LegChange?
+  private var confirmedLeg: Int?
+
+  var paused: Bool {
+    !(pendingLeg?.number ?? confirmedLeg ?? 0).isMultiple(of: 2)
+  }
 
   init(goalMetres: Int, start: Date) {
     self.goalMetres = Double(goalMetres)
-    self.start = start
+    pendingLeg = LegChange(number: 0, date: start)
   }
 
   mutating func togglePause(at date: Date) {
-    paused.toggle()
-    detourBoundaries.append(date)
+    guard pendingLeg == nil, let confirmedLeg, !announced else { return }
+    pendingLeg = LegChange(number: confirmedLeg + 1, date: date)
   }
 
-  @discardableResult
-  mutating func recordWorkoutPauses(_ pauses: [WorkoutPause]) -> Bool {
-    let previousCount = workoutPauses.count
-    workoutPauses.formUnion(pauses)
-    return workoutPauses.count != previousCount
+  mutating func confirmLeg(_ number: Int) -> Bool {
+    guard pendingLeg?.number == number else { return false }
+    confirmedLeg = number
+    pendingLeg = nil
+    return true
   }
 
-  mutating func observe(_ added: [RunDistanceSample], deleted: [UUID]) {
-    for id in deleted {
-      samples.removeValue(forKey: id)
-    }
-    for sample in added where sample.metres.isFinite && sample.metres > 0 {
-      samples[sample.id] = sample
-    }
-  }
-
-  func turnaround(at reading: WorkoutReading) -> Turnaround {
-    guard !paused, !announced, reading.metres >= goalMetres / 2 else { return .ahead }
-    let legs = legs(through: reading.date)
-    guard legs.last?.leg == .main else { return .ahead }
-    var elapsed = 0.0
-    var mainMetres = 0.0
+  func hasReachedTurnaround(workoutMetres: Double, legs: [LegDistance]) -> Bool {
+    guard !paused, !announced, pendingLeg == nil, let confirmedLeg,
+      workoutMetres >= goalMetres / 2 else { return false }
+    let distances = Dictionary(grouping: legs, by: \.number)
+    guard distances.count == confirmedLeg + 1 else { return false }
+    var routeMetres = 0.0
     var detourMetres = 0.0
-    for leg in legs where leg.leg != .workoutPaused {
-      elapsed += leg.end.timeIntervalSince(leg.start)
-      let metres = samples.values.reduce(0) { $0 + distance($1, on: leg) }
-      if leg.leg == .detour {
-        detourMetres += metres
+    for number in 0...confirmedLeg {
+      guard let parts = distances[number] else { return false }
+      let metres = parts.reduce(0) { $0 + $1.metres }
+      if number.isMultiple(of: 2) {
+        routeMetres += metres
       } else {
-        mainMetres += metres
+        detourMetres += metres
       }
     }
-    guard abs(elapsed - reading.elapsed) < 1 else { return .ahead }
-    // Reconcile distance up to the same reading so newer main-route samples
-    // cannot make up for a missing detour sample.
-    guard detourBoundaries.isEmpty || mainMetres + detourMetres + 1 >= reading.metres else {
-      return .awaitingDistance
-    }
-    let turnaround = max(0, (goalMetres - detourMetres) / 2)
-    if mainMetres >= turnaround && reading.metres + 1 >= detourMetres + turnaround { return .reached }
-    return .ahead
+    // HealthKit publishes the activity and workout statistics separately. Wait
+    // until all workout distance is attributed before committing the cue.
+    guard abs(routeMetres + detourMetres - workoutMetres) <= 1 else { return false }
+    return routeMetres >= max(0, (goalMetres - detourMetres) / 2)
   }
 
   mutating func markAnnounced() {
     announced = true
-    samples.removeAll()
-  }
-
-  private func legs(through end: Date) -> [LegInterval] {
-    let pausesByDate = Dictionary(grouping: workoutPauses, by: \.date)
-    let detoursByDate = Dictionary(grouping: detourBoundaries, by: { $0 })
-    let boundaries = Set(detoursByDate.keys).union(pausesByDate.keys).sorted()
-    var intervals: [LegInterval] = []
-    var cursor = start
-    var detour = false
-    var workoutPaused = false
-
-    for boundary in boundaries where boundary >= start && boundary <= end {
-      let leg: Leg = workoutPaused ? .workoutPaused : detour ? .detour : .main
-      intervals.append(LegInterval(leg: leg, start: cursor, end: boundary))
-      if let changes = pausesByDate[boundary] {
-        workoutPaused = changes.contains { $0.paused }
-      }
-      if let changes = detoursByDate[boundary], changes.count % 2 == 1 {
-        detour.toggle()
-      }
-      cursor = boundary
-    }
-    let leg: Leg = workoutPaused ? .workoutPaused : detour ? .detour : .main
-    intervals.append(LegInterval(leg: leg, start: cursor, end: end))
-    return intervals
-  }
-
-  private func distance(_ sample: RunDistanceSample, on leg: LegInterval) -> Double {
-    let duration = sample.end.timeIntervalSince(sample.start)
-    if duration <= 0 {
-      return sample.end >= leg.start && sample.end < leg.end ? sample.metres : 0
-    }
-    // HealthKit may aggregate across a boundary. Allocate the sample based on
-    // how much of its recorded time belongs to each leg.
-    let overlap = max(0, min(sample.end, leg.end).timeIntervalSince(max(sample.start, leg.start)))
-    return sample.metres * overlap / duration
   }
 }

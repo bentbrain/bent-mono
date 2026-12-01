@@ -6,76 +6,86 @@ import XCTest
 final class HalfwayTrackingTests: XCTestCase {
   private let start = Date(timeIntervalSince1970: 1_000)
 
-  private func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
-
-  private func sample(_ from: TimeInterval, _ to: TimeInterval, metres: Double) -> RunDistanceSample {
-    .init(id: UUID(), start: at(from), end: at(to), metres: metres)
+  private func trackingAfterDetour() -> HalfwayTracking {
+    var tracking = HalfwayTracking(goalMetres: 5_000, start: start)
+    XCTAssertTrue(tracking.confirmLeg(0))
+    tracking.togglePause(at: start.addingTimeInterval(500))
+    XCTAssertTrue(tracking.confirmLeg(1))
+    tracking.togglePause(at: start.addingTimeInterval(800))
+    XCTAssertTrue(tracking.confirmLeg(2))
+    return tracking
   }
 
   func testDetourCountsOnceTowardTotal() {
-    var tracker = HalfwayTracking(goalMetres: 5_000, start: start)
-    tracker.observe([sample(0, 500, metres: 1_900)], deleted: [])
-    tracker.togglePause(at: at(500))
-    tracker.observe([sample(500, 800, metres: 1_000)], deleted: [])
-    XCTAssertEqual(tracker.turnaround(at: .init(date: at(800), elapsed: 800, metres: 2_900)), .ahead)
-    tracker.togglePause(at: at(800))
-
-    tracker.observe([sample(800, 825, metres: 100)], deleted: [])
-    let turnaround = HalfwayTracking.WorkoutReading(date: at(825), elapsed: 825, metres: 3_000)
-    XCTAssertEqual(tracker.turnaround(at: turnaround), .reached)
-    tracker.markAnnounced()
-    XCTAssertEqual(tracker.turnaround(at: turnaround), .ahead)
+    var tracking = trackingAfterDetour()
+    let outbound = HalfwayTracking.LegDistance(number: 0, metres: 1_900)
+    let detour = HalfwayTracking.LegDistance(number: 1, metres: 1_000)
+    XCTAssertFalse(tracking.hasReachedTurnaround(workoutMetres: 2_999, legs: [outbound, detour, .init(number: 2, metres: 99)]))
+    let legs = [outbound, detour, .init(number: 2, metres: 100)]
+    XCTAssertTrue(tracking.hasReachedTurnaround(workoutMetres: 3_000, legs: legs))
+    tracking.markAnnounced()
+    XCTAssertFalse(tracking.hasReachedTurnaround(workoutMetres: 3_000, legs: legs))
   }
 
-  func testNewMainRouteSamplesCannotSettleMissingDetour() {
-    var tracker = HalfwayTracking(goalMetres: 5_000, start: start)
-    tracker.observe([sample(0, 500, metres: 1_900)], deleted: [])
-    tracker.togglePause(at: at(500))
-    tracker.togglePause(at: at(800))
-    tracker.observe([sample(800, 980, metres: 600)], deleted: [])
+  func testNewMainRouteDistanceCannotCoverAnUnreportedDetour() {
+    let tracking = trackingAfterDetour()
+    let outbound = HalfwayTracking.LegDistance(number: 0, metres: 1_900)
+    let resumed = HalfwayTracking.LegDistance(number: 2, metres: 600)
+    XCTAssertFalse(tracking.hasReachedTurnaround(workoutMetres: 3_500, legs: [outbound, resumed]))
+    let incomplete = [outbound, .init(number: 1, metres: 0), resumed]
+    XCTAssertFalse(tracking.hasReachedTurnaround(workoutMetres: 3_500, legs: incomplete))
 
-    let reading = HalfwayTracking.WorkoutReading(date: at(980), elapsed: 980, metres: 3_500)
-    XCTAssertEqual(tracker.turnaround(at: reading), .awaitingDistance)
-    tracker.observe([sample(980, 1_250, metres: 1_000)], deleted: [])
-    XCTAssertEqual(tracker.turnaround(at: reading), .awaitingDistance)
-
-    tracker.observe([sample(500, 800, metres: 1_000)], deleted: [])
-    XCTAssertEqual(tracker.turnaround(at: reading), .reached)
+    // HealthKit has now attributed the full aggregate to the two activities.
+    let complete = [outbound, .init(number: 1, metres: 1_000), resumed]
+    XCTAssertTrue(tracking.hasReachedTurnaround(workoutMetres: 3_500, legs: complete))
   }
 
-  func testRecoveryUsesPauseTimestampAndReclassifiesPreviouslyObservedDistance() throws {
-    var tracker = HalfwayTracking(goalMetres: 5_000, start: start)
-    let firstLeg = sample(0, 600, metres: 2_400)
-    tracker.observe([firstLeg, sample(600, 620, metres: 100)], deleted: [])
-    let checkpoint = try JSONEncoder().encode(tracker)
+  func testStationaryDetourCountsAsZeroWhenAllWorkoutDistanceIsAttributed() {
+    let tracking = trackingAfterDetour()
+    let legs: [HalfwayTracking.LegDistance] = [
+      .init(number: 0, metres: 2_000),
+      .init(number: 1, metres: 0),
+      .init(number: 2, metres: 500),
+    ]
+    XCTAssertTrue(tracking.hasReachedTurnaround(workoutMetres: 2_500, legs: legs))
+  }
+
+  func testRetryCanSplitOneDetourAcrossTwoActivities() {
+    let tracking = trackingAfterDetour()
+    let legs: [HalfwayTracking.LegDistance] = [
+      .init(number: 0, metres: 1_900),
+      .init(number: 1, metres: 100),
+      .init(number: 1, metres: 900),
+      .init(number: 2, metres: 100),
+    ]
+    XCTAssertTrue(tracking.hasReachedTurnaround(workoutMetres: 3_000, legs: legs))
+  }
+
+  func testRecoveryPreservesPendingDetourUntilHealthKitConfirmsItsLeg() throws {
+    var tracking = HalfwayTracking(goalMetres: 5_000, start: start)
+    XCTAssertTrue(tracking.confirmLeg(0))
+    let detourStart = start.addingTimeInterval(600)
+    tracking.togglePause(at: detourStart)
+    let checkpoint = try JSONEncoder().encode(tracking)
     var recovered = try JSONDecoder().decode(HalfwayTracking.self, from: checkpoint)
 
-    let reading = HalfwayTracking.WorkoutReading(date: at(640), elapsed: 620, metres: 2_500)
-    XCTAssertEqual(recovered.turnaround(at: reading), .ahead, "Wait for the missing pause events")
-    recovered.recordWorkoutPauses([.init(date: at(620), paused: false), .init(date: at(600), paused: true)])
-    recovered.observe([firstLeg], deleted: [])
-    XCTAssertEqual(recovered.turnaround(at: reading), .ahead, "Exclude movement while the workout was paused")
-    recovered.observe([sample(620, 640, metres: 100)], deleted: [])
-    XCTAssertEqual(recovered.turnaround(at: reading), .reached)
+    XCTAssertTrue(recovered.paused)
+    XCTAssertEqual(recovered.pendingLeg?.date, detourStart)
+    XCTAssertFalse(recovered.confirmLeg(0))
+    XCTAssertFalse(recovered.hasReachedTurnaround(workoutMetres: 2_500, legs: [.init(number: 0, metres: 2_500)]))
+    XCTAssertTrue(recovered.confirmLeg(1))
+    XCTAssertTrue(recovered.paused)
+    XCTAssertNil(recovered.pendingLeg)
   }
 
-  func testAStationaryDetourDoesNotDelayTheTurnaround() {
-    var tracker = HalfwayTracking(goalMetres: 5_000, start: start)
-    tracker.togglePause(at: at(500))
-    tracker.togglePause(at: at(520))
-    tracker.observe([sample(0, 500, metres: 2_000), sample(520, 650, metres: 500)], deleted: [])
-    XCTAssertEqual(tracker.turnaround(at: .init(date: at(650), elapsed: 650, metres: 2_500)), .reached)
-  }
-
-  func testSampleSpanningBothTypesOfPauseIsSplitByTimestamp() {
-    var tracker = HalfwayTracking(goalMetres: 1_000, start: start)
-    tracker.togglePause(at: at(10))
-    tracker.togglePause(at: at(20))
-    tracker.observe([sample(0, 6, metres: 420), sample(6, 22, metres: 160)], deleted: [])
-    tracker.recordWorkoutPauses([.init(date: at(12), paused: true), .init(date: at(18), paused: false)])
-
-    // 60 m main route, 40 m detour and 60 m while the workout was paused.
-    let reading = HalfwayTracking.WorkoutReading(date: at(22), elapsed: 16, metres: 520)
-    XCTAssertEqual(tracker.turnaround(at: reading), .reached)
+  func testRecoveryPreservesAnAlreadyAnnouncedCue() throws {
+    var tracking = HalfwayTracking(goalMetres: 5_000, start: start)
+    XCTAssertTrue(tracking.confirmLeg(0))
+    let legs: [HalfwayTracking.LegDistance] = [.init(number: 0, metres: 2_500)]
+    XCTAssertTrue(tracking.hasReachedTurnaround(workoutMetres: 2_500, legs: legs))
+    tracking.markAnnounced()
+    let checkpoint = try JSONEncoder().encode(tracking)
+    let recovered = try JSONDecoder().decode(HalfwayTracking.self, from: checkpoint)
+    XCTAssertFalse(recovered.hasReachedTurnaround(workoutMetres: 2_500, legs: legs))
   }
 }
