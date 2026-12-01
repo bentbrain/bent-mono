@@ -41,6 +41,11 @@ private struct WorkoutView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
+        if let message = run.message {
+          Text(message).font(.footnote)
+        } else if let message = phone.message {
+          Text(message).font(.footnote)
+        }
         if let plan = run.plan {
           RunWorkoutView(run: run, plan: plan)
         } else if run.starting {
@@ -54,11 +59,7 @@ private struct WorkoutView: View {
         } else {
           Text("Open Fitness on iPhone").font(.headline)
         }
-        if let message = run.message {
-          Text(message).font(.footnote)
-        } else if let message = phone.message {
-          Text(message).font(.footnote)
-        } else if !phone.reachable, phone.snapshot?.scope != nil {
+        if run.message == nil, phone.message == nil, !phone.reachable, phone.snapshot?.scope != nil {
           Text("iPhone out of reach").font(.footnote).foregroundStyle(.secondary)
         }
       }
@@ -70,6 +71,9 @@ private struct WorkoutView: View {
     .onChange(of: scenePhase, initial: true) { previous, phase in
       run.setWatchForeground(phase == .active)
       if previous != phase, phase == .active { phone.refresh() }
+    }
+    .onChange(of: run.message) { _, message in
+      if let message { AccessibilityNotification.Announcement(message).post() }
     }
   }
 

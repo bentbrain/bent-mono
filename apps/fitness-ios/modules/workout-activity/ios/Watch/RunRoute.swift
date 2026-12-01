@@ -4,34 +4,66 @@ import HealthKit
 /// Records GPS only while this workout is active and writes it directly to HealthKit.
 @MainActor
 final class RunRoute: NSObject, CLLocationManagerDelegate {
+  enum Status: String {
+    case healthAccess = "Allow Workout Routes in Apple Health to save a map."
+    case locationAccess = "Allow location access to save a map."
+    case preciseLocation = "Turn on Precise Location to save a route."
+    case unavailable = "GPS route recording unavailable."
+    case waiting = "Waiting for GPS…"
+    case recording = "GPS route recording"
+  }
+
+  enum SaveResult: Equatable {
+    case saved, notRecorded, incomplete, pending
+  }
+
   private let manager = CLLocationManager()
-  private let builder: HKWorkoutRouteBuilder
+  private var builder: HKWorkoutRouteBuilder?
   private let isRunning: () -> Bool
   private let isForeground: () -> Bool
   private let didStartRecording: () -> Void
+  private let statusChanged: (Status) -> Void
   private var activeSince: Date?
   private var lastLocationAt: Date?
   private var insertion: Task<Void, Never>?
   private var insertionFailed = false
   private var permissionRequested = false
+  private var permissionWaiter: CheckedContinuation<Void, Never>?
+  private var permissionTimeout: Task<Void, Never>?
   private(set) var hasLocations: Bool
 
   init(
-    builder: HKWorkoutRouteBuilder,
     recoveredLocations: Bool,
     isRunning: @escaping () -> Bool,
     isForeground: @escaping () -> Bool,
-    didStartRecording: @escaping () -> Void
+    didStartRecording: @escaping () -> Void,
+    statusChanged: @escaping (Status) -> Void
   ) {
-    self.builder = builder
     self.isRunning = isRunning
     self.isForeground = isForeground
     self.didStartRecording = didStartRecording
+    self.statusChanged = statusChanged
     hasLocations = recoveredLocations
     super.init()
     manager.delegate = self
     manager.desiredAccuracy = kCLLocationAccuracyBest
     manager.allowsBackgroundLocationUpdates = true
+  }
+
+  func connect(_ builder: HKWorkoutRouteBuilder) {
+    self.builder = builder
+  }
+
+  func requestPermissionBeforeStart() async {
+    guard isForeground(), manager.authorizationStatus == .notDetermined else { return }
+    await withCheckedContinuation { continuation in
+      permissionWaiter = continuation
+      permissionTimeout = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        self?.completePermissionWait()
+      }
+      requestPermission()
+    }
   }
 
   func resume(at date: Date) {
@@ -49,22 +81,46 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   }
 
   func refreshRecording() {
-    guard activeSince != nil, isRunning() else {
+    guard builder != nil, activeSince != nil, isRunning() else {
       manager.stopUpdatingLocation()
       return
     }
     if locationAuthorized {
-      if isForeground() { manager.startUpdatingLocation() }
+      guard manager.accuracyAuthorization == .fullAccuracy else {
+        manager.stopUpdatingLocation()
+        statusChanged(.preciseLocation)
+        return
+      }
+      statusChanged(hasLocations ? .recording : .waiting)
+      manager.startUpdatingLocation()
       return
     }
     manager.stopUpdatingLocation()
+    statusChanged(.locationAccess)
+    requestPermission()
+  }
+
+  private func requestPermission() {
     guard isForeground(), manager.authorizationStatus == .notDetermined, !permissionRequested else { return }
     permissionRequested = true
     manager.requestWhenInUseAuthorization()
   }
 
+  private func completePermissionWait() {
+    permissionTimeout?.cancel()
+    permissionTimeout = nil
+    permissionWaiter?.resume()
+    permissionWaiter = nil
+  }
+
   nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-    MainActor.assumeIsolated { refreshRecording() }
+    MainActor.assumeIsolated {
+      if manager.authorizationStatus != .notDetermined {
+        permissionRequested = false
+        completePermissionWait()
+      }
+      refreshRecording()
+    }
   }
 
   nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -73,7 +129,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   }
 
   private func record(_ locations: [CLLocation]) {
-    guard let activeSince, locationAuthorized, isRunning() else { return }
+    guard let builder, let activeSince, locationAuthorized, isRunning() else { return }
     var accepted: [CLLocation] = []
     for location in locations.sorted(by: { $0.timestamp < $1.timestamp }) {
       guard location.timestamp >= activeSince, location.timestamp > (lastLocationAt ?? .distantPast),
@@ -90,6 +146,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
         try await builder.insertRouteData(accepted)
         if !hasLocations {
           hasLocations = true
+          statusChanged(.recording)
           didStartRecording()
         }
       } catch {
@@ -102,15 +159,14 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     await insertion?.value
   }
 
-  func finish(with workout: HKWorkout?) async -> Bool {
-    guard hasLocations else { return !insertionFailed }
-    // An unavailable workout object can still mean the workout was saved while locked.
-    guard let workout else { return false }
+  func finish(with workout: HKWorkout?) async -> SaveResult {
+    guard let builder, hasLocations else { return insertionFailed ? .incomplete : .notRecorded }
+    guard let workout else { return .pending }
     do {
       _ = try await builder.finishRoute(with: workout, metadata: nil)
-      return !insertionFailed
+      return insertionFailed ? .incomplete : .saved
     } catch {
-      return false
+      return .incomplete
     }
   }
 }

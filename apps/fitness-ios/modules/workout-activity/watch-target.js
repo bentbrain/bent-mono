@@ -154,7 +154,7 @@ function withWatchTarget(config, ketExpressions) {
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>NSHealthShareUsageDescription</key>
-  <string>Fitness reads running distance on Apple Watch to time run steps and coach your pace.</string>
+  <string>Fitness reads distance to coach your pace and finds saved workouts to attach their GPS routes.</string>
   <key>NSHealthUpdateUsageDescription</key>
   <string>Fitness saves runs, workout steps and recorded routes to Apple Health.</string>
   <key>NSLocationWhenInUseUsageDescription</key>

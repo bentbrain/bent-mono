@@ -14,6 +14,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   @Published private(set) var metres = 0.0
   @Published private(set) var paceFeedback: String?
   @Published private(set) var halfway: HalfwayTracking?
+  @Published private(set) var routeStatus: RunRoute.Status?
   @Published private(set) var progress = RunProgress()
   @Published var voice = UserDefaults.standard.object(forKey: "runVoice") as? Bool ?? true {
     didSet {
@@ -28,6 +29,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   private var route: RunRoute?
+  private var pendingRoutes: [String: RunRoute] = [:]
+  private var pendingRouteTask: Task<Void, Never>?
   private var watchForeground = false
   private var startedAt: Date?
   private let halfwayLegKey = "build.bent.fitness.halfwayLeg"
@@ -91,12 +94,15 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
     do {
       let workoutType = HKObjectType.workoutType()
-      try await health.requestAuthorization(toShare: [workoutType, routeType], read: [workoutType, distance, routeType])
+      try await health.requestAuthorization(toShare: [workoutType, routeType], read: [workoutType, distance])
       guard health.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
         message = "Allow Fitness to save workouts in Apple Health, then try again."
         return
       }
+      prepareRoute(recoveredLocations: false)
+      await route?.requestPermissionBeforeStart()
       guard run.isCurrent else {
+        route = nil
         message = "Open Fitness on iPhone to load today's run."
         return
       }
@@ -119,8 +125,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       workout.startActivity(with: start)
       try await live.beginCollection(at: start)
       guard session === workout, !saving else { return }
+      connectRoute(to: live)
       collecting = true
-      attachRoute(live, recoveredLocations: false)
       route?.resume(at: start)
       announceStep()
       startClock()
@@ -142,18 +148,36 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     return live
   }
 
-  private func attachRoute(_ live: HKLiveWorkoutBuilder, recoveredLocations: Bool) {
-    guard health.authorizationStatus(for: routeType) == .sharingAuthorized,
-      let routeBuilder = live.seriesBuilder(for: routeType) as? HKWorkoutRouteBuilder else { return }
-    route = RunRoute(builder: routeBuilder, recoveredLocations: recoveredLocations,
+  private func prepareRoute(recoveredLocations: Bool) {
+    guard health.authorizationStatus(for: routeType) == .sharingAuthorized else {
+      routeStatus = .healthAccess
+      return
+    }
+    route = RunRoute(recoveredLocations: recoveredLocations,
       isRunning: { [weak self] in self?.session?.state == .running && self?.pauseRequested == false },
       isForeground: { [weak self] in self?.watchForeground == true },
-      didStartRecording: { [weak self] in self?.saveCheckpoint() })
+      didStartRecording: { [weak self] in self?.saveCheckpoint() },
+      statusChanged: { [weak self] status in
+        if self?.routeStatus != status { self?.routeStatus = status }
+      })
+  }
+
+  private func connectRoute(to live: HKLiveWorkoutBuilder) {
+    guard let route else { return }
+    guard let routeBuilder = live.seriesBuilder(for: routeType) as? HKWorkoutRouteBuilder else {
+      self.route = nil
+      routeStatus = .unavailable
+      return
+    }
+    route.connect(routeBuilder)
   }
 
   func setWatchForeground(_ foreground: Bool) {
     watchForeground = foreground
-    if foreground { route?.refreshRecording() }
+    if foreground {
+      route?.refreshRecording()
+      finishPendingRoutes()
+    }
   }
 
   func recover() async {
@@ -188,13 +212,14 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       }
       lastInstructionSeconds = seconds
       collecting = true
-      attachRoute(live, recoveredLocations: saved?.routeHasLocations ?? false)
+      prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false)
+      connectRoute(to: live)
       saveCheckpoint()
       if workout.state == .ended || workout.state == .stopped {
         await saveWorkout(live, at: workout.endDate ?? Date())
       } else {
         if !paused { route?.resume(at: .now) }
-          startClock()
+        startClock()
       }
     } catch {
       message = "The run could not be recovered."
@@ -242,10 +267,12 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   func toggleHalfwayTracking() {
-    guard collecting, !saving, halfway?.announced == false, halfway?.pendingLeg == nil else { return }
+    guard collecting, !saving, !paused, !pauseRequested, session?.state == .running,
+      halfway?.announced == false, halfway?.pendingLeg == nil else { return }
     halfway?.togglePause(at: .now)
     saveCheckpoint()
     if let builder { updateHalfway(builder, workoutMetres: recordedDistance(builder)) }
+    WKInterfaceDevice.current().play(.click)
   }
 
   func finish() {
@@ -253,7 +280,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     saving = true
     clock?.cancel()
     route?.pause()
-    session?.end()
+    session?.stopActivity(with: .now)
   }
 
   func startFailed() {
@@ -370,37 +397,6 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
   }
 
-  private func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {
-    guard route?.hasLocations == true else { return nil }
-    if let identifier = builder.metadata[HKMetadataKeyExternalUUID] as? String { return identifier }
-    let identifier = UUID().uuidString
-    do {
-      try await builder.addMetadata([HKMetadataKeyExternalUUID: identifier])
-      return identifier
-    } catch {
-      // A directly returned workout can still take the route.
-      return nil
-    }
-  }
-
-  private func savedRouteWorkout(identifier: String) async -> HKWorkout? {
-    let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-      HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [identifier]),
-      HKQuery.predicateForObjects(from: HKSource.default()),
-      HKQuery.predicateForWorkouts(with: .running),
-    ])
-    let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
-    for _ in 0..<10 {
-      if let workout = try? await query.result(for: health).first { return workout }
-      do {
-        try await Task.sleep(for: .seconds(3))
-      } catch {
-        return nil
-      }
-    }
-    return nil
-  }
-
   private func saveWorkout(_ builder: HKLiveWorkoutBuilder, at date: Date) async {
     saving = true
     collecting = false
@@ -412,7 +408,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       saveCheckpoint()
     }
     let segmentsSaved = await saveSegments(builder)
-    let routeIdentifier = await routeWorkoutIdentifier(builder)
+    let routeIdentifier = route?.hasLocations == true ? await routeWorkoutIdentifier(builder) : nil
     do {
       try await builder.endCollection(at: date)
       var workout = try await builder.finishWorkout()
@@ -420,17 +416,22 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
         // Keep the route builder while HealthKit waits for the device to unlock.
         workout = await savedRouteWorkout(identifier: routeIdentifier)
       }
-      let routeSaved = await route?.finish(with: workout) ?? true
-      message = "Run saved to Apple Health."
-      if !segmentsSaved { message = "Run saved to Apple Health. Run steps could not be saved." }
-      if !routeSaved { message = (message ?? "") + " The GPS route could not be fully saved." }
-      WKInterfaceDevice.current().play(.success)
-      say("Run complete.")
+      var routeResult = await route?.finish(with: workout) ?? .notRecorded
+      if routeResult == .pending {
+        if let routeIdentifier, let route {
+          pendingRoutes[routeIdentifier] = route
+        } else {
+          routeResult = .incomplete
+        }
+      }
+      showSaveResult(segmentsSaved: segmentsSaved, routeResult: routeResult)
     } catch {
       builder.discardWorkout()
       message = "Apple Health could not save this run."
     }
+    if session?.state == .stopped { session?.end() }
     reset()
+    finishPendingRoutes()
   }
 
   private func reset() {
@@ -442,6 +443,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     builder = nil
     route?.pause()
     route = nil
+    routeStatus = nil
     plan = nil
     paceFeedback = nil
     halfway = nil
@@ -472,9 +474,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
         paused = workoutSession.state == .paused
         if fromState == .paused { halfwayLegRequested = false }
         if !paused { route?.resume(at: date) }
-      case .stopped:
-        route?.pause()
-      case .ended:
+      case .stopped, .ended:
         guard collecting, let builder else {
           if !saving { reset() }
           return
@@ -504,6 +504,62 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   ) {}
 }
 
+private extension RunWorkout {
+  func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {
+    guard route != nil else { return nil }
+    if let identifier = builder.metadata[HKMetadataKeyExternalUUID] as? String { return identifier }
+    let identifier = UUID().uuidString
+    do {
+      try await builder.addMetadata([HKMetadataKeyExternalUUID: identifier])
+      return identifier
+    } catch {
+      // A directly returned workout can still take the route.
+      return nil
+    }
+  }
+
+  func savedRouteWorkout(identifier: String) async -> HKWorkout? {
+    let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+      HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [identifier]),
+      HKQuery.predicateForObjects(from: HKSource.default()),
+      HKQuery.predicateForWorkouts(with: .running),
+    ])
+    let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
+    return try? await query.result(for: health).first
+  }
+
+  func finishPendingRoutes() {
+    guard watchForeground, pendingRouteTask == nil, !pendingRoutes.isEmpty else { return }
+    pendingRouteTask = Task { [weak self] in
+      guard let self else { return }
+      defer { pendingRouteTask = nil }
+      for (identifier, collector) in pendingRoutes {
+        guard let workout = await savedRouteWorkout(identifier: identifier) else { continue }
+        let result = await collector.finish(with: workout)
+        pendingRoutes.removeValue(forKey: identifier)
+        if plan == nil {
+          message = result == .saved ? "GPS route saved to Apple Health." : "The GPS route could not be fully saved."
+        }
+      }
+    }
+  }
+
+  func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult) {
+    var details = ["Run saved to Apple Health."]
+    if !segmentsSaved { details.append("Run steps could not be saved.") }
+    switch routeResult {
+    case .saved: details.append("GPS route saved.")
+    case .notRecorded: details.append("No GPS route was recorded.")
+    case .incomplete: details.append("The GPS route could not be fully saved.")
+    case .pending: details.append("Unlock your Watch and open Fitness to finish saving the GPS route.")
+    }
+    message = details.joined(separator: " ")
+    let fullySaved = segmentsSaved && routeResult == .saved
+    WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
+    say(fullySaved ? "Run complete." : "Run saved. Check your Watch for details.")
+  }
+}
+
 struct RunWorkoutView: View {
   @ObservedObject var run: RunWorkout
   let plan: RunPlan
@@ -511,6 +567,11 @@ struct RunWorkoutView: View {
 
   var body: some View {
     Text(plan.run.name).font(.headline).accessibilityAddTraits(.isHeader)
+    if run.paused {
+      Text("Run paused").font(.footnote)
+    } else if let status = run.routeStatus {
+      Text(status.rawValue).font(.footnote)
+    }
     if let step = run.step {
       Text("Step \(run.progress.index + 1) of \(plan.run.steps.count)").font(.footnote)
       Text(step.name).font(.headline)
@@ -519,8 +580,10 @@ struct RunWorkoutView: View {
         Text(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))
           .font(.system(.largeTitle, design: .rounded, weight: .semibold))
           .monospacedDigit()
+          .accessibilityLabel("\(spokenDuration(remaining)) remaining")
       } else {
         Text("\(remaining) m left").font(.title2).monospacedDigit()
+          .accessibilityLabel("\(remaining) metres remaining")
         if run.seconds >= 15, run.metres == 0 {
           Text("Waiting for running distance.").font(.footnote)
         }
@@ -529,6 +592,7 @@ struct RunWorkoutView: View {
         Text("\(Duration.seconds(Int(pace)).formatted(.time(pattern: .minuteSecond))) /km")
           .font(.footnote)
           .monospacedDigit()
+          .accessibilityLabel("\(spokenDuration(Int(pace))) per kilometre")
       }
     } else {
       if !plan.run.steps.isEmpty { Text("Run steps complete").font(.headline) }
@@ -541,17 +605,23 @@ struct RunWorkoutView: View {
       ProgressView("Saving run…")
     } else {
       Button(run.paused ? "Resume run" : "Pause run") { run.pauseOrResume() }
+        .accessibilityHint("Pauses or resumes the workout, steps and GPS recording.")
       if run.progress.index + 1 < plan.run.steps.count {
         Button("Next step") { run.nextStep() }.disabled(run.paused)
       }
       if let halfway = run.halfway {
+        Divider()
         if halfway.announced {
           Text("Halfway reached").font(.footnote)
         } else {
           Button(halfway.paused ? "Resume halfway tracking" : "Pause halfway tracking") {
             run.toggleHalfwayTracking()
           }
-          .disabled(halfway.pendingLeg != nil)
+          .disabled(run.paused || halfway.pendingLeg != nil)
+          .accessibilityHint("Changes the turnaround count while your workout keeps recording.")
+          if halfway.paused && !run.paused {
+            Text("Detour in progress. Workout recording continues.").font(.footnote)
+          }
         }
       }
       Button("Finish run", role: .destructive) { confirmFinish = true }
@@ -560,5 +630,9 @@ struct RunWorkoutView: View {
         }
       Toggle("Spoken cues on iPhone", isOn: $run.voice)
     }
+  }
+
+  private func spokenDuration(_ seconds: Int) -> String {
+    Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
   }
 }
