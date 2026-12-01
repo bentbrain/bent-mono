@@ -628,6 +628,7 @@ test.skipIf(!configured)(
           revision: null,
           distanceKm: null,
           minutes: null,
+          planSessionId: null,
         },
       ]);
       return change.links([sample]);

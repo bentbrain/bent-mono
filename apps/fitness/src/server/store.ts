@@ -320,7 +320,7 @@ async function recordCustomExerciseDemand(
 /**
  * An Apple Health sample and the record it became, or matched when one
  * already existed. `date` and `revision` are the record's when they were
- * linked. Run links keep the Health run's distance and duration.
+ * linked. Run links keep the sample's measurements and validated session tag.
  */
 export type HealthLink = {
   sample: string;
@@ -330,6 +330,7 @@ export type HealthLink = {
   revision: number | null;
   distanceKm: number | null;
   minutes: number | null;
+  planSessionId: string | null;
 };
 export type HealthChange = AccountChange & {
   /** The links stored for these samples, by sample. */
@@ -337,7 +338,7 @@ export type HealthChange = AccountChange & {
   /** The links that point to any of these records. */
   linksTo(ids: string[]): Promise<HealthLink[]>;
   link(links: HealthLink[]): Promise<void>;
-  /** Points existing sample links at other records. */
+  /** Updates existing sample links, including tags received in a later sync. */
   relink(links: HealthLink[]): Promise<void>;
   /**
    * Holds this device key's enrollment row until the import commits, so a
@@ -367,6 +368,7 @@ const linkRow = z.object({
   record_revision: z.number().int().nullable(),
   distance_km: z.number().nullable(),
   minutes: z.number().nullable(),
+  plan_session_id: z.uuid().nullable(),
 });
 function linkOf(row: unknown): HealthLink {
   const r = linkRow.parse(row);
@@ -378,11 +380,12 @@ function linkOf(row: unknown): HealthLink {
     revision: r.record_revision,
     distanceKm: r.distance_km,
     minutes: r.minutes,
+    planSessionId: r.plan_session_id,
   };
 }
 /** Health import operations within an open transaction. Use `changeHealth` to run an import. */
 export function healthChange(sql: TransactionSql, owner: string): HealthChange {
-  const columns = sql`sample, record_id, to_char(record_date, 'YYYY-MM-DD') AS record_date, matched, record_revision, distance_km, minutes`;
+  const columns = sql`sample, record_id, to_char(record_date, 'YYYY-MM-DD') AS record_date, matched, record_revision, distance_km, minutes, plan_session_id`;
   return {
     ...accountChange(sql, owner),
     async links(samples) {
@@ -413,8 +416,9 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
         record_revision: l.revision,
         distance_km: l.distanceKm,
         minutes: l.minutes,
+        plan_session_id: l.planSessionId,
       }));
-      await sql`INSERT INTO ${relation(sql, "fitness_health_samples")} ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes")} ON CONFLICT DO NOTHING`;
+      await sql`INSERT INTO ${relation(sql, "fitness_health_samples")} ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes", "plan_session_id")} ON CONFLICT DO NOTHING`;
     },
     async holdDeviceKey(key) {
       const rows =
@@ -423,7 +427,7 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
     },
     async relink(links) {
       for (const l of links)
-        await sql`UPDATE ${relation(sql, "fitness_health_samples")} SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision} WHERE owner_id=${owner} AND sample=${l.sample}`;
+        await sql`UPDATE ${relation(sql, "fitness_health_samples")} SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision}, distance_km=${l.distanceKm}, minutes=${l.minutes}, plan_session_id=${l.planSessionId} WHERE owner_id=${owner} AND sample=${l.sample}`;
     },
   };
 }

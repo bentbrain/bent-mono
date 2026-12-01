@@ -224,6 +224,19 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "/api/contract requires the Health sample session tag migration before release",
+  async () => {
+    await database()`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
+    try {
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await applySchema(database());
+    }
+    expect((await handleContractStatus()).status).toBe(200);
+  },
+);
+
+test.skipIf(!configured)(
   "/api/contract requires the exercise demand migration before release",
   async () => {
     const sql = database();
@@ -1119,6 +1132,7 @@ test.skipIf(!configured)(
             revision: 1,
             distanceKm: null,
             minutes: null,
+            planSessionId: null,
           },
         ]);
       });

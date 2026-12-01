@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
   PRIMARY KEY (owner_id,id)
 );
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
--- that record's date and revision, and a run sample's distance and duration.
+-- that record's date and revision, and a run sample's measurements and plan tag.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   sample text NOT NULL,
@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id,sample)
 );
+ALTER TABLE {{schema}}.fitness_health_samples ADD COLUMN IF NOT EXISTS plan_session_id uuid;
 CREATE INDEX IF NOT EXISTS fitness_health_sample_record ON {{schema}}.fitness_health_samples(owner_id, record_id);
 -- Each enrollment attempt for an iPhone sync device, keyed by the ID Clerk
 -- verified for its one-time OAuth token and by the SHA-256 digest of the

@@ -195,6 +195,7 @@ async function decide(
         revision: null,
         distanceKm: null,
         minutes: null,
+        planSessionId: null,
         ...link,
       });
     }
@@ -228,22 +229,51 @@ async function decide(
     );
   });
   const pairs = new Map<string, RecordEntry>();
-  const moved: HealthLink[] = [];
+  const moved = new Map<string, HealthLink>();
   const displaced = new Set<string>();
   let savedRuns = 0;
   const settings = records.find(({ id }) => id === settingsId)?.data;
   const sessionIds = new Map<string, string>();
   const replacedLinks = new Set<string>();
   const reserved = new Set<string>();
-  const identified = new Map<string, { date: string; id: string }>();
-  for (const run of samples.runs) {
-    const id = run.planSessionId;
+  const receivedRuns = new Map(
+    samples.runs.map((run) => [runKey(run.start), run]),
+  );
+  type RunMetrics = { date: string; minutes: number; distanceKm: number };
+  const identified = new Map<string, RunMetrics & { id: string }>();
+  function identifyRun(sample: string, run: RunMetrics, id: string | null) {
     if (
       id &&
       settings?.kind === "settings" &&
       plannedSession(settings, run.date, id)?.type === "run"
     )
-      identified.set(runKey(run.start), { date: run.date, id });
+      identified.set(sample, { ...run, id });
+  }
+  for (const [sample, run] of receivedRuns) {
+    const link = links.get(sample);
+    identifyRun(
+      sample,
+      run,
+      run.planSessionId ??
+        (link?.date === run.date ? link.planSessionId : null),
+    );
+  }
+  // A page can supply the tag that disambiguates a run from an earlier page.
+  // Revisit the earlier import without adding an outcome for an absent sample.
+  const taggedDates = new Set([...identified.values()].map(({ date }) => date));
+  for (const link of toEntered) {
+    const { sample, date, minutes, distanceKm, planSessionId } = link;
+    if (
+      planSessionId &&
+      !link.matched &&
+      taggedDates.has(date) &&
+      !receivedRuns.has(sample) &&
+      minutes !== null &&
+      distanceKm !== null
+    ) {
+      identifyRun(sample, { date, minutes, distanceKm }, planSessionId);
+      links.set(sample, link);
+    }
   }
   // The same plan can be started more than once. Only consolidate a result
   // when one sample matches its recorded duration and distance, including
@@ -273,8 +303,7 @@ async function decide(
     candidatesByMetrics.set(metrics, candidates);
   }
   if (identified.size > 0) {
-    for (const run of samples.runs) {
-      const sample = runKey(run.start);
+    for (const [sample, run] of receivedRuns) {
       rememberCandidate(
         run.date,
         run.minutes,
@@ -295,18 +324,12 @@ async function decide(
     }
   }
   // Reuse an earlier import first when a plan has no result yet.
-  const runsForMatching = samples.runs
-    .filter(({ start }) => identified.has(runKey(start)))
-    .sort(
-      (first, second) =>
-        Number(links.has(runKey(second.start))) -
-        Number(links.has(runKey(first.start))),
-    );
-  for (const run of runsForMatching) {
-    const sample = runKey(run.start);
-    const id = identified.get(sample)?.id;
-    if (!id) continue;
-    const link = links.get(sample);
+  const runsForMatching = [...identified].sort(
+    ([first], [second]) => Number(links.has(second)) - Number(links.has(first)),
+  );
+  for (const [sample, run] of runsForMatching) {
+    const { id } = run;
+    let link = links.get(sample);
     const linked = link && live.get(link.recordId);
     // An owner's edit or removal takes precedence over later import metadata.
     if (
@@ -317,6 +340,11 @@ async function decide(
         linked.revision !== link.revision)
     )
       continue;
+    if (link && link.planSessionId !== id) {
+      link = { ...link, planSessionId: id };
+      moved.set(sample, link);
+      links.set(sample, link);
+    }
     const slot = `${run.date}:${id}`;
     const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
     const matchesMetrics = (data: { minutes: number; distanceKm: number }) =>
@@ -365,9 +393,9 @@ async function decide(
             matched: true,
           };
           links.set(sample, replacement);
-          moved.push(replacement);
+          moved.set(sample, replacement);
         } else {
-          pairs.set(run.start, existing);
+          pairs.set(sample, existing);
         }
         continue;
       }
@@ -391,10 +419,10 @@ async function decide(
         live.set(saved.id, saved);
         const replacement = { ...link, revision: saved.revision };
         links.set(sample, replacement);
-        moved.push(replacement);
+        moved.set(sample, replacement);
         continue;
       }
-      sessionIds.set(run.start, id);
+      sessionIds.set(sample, id);
     }
     if (link?.matched) {
       // A distance-only match did not identify this planned run. Keep the
@@ -438,7 +466,7 @@ async function decide(
       const record = j === null || j === undefined ? undefined : candidates[j];
       if (record) {
         if (record.id !== l.recordId)
-          moved.push({
+          moved.set(l.sample, {
             ...l,
             recordId: record.id,
             revision: record.revision,
@@ -460,7 +488,7 @@ async function decide(
       if (!saved) throw new Error("Expected the saved run.");
       savedRuns++;
       displaced.add(l.sample);
-      moved.push({
+      moved.set(l.sample, {
         ...l,
         recordId: saved.id,
         matched: false,
@@ -470,7 +498,7 @@ async function decide(
     today.forEach((run, k) => {
       const j = result[held.length + k];
       const record = j === null || j === undefined ? undefined : candidates[j];
-      if (record) pairs.set(run.start, record);
+      if (record) pairs.set(runKey(run.start), record);
     });
   }
   for (const run of samples.runs) {
@@ -491,7 +519,7 @@ async function decide(
       decisions.set(sample, earlier(link));
       continue;
     }
-    const existing = pairs.get(run.start);
+    const existing = pairs.get(sample);
     if (existing) {
       runs.push({
         date: run.date,
@@ -508,6 +536,7 @@ async function decide(
         revision: existing.revision,
         distanceKm: run.distanceKm,
         minutes: run.minutes,
+        planSessionId: identified.get(sample)?.id ?? null,
       });
       continue;
     }
@@ -519,8 +548,8 @@ async function decide(
           minutes: run.minutes,
           distanceKm: Math.round(run.distanceKm * 1000) / 1000,
           notes: "Apple Health",
-          ...(sessionIds.has(run.start)
-            ? { planSessionId: sessionIds.get(run.start) }
+          ...(sessionIds.has(sample)
+            ? { planSessionId: sessionIds.get(sample) }
             : {}),
         }),
       ),
@@ -529,8 +558,7 @@ async function decide(
     savedRuns++;
     runs.push({ date: run.date, start: run.start, status: "added" });
     decisions.set(sample, { result: "added", code: "new" });
-    const ledger = replacedLinks.has(sample) ? moved : added;
-    ledger.push({
+    const savedLink = {
       sample,
       recordId: saved.id,
       date: run.date,
@@ -538,9 +566,12 @@ async function decide(
       revision: saved.revision,
       distanceKm: run.distanceKm,
       minutes: run.minutes,
-    });
+      planSessionId: identified.get(sample)?.id ?? null,
+    };
+    if (replacedLinks.has(sample)) moved.set(sample, savedLink);
+    else added.push(savedLink);
   }
-  await change.relink(moved);
+  await change.relink([...moved.values()]);
   await change.link(added);
   return { weights, runs, savedRuns, decisions };
 }
