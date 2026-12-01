@@ -32,6 +32,10 @@ import type {
 import { customMovementSchema } from "@bent/fitness-contracts/custom";
 import type { CustomMovement } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
+import {
+  movedWeekDays,
+  weekActivityConflict,
+} from "@bent/fitness-contracts/week";
 import { z } from "zod";
 import type { TransactionSql } from "postgres";
 const rowSchema = z.object({
@@ -1247,6 +1251,25 @@ async function saveWithin(
     throw new StoreRuleError("Settings must remain available.");
   if (current && request.data && current.data.kind !== request.data.kind)
     throw new StoreRuleError("Record type cannot change.");
+  if (current?.data.kind === "settings" && request.data?.kind === "settings") {
+    const days = movedWeekDays(current.data, request.data);
+    if (days.length) {
+      // A workout or run has its own revision. The account lock makes this
+      // check and the settings write one decision, even across devices.
+      const [activity] = await sql`
+        SELECT 1 FROM ${t.records}
+        WHERE owner_id=${owner} AND deleted=false
+          AND data->>'kind' IN ('workout','run')
+          AND data->>'date' = ANY(${days}::text[])
+        LIMIT 1`;
+      if (activity)
+        return {
+          status: "conflict",
+          current,
+          reason: weekActivityConflict.reason,
+        };
+    }
+  }
   if (current?.data.kind === "workout" && current.data.finishedAt)
     throw new StoreRuleError("Completed workouts keep their original results.");
   await requirePlanWrite(sql, owner, request.id, request.data, current?.data);
