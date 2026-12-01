@@ -295,8 +295,12 @@ async function decide(
         ? stored.planSessionId
         : undefined;
     const tagged = identified.get(sample);
+    const previousTag =
+      link?.date === date ? (link.planSessionId ?? undefined) : undefined;
     const planSessionId =
-      recordedSession ?? (tagged?.date === date ? tagged.id : undefined);
+      recordedSession ??
+      (tagged?.date === date ? tagged.id : undefined) ??
+      previousTag;
     const metrics = runMetrics(date, minutes, distanceKm);
     const candidates = candidatesByMetrics.get(metrics) ?? [];
     candidates.push({ sample, planSessionId });
@@ -331,20 +335,21 @@ async function decide(
     const { id } = run;
     let link = links.get(sample);
     const linked = link && live.get(link.recordId);
-    // An owner's edit or removal takes precedence over later import metadata.
+    // A tag is tied to the live record's date and existing assignment.
     if (
       link &&
       (linked?.data.kind !== "run" ||
         linked.data.date !== run.date ||
-        linked.data.planSessionId !== undefined ||
-        linked.revision !== link.revision)
+        linked.data.planSessionId !== undefined)
     )
       continue;
+    // Keep a valid tag for later pages, including after the owner edits the run.
     if (link && link.planSessionId !== id) {
       link = { ...link, planSessionId: id };
       moved.set(sample, link);
       links.set(sample, link);
     }
+    if (link && linked?.revision !== link.revision) continue;
     const slot = `${run.date}:${id}`;
     const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
     const matchesMetrics = (data: { minutes: number; distanceKm: number }) =>

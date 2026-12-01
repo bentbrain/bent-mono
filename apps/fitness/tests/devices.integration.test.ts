@@ -3033,6 +3033,11 @@ describe("device import", () => {
     async () => {
       const days = [
         {
+          date: "2026-10-16",
+          extraId: crypto.randomUUID(),
+          initial: "split-edited",
+        },
+        {
           date: "2026-10-23",
           extraId: crypto.randomUUID(),
           initial: "split-new",
@@ -3053,7 +3058,7 @@ describe("device import", () => {
       try {
         await applySchema(database());
         await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
-        const settings = defaultSettings("2026-10-23", timezone);
+        const settings = defaultSettings("2026-10-16", timezone);
         const saved = await saveRecord(owner, {
           operationId: crypto.randomUUID(),
           id: settingsId,
@@ -3105,7 +3110,7 @@ describe("device import", () => {
             ...workout,
             planSessionId: planned[index]?.planSessionId,
           }));
-          const split = initial === "split" || initial === "split-new";
+          const split = initial.startsWith("split");
           const samples = workouts.map(
             ({ start }) => "run:" + new Date(start).toISOString(),
           );
@@ -3139,7 +3144,28 @@ describe("device import", () => {
             { code: "matched_existing" },
             { code: "matched_existing" },
           ];
+          let editedImportId: string | undefined;
           if (split) {
+            const [firstSample] = samples;
+            if (!firstSample) throw new Error("Expected a Health sample.");
+            if (initial === "split-edited") {
+              const links = await store.changeHealth(owner, (change) =>
+                change.links([firstSample]),
+              );
+              const imported = (await loadRecords(owner)).find(
+                ({ id }) => id === links.get(firstSample)?.recordId,
+              );
+              if (imported?.data.kind !== "run")
+                throw new Error("Expected the imported run.");
+              const updated = await saveRecord(owner, {
+                operationId: crypto.randomUUID(),
+                id: imported.id,
+                revision: imported.revision,
+                data: { ...imported.data, notes: "Edited after import" },
+              });
+              expect(updated.status).toBe("saved");
+              editedImportId = imported.id;
+            }
             const first = await post(key, {
               data: { workouts: tagged.slice(0, 1) },
             });
@@ -3148,8 +3174,6 @@ describe("device import", () => {
                 { code: initial === "split-new" ? "new" : "already_imported" },
               ],
             });
-            const [firstSample] = samples;
-            if (!firstSample) throw new Error("Expected a Health sample.");
             const pending = await store.changeHealth(owner, (change) =>
               change.links([firstSample]),
             );
@@ -3169,19 +3193,33 @@ describe("device import", () => {
           const runs = (await loadRecords(owner)).filter(
             ({ data }) => data.kind === "run" && data.date === date,
           );
-          expect(runs.map(({ id }) => id).sort()).toEqual(
-            planned.map(({ id }) => id).sort(),
-          );
+          const plannedIds = planned.map(({ id }) => id);
+          const expectedIds = editedImportId
+            ? [...plannedIds, editedImportId]
+            : [...plannedIds];
+          expect(runs.map(({ id }) => id).sort()).toEqual(expectedIds.sort());
+          if (editedImportId)
+            expect(runs.find(({ id }) => id === editedImportId)?.data).toEqual({
+              kind: "run",
+              date,
+              distanceKm: 5,
+              minutes: 25,
+              notes: "Edited after import",
+            });
           const links = await store.changeHealth(owner, (change) =>
             change.links(samples),
           );
           expect(samples.map((sample) => links.get(sample)?.recordId)).toEqual(
-            planned.map(({ id }) => id),
+            editedImportId ? [editedImportId, plannedIds[1]] : plannedIds,
           );
           const replay = await post(key, {
             data: { workouts: [...batch].reverse() },
           });
-          expect(await replay.json()).toMatchObject({ outcomes: matching });
+          expect(await replay.json()).toMatchObject({
+            outcomes: editedImportId
+              ? [{ code: "matched_existing" }, { code: "already_imported" }]
+              : matching,
+          });
         }
       } finally {
         await separate.drop();
