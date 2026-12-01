@@ -235,7 +235,7 @@ async function decide(
   const sessionIds = new Map<string, string>();
   const replacedLinks = new Set<string>();
   const reserved = new Set<string>();
-  const identified = new Map<string, string>();
+  const identified = new Map<string, { date: string; id: string }>();
   for (const run of samples.runs) {
     const id = run.planSessionId;
     if (
@@ -243,7 +243,7 @@ async function decide(
       settings?.kind === "settings" &&
       plannedSession(settings, run.date, id)?.type === "run"
     )
-      identified.set(run.start, id);
+      identified.set(runKey(run.start), { date: run.date, id });
   }
   // The same plan can be started more than once. Only consolidate a result
   // when one sample matches its recorded duration and distance, including
@@ -253,45 +253,59 @@ async function decide(
     { sample: string; planSessionId: string | undefined }[]
   >();
   function rememberCandidate(
-    metrics: string,
+    date: string,
+    minutes: number,
+    distanceKm: number,
     sample: string,
-    planSessionId: string | undefined,
+    link: HealthLink | undefined,
   ) {
+    const stored = link && live.get(link.recordId)?.data;
+    const recordedSession =
+      stored?.kind === "run" && stored.date === date
+        ? stored.planSessionId
+        : undefined;
+    const tagged = identified.get(sample);
+    const planSessionId =
+      recordedSession ?? (tagged?.date === date ? tagged.id : undefined);
+    const metrics = runMetrics(date, minutes, distanceKm);
     const candidates = candidatesByMetrics.get(metrics) ?? [];
     candidates.push({ sample, planSessionId });
     candidatesByMetrics.set(metrics, candidates);
   }
   if (identified.size > 0) {
-    for (const run of samples.runs)
+    for (const run of samples.runs) {
+      const sample = runKey(run.start);
       rememberCandidate(
-        runMetrics(run.date, run.minutes, run.distanceKm),
-        runKey(run.start),
-        identified.get(run.start),
+        run.date,
+        run.minutes,
+        run.distanceKm,
+        sample,
+        links.get(sample),
       );
+    }
     for (const link of toEntered) {
       if (link.minutes === null || link.distanceKm === null) continue;
-      const data = live.get(link.recordId)?.data;
       rememberCandidate(
-        runMetrics(link.date, link.minutes, link.distanceKm),
+        link.date,
+        link.minutes,
+        link.distanceKm,
         link.sample,
-        data?.kind === "run" && data.date === link.date
-          ? data.planSessionId
-          : undefined,
+        link,
       );
     }
   }
   // Reuse an earlier import first when a plan has no result yet.
   const runsForMatching = samples.runs
-    .filter(({ start }) => identified.has(start))
+    .filter(({ start }) => identified.has(runKey(start)))
     .sort(
       (first, second) =>
         Number(links.has(runKey(second.start))) -
         Number(links.has(runKey(first.start))),
     );
   for (const run of runsForMatching) {
-    const id = identified.get(run.start);
-    if (!id) continue;
     const sample = runKey(run.start);
+    const id = identified.get(sample)?.id;
+    if (!id) continue;
     const link = links.get(sample);
     const linked = link && live.get(link.recordId);
     // An owner's edit or removal takes precedence over later import metadata.
@@ -390,13 +404,13 @@ async function decide(
       replacedLinks.add(sample);
     }
   }
-  const exactSamples = new Set([...identified.keys()].map(runKey));
-  const unlinked = samples.runs.filter(
-    ({ start }) => !links.has(runKey(start)) && !identified.has(start),
-  );
+  const unlinked = samples.runs.filter(({ start }) => {
+    const sample = runKey(start);
+    return !links.has(sample) && !identified.has(sample);
+  });
   for (const date of new Set(unlinked.map((r) => r.date))) {
     const held = movable.filter(
-      (l) => l.date === date && !exactSamples.has(l.sample),
+      (l) => l.date === date && !identified.has(l.sample),
     );
     // A result assigned to a session is only available to the plan-aware pass.
     // This also holds when untagged samples arrive before the Watch metadata.
