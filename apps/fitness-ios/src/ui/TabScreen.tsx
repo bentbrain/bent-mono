@@ -5,10 +5,11 @@ import { useNavigation } from "@react-navigation/native";
 import type { ParamListBase } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import { SafeAreaListener } from "react-native-safe-area-context";
 import { liquidGlass } from "./glass";
 import { haptic } from "./haptics";
 import { Ket } from "./Ket";
@@ -37,29 +38,7 @@ function PageTitle({
   onLayout?: (event: LayoutChangeEvent) => void;
   onPress?: () => void;
 }) {
-  const content = (
-    <>
-      <Ket expression={expression} motion={motion} continuous size={compact ? 24 : 48} />
-      <AppText
-        textRole={compact ? "headline" : "display"}
-        weight="bold"
-        accessibilityRole="header"
-        accessibilityHint={onPress ? "Scrolls to the top" : undefined}
-        accessibilityActions={onPress ? [{ name: "activate", label: "Scroll to top" }] : undefined}
-        onAccessibilityAction={
-          onPress
-            ? ({ nativeEvent }) => {
-                if (nativeEvent.actionName === "activate") onPress();
-              }
-            : undefined
-        }
-        className="shrink"
-        numberOfLines={compact ? 1 : undefined}
-      >
-        {title}
-      </AppText>
-    </>
-  );
+  const [pressed, setPressed] = useState(false);
 
   if (compact && onPress) {
     return (
@@ -68,9 +47,12 @@ function PageTitle({
         accessible={false}
         hitSlop={8}
         onPress={onPress}
+        onPressIn={() => setPressed(true)}
+        onPressOut={() => setPressed(false)}
         className={cn(
-          "relative flex-row items-center gap-1.5 rounded-full active:opacity-70",
+          "relative flex-row items-center gap-1.5 rounded-full",
           liquidGlass ? "h-9 px-3.5" : "h-8 px-2",
+          pressed && "opacity-70",
         )}
       >
         {liquidGlass ? (
@@ -83,7 +65,23 @@ function PageTitle({
             />
           </Host>
         ) : null}
-        {content}
+        <Ket expression={expression} motion={motion} continuous size={24} />
+        <Pressable
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          accessibilityHint="Scrolls to the top"
+          hitSlop={8}
+          onPress={onPress}
+          onAccessibilityTap={onPress}
+          onPressIn={() => setPressed(true)}
+          onPressOut={() => setPressed(false)}
+          className="shrink"
+        >
+          <AppText textRole="headline" weight="bold" className="shrink" numberOfLines={1}>
+            {title}
+          </AppText>
+        </Pressable>
       </Pressable>
     );
   }
@@ -94,7 +92,16 @@ function PageTitle({
       testID={compact ? "compact-page-title" : "page-title"}
       onLayout={onLayout}
     >
-      {content}
+      <Ket expression={expression} motion={motion} continuous size={compact ? 24 : 48} />
+      <AppText
+        textRole={compact ? "headline" : "display"}
+        weight="bold"
+        accessibilityRole="header"
+        className="shrink"
+        numberOfLines={compact ? 1 : undefined}
+      >
+        {title}
+      </AppText>
     </View>
   );
 }
@@ -109,7 +116,12 @@ export function TabScreen({
   ...props
 }: Omit<
   ComponentProps<typeof Screen>,
-  "onScroll" | "scrollEventThrottle" | "onScrollEndDrag" | "onMomentumScrollEnd" | "scrollToOverflowEnabled"
+  | "onScroll"
+  | "scrollEventThrottle"
+  | "onScrollBeginDrag"
+  | "onScrollEndDrag"
+  | "onMomentumScrollEnd"
+  | "scrollToOverflowEnabled"
 > & {
   title: string;
   expression?: KetExpression;
@@ -118,6 +130,8 @@ export function TabScreen({
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const headerHeight = useHeaderHeight();
   const scroll = useRef<ScrollHandle>(null);
+  const safeAreaTop = useRef<number | null>(null);
+  const contentInsetTop = useRef(props.contentInset?.top ?? 0);
   const offset = useRef(-Infinity);
   const titleGroupTop = useRef(Infinity);
   const titleBottom = useRef(Infinity);
@@ -131,9 +145,25 @@ export function TabScreen({
     [scrollRef],
   );
 
+  const updateTitle = useCallback(() => {
+    const top = safeAreaTop.current ?? headerHeight;
+    // The transparent native header covers the first `top` points of the scroll view.
+    setCompact(offset.current + top >= titleGroupTop.current + titleBottom.current);
+  }, [headerHeight]);
+
+  useEffect(() => {
+    if (!props.refreshing) contentInsetTop.current = props.contentInset?.top ?? 0;
+  }, [props.refreshing, props.contentInset?.top]);
+
+  useEffect(() => {
+    updateTitle();
+  }, [updateTitle]);
+
   const scrollToTop = useCallback(() => {
     haptic("selection");
-    scroll.current?.scrollTo({ y: -headerHeight, animated: true });
+    // UIKit's resting top offset is -adjustedContentInset.top (safeAreaInsets.top + contentInset.top).
+    const topInset = (safeAreaTop.current ?? headerHeight) + contentInsetTop.current;
+    scroll.current?.scrollTo({ y: -topInset, animated: true });
   }, [headerHeight]);
 
   useLayoutEffect(() => {
@@ -144,45 +174,49 @@ export function TabScreen({
     });
   }, [navigation, compact, title, expression, scrollToTop]);
 
-  function updateTitle() {
-    // The transparent native header covers the first headerHeight points of the scroll view.
-    setCompact(offset.current + headerHeight >= titleGroupTop.current + titleBottom.current);
-  }
-
   function recordScroll({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
     offset.current = nativeEvent.contentOffset.y;
+    contentInsetTop.current = nativeEvent.contentInset.top;
     updateTitle();
   }
 
   return (
-    <Screen
-      {...props}
-      scrollRef={setScrollRef}
-      scrollToOverflowEnabled
-      scrollEventThrottle={32}
-      onScroll={recordScroll}
-      onScrollEndDrag={recordScroll}
-      onMomentumScrollEnd={recordScroll}
+    <SafeAreaListener
+      onChange={({ insets }) => {
+        safeAreaTop.current = insets.top;
+        updateTitle();
+      }}
     >
-      <View
-        className="gap-1"
-        onLayout={({ nativeEvent: { layout } }) => {
-          titleGroupTop.current = layout.y;
-          updateTitle();
-        }}
+      <Screen
+        {...props}
+        scrollRef={setScrollRef}
+        scrollToOverflowEnabled
+        scrollEventThrottle={32}
+        onScroll={recordScroll}
+        onScrollBeginDrag={recordScroll}
+        onScrollEndDrag={recordScroll}
+        onMomentumScrollEnd={recordScroll}
       >
-        <PageTitle
-          title={title}
-          expression={expression}
-          motion={!compact}
+        <View
+          className="gap-1"
           onLayout={({ nativeEvent: { layout } }) => {
-            titleBottom.current = layout.y + layout.height;
+            titleGroupTop.current = layout.y;
             updateTitle();
           }}
-        />
-        {subtitle}
-      </View>
-      {children}
-    </Screen>
+        >
+          <PageTitle
+            title={title}
+            expression={expression}
+            motion={!compact}
+            onLayout={({ nativeEvent: { layout } }) => {
+              titleBottom.current = layout.y + layout.height;
+              updateTitle();
+            }}
+          />
+          {subtitle}
+        </View>
+        {children}
+      </Screen>
+    </SafeAreaListener>
   );
 }

@@ -53,9 +53,9 @@ final class ScreenTourTests: XCTestCase {
   }
 
   private func assertTitleHasKet(
-    _ title: String, in row: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    _ title: String, in row: XCUIElement, isButton: Bool = false, file: StaticString = #filePath, line: UInt = #line
   ) {
-    let heading = row.staticTexts[title]
+    let heading = isButton ? row.buttons[title] : row.staticTexts[title]
     let art = row.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
     XCTAssertTrue(heading.waitForExistence(timeout: 5), "The \(title) heading is missing.", file: file, line: line)
@@ -380,7 +380,9 @@ final class ScreenTourTests: XCTestCase {
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
     assertHeaderHasNoKet(control: "sync-status")
-    assertTitleHasKet("Your week", in: element("page-title"))
+    let weekTitle = element("page-title")
+    assertTitleHasKet("Your week", in: weekTitle)
+    let initialTitleTop = weekTitle.frame.minY
     let cardKet = element("day-panel").descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
     XCTAssertFalse(cardKet.exists, "Ket appears in the Today card.")
@@ -389,14 +391,14 @@ final class ScreenTourTests: XCTestCase {
     let weekBar = app.navigationBars.containing(.any, identifier: "sync-status").firstMatch
     let compactWeek = weekBar.descendants(matching: .any)["compact-page-title"].firstMatch
     week.swipeUp()
-    assertTitleHasKet("Your week", in: compactWeek)
+    assertTitleHasKet("Your week", in: compactWeek, isButton: true)
     capture("header-week-scrolled")
-    compactWeek.tap()
-    XCTAssertTrue(
-      compactWeek.waitForNonExistence(timeout: 5),
-      "Tapping the compact Week title should scroll back to the top."
-    )
-    assertTitleHasKet("Your week", in: element("page-title"))
+    compactWeek.buttons["Your week"].tap()
+    XCTAssertTrue(compactWeek.waitForNonExistence(timeout: 5), "Tapping the compact Week title should scroll to top.")
+    assertTitleHasKet("Your week", in: weekTitle)
+    let atTop = NSPredicate { _, _ in abs(weekTitle.frame.minY - initialTitleTop) <= 4 }
+    let settled = XCTNSPredicateExpectation(predicate: atTop, object: weekTitle)
+    XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed, "Week title should return to top.")
 
     openTab("Food")
     let addFood = assertHeaderHasNoKet(control: "food-add")
@@ -405,7 +407,7 @@ final class ScreenTourTests: XCTestCase {
     app.scrollViews["screen-food"].swipeUp()
     let foodBar = app.navigationBars.containing(.any, identifier: "food-add").firstMatch
     let compactFood = foodBar.descendants(matching: .any)["compact-page-title"].firstMatch
-    assertTitleHasKet("Food", in: compactFood)
+    assertTitleHasKet("Food", in: compactFood, isButton: true)
     capture("header-food-scrolled")
     guard addFood.exists else { return }
     addFood.tap()
