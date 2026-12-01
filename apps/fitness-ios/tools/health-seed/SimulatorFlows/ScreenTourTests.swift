@@ -391,8 +391,12 @@ final class ScreenTourTests: XCTestCase {
     week.swipeUp()
     assertTitleHasKet("Your week", in: compactWeek)
     capture("header-week-scrolled")
-    week.swipeDown(velocity: .fast)
-    XCTAssertTrue(compactWeek.waitForNonExistence(timeout: 5), "The compact Week title should disappear at the top.")
+    compactWeek.tap()
+    XCTAssertTrue(
+      compactWeek.waitForNonExistence(timeout: 5),
+      "Tapping the compact Week title should scroll back to the top."
+    )
+    assertTitleHasKet("Your week", in: element("page-title"))
 
     openTab("Food")
     let addFood = assertHeaderHasNoKet(control: "food-add")
