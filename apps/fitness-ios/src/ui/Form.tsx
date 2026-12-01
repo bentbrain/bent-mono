@@ -1,8 +1,8 @@
 import { DatePicker, Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
 import { datePickerStyle, labelsHidden, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { View } from "react-native";
-import type { TextInputProps } from "react-native";
+import type { TextInputInstance, TextInputProps } from "react-native";
 import { haptic } from "./haptics";
 import { AppText, AppTextInput } from "./Text";
 import { cn } from "./typography";
@@ -46,11 +46,18 @@ export function TextField({
   hint,
   error,
   className,
+  inputRef,
   ...props
-}: TextInputProps & { label: string; hint?: string; error?: string | null; className?: string }) {
+}: TextInputProps & {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  className?: string;
+  inputRef?: Ref<TextInputInstance>;
+}) {
   return (
     <Field label={label} hint={hint} error={error} className={className}>
-      <AppTextInput accessibilityLabel={label} {...props} />
+      <AppTextInput ref={inputRef} accessibilityLabel={label} {...props} />
     </Field>
   );
 }

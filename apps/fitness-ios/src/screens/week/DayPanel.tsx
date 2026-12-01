@@ -1,4 +1,4 @@
-import { runCopy, runningContract, runStepCount } from "@bent/fitness-contracts/running";
+import { formatRunSummaryStats, runCopy, runningContract, runTimeline } from "@bent/fitness-contracts/running";
 import { sessionName } from "@bent/fitness-contracts/week";
 import { View } from "react-native";
 import { effectivePrescription, formatDate, nextSession, sessionMinutes } from "@bent/fitness-contracts/domain";
@@ -12,6 +12,7 @@ import { recordedText } from "./logic";
 import type { DayInfo } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, ResumePanel, stateTone } from "./parts";
+import { RunTimelineBar } from "./RunTimeline";
 import type { useStartWorkout } from "./useStartWorkout";
 
 function Body({ children }: { children: string }) {
@@ -127,19 +128,36 @@ export function DayPanel({
               {day < today ? <Body>Not recorded. Open the plan to log it for this date or do it today.</Body> : null}
             </>
           ) : plan.type === "run" ? (
-            <>
-              <Body>{plan.run ? runStepCount(plan.run) : runCopy.easy}</Body>
-              <Button
-                label={
-                  plan.run || day > today || (day === today && sync.storedContract >= runningContract)
-                    ? "View run plan"
-                    : "Record run"
-                }
-                icon="figure.run"
-                onPress={() => openRun(day)}
-                testID="record-run"
-              />
-            </>
+            (() => {
+              const timeline = plan.run ? runTimeline(plan.run) : undefined;
+              const stats = timeline ? formatRunSummaryStats(timeline) : "";
+              return (
+                <>
+                  {timeline ? (
+                    <View className="gap-2">
+                      {stats ? (
+                        <AppText textRole="footnote" tone="muted">
+                          {stats}
+                        </AppText>
+                      ) : null}
+                      <RunTimelineBar timeline={timeline} size="compact" showFormula />
+                    </View>
+                  ) : (
+                    <Body>{runCopy.easy}</Body>
+                  )}
+                  <Button
+                    label={
+                      plan.run || day > today || (day === today && sync.storedContract >= runningContract)
+                        ? "View run plan"
+                        : "Record run"
+                    }
+                    icon="figure.run"
+                    onPress={() => openRun(day)}
+                    testID="record-run"
+                  />
+                </>
+              );
+            })()
           ) : (
             <>
               <Body>

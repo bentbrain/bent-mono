@@ -4354,6 +4354,155 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await expect(page.getByText("Written by your assistant")).toBeVisible();
 });
 
+test("a running proposal separates dated blocks from ongoing weekly runs and renders interactive run timelines", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 900 });
+  const owner = await ownerId(page);
+  const current = (await records(page)).find((r) => r.id === settingsId)?.data;
+  if (current?.kind !== "settings") throw Error("Missing settings");
+  const today = localDate(current.timezone);
+  const weekStart = mondayOf(today);
+  const firstUpcoming = (offset: number) => {
+    const candidate = addDays(weekStart, offset);
+    return candidate < today ? addDays(candidate, 7) : candidate;
+  };
+  const w1Tue = firstUpcoming(1);
+  const w1Sat = firstUpcoming(5);
+  const w2Tue = addDays(w1Tue, 7);
+  const w2Sat = addDays(w1Sat, 7);
+  const intervals = {
+    name: "400m Speed Intro",
+    steps: [
+      {
+        name: "Warm up",
+        metric: "time" as const,
+        target: 600,
+        pace: { fast: 360, slow: 390 },
+      },
+      {
+        name: "Fast",
+        metric: "distance" as const,
+        target: 400,
+        pace: { fast: 250, slow: 260 },
+      },
+      {
+        name: "Jog recovery",
+        metric: "time" as const,
+        target: 90,
+        pace: { fast: 405, slow: 435 },
+      },
+      {
+        name: "Fast",
+        metric: "distance" as const,
+        target: 400,
+        pace: { fast: 250, slow: 260 },
+      },
+      {
+        name: "Cool down",
+        metric: "time" as const,
+        target: 480,
+        pace: { fast: 375, slow: 405 },
+      },
+    ],
+  };
+  const easyBase = {
+    name: "Weekend Aerobic Base",
+    steps: [
+      {
+        name: "Easy aerobic",
+        metric: "time" as const,
+        target: 1800,
+        pace: { fast: 350, slow: 375 },
+      },
+    ],
+  };
+  const maintenanceTempo = {
+    name: "Maintenance Tempo",
+    steps: [
+      {
+        name: "Warm up",
+        metric: "time" as const,
+        target: 600,
+        pace: { fast: 360, slow: 390 },
+      },
+      {
+        name: "Steady tempo",
+        metric: "time" as const,
+        target: 1200,
+        pace: { fast: 280, slow: 295 },
+      },
+      {
+        name: "Cool down",
+        metric: "time" as const,
+        target: 480,
+        pace: { fast: 375, slow: 405 },
+      },
+    ],
+  };
+  const plan = storePlan({
+    summary: "Two-week 5K build followed by repeating maintenance runs.",
+    goal: "Run a faster 5K this season",
+    weeklyRuns: { Tuesday: maintenanceTempo, Saturday: easyBase },
+    datedRuns: {
+      [w1Tue]: intervals,
+      [w1Sat]: intervals,
+      [w2Tue]: intervals,
+      [w2Sat]: easyBase,
+    },
+  });
+  await withDatabase(
+    (sql, t) =>
+      sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)})`,
+  );
+  await page.goto("/proposal");
+  await expect(
+    page.getByRole("heading", { name: /[23]-week run block/i }),
+  ).toBeVisible();
+  await expect(page.locator(".proposal-handoff")).toContainText(
+    "nothing doubles up",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Ongoing repeating runs" }),
+  ).toBeVisible();
+  // Weekly runs are shown in the ongoing phase, not duplicated as walls of text in Also changes.
+  await expect(page.locator(".proposal-changes")).toContainText(
+    "Run a faster 5K this season",
+  );
+  await expect(page.locator(".proposal-changes")).not.toContainText(
+    "Every Tuesday",
+  );
+  // Clicking a segment in the horizontal run timeline reveals step readout details.
+  const firstSegment = page
+    .locator(".proposal-week-stack .run-timeline-seg")
+    .nth(1);
+  await firstSegment.click();
+  await expect(
+    page.locator(".proposal-week-stack .run-timeline-readout"),
+  ).toContainText("4:10–4:20 /km");
+  // Switching to the desktop Calendar view renders the matrix and inline inspector.
+  await page.getByRole("button", { name: "Calendar" }).click();
+  await expect(page.locator(".proposal-calendar")).toBeVisible();
+  await expect(page.locator(".proposal-calendar-inspector")).toContainText(
+    "400m Speed Intro",
+  );
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  // Week DayPanel and RunScreen both display the shared RunTimeline bar.
+  await page.goto(`/?date=${w1Tue}`);
+  await expect(
+    page.locator(".day-run-preview .run-timeline-bar"),
+  ).toBeVisible();
+  await page.goto(`/run?date=${w1Tue}`);
+  await expect(
+    page.locator(".run-steps-block .run-timeline-bar"),
+  ).toBeVisible();
+  await expect(page.locator(".run-group-list")).toContainText(
+    "2 × Fast 400 m (Jog recovery 90 sec between)",
+  );
+});
+
 test("a question about a record closes when another tab changes it", async ({
   page,
 }) => {

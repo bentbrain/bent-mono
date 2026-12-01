@@ -14,10 +14,13 @@ import {
   normaliseExerciseName,
 } from "./custom";
 import {
+  addDays,
   customExerciseSchema,
   defaultIncrementsKg,
   displayLoad,
   maximumCustomExercises,
+  mondayOf,
+  scheduled,
   settingsSchema,
 } from "./domain";
 import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
@@ -27,10 +30,12 @@ import {
   datedRunsSchema,
   runDistanceGoal,
   runStepDetail,
+  runTimeline,
+  runWeekday,
   weeklyRunsSchema,
   weekdays,
 } from "./running";
-import type { StructuredRun } from "./running";
+import type { RunTimeline, StructuredRun } from "./running";
 
 const label = z.string().trim().min(1).max(160);
 
@@ -675,4 +680,448 @@ export function planningProfile(settings: Settings) {
         .join(", "),
     });
   return rows;
+}
+
+export type ProposalWeekday = (typeof weekdays)[number];
+
+export type ProposalWeekDay = {
+  date: string;
+  weekday: ProposalWeekday;
+  type: "strength" | "run" | "rest";
+  title: string;
+  run?: StructuredRun;
+  runSource?: "dated" | "weekly" | "existing";
+};
+
+export type ProposalWeekRun = {
+  date: string;
+  weekday: ProposalWeekday;
+  run: StructuredRun;
+  source: "dated" | "weekly";
+  timeline: RunTimeline;
+  /** What the repeating week normally schedules on this weekday (for dated overrides). */
+  replacesLabel?: string;
+};
+
+export type ProposalWeekBlock = {
+  weekNumber: number;
+  monday: string;
+  sunday: string;
+  gapWeeksBefore: number;
+  days: ProposalWeekDay[];
+  runs: ProposalWeekRun[];
+  totalDistanceMetres?: number;
+  distanceEstimated?: boolean;
+  totalSeconds?: number;
+  secondsEstimated?: boolean;
+};
+
+export type ProposalWeeklyRunItem = {
+  weekday: ProposalWeekday;
+  run?: StructuredRun;
+  timeline?: RunTimeline;
+  previous?: StructuredRun;
+  status: "added" | "updated" | "unchanged" | "removed";
+  resultingType: "strength" | "run" | "rest";
+  resultingTitle: string;
+  firstEffectiveDate?: string;
+  delayedByOverrides: boolean;
+  startsAfterBlock: boolean;
+  overriddenDatesCount: number;
+};
+
+export type ProposalRunSchedule = {
+  mode:
+    | "none"
+    | "weekly-only"
+    | "dated-compact"
+    | "dated-block"
+    | "weekly-with-overrides";
+  datedRange?: { start: string; end: string; count: number; weekSpan: number };
+  weeks: ProposalWeekBlock[];
+  weekly: ProposalWeeklyRunItem[];
+  allWeeklyAfterBlock: boolean;
+  handoffDate?: string;
+  ongoingWeek: {
+    weekday: ProposalWeekday;
+    type: "strength" | "run" | "rest";
+    title: string;
+    run?: StructuredRun;
+  }[];
+};
+
+function daysBetweenDates(start: string, end: string) {
+  const a = Date.parse(`${start}T12:00:00Z`);
+  const b = Date.parse(`${end}T12:00:00Z`);
+  return Math.round((b - a) / 86_400_000);
+}
+
+function previewSettingsForProposal(
+  current: Settings,
+  plan: StoredPlan,
+  today: string,
+  accepted?: Settings,
+  records: readonly RecordEntry[] = [],
+): Settings {
+  if (accepted) return accepted;
+  const checked = reviewPlan(current, plan, today, records, {
+    stored: true,
+    checkActivity: false,
+  });
+  if (checked.ok) return checked.settings;
+  const schedule =
+    plan.schedule ??
+    current.schedule.map((type, index) => {
+      const day = weekdays[index];
+      return day && plan.weeklyRuns?.[day] && type === "rest" ? "run" : type;
+    });
+  const datedPlans = {
+    ...(current.dayPlans ?? {}),
+    ...Object.fromEntries(
+      Object.entries(plan.datedRuns ?? {}).map(([date, run]) => [
+        date,
+        { type: "run" as const, routine: null, run },
+      ]),
+    ),
+  };
+  return {
+    ...current,
+    schedule,
+    ...(plan.weeklyRuns === undefined ? {} : { weeklyRuns: plan.weeklyRuns }),
+    dayPlans: datedPlans,
+  };
+}
+
+function nextWeekdayOnOrAfter(fromDate: string, weekdayIndex: number) {
+  const candidate = addDays(mondayOf(fromDate), weekdayIndex);
+  return candidate < fromDate ? addDays(candidate, 7) : candidate;
+}
+
+function firstUncoveredWeekdayDate(
+  preview: Settings,
+  weekdayIndex: number,
+  fromDate: string,
+) {
+  let cursor = nextWeekdayOnOrAfter(fromDate, weekdayIndex);
+  const overrideDates = Object.keys(preview.dayPlans ?? {}).sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const lastOverride = overrideDates[overrideDates.length - 1];
+  const extraWeeks =
+    lastOverride && lastOverride >= fromDate
+      ? Math.ceil(daysBetweenDates(fromDate, lastOverride) / 7) + 4
+      : 0;
+  const limit = Math.max(60, extraWeeks);
+  for (let week = 0; week < limit; week++) {
+    if (!preview.dayPlans?.[cursor]) return cursor;
+    cursor = addDays(cursor, 7);
+  }
+  return undefined;
+}
+
+/**
+ * Organises a proposal's dated and repeating runs chronologically against the
+ * resulting schedule, so dated overrides and ongoing weekly templates are never
+ * presented as doubling up on the same days.
+ */
+export function proposalRunSchedule(
+  current: Settings,
+  plan: StoredPlan,
+  today: string,
+  accepted?: Settings,
+  records: readonly RecordEntry[] = [],
+): ProposalRunSchedule {
+  const preview = previewSettingsForProposal(
+    current,
+    plan,
+    today,
+    accepted,
+    records,
+  );
+  const datedEntries = Object.entries(plan.datedRuns ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  const lastDated = datedEntries[datedEntries.length - 1]?.[0];
+
+  const weekly: ProposalWeeklyRunItem[] = [];
+  for (const [index, weekday] of weekdays.entries()) {
+    const before =
+      current.schedule[index] === "run"
+        ? current.weeklyRuns?.[weekday]
+        : undefined;
+    const resultingType = preview.schedule[index] ?? "rest";
+    const after =
+      resultingType === "run" ? preview.weeklyRuns?.[weekday] : undefined;
+    const proposed = plan.weeklyRuns?.[weekday];
+    const changed = !sameValues(before, after);
+    if (proposed === undefined && !changed) continue;
+    const status: ProposalWeeklyRunItem["status"] =
+      !after && before
+        ? "removed"
+        : !before && after
+          ? "added"
+          : changed
+            ? "updated"
+            : "unchanged";
+    const resultingTitle =
+      resultingType === "strength"
+        ? "Strength"
+        : resultingType === "run"
+          ? (after?.name ?? "Easy run")
+          : "Rest";
+    const nextOccurrence = nextWeekdayOnOrAfter(today, index);
+    const firstEffectiveDate = after
+      ? firstUncoveredWeekdayDate(preview, index, today)
+      : undefined;
+    const delayedByOverrides = Boolean(
+      after &&
+      firstEffectiveDate !== undefined &&
+      firstEffectiveDate > nextOccurrence,
+    );
+    const overriddenDatesCount =
+      after && firstEffectiveDate
+        ? datedEntries.filter(
+            ([date]) =>
+              date >= today &&
+              date < firstEffectiveDate &&
+              runWeekday(date) === weekday,
+          ).length
+        : 0;
+    const startsAfterBlock = Boolean(
+      after &&
+      lastDated !== undefined &&
+      firstEffectiveDate !== undefined &&
+      firstEffectiveDate > lastDated,
+    );
+    weekly.push({
+      weekday,
+      ...(after ? { run: after, timeline: runTimeline(after) } : {}),
+      ...(before ? { previous: before } : {}),
+      status,
+      resultingType,
+      resultingTitle,
+      ...(firstEffectiveDate ? { firstEffectiveDate } : {}),
+      delayedByOverrides,
+      startsAfterBlock,
+      overriddenDatesCount,
+    });
+  }
+
+  const activeWeeklyWeekdays = new Set(
+    weekly.filter((item) => item.run !== undefined).map((item) => item.weekday),
+  );
+
+  const byMonday = new Map<string, [string, StructuredRun][]>();
+  for (const entry of datedEntries) {
+    const monday = mondayOf(entry[0]);
+    const list = byMonday.get(monday) ?? [];
+    list.push(entry);
+    byMonday.set(monday, list);
+  }
+  const sortedMondays = [...byMonday.keys()].sort((a, b) => a.localeCompare(b));
+  const firstMonday = sortedMondays[0];
+  const lastMonday = sortedMondays[sortedMondays.length - 1];
+
+  const weeks: ProposalWeekBlock[] = [];
+  let prevMonday: string | undefined;
+  for (const monday of sortedMondays) {
+    const weekNumber =
+      firstMonday === undefined
+        ? 1
+        : Math.round(daysBetweenDates(firstMonday, monday) / 7) + 1;
+    const gapWeeksBefore =
+      prevMonday === undefined
+        ? 0
+        : Math.max(0, Math.round(daysBetweenDates(prevMonday, monday) / 7) - 1);
+    prevMonday = monday;
+
+    const days: ProposalWeekDay[] = weekdays.map((weekday, index) => {
+      const date = addDays(monday, index);
+      const dayPlan = scheduled(preview, date);
+      const datedRun = plan.datedRuns?.[date];
+      const title =
+        dayPlan.type === "strength"
+          ? (dayPlan.routine?.name ?? "Strength")
+          : dayPlan.type === "run"
+            ? (dayPlan.run?.name ?? "Easy run")
+            : "Rest";
+      const runSource: ProposalWeekDay["runSource"] = datedRun
+        ? "dated"
+        : date >= today &&
+            dayPlan.type === "run" &&
+            dayPlan.run &&
+            !preview.dayPlans?.[date] &&
+            activeWeeklyWeekdays.has(weekday)
+          ? "weekly"
+          : dayPlan.type === "run" && dayPlan.run
+            ? "existing"
+            : undefined;
+      return {
+        date,
+        weekday,
+        type: dayPlan.type,
+        title,
+        ...(dayPlan.type === "run" && dayPlan.run ? { run: dayPlan.run } : {}),
+        ...(runSource ? { runSource } : {}),
+      };
+    });
+
+    const runs: ProposalWeekRun[] = days.flatMap((day, index) => {
+      if (!day.run || (day.runSource !== "dated" && day.runSource !== "weekly"))
+        return [];
+      let replacesLabel: string | undefined;
+      if (day.runSource === "dated") {
+        const repeatingType = preview.schedule[index] ?? "rest";
+        if (repeatingType === "run") {
+          const repeatingRun = preview.weeklyRuns?.[day.weekday];
+          replacesLabel = repeatingRun
+            ? `Every ${day.weekday} (${repeatingRun.name})`
+            : `Easy run on ${day.weekday}`;
+        } else if (repeatingType === "strength") {
+          replacesLabel = `Strength on ${day.weekday}`;
+        } else {
+          replacesLabel = `Rest on ${day.weekday}`;
+        }
+      }
+      return [
+        {
+          date: day.date,
+          weekday: day.weekday,
+          run: day.run,
+          source: day.runSource,
+          timeline: runTimeline(day.run),
+          ...(replacesLabel ? { replacesLabel } : {}),
+        },
+      ];
+    });
+
+    const allHaveDistance =
+      runs.length > 0 &&
+      runs.every(
+        (item) =>
+          item.timeline.distanceMetres !== undefined ||
+          item.timeline.rawEstimatedDistanceMetres !== undefined ||
+          item.timeline.estimatedDistanceMetres !== undefined,
+      );
+    const distanceEstimated =
+      allHaveDistance &&
+      runs.some((item) => item.timeline.distanceMetres === undefined);
+    const totalDistanceMetres = allHaveDistance
+      ? Math.round(
+          runs.reduce(
+            (sum, item) =>
+              sum +
+              (item.timeline.distanceMetres ??
+                item.timeline.rawEstimatedDistanceMetres ??
+                item.timeline.estimatedDistanceMetres ??
+                0),
+            0,
+          ),
+        )
+      : undefined;
+    const allHaveTime =
+      runs.length > 0 &&
+      runs.every(
+        (item) =>
+          item.timeline.exactSeconds !== undefined ||
+          item.timeline.rawEstimatedSeconds !== undefined ||
+          item.timeline.estimatedSeconds !== undefined,
+      );
+    const secondsEstimated =
+      allHaveTime &&
+      runs.some((item) => item.timeline.exactSeconds === undefined);
+    const totalSeconds = allHaveTime
+      ? Math.max(
+          1,
+          Math.round(
+            runs.reduce(
+              (sum, item) =>
+                sum +
+                (item.timeline.exactSeconds ??
+                  item.timeline.rawEstimatedSeconds ??
+                  item.timeline.estimatedSeconds ??
+                  0),
+              0,
+            ),
+          ),
+        )
+      : undefined;
+
+    weeks.push({
+      weekNumber,
+      monday,
+      sunday: addDays(monday, 6),
+      gapWeeksBefore,
+      days,
+      runs,
+      ...(totalDistanceMetres !== undefined
+        ? { totalDistanceMetres, distanceEstimated }
+        : {}),
+      ...(totalSeconds !== undefined ? { totalSeconds, secondsEstimated } : {}),
+    });
+  }
+
+  const datedRange =
+    datedEntries.length > 0 && firstMonday && lastMonday
+      ? {
+          start: datedEntries[0]![0],
+          end: datedEntries[datedEntries.length - 1]![0],
+          count: datedEntries.length,
+          weekSpan:
+            Math.round(daysBetweenDates(firstMonday, lastMonday) / 7) + 1,
+        }
+      : undefined;
+
+  const activeWeekly = weekly.filter((item) => item.run !== undefined);
+  const allWeeklyAfterBlock =
+    datedEntries.length > 0 &&
+    activeWeekly.length > 0 &&
+    activeWeekly.every((item) => item.startsAfterBlock);
+  const postBlockDates = activeWeekly
+    .filter((item) => item.startsAfterBlock && item.firstEffectiveDate)
+    .map((item) => item.firstEffectiveDate!)
+    .sort((a, b) => a.localeCompare(b));
+  const handoffDate = postBlockDates[0];
+
+  const mode: ProposalRunSchedule["mode"] =
+    datedEntries.length === 0 && weekly.length === 0
+      ? "none"
+      : datedEntries.length === 0
+        ? "weekly-only"
+        : datedEntries.length <= 3 &&
+            weeks.length === 1 &&
+            activeWeekly.length > 0
+          ? "weekly-with-overrides"
+          : datedEntries.length <= 3 &&
+              weeks.length === 1 &&
+              weekly.length === 0
+            ? "dated-compact"
+            : "dated-block";
+
+  const ongoingWeek = weekdays.map((weekday, index) => {
+    const type = preview.schedule[index] ?? "rest";
+    const run = type === "run" ? preview.weeklyRuns?.[weekday] : undefined;
+    const title =
+      type === "strength"
+        ? "Strength"
+        : type === "run"
+          ? (run?.name ?? "Easy run")
+          : "Rest";
+    return {
+      weekday,
+      type,
+      title,
+      ...(run ? { run } : {}),
+    };
+  });
+
+  return {
+    mode,
+    ...(datedRange ? { datedRange } : {}),
+    weeks,
+    weekly,
+    allWeeklyAfterBlock,
+    ...(handoffDate ? { handoffDate } : {}),
+    ongoingWeek,
+  };
 }

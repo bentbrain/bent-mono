@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
+import type { TextInputInstance } from "react-native";
 import { sameData, settingsId } from "@bent/fitness-contracts/domain";
 import {
   blankRunStep,
   duplicateRunStep,
+  formatRunSummaryStats,
   maximumRunSteps,
   moveRunStep,
   parseRunPlan,
   runCopy,
   runDraft,
+  runTimelineFromDraft,
   runWeekday,
 } from "@bent/fitness-contracts/running";
 import type { RunStepDraft, StructuredRun } from "@bent/fitness-contracts/running";
@@ -18,6 +21,8 @@ import { Button } from "../../ui/Button";
 import { Field, NumberField, Segmented, TextField } from "../../ui/Form";
 import { Card, Notice } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
+import { shape } from "../../ui/typography";
+import { RunTimelineBar } from "./RunTimeline";
 
 export function RunPlanEditor({ day, run, onClose }: { day: string; run?: StructuredRun; onClose: () => void }) {
   const { settings, sync, today } = useConfiguredAccount();
@@ -28,6 +33,13 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
   const [repeat, setRepeat] = useState(Boolean(weekly && !settings.dayPlans?.[day]));
   const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
   const [error, setError] = useState("");
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  const stepInputs = useRef<Record<string, TextInputInstance | null>>({});
+  const preview = useMemo(
+    () => runTimelineFromDraft(draft.name, draft.steps, draft.distance),
+    [draft.name, draft.steps, draft.distance],
+  );
+  const previewStats = preview ? formatRunSummaryStats(preview.timeline) : "";
   function update(index: number, patch: Partial<RunStepDraft>) {
     setDraft((current) => ({
       ...current,
@@ -55,6 +67,32 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
       <AppText textRole="headline" weight="bold" accessibilityRole="header">
         {run ? runCopy.edit : runCopy.schedule}
       </AppText>
+      {preview ? (
+        <View className="gap-2 bg-card-alt p-3" style={{ borderRadius: shape.control, borderCurve: "continuous" }}>
+          <View className="flex-row items-center justify-between gap-2">
+            <AppText textRole="caption" weight="semibold" tone="muted" className="uppercase">
+              Live preview
+            </AppText>
+            {previewStats ? (
+              <AppText textRole="caption" tone="muted">
+                {previewStats}
+              </AppText>
+            ) : null}
+          </View>
+          <RunTimelineBar
+            timeline={preview.timeline}
+            showFormula
+            onSelectStep={(segmentIndex) => {
+              const draftIndex = preview.stepMap[segmentIndex];
+              const target = draftIndex !== undefined ? draft.steps[draftIndex] : undefined;
+              if (target) {
+                setSelectedStepId(target.id);
+                stepInputs.current[target.id]?.focus();
+              }
+            }}
+          />
+        </View>
+      ) : null}
       <TextField
         label={runCopy.name}
         maxLength={160}
@@ -85,15 +123,26 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
         const label = `Step ${index + 1}`;
         const targetLabel = step.metric === "time" ? runCopy.seconds : runCopy.metres;
         return (
-          <View key={step.id} className="gap-3 border-t border-border pt-3">
+          <View
+            key={step.id}
+            className={
+              selectedStepId === step.id
+                ? "gap-3 rounded-xl border border-primary p-3"
+                : "gap-3 border-t border-border pt-3"
+            }
+          >
             <AppText textRole="headline" accessibilityRole="header">
               {label}
             </AppText>
             <TextField
+              inputRef={(node) => {
+                stepInputs.current[step.id] = node;
+              }}
               label={runCopy.stepName}
               accessibilityLabel={`${runCopy.stepName}, ${label}`}
               value={step.name}
               maxLength={80}
+              onFocus={() => setSelectedStepId(step.id)}
               onChangeText={(name) => update(index, { name })}
             />
             <Field label={runCopy.stepTarget}>
