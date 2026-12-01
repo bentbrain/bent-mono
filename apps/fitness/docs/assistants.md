@@ -26,9 +26,9 @@ Dates use the account timezone; a tool without a date uses today. Strength worko
 
 `fitness_get_day` and `fitness_list_saved_meals` return each meal, saved meal, run and weigh-in with its ID and revision; `fitness_get_history` returns daily summaries only. Updates and deletions send the revision they read and fail if the entry changed since.
 
-Every change carries a `requestId` chosen by the assistant. Retrying with the same ID returns the first result without saving again, and reusing it for different input fails. A failed call saves nothing.
+Every change carries a `requestId` chosen by the assistant. Retry with the same connection, access and ID to get the first result. Reusing that ID with different inputs or after the connection gains or loses `fitness:read` fails. If an earlier version of Fitness already saved the request, check the entry in Fitness before submitting it again. A failed call saves nothing.
 
-`fitness_add_saved_meals` skips meals already saved with the same name and values when the token has `fitness:read`. Without it, the call only skips repeats within its own list. Retry with the same access: a retry after the connection gains or loses `fitness:read` fails with the request ID error.
+`fitness_add_saved_meals` skips meals already saved with the same name and values when the token has `fitness:read`. A write-only token skips repeats within the list it sends.
 
 ## Scopes
 
@@ -39,7 +39,7 @@ Every change carries a `requestId` chosen by the assistant. Retrying with the sa
 | `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                      |
 | `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
 
-A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. Without `fitness:read`, write results only confirm what was saved.
+A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
 
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
 

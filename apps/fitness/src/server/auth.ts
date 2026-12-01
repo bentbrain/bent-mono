@@ -31,6 +31,8 @@ export type AgentAccess = {
   targets: boolean;
   plan: boolean;
 };
+/** The scopes and stable identity of one authenticated MCP connection. */
+export type AgentConnection = AgentAccess & { connectionId: string };
 
 /** The verified primary email of an account with access to Fitness. */
 export async function eligibleEmail(userId: string) {
@@ -405,7 +407,12 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
     );
   const owner = await eligibleOwner(userId);
   if (!owner) throw new AgentAuthError(accountAccessMessage());
-  return { owner, access };
+  const id = bearer.tokenType === "oauth_token" ? bearer.clientId : bearer.id;
+  if (!id) throw new AgentAuthError("Reconnect with your Fitness account.");
+  return {
+    owner,
+    access: { ...access, connectionId: `${bearer.tokenType}:${id}` },
+  };
 }
 
 /**

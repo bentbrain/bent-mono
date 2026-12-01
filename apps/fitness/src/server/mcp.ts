@@ -25,7 +25,7 @@ import { nutrientInfo } from "@bent/fitness-contracts/domain";
 import { planProposalSchema } from "@bent/fitness-contracts/proposal";
 import { StoreRuleError } from "./store";
 import { ContractAhead, ContractUnavailable } from "./contract";
-import type { AgentAccess } from "./auth";
+import type { AgentAccess, AgentConnection } from "./auth";
 
 const date = z.iso
   .date()
@@ -182,7 +182,7 @@ export function instructions(access: AgentAccess) {
 }
 
 /** Registers the read tools and write tools the connection's grant allows. */
-export function createFitnessMcpServer(owner: string, access: AgentAccess) {
+export function createFitnessMcpServer(owner: string, access: AgentConnection) {
   const server = new McpServer(
     { name: "bent-fitness", version: "1.0.0" },
     {
