@@ -821,6 +821,24 @@ test.skipIf(!configured)(
       await expect(accept(planner, result2.proposal.id)).rejects.toThrow(
         "started workout or recorded run",
       );
+      const occupied = {
+        requestId: key(),
+        summary: "Another session.",
+        datedRuns: { [next]: run },
+      };
+      const canRead = await connect(planner, { ...plan, read: true });
+      expect(await canRead.failure("fitness_propose_plan", occupied)).toContain(
+        "started workout or recorded run",
+      );
+      const hidden = await call(
+        "fitness_propose_plan",
+        { ...occupied, requestId: key() },
+        proposed,
+      );
+      expect(hidden.proposal.status).toBe("pending");
+      await expect(accept(planner, hidden.proposal.id)).rejects.toThrow(
+        "started workout or recorded run",
+      );
     } finally {
       await storeContractForTests(4);
     }

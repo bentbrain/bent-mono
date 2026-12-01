@@ -1,23 +1,24 @@
 import Foundation
 
-struct RunPlan: Decodable {
+struct RunPlan: Codable {
   let scope: String
+  let voiceScope: String?
   let day: String
   let expiresAt: Double
   let distanceGoalMetres: Int?
   let run: Workout
 
-  struct Workout: Decodable {
+  struct Workout: Codable {
     let name: String
     let steps: [Step]
   }
 
-  struct Step: Decodable {
-    enum Metric: String, Decodable {
+  struct Step: Codable {
+    enum Metric: String, Codable {
       case time, distance
     }
 
-    struct Pace: Decodable {
+    struct Pace: Codable {
       let fast: Int
       let slow: Int
     }
@@ -60,8 +61,8 @@ struct RunPlan: Decodable {
 }
 
 /// The workout builder supplies pause-adjusted seconds and cumulative distance.
-struct RunProgress {
-  enum Cue: String {
+struct RunProgress: Codable {
+  enum Cue: String, Codable {
     case faster = "Speed up a little."
     case slower = "Ease off a little."
     case onPace = "You're on pace."
@@ -117,29 +118,121 @@ struct RunProgress {
   }
 }
 
-/// Counts distance toward the cue only. The workout builder still collects the full run.
-struct HalfwayTracking {
-  let halfwayMetres: Double
+struct RunDistanceSample {
+  let id: UUID
+  let start: Date
+  let end: Date
+  let metres: Double
+}
+
+/// Splits the remaining run distance between the outbound route and its return.
+struct HalfwayTracking: Codable {
+  private enum Leg: String, Codable {
+    case main, detour, workoutPaused
+  }
+
+  private struct LegInterval: Codable {
+    let leg: Leg
+    let interval: DateInterval
+  }
+
+  private struct DistanceShare: Codable {
+    var main = 0.0
+    var detour = 0.0
+
+    mutating func add(_ distance: Double, to leg: Leg) {
+      switch leg {
+      case .main: main += distance
+      case .detour: detour += distance
+      case .workoutPaused: break
+      }
+    }
+  }
+
+  let goalMetres: Double
+  let start: Date
   private(set) var paused = false
   private(set) var announced = false
-  private var previousMetres = 0.0
-  private var countedMetres = 0.0
+  private var workoutPaused = false
+  private var leg = Leg.main
+  private var legStartedAt: Date
+  private var previousLegs: [LegInterval] = []
+  private var samples: [UUID: DistanceShare] = [:]
+  private var mainMetres = 0.0
+  private var detourMetres = 0.0
 
-  init(goalMetres: Int) {
-    halfwayMetres = Double(goalMetres) / 2
+  var turnaroundMetres: Double { max(0, (goalMetres - detourMetres) / 2) }
+
+  init(goalMetres: Int, start: Date) {
+    self.goalMetres = Double(goalMetres)
+    self.start = start
+    legStartedAt = start
   }
 
-  mutating func observe(_ metres: Double) -> Bool {
-    let delta = max(0, metres - previousMetres)
-    previousMetres = max(previousMetres, metres)
-    guard !paused, !announced else { return false }
-    countedMetres += delta
-    guard countedMetres >= halfwayMetres else { return false }
-    announced = true
-    return true
-  }
-
-  mutating func togglePause() {
+  mutating func togglePause(at date: Date) -> Bool {
     paused.toggle()
+    updateLeg(at: date)
+    return announceIfReady()
+  }
+
+  mutating func setWorkoutPaused(_ value: Bool, at date: Date) -> Bool {
+    workoutPaused = value
+    updateLeg(at: date)
+    return announceIfReady()
+  }
+
+  mutating func observe(_ added: [RunDistanceSample], deleted: [UUID]) -> Bool {
+    guard !announced else { return false }
+    for id in deleted {
+      if let share = samples.removeValue(forKey: id) {
+        mainMetres -= share.main
+        detourMetres -= share.detour
+      }
+    }
+    for sample in added {
+      let share = distanceShare(sample)
+      let previous = samples.updateValue(share, forKey: sample.id)
+      mainMetres += share.main - (previous?.main ?? 0)
+      detourMetres += share.detour - (previous?.detour ?? 0)
+    }
+    return announceIfReady()
+  }
+
+  private mutating func updateLeg(at date: Date) {
+    let next: Leg = workoutPaused ? .workoutPaused : paused ? .detour : .main
+    guard next != leg else { return }
+    let boundary = max(date, legStartedAt)
+    previousLegs.append(LegInterval(leg: leg, interval: DateInterval(start: legStartedAt, end: boundary)))
+    leg = next
+    legStartedAt = boundary
+  }
+
+  private func distanceShare(_ sample: RunDistanceSample) -> DistanceShare {
+    var share = DistanceShare()
+    guard sample.end >= start, sample.metres.isFinite, sample.metres > 0 else { return share }
+    let duration = sample.end.timeIntervalSince(sample.start)
+    if duration <= 0 {
+      let recordedLeg = previousLegs.first { sample.end >= $0.interval.start && sample.end < $0.interval.end }
+      share.add(sample.metres, to: recordedLeg?.leg ?? leg)
+      return share
+    }
+    func distance(_ from: Date, _ to: Date) -> Double {
+      let overlap = max(0, min(sample.end, to).timeIntervalSince(max(sample.start, from)))
+      return sample.metres * overlap / duration
+    }
+    // HealthKit can aggregate distance across a boundary. Split that sample
+    // in proportion to the time it overlaps each leg.
+    for history in previousLegs {
+      share.add(distance(history.interval.start, history.interval.end), to: history.leg)
+    }
+    share.add(distance(legStartedAt, sample.end), to: leg)
+    return share
+  }
+
+  private mutating func announceIfReady() -> Bool {
+    guard !paused, !workoutPaused, !announced, mainMetres >= turnaroundMetres else { return false }
+    announced = true
+    samples.removeAll()
+    return true
   }
 }

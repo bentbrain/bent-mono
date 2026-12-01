@@ -78,6 +78,17 @@ function mark(db: Database, owner: string) {
   );
 }
 
+/** Delete a downgrade copy along with the current account marker. */
+function guardMirror(db: Database, table: "snapshots" | "snapshots_v2") {
+  db.runSync(`
+    CREATE TRIGGER IF NOT EXISTS forget_mirror_${table}_v3
+    AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'
+    BEGIN
+      DELETE FROM ${table} WHERE owner = OLD.owner;
+    END
+  `);
+}
+
 /** Mirrors the last readable snapshot so an older build can open Settings. */
 const hasSettings = (records: readonly unknown[]) =>
   records.some((r) => typeof r === "object" && r !== null && Reflect.get(r, "id") === settingsId);
@@ -85,9 +96,10 @@ function mirror(db: Database, owner: string, records: readonly unknown[], text: 
   const [row] = db.getAllSync("SELECT contract FROM contracts_v3 WHERE owner = ?", owner);
   const stored = contract ?? (row ? contractRow.parse(row).contract : 1);
   if (stored >= runningContract) return;
-  const tables = stored < 5 ? ["snapshots_v2", "snapshots"] : ["snapshots_v2"];
+  const tables: ("snapshots" | "snapshots_v2")[] = stored < 5 ? ["snapshots_v2", "snapshots"] : ["snapshots_v2"];
   for (const table of tables) {
     db.runSync(`CREATE TABLE IF NOT EXISTS ${table} (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL)`);
+    guardMirror(db, table);
     if (!hasSettings(records)) {
       db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
     } else {
@@ -155,7 +167,10 @@ export function openTables(db: Database) {
     // Clear the mirrored snapshots before migrating older replicas.
     const signedOut = "SELECT owner FROM snapshots_v3 WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)";
     for (const table of ["snapshots_v2", "snapshots"] as const) {
-      if (present.has(table)) db.runSync(`DELETE FROM ${table} WHERE owner IN (${signedOut})`, recordsMarker);
+      if (present.has(table)) {
+        guardMirror(db, table);
+        db.runSync(`DELETE FROM ${table} WHERE owner IN (${signedOut})`, recordsMarker);
+      }
     }
     db.runSync(`DELETE FROM drafts WHERE key = ? AND owner IN (${signedOut})`, previousMarker, recordsMarker);
     for (const table of ["snapshots_v3", "pending_v3", "contracts_v3"])

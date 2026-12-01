@@ -48,11 +48,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     snapshot = next
   }
 
-  func runCue(_ text: String, scope: String) {
+  func runCue(_ text: String, scope: String, halfway: Bool = false) {
     let session = WCSession.default
     guard session.activationState == .activated, session.isReachable else { return }
     session.sendMessage(
-      ["runCue": text, "scope": scope, "at": Date().timeIntervalSince1970],
+      ["runCue": text, "scope": scope, "at": Date().timeIntervalSince1970, "halfway": halfway],
       replyHandler: { _ in },
       errorHandler: nil
     )

@@ -83,8 +83,14 @@ function holdPhases(hold: Hold) {
   return phases;
 }
 
-export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null, now: number) {
-  const base = { version: 1, scope };
+export function watchSnapshot(
+  state: SyncState,
+  scope: string,
+  hold: Hold | null,
+  now: number,
+  voiceScope: string | null = null,
+) {
+  const base = { version: 1, scope, ...(voiceScope ? { voiceScope } : {}) };
   const settings = state.settings;
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
   const record = activeWorkout(state.records);
@@ -98,6 +104,7 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
         ? {
             running: {
               scope,
+              ...(voiceScope ? { voiceScope } : {}),
               day: plan.day,
               expiresAt: zonedTime(addDays(plan.day, 1), 0, settings.timezone),
               run: plan.info.plan.run,
@@ -165,11 +172,11 @@ export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null
  * The version 1 packet carries the settings revision for older Watch apps.
  * Start uses the identity, so nutrition settings saves keep it valid.
  */
-export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID()) {
+export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID(), voiceScope: string | null = null) {
   let last = "";
   let identity = "";
   return (state: SyncState, hold: Hold | null, now: number) => {
-    const snapshot = watchSnapshot(state, scope, hold, now);
+    const snapshot = watchSnapshot(state, scope, hold, now, voiceScope);
     const { plan: shownPlan, ...visible } = "plan" in snapshot ? snapshot : { ...snapshot, plan: undefined };
     const { settings } = state;
     const plan =

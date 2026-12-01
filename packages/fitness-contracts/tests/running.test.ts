@@ -6,7 +6,7 @@ import {
   settingsId,
   settingsSchema,
 } from "../src/domain";
-import { reviewPlan, storePlan } from "../src/proposal";
+import { planChanges, reviewPlan, storePlan } from "../src/proposal";
 import {
   parseRunPlan,
   runDraft,
@@ -173,4 +173,30 @@ test("converting a dated run to weekly replaces the override and clearing a date
   if ("error" in converted) throw new Error(converted.error);
   expect(converted.settings.dayPlans?.[tuesday]).toBeUndefined();
   expect(scheduled(converted.settings, tuesday).run).toEqual(tempo);
+});
+
+test("the owner sees which recurring sessions a proposal adds or removes", () => {
+  const current = settingsSchema.parse({
+    ...settings,
+    weeklyRuns: { Tuesday: intervals },
+  });
+  const proposal = storePlan({
+    summary: "Switch the weekly run.",
+    weeklyRuns: { Thursday: tempo },
+  });
+  const check = reviewPlan(current, proposal, monday);
+  if (!check.ok) throw new Error(JSON.stringify(check.errors));
+  const changes = planChanges(current, proposal, check.settings);
+  expect(changes).toEqual([
+    {
+      label: "Every Tuesday",
+      from: expect.stringContaining("Track repeats"),
+      to: "No structured run",
+    },
+    {
+      label: "Every Thursday",
+      from: "No structured run",
+      to: expect.stringContaining("Tempo run"),
+    },
+  ]);
 });

@@ -23,7 +23,14 @@ import {
 import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
 import { checkPlan } from "./plan";
 import type { PlanCheck } from "./plan";
-import { datedRunsSchema, weeklyRunsSchema, weekdays } from "./running";
+import {
+  datedRunsSchema,
+  runDistanceGoal,
+  runStepDetail,
+  weeklyRunsSchema,
+  weekdays,
+} from "./running";
+import type { StructuredRun } from "./running";
 
 const label = z.string().trim().min(1).max(160);
 
@@ -239,7 +246,12 @@ export function reviewPlan(
   {
     stored = false,
     entries = catalogue,
-  }: { stored?: boolean; entries?: readonly CatalogueExercise[] } = {},
+    checkActivity = true,
+  }: {
+    stored?: boolean;
+    entries?: readonly CatalogueExercise[];
+    checkActivity?: boolean;
+  } = {},
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
   const runningOnly = !plan.routines && !plan.schedule;
@@ -341,10 +353,14 @@ export function reviewPlan(
       const day = weekdays[index];
       return day && plan.weeklyRuns?.[day] && type === "rest" ? "run" : type;
     });
+  // Planning-only connections can propose dates without learning which ones
+  // already have activity. The owner's review and acceptance check those dates.
   const occupied = new Set(
-    records.flatMap(({ data }) =>
-      data.kind === "workout" || data.kind === "run" ? [data.date] : [],
-    ),
+    checkActivity
+      ? records.flatMap(({ data }) =>
+          data.kind === "workout" || data.kind === "run" ? [data.date] : [],
+        )
+      : [],
   );
   const dated = Object.entries(plan.datedRuns ?? {});
   for (const [date] of dated) {
@@ -487,12 +503,41 @@ const sameValues = (a: unknown, b: unknown) =>
  * on `current`, as it reads now and after, so the owner sees each change
  * before accepting it. Values are compared as stored, not as displayed.
  */
-export function planChanges(current: Settings, plan: StoredPlan): PlanChange[] {
+export function planChanges(
+  current: Settings,
+  plan: StoredPlan,
+  accepted?: Settings,
+): PlanChange[] {
   const units = current.units;
   const profile = plan.profile ?? {};
   const changes: PlanChange[] = [];
   const add = (label: string, from: string, to: string) =>
     changes.push({ label, from, to });
+  if (accepted) {
+    const describeRun = (run: StructuredRun | undefined) => {
+      if (!run) return "No structured run";
+      const total = runDistanceGoal(run);
+      return [
+        run.name,
+        ...(total === undefined ? [] : [`${total / 1000} km total`]),
+        run.steps
+          .map((step) => `${step.name} ${runStepDetail(step)}`)
+          .join(", "),
+      ].join(" · ");
+    };
+    for (const [index, day] of weekdays.entries()) {
+      const before =
+        current.schedule[index] === "run"
+          ? current.weeklyRuns?.[day]
+          : undefined;
+      const after =
+        accepted.schedule[index] === "run"
+          ? accepted.weeklyRuns?.[day]
+          : undefined;
+      if (!sameValues(before, after))
+        add(`Every ${day}`, describeRun(before), describeRun(after));
+    }
+  }
   if (plan.goal !== undefined && plan.goal !== current.goal)
     add("Goal", current.goal, plan.goal);
   const weights = (

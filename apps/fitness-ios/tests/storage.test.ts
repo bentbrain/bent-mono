@@ -346,6 +346,22 @@ describe("device storage", () => {
     expect(rows("device")).toEqual([{ key: "reminders", value: "on" }]);
   });
 
+  test("a fresh install's mirrors cannot bring back an account after an older build signs out", () => {
+    const { db, rows, sqlite } = device();
+    openTables(db);
+    const storage = tableStorage(() => db);
+    storage.writeSnapshot(owner, records, 4);
+    expect(rows("snapshots_v2")).toHaveLength(1);
+    // Sign out in the contract-4 build, which knows only its own snapshot and the shared drafts.
+    sqlite.query("DELETE FROM snapshots WHERE owner = ?").run(owner);
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    openTables(db);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readContract(owner)).toBeNull();
+    expect(rows("snapshots_v2")).toEqual([]);
+    expect(rows("drafts")).toEqual([]);
+  });
+
   test("an older build signing out deletes this build's records for the account", () => {
     const { sqlite, db, rows } = device();
     openTables(db);

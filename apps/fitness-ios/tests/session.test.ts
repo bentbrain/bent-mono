@@ -47,6 +47,28 @@ function fakeOAuth() {
 const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
 
 describe("account session", () => {
+  test("Watch speech keeps its scope after a restart and revokes it on account change or sign-out", async () => {
+    const { oauth } = fakeOAuth();
+    const secrets = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const first = new Session(oauth, secrets.store);
+    await first.restore();
+    const voice = first.watchVoiceScope();
+    expect(voice).toBeTruthy();
+
+    const reopened = new Session(oauth, secrets.store);
+    await reopened.restore();
+    expect(reopened.watchVoiceScope()).toBe(voice);
+    await reopened.setOwner("user_b", reopened.generation());
+    const changed = reopened.watchVoiceScope();
+    expect(changed).toBeTruthy();
+    expect(changed).not.toBe(voice);
+    await reopened.signOut();
+    expect(reopened.watchVoiceScope()).toBeNull();
+    expect(secrets.values.size).toBe(0);
+    await reopened.signIn();
+    expect(reopened.watchVoiceScope()).not.toBe(changed);
+  });
+
   test("restores a saved sign-in and refreshes once for concurrent callers", async () => {
     const { oauth, calls } = fakeOAuth();
     const secrets = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });

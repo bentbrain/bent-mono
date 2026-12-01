@@ -9,6 +9,8 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   private let speech = AVSpeechSynthesizer()
   private let audio = AVAudioSession.sharedInstance()
   private var current: AVSpeechUtterance?
+  private var speakingHalfway = false
+  private var latestStep: (text: String, at: Double)?
   private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
   private override init() {
@@ -17,7 +19,12 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     speech.usesApplicationAudioSession = true
   }
 
-  func speak(_ text: String) {
+  func receive(_ text: String, at: Double, halfway: Bool) {
+    guard Date().timeIntervalSince1970 - at < 8 else { return }
+    if speakingHalfway {
+      if !halfway { latestStep = (text, at) }
+      return
+    }
     if current != nil { cancel() }
     do {
       // Ducking also mixes audio. Avoid interruptSpokenAudioAndMixWithOthers:
@@ -32,10 +39,13 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     }
     let utterance = AVSpeechUtterance(string: text)
     current = utterance
+    speakingHalfway = halfway
     speech.speak(utterance)
   }
 
   func cancel() {
+    latestStep = nil
+    speakingHalfway = false
     guard current != nil else { return }
     current = nil
     speech.stopSpeaking(at: .immediate)
@@ -53,7 +63,11 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   private func ended(_ utterance: AVSpeechUtterance) {
     guard current === utterance else { return }
     current = nil
+    speakingHalfway = false
+    let next = latestStep
+    latestStep = nil
     releaseAudio()
+    if let next { receive(next.text, at: next.at, halfway: false) }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

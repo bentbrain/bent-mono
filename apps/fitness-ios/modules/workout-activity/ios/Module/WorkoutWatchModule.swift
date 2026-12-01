@@ -19,6 +19,9 @@ public final class WorkoutWatchModule: Module {
     AsyncFunction("startRun") { (day: String) async -> Bool in
       await WorkoutWatchBridge.shared.startRun(day: day)
     }
+    Function("setRunVoiceScope") { (scope: String?) in
+      WorkoutWatchBridge.shared.setRunVoiceScope(scope)
+    }
     Function("publish") { (snapshot: String) in
       WorkoutWatchBridge.shared.publish(snapshot)
     }
@@ -43,6 +46,8 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   private var snapshot = ""
   private var version = 0.0
   private let health = HKHealthStore()
+  private static let voiceKey = "watchRunVoiceScope"
+  private var voiceScope = UserDefaults.standard.string(forKey: voiceKey)
   private struct RunStart {
     let id: UUID
     let scope: String
@@ -62,12 +67,18 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.sync { self.listener = listener }
   }
 
+  func setRunVoiceScope(_ scope: String?) {
+    queue.sync {
+      guard voiceScope != scope else { return }
+      voiceScope = scope
+      UserDefaults.standard.set(scope, forKey: Self.voiceKey)
+      DispatchQueue.main.async { RunVoice.shared.cancel() }
+    }
+  }
+
   func publish(_ json: String) {
     queue.sync {
       guard snapshot != json else { return }
-      let previous = snapshotFields(snapshot)?["scope"] as? String
-      let next = snapshotFields(json)?["scope"] as? String
-      if previous != next { DispatchQueue.main.async { RunVoice.shared.cancel() } }
       snapshot = json
       version = max(Date().timeIntervalSince1970 * 1000, version + 1)
       packet = ["snapshot": json, "sequence": version]
@@ -170,13 +181,16 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         // sent to this paired Watch until the account publishes an update.
         let json = self.snapshot.isEmpty ? (session.applicationContext["snapshot"] as? String ?? "") : self.snapshot
         let now = Date().timeIntervalSince1970
-        if let scope = self.snapshotFields(json)?["scope"] as? String,
+        if let scope = self.voiceScope, self.snapshotFields(json)?["voiceScope"] as? String == scope,
           message["scope"] as? String == scope,
           let at = message["at"] as? Double, at >= now - 8, at <= now + 2,
           cue.utf8.count <= 512 {
+          let halfway = message["halfway"] as? Bool == true
           DispatchQueue.main.async {
             if cue.isEmpty { RunVoice.shared.cancel() }
-            else if Date().timeIntervalSince1970 - at < 8 { RunVoice.shared.speak(cue) }
+            else {
+              RunVoice.shared.receive(cue, at: at, halfway: halfway)
+            }
           }
         }
         replyHandler([:])

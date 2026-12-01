@@ -17,6 +17,10 @@ struct FitnessWatchApp: App {
 final class FitnessWatchDelegate: NSObject, WKApplicationDelegate {
   let run = RunWorkout()
 
+  func handleActiveWorkoutRecovery() {
+    Task { await run.recover() }
+  }
+
   func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
     guard workoutConfiguration.activityType == .running else { return }
     Task {

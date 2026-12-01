@@ -914,6 +914,7 @@ export function proposePlan(
       // Fitness can save in its place.
       const check = reviewPlan(a.settings, plan, a.today, a.records, {
         entries: storedExercises(catalogue, contract),
+        checkActivity: access.read,
       });
       if (!check.ok)
         throw new AgentError(
