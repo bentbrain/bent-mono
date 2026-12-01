@@ -205,8 +205,7 @@ function WeeklyRunsList({
         }
         const showFromDate =
           Boolean(item.firstEffectiveDate) &&
-          (item.delayedByOverrides ||
-            (hasDatedBlock && item.startsAfterBlock));
+          (item.delayedByOverrides || (hasDatedBlock && item.startsAfterBlock));
         const effectiveNote =
           hasDatedBlock && !item.startsAfterBlock && item.firstEffectiveDate
             ? `From ${formatDate(item.firstEffectiveDate)} · fills dates without a dated run`
