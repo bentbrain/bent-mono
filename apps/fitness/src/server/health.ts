@@ -27,7 +27,6 @@ import {
   assignRuns,
   readDeviceExport,
   readHealthExport,
-  sameRun,
 } from "./health-export";
 import type { DeviceEntry } from "./health-export";
 import { checkDeviceReply } from "./device-reply";
@@ -77,6 +76,8 @@ type Decision =
 
 const weightKey = (at: string) => "weight:" + at;
 const runKey = (start: string) => "run:" + start;
+const runMetrics = (date: string, minutes: number, distanceKm: number) =>
+  `${date}:${minutes}:${Math.round(distanceKm * 1000)}`;
 
 /**
  * Decides each new weigh-in and run in an open import and saves the result.
@@ -228,22 +229,62 @@ async function decide(
   const sessionIds = new Map<string, string>();
   const replacedLinks = new Set<string>();
   const reserved = new Set<string>();
-  const identified = new Set<string>();
-  // Reconcile samples we already know before a new sample can claim a result.
-  const runsForMatching = [...samples.runs].sort(
-    (first, second) =>
-      Number(links.has(runKey(second.start))) -
-      Number(links.has(runKey(first.start))),
-  );
-  for (const run of runsForMatching) {
+  const identified = new Map<string, string>();
+  for (const run of samples.runs) {
     const id = run.planSessionId;
     if (
-      !id ||
-      settings?.kind !== "settings" ||
-      plannedSession(settings, run.date, id)?.type !== "run"
+      id &&
+      settings?.kind === "settings" &&
+      plannedSession(settings, run.date, id)?.type === "run"
     )
-      continue;
-    identified.add(run.start);
+      identified.set(run.start, id);
+  }
+  // The same plan can be started more than once. Only consolidate a result
+  // when one sample matches its recorded duration and distance, including
+  // samples already saved that may be absent from this batch.
+  const candidatesByMetrics = new Map<
+    string,
+    { sample: string; planSessionId: string | undefined }[]
+  >();
+  function rememberCandidate(
+    metrics: string,
+    sample: string,
+    planSessionId: string | undefined,
+  ) {
+    const candidates = candidatesByMetrics.get(metrics) ?? [];
+    candidates.push({ sample, planSessionId });
+    candidatesByMetrics.set(metrics, candidates);
+  }
+  if (identified.size > 0) {
+    for (const run of samples.runs)
+      rememberCandidate(
+        runMetrics(run.date, run.minutes, run.distanceKm),
+        runKey(run.start),
+        identified.get(run.start),
+      );
+    for (const link of toEntered) {
+      if (link.minutes === null || link.distanceKm === null) continue;
+      const data = live.get(link.recordId)?.data;
+      rememberCandidate(
+        runMetrics(link.date, link.minutes, link.distanceKm),
+        link.sample,
+        data?.kind === "run" && data.date === link.date
+          ? data.planSessionId
+          : undefined,
+      );
+    }
+  }
+  // Reuse an earlier import first when a plan has no result yet.
+  const runsForMatching = samples.runs
+    .filter(({ start }) => identified.has(start))
+    .sort(
+      (first, second) =>
+        Number(links.has(runKey(second.start))) -
+        Number(links.has(runKey(first.start))),
+    );
+  for (const run of runsForMatching) {
+    const id = identified.get(run.start);
+    if (!id) continue;
     const sample = runKey(run.start);
     const link = links.get(sample);
     const linked = link && live.get(link.recordId);
@@ -252,7 +293,7 @@ async function decide(
       link &&
       (linked?.data.kind !== "run" ||
         linked.data.date !== run.date ||
-        linked.data.planSessionId === id ||
+        linked.data.planSessionId !== undefined ||
         linked.revision !== link.revision)
     )
       continue;
@@ -265,8 +306,28 @@ async function decide(
     );
     if (existing?.data.kind === "run") {
       reserved.add(slot);
-      // A separate sample whose slot is taken keeps its own result and link.
-      if (linkedIds.has(existing.id) || !sameRun(run, existing.data)) continue;
+      const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
+      if (
+        linkedIds.has(existing.id) ||
+        runMetrics(
+          run.date,
+          existing.data.minutes,
+          existing.data.distanceKm,
+        ) !== metrics ||
+        candidatesByMetrics
+          .get(metrics)
+          ?.some(
+            (other) =>
+              other.sample !== sample &&
+              (other.planSessionId === undefined || other.planSessionId === id),
+          ) ||
+        (link &&
+          !link.matched &&
+          linked?.data.kind === "run" &&
+          runMetrics(run.date, linked.data.minutes, linked.data.distanceKm) !==
+            metrics)
+      )
+        continue;
       linkedIds.add(existing.id);
       if (link && linked) {
         // Retire the unchanged duplicate that this same sample imported.
@@ -324,7 +385,7 @@ async function decide(
       }
     }
   }
-  const exactSamples = new Set([...identified].map(runKey));
+  const exactSamples = new Set([...identified.keys()].map(runKey));
   const unlinked = samples.runs.filter(
     ({ start }) => !links.has(runKey(start)) && !identified.has(start),
   );

@@ -2566,7 +2566,7 @@ describe("device disconnect", () => {
 
 describe("device import", () => {
   const ref = (prefix: string, n: number) =>
-    `${prefix}:0000000${n}-0000-4000-8000-00000000abcd`;
+    `${prefix}:${String(n).padStart(8, "0")}-0000-4000-8000-00000000abcd`;
   function post(token: string, body: unknown) {
     return handleHealthImport(
       bearer(
@@ -2584,6 +2584,7 @@ describe("device import", () => {
       const date = "2026-11-20";
       const second = crypto.randomUUID();
       const first = crypto.randomUUID();
+      const ambiguous = crypto.randomUUID();
       const separate = isolatedSchema("fitness_session_import", {
         database: true,
       });
@@ -2607,6 +2608,7 @@ describe("device import", () => {
                   [date]: [
                     { type: "run", id: first },
                     { type: "run", id: second },
+                    { type: "run", id: ambiguous },
                   ],
                 },
               },
@@ -2621,11 +2623,17 @@ describe("device import", () => {
           duration: 1500,
           distance: { qty: 5, units: "km" },
         };
+        const separateSample = {
+          ...firstSample,
+          ref: ref("r", 7),
+          start: date + "T06:30:00+10:00",
+          duration: 48 * 60,
+        };
         const beforeMetadata = await post(key, {
-          data: { workouts: [firstSample] },
+          data: { workouts: [separateSample, firstSample] },
         });
         expect(await beforeMetadata.json()).toMatchObject({
-          outcomes: [{ code: "new" }],
+          outcomes: [{ code: "new" }, { code: "new" }],
         });
         const firstRecord = crypto.randomUUID();
         expect(
@@ -2647,22 +2655,28 @@ describe("device import", () => {
         ).toBe("saved");
 
         const firstWithId = { ...firstSample, planSessionId: first };
-        const separateRun = {
-          ...firstWithId,
-          ref: ref("r", 7),
-          start: date + "T06:30:00+10:00",
-        };
+        const separateRun = { ...separateSample, planSessionId: first };
         const reconciled = await post(key, {
           data: { workouts: [separateRun, firstWithId] },
         });
         expect(await reconciled.json()).toMatchObject({
-          outcomes: [{ code: "new" }, { code: "matched_existing" }],
+          outcomes: [
+            { code: "already_imported" },
+            { code: "matched_existing" },
+          ],
         });
         const results = (await loadRecords(owner)).filter(
           ({ data }) => data.kind === "run",
         );
         expect(results).toHaveLength(2);
         expect(results.map(({ id }) => id)).toContain(firstRecord);
+        expect(results.map(({ data }) => data)).toContainEqual({
+          kind: "run",
+          date,
+          minutes: 48,
+          distanceKm: 5,
+          notes: "Apple Health",
+        });
         const body = {
           data: {
             workouts: [
@@ -2725,6 +2739,43 @@ describe("device import", () => {
         expect(links.get(keys[0] ?? "")?.recordId).toBe(firstRecord);
         expect(links.get(keys[1] ?? "")?.recordId).toBeDefined();
         expect(links.get(keys[1] ?? "")?.recordId).not.toBe(firstRecord);
+
+        const manual = await saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id: crypto.randomUUID(),
+          revision: 0,
+          data: {
+            kind: "run",
+            date,
+            minutes: 31,
+            distanceKm: 5,
+            notes: "",
+            planSessionId: ambiguous,
+          },
+        });
+        expect(manual.status).toBe("saved");
+        const equalRuns = [10, 11].map((n) => ({
+          ...firstSample,
+          ref: ref("r", n),
+          start: `${date}T${n}:00:00+10:00`,
+          duration: 31 * 60,
+          planSessionId: ambiguous,
+        }));
+        const uncertain = await post(key, { data: { workouts: equalRuns } });
+        expect(await uncertain.json()).toMatchObject({
+          outcomes: [{ code: "new" }, { code: "new" }],
+        });
+        for (const workout of equalRuns) {
+          const replay = await post(key, { data: { workouts: [workout] } });
+          expect(await replay.json()).toMatchObject({
+            outcomes: [{ code: "already_imported" }],
+          });
+        }
+        expect(
+          (await loadRecords(owner)).filter(
+            ({ data }) => data.kind === "run" && data.minutes === 31,
+          ),
+        ).toHaveLength(3);
       } finally {
         await separate.drop();
         setDatabaseForTests(isolated.pool());
