@@ -1,0 +1,86 @@
+import { AppState } from "react-native";
+import { WorkoutWatch } from "../../modules/workout-activity";
+import { activeWorkout } from "../screens/week/logic";
+import { subscribeToHolds, workoutHold } from "../screens/week/workout/HoldTimer";
+import { workoutInputKeys } from "../screens/week/workout/inputs";
+import { drafts } from "./storage";
+import type { SyncEngine } from "./sync-engine";
+import { applyWatchCommand, createWatchSnapshot } from "./watch-workout";
+
+const signedOut = JSON.stringify({ version: 1, title: "Open Fitness on iPhone" });
+
+export function clearWatch() {
+  WorkoutWatch?.publish(signedOut);
+}
+
+/** Keeps the companion in step with this sign-in, including edits made outside the logger. */
+export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => boolean) {
+  const native = WorkoutWatch;
+  if (!native) return () => {};
+  const scope = crypto.randomUUID();
+  const snapshotFor = createWatchSnapshot(scope);
+  const recent: string[] = [];
+  const holdFor = () => {
+    const active = activeWorkout(engine.getState().records);
+    return active ? workoutHold(active.id) : null;
+  };
+  const publish = () => {
+    if (!signedIn()) clearWatch();
+    else native.publish(JSON.stringify(snapshotFor(engine.getState(), holdFor(), Date.now())));
+  };
+
+  const commands = native.addListener("onCommand", ({ token, request }) => {
+    if (request == null) {
+      publish();
+      native.reply(token, null);
+      return;
+    }
+    if (!native.isPending(token)) return;
+    let message = "Open Fitness on iPhone and try again.";
+    if (signedIn()) {
+      try {
+        const state = engine.getState();
+        const hold = holdFor();
+        const now = Date.now();
+        const { identity } = snapshotFor(state, hold, now);
+        const result = recent.includes(request)
+          ? null
+          : applyWatchCommand(JSON.parse(request), {
+              state,
+              scope,
+              hold,
+              now,
+              identity,
+              hasDraft: (id) => Object.values(workoutInputKeys(id)).some((key) => drafts.get(owner, key) !== null),
+              put: (data, id, revision) => engine.put(data, id, revision),
+              latest: (id) => engine.latest(id),
+            });
+        if (result === null && !recent.includes(request)) {
+          recent.push(request);
+          if (recent.length > 24) recent.shift();
+        }
+        publish();
+        native.reply(token, result);
+        return;
+      } catch {
+        message = "Open Fitness on iPhone to check the save status.";
+      }
+    }
+    native.reply(token, message);
+  });
+  const unsubscribe = engine.subscribe(publish);
+  const unsubscribeHolds = subscribeToHolds(publish);
+  const appState = AppState.addEventListener("change", (next) => {
+    if (next === "active") publish();
+  });
+  const timer = setInterval(publish, 30_000);
+  publish();
+  return () => {
+    clearInterval(timer);
+    unsubscribe();
+    unsubscribeHolds();
+    appState.remove();
+    commands.remove();
+    clearWatch();
+  };
+}

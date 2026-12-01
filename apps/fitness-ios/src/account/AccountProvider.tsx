@@ -9,6 +9,7 @@ import { ApiError, createApi } from "../data/api";
 import type { Api } from "../data/api";
 import { drafts, sqliteStorage } from "../data/storage";
 import { RejectedChange, SyncEngine } from "../data/sync-engine";
+import { clearWatch, connectWatch } from "../data/watch-connection";
 import { widget } from "../data/widget";
 import type { SyncState } from "../data/sync-engine";
 import { Session } from "./session";
@@ -34,7 +35,10 @@ export const api = createApi(fitnessOrigin, session);
 // snapshots still waiting and shows the signed-out snapshot.
 session.subscribe(() => {
   const { status } = session.getState();
-  if (status === "signingOut" || status === "signedOut") void widget.signOut(session.generation());
+  if (status === "signingOut" || status === "signedOut") {
+    clearWatch();
+    void widget.signOut(session.generation());
+  }
 });
 export const signInConfigured = settings !== null;
 
@@ -46,6 +50,7 @@ export function useSession() {
 export type Sync = SyncState & {
   put: (data: Entity | null, id?: string, expectedRevision?: number) => boolean;
   latest: SyncEngine["latest"];
+  getRecords: () => SyncState["records"];
   retry: () => Promise<boolean>;
   refresh: () => Promise<boolean>;
   useCloud: () => Promise<void>;
@@ -120,6 +125,11 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
   const state = useSyncExternalStore(engine.subscribe, engine.getState);
 
   useEffect(() => {
+    const generation = session.generation();
+    const disconnectWatch = connectWatch(engine, owner, () => {
+      const state = session.getState();
+      return state.status === "signedIn" && state.owner === owner && session.generation() === generation;
+    });
     void engine.start();
     const appState = AppState.addEventListener("change", (next) => {
       if (next === "active") void engine.refresh();
@@ -131,9 +141,10 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
     }, 30_000);
     return () => {
       appState.remove();
+      disconnectWatch();
       clearInterval(timer);
     };
-  }, [engine]);
+  }, [engine, owner]);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -150,6 +161,7 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
       ...state,
       put: (data, id, expectedRevision) => engine.put(data, id, expectedRevision),
       latest: (id) => engine.latest(id),
+      getRecords: () => engine.getState().records,
       retry: () => engine.retry(),
       refresh: () => engine.refresh(),
       useCloud: () => engine.useCloud(),

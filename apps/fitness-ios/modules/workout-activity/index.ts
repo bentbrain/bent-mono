@@ -73,3 +73,16 @@ export const WorkoutReminders = requireOptionalNativeModule<WorkoutRemindersNati
 
 /** The widget module, or null where it isn't linked. */
 export const WorkoutWidget = requireOptionalNativeModule<WorkoutWidgetNative>("WorkoutWidget");
+
+type WorkoutWatchNative = {
+  publish(snapshot: string): void;
+  isPending(token: string): boolean;
+  reply(token: string, message: string | null): void;
+  addListener(
+    event: "onCommand",
+    listener: (message: { token: string; request?: string | null }) => void,
+  ): EventSubscription;
+};
+
+/** The iPhone side of the watch companion. */
+export const WorkoutWatch = requireOptionalNativeModule<WorkoutWatchNative>("WorkoutWatch");

@@ -54,6 +54,16 @@ function Privacy() {
         then sign in and sign out from Settings to remove the copy.
       </p>
 
+      <h2>The Apple Watch companion</h2>
+      <p>
+        The iPhone sends the current training plan or workout to your paired
+        Apple Watch through Watch Connectivity. The watch can show the last plan
+        or workout it received while your iPhone is out of reach. Set results
+        and workout actions go back to the iPhone, which saves them to your
+        Fitness account. Signing out clears the watch's copy when it receives
+        the update from the iPhone.
+      </p>
+
       <h2>What Apple Health sync reads</h2>
       <ul>
         <li>
@@ -75,12 +85,12 @@ function Privacy() {
 
       <h2>Where it goes</h2>
       <p>
-        The app sends your entries and Health samples over HTTPS to
-        fitness.bent.build and nowhere else. Exercise illustrations also load
-        from fitness.bent.build, and an exercise's tutorial opens on YouTube
-        when you choose it. The app contains no analytics, advertising or
-        crash-reporting services. Its logs on the iPhone hold status codes and
-        counts, not Health values or entries.
+        The iPhone uploads your entries and Health samples to fitness.bent.build
+        over HTTPS. Exercise illustrations also load from fitness.bent.build,
+        and an exercise's tutorial opens on YouTube when you choose it. The app
+        contains no analytics, advertising or crash-reporting services. Its logs
+        on the iPhone hold status codes and counts, not Health values or
+        entries.
       </p>
       <p>
         If you connect an AI assistant on the Fitness website, the assistant can

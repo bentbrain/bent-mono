@@ -3,7 +3,7 @@
 // the app, modules or tools scope, or more than one, and a file in none fails
 // the check:
 //
-// - app: the widget extension's sources and the workout-activity sources it
+// - app: the Watch app, the widget extension's sources and the workout-activity sources it
 //   shares, and each Swift file the production app target compiles,
 //   including the ones prebuild generates.
 // - modules: the fitness-health module's Core, Platform and Module sources,
@@ -28,7 +28,7 @@ const healthModule = "apps/fitness-ios/modules/fitness-health/ios";
 const chartsModule = "apps/fitness-ios/modules/fitness-charts/ios/";
 const activityModule = "apps/fitness-ios/modules/workout-activity/ios";
 const partition = {
-  app: [`${activityModule}/Shared/`, `${activityModule}/Extension/`],
+  app: [`${activityModule}/Shared/`, `${activityModule}/Extension/`, `${activityModule}/Watch/`],
   modules: [
     `${healthModule}/Core/`,
     `${healthModule}/Platform/`,

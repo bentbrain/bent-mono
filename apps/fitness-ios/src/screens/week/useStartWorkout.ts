@@ -16,12 +16,13 @@ export function useStartWorkout() {
   const busy = useRef(false);
   const active = activeWorkout(sync.records);
   function start(routine: Routine, day: string) {
-    if (busy.current || active) return;
+    const records = sync.getRecords();
+    if (busy.current || activeWorkout(records)) return;
     busy.current = true;
     setStarting(true);
     const id = crypto.randomUUID();
     try {
-      const queued = sync.put(createWorkout(settings, routine, day, scheduled(settings, day).intro, sync.records), id);
+      const queued = sync.put(createWorkout(settings, routine, day, scheduled(settings, day).intro, records), id);
       if (queued) {
         haptic("success");
         navigation.navigate("Workout", { workoutId: id });

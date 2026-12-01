@@ -1,0 +1,139 @@
+import Combine
+import Foundation
+import WatchConnectivity
+import WatchKit
+
+private struct PhonePacket {
+  let sequence: Double
+  let snapshot: WorkoutSnapshot?
+  let error: String?
+
+  init(_ fields: [String: Any]) {
+    sequence = fields["sequence"] as? Double ?? 0
+    error = fields["error"] as? String
+    if let json = fields["snapshot"] as? String {
+      snapshot = try? JSONDecoder().decode(WorkoutSnapshot.self, from: Data(json.utf8))
+    } else {
+      snapshot = nil
+    }
+  }
+}
+
+@MainActor
+final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
+  @Published private(set) var snapshot: WorkoutSnapshot?
+  @Published private(set) var reachable = false
+  @Published private(set) var sending = false
+  @Published private(set) var message: String?
+
+  private var sequence = 0.0
+  private var retry: WorkoutRequest?
+  private var refreshing = false
+  private let disconnected = "Open Fitness on iPhone and try again."
+
+  override init() {
+    super.init()
+    guard WCSession.isSupported() else { return }
+    let session = WCSession.default
+    session.delegate = self
+    session.activate()
+  }
+
+  private func apply(_ packet: PhonePacket) {
+    guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
+    if snapshot?.scope != next.scope { retry = nil }
+    sequence = packet.sequence
+    snapshot = next
+  }
+
+  func refresh() {
+    let session = WCSession.default
+    guard reachable, !refreshing, !sending else { return }
+    refreshing = true
+    session.sendMessage(
+      ["refresh": true],
+      replyHandler: { [weak self] fields in
+        let packet = PhonePacket(fields)
+        Task { @MainActor in
+          guard let self else { return }
+          self.refreshing = false
+          self.apply(packet)
+        }
+      },
+      errorHandler: { [weak self] _ in
+        Task { @MainActor in self?.refreshing = false }
+      }
+    )
+  }
+
+  func send(_ command: WorkoutCommand, from shown: WorkoutSnapshot) {
+    guard !sending, let scope = shown.scope, let identity = shown.identity,
+      scope == snapshot?.scope, identity == snapshot?.identity
+    else { return }
+    guard reachable else {
+      message = disconnected
+      return
+    }
+    let request: WorkoutRequest
+    if let retry, retry.scope == scope, retry.identity == identity, retry.command == command {
+      request = retry
+    } else {
+      request = WorkoutRequest(scope: scope, identity: identity, command: command)
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let data = try? encoder.encode(request), let json = String(data: data, encoding: .utf8) else { return }
+    retry = request
+    message = nil
+    sending = true
+    WCSession.default.sendMessage(
+      ["request": json],
+      replyHandler: { [weak self] fields in
+        let packet = PhonePacket(fields)
+        Task { @MainActor in
+          guard let self else { return }
+          self.apply(packet)
+          self.sending = false
+          self.message = packet.error
+          if packet.error == nil {
+            self.retry = nil
+            WKInterfaceDevice.current().play(.success)
+          }
+        }
+      },
+      errorHandler: { [weak self] _ in
+        Task { @MainActor in
+          guard let self else { return }
+          self.sending = false
+          self.message = self.disconnected
+          self.refresh()
+        }
+      }
+    )
+  }
+
+  nonisolated func session(
+    _ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?
+  ) {
+    let packet = PhonePacket(session.receivedApplicationContext)
+    let reachable = session.isReachable
+    Task { @MainActor in
+      apply(packet)
+      self.reachable = reachable
+      refresh()
+    }
+  }
+
+  nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+    let reachable = session.isReachable
+    Task { @MainActor in
+      self.reachable = reachable
+      refresh()
+    }
+  }
+
+  nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+    let packet = PhonePacket(applicationContext)
+    Task { @MainActor in apply(packet) }
+  }
+}

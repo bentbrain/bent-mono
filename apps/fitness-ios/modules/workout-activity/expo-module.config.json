@@ -1,7 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["WorkoutActivityModule", "WorkoutRemindersModule", "WorkoutWidgetModule"],
+    "modules": ["WorkoutActivityModule", "WorkoutRemindersModule", "WorkoutWidgetModule", "WorkoutWatchModule"],
     "appDelegateSubscribers": ["WorkoutActivityAppDelegate"]
   }
 }

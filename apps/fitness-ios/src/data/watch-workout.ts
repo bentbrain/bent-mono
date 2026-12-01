@@ -1,0 +1,273 @@
+import {
+  completedActivity,
+  createWorkout,
+  displayLoad,
+  loadWording,
+  localDate,
+  maximumLoadKg,
+  scheduled,
+  settingsId,
+  toKg,
+} from "@bent/fitness-contracts/domain";
+import type { Workout } from "@bent/fitness-contracts/domain";
+import { dayInfo } from "@bent/fitness-contracts/week";
+import { z } from "zod";
+import { activeWorkout } from "../screens/week/logic";
+import { holdEndsAt, holdPhase, phaseTitle } from "../screens/week/workout/hold";
+import type { Hold } from "../screens/week/workout/hold";
+import { applySetChange, currentExercise, finishChange, sessionProgress } from "../screens/week/workout/session";
+import type { SyncEngine, SyncState } from "./sync-engine";
+
+const workoutKey = {
+  workoutId: z.uuid(),
+  revision: z.number().int().nonnegative(),
+};
+const setKey = {
+  ...workoutKey,
+  exerciseIndex: z.number().int().nonnegative(),
+  setIndex: z.number().int().nonnegative(),
+};
+const commandSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("start"), day: z.iso.date(), planRevision: z.number().int().nonnegative() }),
+  z.object({
+    action: z.literal("done"),
+    ...setKey,
+    weight: z.number().nonnegative().optional(),
+    units: z.enum(["kg", "lb"]),
+    value: z.number().positive().max(600),
+    right: z.number().positive().max(600).optional(),
+  }),
+  z.object({ action: z.literal("skip"), ...setKey }),
+  z.object({ action: z.literal("skipRest"), ...workoutKey }),
+  z.object({ action: z.literal("finish"), ...workoutKey }),
+]);
+const requestSchema = z.object({
+  version: z.literal(1),
+  scope: z.uuid(),
+  identity: z.uuid(),
+  id: z.uuid(),
+  command: commandSchema,
+});
+
+function currentSet(workout: Workout) {
+  const exerciseIndex = currentExercise(workout);
+  const exercise = workout.exercises[exerciseIndex];
+  if (!exercise) return;
+  const setIndex = exercise.sets.findIndex((set) => !set.done && !set.skipped);
+  const set = exercise.sets[setIndex];
+  if (set) return { exerciseIndex, setIndex, exercise, set };
+}
+
+function todayPlan(state: SyncState, now: number) {
+  const settings = state.settings;
+  if (!settings || !state.ready) return null;
+  const day = localDate(settings.timezone, new Date(now));
+  const info = dayInfo(settings, completedActivity(state.records), day, day);
+  const routine = info.plan.type === "strength" && info.state !== "done" ? info.plan.routine : undefined;
+  const planRevision = state.records.find((record) => record.id === settingsId)?.revision ?? 0;
+  return { day, info, routine, planRevision };
+}
+
+function holdPhases(hold: Hold) {
+  const phases: { title: string; endsAt: number }[] = [];
+  let phase = holdPhase(hold, hold.startedAt);
+  while (phase.kind !== "done") {
+    phases.push({ title: phaseTitle(phase), endsAt: phase.endsAt });
+    phase = holdPhase(hold, phase.endsAt);
+  }
+  return phases;
+}
+
+export function watchSnapshot(state: SyncState, scope: string, hold: Hold | null, now: number) {
+  const base = { version: 1, scope };
+  const settings = state.settings;
+  if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
+  const record = activeWorkout(state.records);
+  if (record?.data.kind !== "workout") {
+    const plan = todayPlan(state, now);
+    if (!plan) return { ...base, title: "Open Fitness on iPhone" };
+    return {
+      ...base,
+      title: plan.info.name,
+      status: plan.info.state === "done" ? plan.info.status : undefined,
+      plan: plan.routine
+        ? {
+            day: plan.day,
+            planRevision: plan.planRevision,
+            exercises: plan.routine.exercises.map((exercise) => exercise.name),
+          }
+        : undefined,
+    };
+  }
+  const workout = record.data;
+  const next = currentSet(workout);
+  const progress = sessionProgress(workout);
+  const units = settings.units;
+  const wording = next ? loadWording(next.exercise.prescription, units) : null;
+  return {
+    ...base,
+    title: workout.name,
+    workout: {
+      workoutId: record.id,
+      revision: record.revision,
+      units,
+      completed: progress.completed,
+      total: progress.total,
+      restUntil: workout.restUntil,
+      hold: hold ? { exercise: hold.name, phases: holdPhases(hold) } : undefined,
+      next: next
+        ? {
+            exerciseIndex: next.exerciseIndex,
+            setIndex: next.setIndex,
+            count: next.exercise.sets.length,
+            name: next.exercise.prescription.name,
+            value: next.set.value,
+            side: next.exercise.prescription.side,
+            right: next.exercise.prescription.side ? next.set.right : undefined,
+            timed: next.exercise.prescription.mode === "seconds",
+            weight: wording?.weighed
+              ? {
+                  label: wording.heading,
+                  value: displayLoad(next.set.loadKg, units),
+                  maximum: displayLoad(maximumLoadKg, units),
+                  step: units === "kg" ? 0.5 : 1,
+                }
+              : undefined,
+          }
+        : undefined,
+    },
+  };
+}
+
+/**
+ * A replica can replace a queued record with a cloud record at the same
+ * revision. Bind wrist actions to the snapshot they show as well as the
+ * record revision. A planned workout's prescription can change while
+ * its title and exercise names stay the same. Keep the prescription on
+ * the iPhone and include it when deciding whether to rotate the identity.
+ */
+export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUID()) {
+  let last = "";
+  let identity = "";
+  return (state: SyncState, hold: Hold | null, now: number) => {
+    const snapshot = watchSnapshot(state, scope, hold, now);
+    const plan =
+      "plan" in snapshot && snapshot.plan && state.settings ? scheduled(state.settings, snapshot.plan.day) : null;
+    const serialized = JSON.stringify([state.editorReset, snapshot, plan]);
+    if (serialized !== last) {
+      last = serialized;
+      identity = uuid();
+    }
+    return { ...snapshot, identity };
+  };
+}
+
+const changed = "Workout changed. Check the current set and try again.";
+
+/** Applies one wrist action to the same record and queue the iPhone logger uses. */
+export function applyWatchCommand(
+  input: unknown,
+  {
+    state,
+    scope,
+    identity,
+    now,
+    hold,
+    hasDraft,
+    put,
+    latest,
+  }: {
+    state: SyncState;
+    scope: string;
+    identity: string;
+    now: number;
+    hold: Hold | null;
+    hasDraft: (id: string) => boolean;
+    put: SyncEngine["put"];
+    latest: SyncEngine["latest"];
+  },
+): string | null {
+  const request = requestSchema.safeParse(input);
+  if (!request.success) return "Update Fitness on both devices and try again.";
+  if (request.data.scope !== scope || !state.ready || !state.settings) return "Open Fitness on iPhone.";
+  if (request.data.identity !== identity) return changed;
+  const { command, id } = request.data;
+  const record = activeWorkout(state.records);
+
+  if (command.action === "start") {
+    if (record?.id === id) return null;
+    const plan = todayPlan(state, now);
+    if (
+      !plan?.routine ||
+      plan.day !== command.day ||
+      plan.planRevision !== command.planRevision ||
+      record ||
+      latest(id).revision
+    )
+      return changed;
+    const workout = createWorkout(state.settings, plan.routine, plan.day, plan.info.plan.intro, state.records);
+    return put(workout, id, 0) ? null : "Open Fitness on iPhone to check the save status.";
+  }
+
+  if (!record || record.id !== command.workoutId) return changed;
+  const current = latest(record.id);
+  const workout = current.data;
+  if (current.revision !== command.revision || workout?.kind !== "workout" || workout.finishedAt) return changed;
+  if (hold)
+    return now < holdEndsAt(hold)
+      ? "Finish the hold on iPhone first."
+      : "Open the workout on iPhone to record the hold.";
+  if (hasDraft(record.id)) return "Review the typed values on iPhone first.";
+
+  const { workoutId, revision } = command;
+  function save(next: Workout) {
+    return put(next, workoutId, revision) ? null : "Open Fitness on iPhone to check the save status.";
+  }
+
+  const next = currentSet(workout);
+  if (command.action === "finish") return next ? changed : save(finishChange(new Date(now))(workout));
+  if (command.action === "skipRest")
+    return workout.restUntil === null || workout.restUntil <= now ? changed : save({ ...workout, restUntil: null });
+  if (
+    !next ||
+    next.exerciseIndex !== command.exerciseIndex ||
+    next.setIndex !== command.setIndex ||
+    (workout.restUntil !== null && workout.restUntil > now)
+  )
+    return changed;
+  const options = { startRest: command.action === "done", now };
+  if (command.action === "skip")
+    return save(applySetChange(workout, next.exerciseIndex, next.setIndex, { skipped: true }, options));
+
+  const units = state.settings.units;
+  const prescription = next.exercise.prescription;
+  if (prescription.side !== (command.right !== undefined)) return changed;
+  if (
+    prescription.mode === "reps" &&
+    (!Number.isInteger(command.value) || (command.right !== undefined && !Number.isInteger(command.right)))
+  )
+    return "Enter whole reps.";
+  const weight = command.weight;
+  if (command.units !== units || (weight !== undefined && !loadWording(prescription, units).weighed)) return changed;
+  const loadKg =
+    weight === undefined || weight === displayLoad(next.set.loadKg, units)
+      ? next.set.loadKg
+      : weight === displayLoad(maximumLoadKg, units)
+        ? maximumLoadKg
+        : toKg(weight, units);
+  if (loadKg > maximumLoadKg) return "Choose a lower weight.";
+  return save(
+    applySetChange(
+      workout,
+      next.exerciseIndex,
+      next.setIndex,
+      {
+        loadKg,
+        value: command.value,
+        right: command.right ?? null,
+        done: true,
+      },
+      options,
+    ),
+  );
+}

@@ -27,10 +27,12 @@ import type { SetEntry } from "./session";
 const holds = new Map<string, Hold>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
-const subscribe = (listener: () => void) => {
+export const subscribeToHolds = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
+export const workoutHold = (workoutId: string) => holds.get(workoutId) ?? null;
+
 function storeHold(workoutId: string, hold: Hold | null) {
   if (hold) holds.set(workoutId, hold);
   else holds.delete(workoutId);
@@ -60,7 +62,7 @@ export function useHoldTimer({
   /** Called as a hold starts, for example to end a rest that is running. */
   onStart?: () => void;
 }) {
-  const hold = useSyncExternalStore(subscribe, () => holds.get(workoutId) ?? null);
+  const hold = useSyncExternalStore(subscribeToHolds, () => workoutHold(workoutId));
   const setHold = useCallback((next: Hold | null) => storeHold(workoutId, next), [workoutId]);
   const [now, setNow] = useState(() => Date.now());
   const latest = useRef({ record, onStart, workout });
