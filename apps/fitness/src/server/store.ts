@@ -26,7 +26,8 @@ import type {
   PlanProposalRecord,
   StoredPlan,
 } from "@bent/fitness-contracts/proposal";
-import { demandExerciseName } from "@bent/fitness-contracts/custom";
+import { customMovementSchema } from "@bent/fitness-contracts/custom";
+import type { CustomMovement } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { TransactionSql } from "postgres";
@@ -123,10 +124,13 @@ export type AccountChange = {
 };
 /** The account's plan proposals within an open transaction. */
 type PlanProposals = {
-  get(id: string): Promise<PlanProposalRecord | null>;
   /** Records `plan` as the pending proposal, replacing any earlier one. */
-  propose(plan: StoredPlan): Promise<PlanProposalRecord>;
+  propose(
+    plan: StoredPlan,
+    movements: Record<string, CustomMovement>,
+  ): Promise<PlanProposalRecord>;
 };
+const proposalMovementsSchema = z.record(z.string(), z.unknown()).catch({});
 const proposalRow = z.object({
   id: z.string(),
   status: z.enum(proposalStatuses),
@@ -148,17 +152,11 @@ const proposalColumns = (sql: TransactionSql) =>
   sql`id, status, plan, created_at, decided_at`;
 function planProposals(sql: TransactionSql, owner: string): PlanProposals {
   return {
-    async get(id) {
-      const t = await tablesIn(sql);
-      const [row] =
-        await sql`SELECT ${proposalColumns(sql)} FROM ${t.proposals} WHERE owner_id=${owner} AND id=${id}`;
-      return row ? proposalOf(row) : null;
-    },
-    async propose(plan) {
+    async propose(plan, movements) {
       const t = await tablesIn(sql);
       await sql`UPDATE ${t.proposals} SET status='replaced', decided_at=now() WHERE owner_id=${owner} AND status='pending'`;
       const [row] =
-        await sql`INSERT INTO ${t.proposals}(owner_id,id,plan) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)}) RETURNING ${proposalColumns(sql)}`;
+        await sql`INSERT INTO ${t.proposals}(owner_id,id,plan,custom_exercise_movements) VALUES(${owner},${crypto.randomUUID()},${sql.json(plan)},${sql.json(movements)}) RETURNING ${proposalColumns(sql)}`;
       return proposalOf(row);
     },
   };
@@ -226,9 +224,11 @@ export async function decideProposal(
     await lockAccount(sql, owner);
     requireReader(reader, (await storedContract(sql)).minimum);
     const t = await tablesIn(sql);
-    const proposal = await planProposals(sql, owner).get(id);
-    if (!proposal)
+    const [pending] =
+      await sql`SELECT ${proposalColumns(sql)}, custom_exercise_movements FROM ${t.proposals} WHERE owner_id=${owner} AND id=${id}`;
+    if (!pending)
       throw new StoreRuleError("This plan proposal is no longer available.");
+    const proposal = proposalOf(pending);
     if (proposal.status === decision.status) return proposal;
     if (proposal.status !== "pending")
       throw new StoreRuleError(
@@ -272,6 +272,7 @@ export async function decideProposal(
         (check.settings.customExercises ?? []).filter(
           (item) => !before.has(item.id),
         ),
+        proposalMovementsSchema.parse(pending.custom_exercise_movements),
       );
     }
     const [row] =
@@ -280,24 +281,26 @@ export async function decideProposal(
   });
 }
 /**
- * Counts the custom exercises an accepted plan adds, by name, equipment,
- * load type and movement pattern, so the catalogue can grow toward what
- * people train. Nothing about the account is recorded, and a name counts
- * only when it is a known exercise name; others count as "other".
+ * Counts the custom exercises an accepted plan adds by movement code,
+ * equipment, load type and pattern. Without a code, only the pattern counts.
  */
 async function recordCustomExerciseDemand(
   sql: TransactionSql,
   added: readonly CustomExercise[],
+  movements: Record<string, unknown>,
 ) {
   const rows = new Map<
     string,
-    { name: string; equipment: string; load: string; pattern: string }
+    { movement: string; equipment: string; load: string; pattern: string }
   >();
   for (const exercise of added) {
+    // An earlier deployment may see a proposal with a newer movement code.
+    const label = customMovementSchema.safeParse(movements[exercise.id]);
+    const movement = label.success ? label.data : undefined;
     const row = {
-      name: demandExerciseName(exercise.name),
-      equipment: [...exercise.equipment].sort().join(","),
-      load: exercise.load,
+      movement: movement ?? "other",
+      equipment: movement ? [...exercise.equipment].sort().join(",") : "",
+      load: movement ? exercise.load : "",
       pattern: exercise.pattern,
     };
     rows.set(JSON.stringify(row), row);
@@ -307,8 +310,9 @@ async function recordCustomExerciseDemand(
   const ordered = [...rows.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([, row]) => row);
-  for (const { name, equipment, load, pattern } of ordered)
-    await sql`INSERT INTO ${relation(sql, "fitness_custom_exercise_demand")}(name,equipment,load,pattern) VALUES(${name},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=${relation(sql, "fitness_custom_exercise_demand")}.requests+1, last_requested=current_date`;
+  const demand = relation(sql, "fitness_custom_exercise_demand");
+  for (const { movement, equipment, load, pattern } of ordered)
+    await sql`INSERT INTO ${demand}(name,equipment,load,pattern) VALUES(${movement},${equipment},${load},${pattern}) ON CONFLICT (name,equipment,load,pattern) DO UPDATE SET requests=${demand}.requests+1, last_requested=current_date`;
 }
 /**
  * An Apple Health sample and the record it became, or matched when one

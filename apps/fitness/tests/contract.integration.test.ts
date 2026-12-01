@@ -224,6 +224,26 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "/api/contract requires the exercise demand migration before release",
+  async () => {
+    const sql = database();
+    await sql`ALTER TABLE fitness_plan_proposals RENAME COLUMN custom_exercise_movements TO old_movement_column`;
+    try {
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE fitness_plan_proposals RENAME COLUMN old_movement_column TO custom_exercise_movements`;
+    }
+    await sql`ALTER TABLE fitness_custom_exercise_demand DISABLE TRIGGER fitness_custom_exercise_demand_movement`;
+    try {
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE fitness_custom_exercise_demand ENABLE ALWAYS TRIGGER fitness_custom_exercise_demand_movement`;
+    }
+    expect((await handleContractStatus()).status).toBe(200);
+  },
+);
+
+test.skipIf(!configured)(
   "/api/contract answers only for a role that can load and save",
   async () => {
     // A schema and role of their own, so the suite's tables keep their grants.

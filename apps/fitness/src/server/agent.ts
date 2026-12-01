@@ -41,6 +41,11 @@ import {
   equipmentTypes,
 } from "@bent/fitness-contracts/catalogue";
 import { guideIllustrated } from "@bent/fitness-contracts/guides";
+import {
+  customMovementSchema,
+  customMovements,
+} from "@bent/fitness-contracts/custom";
+import type { CustomMovement } from "@bent/fitness-contracts/custom";
 import { requiredContract, storedExercises } from "@bent/fitness-contracts";
 import { runningContract } from "@bent/fitness-contracts/running";
 import { reviewPlan, storePlan } from "@bent/fitness-contracts/proposal";
@@ -805,6 +810,7 @@ export async function listExercises() {
       rest: e.rest,
     })),
     equipment: equipmentTypes.map((id) => ({ id, name: equipmentNames[id] })),
+    customMovements,
   };
 }
 
@@ -926,7 +932,12 @@ export function proposePlan(
         throw new AgentError(
           "This plan uses fields Fitness can't save yet. Remove them and try again.",
         );
-      const stored = await change.proposals.propose(plan);
+      const movements: Record<string, CustomMovement> = {};
+      for (const { id, movement } of proposal.customExercises ?? []) {
+        const label = customMovementSchema.safeParse(movement);
+        if (label.success) movements[id] = label.data;
+      }
+      const stored = await change.proposals.propose(plan, movements);
       const result = {
         proposal: proposalSummary(stored),
         warnings: check.warnings,

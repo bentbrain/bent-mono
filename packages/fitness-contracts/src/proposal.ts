@@ -38,6 +38,24 @@ import {
 import type { RunTimeline, StructuredRun } from "./running";
 
 const label = z.string().trim().min(1).max(160);
+const proposedCustomExerciseSchema = customExerciseSchema.safeExtend({
+  movement: z
+    .string()
+    .optional()
+    .describe(
+      "A movement code from customMovements in fitness_list_exercises, such as sled-push. Leave it out when none fits.",
+    ),
+});
+function proposalExercisesField<T extends z.ZodType>(exercise: T) {
+  return z
+    .array(exercise)
+    .min(1)
+    .max(10)
+    .optional()
+    .describe(
+      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. Accepted custom exercises stay in the account, up to 40. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
+    );
+}
 
 export const proposedExerciseSchema = z
   .object({
@@ -116,20 +134,13 @@ const proposalFields = {
     .optional()
     .describe("Each dumbbell weight available, in kg"),
   profile: planProfileSchema.optional(),
-  customExercises: z
-    .array(customExerciseSchema)
-    .min(1)
-    .max(10)
-    .optional()
-    .describe(
-      "Exercises written for this account, only for movements the catalogue doesn't have. Each has the planning details of a catalogue entry, a starting prescription and a written guide: setup, two to six steps and what to watch for. The app shows them as written by the assistant, without pictures. Use each in a routine. Accepted custom exercises stay in the account, up to 40. An id already in the account rewrites that exercise's guide and keeps its name and how it is recorded; give a different movement its own id.",
-    ),
 };
 
 /** A plan as an assistant proposes it. */
 export const planProposalSchema = z
   .object({
     ...proposalFields,
+    customExercises: proposalExercisesField(proposedCustomExerciseSchema),
     routines: z
       .array(proposedRoutineSchema)
       .min(1)
@@ -146,6 +157,7 @@ export type PlanProposal = z.infer<typeof planProposalSchema>;
 export const storedPlanSchema = z
   .object({
     ...proposalFields,
+    customExercises: proposalExercisesField(customExerciseSchema),
     routines: z
       .array(z.object({ ...proposedRoutine, id: z.uuid() }).strict())
       .min(1)
@@ -181,6 +193,11 @@ export function storePlan(
 ): StoredPlan {
   return storedPlanSchema.parse({
     ...proposal,
+    customExercises: proposal.customExercises?.map((exercise) => {
+      const saved = { ...exercise };
+      delete saved.movement;
+      return saved;
+    }),
     routines: proposal.routines?.map((routine) => ({
       ...routine,
       id: newId(),
