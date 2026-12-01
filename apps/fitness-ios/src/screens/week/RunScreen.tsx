@@ -2,14 +2,22 @@ import { useState } from "react";
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { WorkoutWatch } from "../../../modules/workout-activity";
-import { formatDate, multipleSessionsContract, scheduled, scheduledSessions } from "@bent/fitness-contracts/domain";
+import {
+  completedActivity,
+  formatDate,
+  multipleSessionsContract,
+  regularSessionId,
+  scheduled,
+  scheduledSessions,
+  sessionResults,
+} from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { DateField, NumberField, TextField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
 import { Card, Notice, Screen } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
-import { editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
+import { activeWorkout, editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
@@ -57,7 +65,7 @@ export function RunScreen({
     setOpeningWatch(true);
     setWatchStatus(undefined);
     try {
-      const delivered = await WorkoutWatch.startRun(day, sessionId);
+      const delivered = await WorkoutWatch.startRun(day, selectedRunId);
       setWatchStatus(delivered ? "delivered" : "failed");
     } catch {
       setWatchStatus("failed");
@@ -73,6 +81,15 @@ export function RunScreen({
     : undefined;
   if (sessionId && !selected) return <Unavailable title={sessionCopy.unavailable} />;
   const plan = selected ?? scheduled(settings, day);
+  const sessionDone = sessionResults(scheduledSessions(settings, day), completedActivity(sync.records).get(day)).has(
+    sessionId,
+  );
+  const selectedRunId =
+    sessionId ??
+    (plan.type === "run" && !sessionDone && sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
+  const canStart = !sessionDone && !activeWorkout(sync.records);
   const canEdit =
     !run &&
     (sessionId
@@ -110,7 +127,7 @@ export function RunScreen({
         return;
       }
     }
-    const planSessionId = target?.data.planSessionId ?? (result.run.date === day ? sessionId : undefined);
+    const planSessionId = result.run.date === day ? (target ? target.data.planSessionId : selectedRunId) : undefined;
     if (sync.put({ ...result.run, ...(planSessionId ? { planSessionId } : {}) }, target?.id, target?.revision ?? 0)) {
       haptic("success");
       setDate(result.run.date);
@@ -146,7 +163,7 @@ export function RunScreen({
           <RunStepsTimeline run={plan.run} />
         </Card>
       ) : null}
-      {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
+      {!run && plan.run && day === today && canStart && WorkoutWatch && !editingPlan ? (
         <Card>
           <Button
             label={openingWatch ? "Sending to Apple Watch…" : "Start on Apple Watch"}

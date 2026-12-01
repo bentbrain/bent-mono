@@ -114,7 +114,7 @@ private struct WorkoutView: View {
       action("Start workout", .start(plan), from: snapshot)
     }
     if let plan = snapshot.running, plan.isCurrent {
-      Button("Start run") { Task { await run.start(plan) } }
+      Button("Start \(plan.label ?? plan.run.name)") { Task { await run.start(plan) } }
         .buttonStyle(.borderedProminent)
     }
     if let food = snapshot.food {

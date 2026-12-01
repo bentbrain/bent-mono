@@ -11,6 +11,8 @@ import type {
 } from "@bent/fitness-contracts";
 import {
   localDate,
+  plannedSession,
+  regularSessionId,
   runSchema,
   settingsId,
   settingsSchema,
@@ -221,39 +223,101 @@ async function decide(
   const moved: HealthLink[] = [];
   const displaced = new Set<string>();
   let savedRuns = 0;
-  const fresh = samples.runs.filter((r) => !links.has(runKey(r.start)));
   const settings = records.find(({ id }) => id === settingsId)?.data;
   const sessionIds = new Map<string, string>();
-  for (const run of fresh) {
+  const replacedLinks = new Set<string>();
+  const reserved = new Set<string>();
+  const identified = new Set<string>();
+  for (const run of samples.runs) {
     const id = run.planSessionId;
     if (
       !id ||
       settings?.kind !== "settings" ||
-      !settings.extraSessions?.[run.date]?.some(
-        (session) => session.id === id && session.type === "run",
-      )
+      plannedSession(settings, run.date, id)?.type !== "run"
     )
       continue;
-    sessionIds.set(run.start, id);
+    identified.add(run.start);
+    const sample = runKey(run.start);
+    const link = links.get(sample);
+    const linked = link && live.get(link.recordId);
+    // An owner's edit or removal takes precedence over later import metadata.
+    if (
+      link &&
+      (linked?.data.kind !== "run" ||
+        linked.data.date !== run.date ||
+        linked.data.planSessionId === id ||
+        linked.revision !== link.revision)
+    )
+      continue;
+    const slot = `${run.date}:${id}`;
     const existing = entered.find(
-      ({ data, id: recordId }) =>
+      ({ data }) =>
         data.kind === "run" &&
         data.date === run.date &&
-        data.planSessionId === id &&
-        !linkedIds.has(recordId),
+        data.planSessionId === id,
     );
     if (existing) {
-      linkedIds.add(existing.id);
-      pairs.set(run.start, existing);
+      if (link) {
+        const replacement = {
+          ...link,
+          recordId: existing.id,
+          revision: existing.revision,
+          matched: true,
+        };
+        links.set(sample, replacement);
+        moved.push(replacement);
+      } else if (!linkedIds.has(existing.id)) {
+        linkedIds.add(existing.id);
+        pairs.set(run.start, existing);
+      }
+      // A separate sample with an already claimed slot still has a result.
+      reserved.add(slot);
+    } else if (!reserved.has(slot)) {
+      reserved.add(slot);
+      if (
+        link &&
+        (!link.matched || id === regularSessionId) &&
+        linked?.data.kind === "run" &&
+        !linked.data.planSessionId
+      ) {
+        const saved = await change.save({
+          operationId: crypto.randomUUID(),
+          id: linked.id,
+          revision: linked.revision,
+          data: { ...linked.data, planSessionId: id },
+        });
+        if (!saved) throw new Error("Expected the saved run.");
+        live.set(saved.id, saved);
+        const replacement = { ...link, revision: saved.revision };
+        links.set(sample, replacement);
+        moved.push(replacement);
+      } else {
+        if (link) {
+          links.delete(sample);
+          replacedLinks.add(sample);
+        }
+        sessionIds.set(run.start, id);
+      }
     }
   }
-  const unlinked = fresh.filter(({ start }) => !sessionIds.has(start));
+  const exactSamples = new Set([...identified].map(runKey));
+  const unlinked = samples.runs.filter(
+    ({ start }) => !links.has(runKey(start)) && !identified.has(start),
+  );
   for (const date of new Set(unlinked.map((r) => r.date))) {
-    const held = movable.filter((l) => l.date === date);
+    const held = movable.filter(
+      (l) => l.date === date && !exactSamples.has(l.sample),
+    );
     const candidates = entered.filter(
       (r) =>
         r.data.kind === "run" &&
         r.data.date === date &&
+        (!r.data.planSessionId ||
+          (r.data.planSessionId === regularSessionId &&
+            !(
+              settings?.kind === "settings" &&
+              settings.extraSessions?.[date]?.some(({ type }) => type === "run")
+            ))) &&
         (!linkedIds.has(r.id) || held.some((l) => l.recordId === r.id)),
     );
     const today = unlinked.filter((r) => r.date === date);
@@ -363,7 +427,8 @@ async function decide(
     savedRuns++;
     runs.push({ date: run.date, start: run.start, status: "added" });
     decisions.set(sample, { result: "added", code: "new" });
-    added.push({
+    const ledger = replacedLinks.has(sample) ? moved : added;
+    ledger.push({
       sample,
       recordId: saved.id,
       date: run.date,

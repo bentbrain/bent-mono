@@ -1,7 +1,9 @@
 import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { database } from "../src/server/db";
+import { database, Pool, setDatabaseForTests } from "../src/server/db";
 import { loadRecords, saveRecord } from "../src/server/store";
+import { raiseStored } from "../scripts/contract-raise";
+import { isolatedSchema } from "./isolated-schema";
 import {
   addDays,
   createWorkout,
@@ -25,6 +27,118 @@ const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
   ownerD = "integration:" + crypto.randomUUID();
+
+test.skipIf(!configured)(
+  "serialises changes to a planned session with the result it is linked to",
+  async () => {
+    const normal = database();
+    const isolated = isolatedSchema("fitness_linked_saves", { database: true });
+    await isolated.create();
+    try {
+      await applySchema(database());
+      await raiseStored(new Pool(isolated.pool(), isolated.schema), 7, null);
+      const date = localDate("UTC");
+      const settings = defaultSettings(date, "UTC");
+      const routine = settings.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const planSessionId = crypto.randomUUID();
+      const runSessionId = crypto.randomUUID();
+      function save(
+        owner: string,
+        data: Mutation["data"],
+        id = crypto.randomUUID(),
+        revision = 0,
+      ) {
+        return saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id,
+          revision,
+          data,
+        });
+      }
+      const planned = {
+        ...settings,
+        extraSessions: {
+          [date]: [
+            { id: planSessionId, type: "strength" as const, routine },
+            { id: runSessionId, type: "run" as const },
+          ],
+        },
+      };
+      await save(ownerA, planned, settingsId);
+      const draft = createWorkout(
+        settings,
+        routine,
+        date,
+        false,
+        [],
+        planSessionId,
+      );
+      const race = await Promise.allSettled([
+        save(ownerA, draft),
+        save(ownerA, settings, settingsId, 1),
+      ]);
+      expect(race.filter(({ status }) => status === "fulfilled")).toHaveLength(
+        1,
+      );
+      const live = await loadRecords(ownerA);
+      const stored = live.find(({ id }) => id === settingsId)?.data;
+      if (stored?.kind !== "settings") throw Error("Missing settings");
+      if (live.some(({ data }) => data.kind === "workout"))
+        expect(stored.extraSessions?.[date]).toHaveLength(2);
+      else expect(stored.extraSessions).toBeUndefined();
+
+      await save(ownerB, planned, settingsId);
+      const run = {
+        kind: "run" as const,
+        date,
+        minutes: 25,
+        distanceKm: 5,
+        notes: "",
+        planSessionId: runSessionId,
+      };
+      const duplicate = await Promise.allSettled([
+        save(ownerB, run),
+        save(ownerB, run),
+      ]);
+      expect(
+        duplicate.filter(({ status }) => status === "rejected"),
+      ).toHaveLength(1);
+      expect(
+        (await loadRecords(ownerB)).filter(({ data }) => data.kind === "run"),
+      ).toHaveLength(1);
+
+      const completed = {
+        ...draft,
+        finishedAt: new Date().toISOString(),
+        exercises: draft.exercises.map((exercise) => ({
+          ...exercise,
+          sets: exercise.sets.map((set) => ({ ...set, skipped: true })),
+        })),
+      };
+      const workoutId = crypto.randomUUID();
+      const correctionId = crypto.randomUUID();
+      await save(ownerB, completed, workoutId);
+      await save(
+        ownerB,
+        {
+          kind: "workoutCorrection",
+          workoutId,
+          replacement: null,
+          reason: "Removed from History.",
+        },
+        correctionId,
+      );
+      await save(ownerB, completed);
+      await expect(save(ownerB, null, correctionId, 1)).rejects.toThrow(
+        "already has a result",
+      );
+    } finally {
+      await isolated.drop();
+      setDatabaseForTests(normal);
+    }
+  },
+);
 afterAll(async () => {
   if (!configured) return;
   const sql = database();

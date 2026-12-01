@@ -169,23 +169,35 @@ const routineSchema = z
 export type Routine = z.infer<typeof routineSchema>;
 export const multipleSessionsContract = 7;
 export const maximumExtraSessions = 7;
+export const recordBodyLimit = 4.5 * 1024 * 1024;
+/** A date and this ID identify its regular session, even when other sessions share the date. */
+export const regularSessionId = "00000000-0000-4000-8000-000000000070";
+const extraSessionId = identifier.refine((id) => id !== regularSessionId);
 const extraSessionSchema = z.discriminatedUnion("type", [
   z
     .object({
-      id: identifier,
+      id: extraSessionId,
       type: z.literal("strength"),
       routine: routineSchema,
     })
     .strict(),
   z
     .object({
-      id: identifier,
+      id: extraSessionId,
       type: z.literal("run"),
       run: structuredRunSchema.optional(),
     })
     .strict(),
 ]);
 export type ExtraSession = z.infer<typeof extraSessionSchema>;
+function utf8Size(text: string) {
+  let bytes = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+  }
+  return bytes;
+}
 export const settingsSchema = z
   .object({
     kind: z.literal("settings"),
@@ -315,7 +327,18 @@ export const settingsSchema = z
       )
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (settings) =>
+      !settings.extraSessions ||
+      // Leave room for the mutation envelope and the reply's record metadata.
+      utf8Size(JSON.stringify(settings)) <= recordBodyLimit - 1024,
+    {
+      message:
+        "This plan is too large to sync. Remove older added sessions or shorten their run steps.",
+      path: ["extraSessions"],
+    },
+  );
 export type Settings = z.infer<typeof settingsSchema>;
 const setSchema = z
   .object({
@@ -807,6 +830,12 @@ export function scheduledSessions(
   return base.type === "rest" ? extra : [base, ...extra];
 }
 
+export function plannedSession(settings: Settings, date: string, id: string) {
+  return scheduledSessions(settings, date).find(
+    (plan) => (plan.id ?? regularSessionId) === id,
+  );
+}
+
 /** Swap planned sessions only. Activity records and the repeating week stay unchanged. */
 export function reorganiseDays(
   settings: Settings,
@@ -870,7 +899,6 @@ type CompletedSession = {
   recordId: string;
   type: "strength" | "run";
   planSessionId?: string;
-  routineId?: string;
 };
 export type DayActivity = {
   strength: boolean;
@@ -891,7 +919,6 @@ export function completedActivity(records: RecordEntry[]) {
       recordId: record.id,
       type: data.kind === "run" ? "run" : "strength",
       planSessionId: data.planSessionId,
-      routineId: data.kind === "workout" ? data.routineId : undefined,
     });
     days.set(data.date, day);
   }
@@ -906,25 +933,28 @@ export function sessionResults(
   const results = new Map<string | undefined, string>();
   const sessions = activity?.sessions ?? [];
   for (const result of sessions) {
+    if (result.planSessionId) continue;
+    if (
+      !results.has(undefined) &&
+      plans.some(({ id, type }) => !id && type === result.type)
+    )
+      results.set(undefined, result.recordId);
+  }
+  for (const result of sessions) {
     if (
       result.planSessionId &&
       plans.some(
-        ({ id, type }) => id === result.planSessionId && type === result.type,
+        ({ id, type }) =>
+          (id ?? regularSessionId) === result.planSessionId &&
+          type === result.type,
       )
     )
-      results.set(result.planSessionId, result.recordId);
-  }
-  for (const result of sessions) {
-    if (result.planSessionId) continue;
-    const plan = plans.find(
-      ({ id, type, routine }) =>
-        !results.has(id) &&
-        type === result.type &&
-        (type === "run" ||
-          (plans.length === 1 && id === undefined) ||
-          routine?.id === result.routineId),
-    );
-    if (plan) results.set(plan.id, result.recordId);
+      results.set(
+        result.planSessionId === regularSessionId
+          ? undefined
+          : result.planSessionId,
+        result.recordId,
+      );
   }
   return results;
 }
@@ -1407,7 +1437,16 @@ export function trainingRecords(records: RecordEntry[]): RecordEntry[] {
     if (record.data.kind !== "workout" || !corrections.has(record.id))
       return [record];
     const replacement = corrections.get(record.id);
-    return replacement ? [{ ...record, data: replacement }] : [];
+    if (!replacement) return [];
+    return [
+      {
+        ...record,
+        data:
+          replacement.planSessionId && replacement.date !== record.data.date
+            ? { ...replacement, planSessionId: undefined }
+            : replacement,
+      },
+    ];
   });
 }
 

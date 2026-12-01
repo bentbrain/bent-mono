@@ -7,6 +7,8 @@ import {
   loadWording,
   localDate,
   maximumLoadKg,
+  multipleSessionsContract,
+  regularSessionId,
   settingsId,
   toKg,
 } from "@bent/fitness-contracts/domain";
@@ -96,8 +98,8 @@ export function watchSnapshot(
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);
     if (!plan) return { ...base, title: "Open Fitness on iPhone" };
-    const runs = plan.info.sessions.flatMap(({ plan: session, state }) =>
-      session.run && state !== "done"
+    const runs = plan.info.sessions.flatMap(({ name, plan: session, state: sessionState }) =>
+      session.run && sessionState !== "done"
         ? [
             {
               scope,
@@ -105,8 +107,11 @@ export function watchSnapshot(
               day: plan.day,
               expiresAt: zonedTime(addDays(plan.day, 1), 0, settings.timezone),
               run: session.run,
+              label: name,
               distanceGoalMetres: runDistanceGoal(session.run),
-              ...(session.id ? { planSessionId: session.id } : {}),
+              ...(state.storedContract >= multipleSessionsContract
+                ? { planSessionId: session.id ?? regularSessionId }
+                : {}),
             },
           ]
         : [],
@@ -254,7 +259,7 @@ export function applyWatchCommand(
       plan.day,
       plan.strength.intro,
       state.records,
-      plan.strength.id,
+      state.storedContract >= multipleSessionsContract ? (plan.strength.id ?? regularSessionId) : undefined,
     );
     return put(workout, id, 0) ? null : "Open Fitness on iPhone to check the save status.";
   }

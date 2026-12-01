@@ -8,6 +8,8 @@ import {
   lastExercise,
   loadNote,
   loadWording,
+  multipleSessionsContract,
+  regularSessionId,
   progression,
   scheduledSessions,
   sessionMinutes,
@@ -41,6 +43,13 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
     sessionId || sessions.length > 1
       ? sessionResults(sessions, completedActivity(sync.records).get(date)).has(sessionId)
       : recordedWorkout(sync.records, date, routine.id);
+  const linkedId =
+    sessionId ??
+    (!recorded &&
+    sync.storedContract >= multipleSessionsContract &&
+    sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
+      ? regularSessionId
+      : undefined);
 
   return (
     <Screen testID="screen-plan">
@@ -101,7 +110,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               label={starting ? "Opening workout…" : label}
               icon="play.fill"
               busy={starting}
-              onPress={() => start(routine, workoutDate, workoutDate === date ? sessionId : undefined)}
+              onPress={() => start(routine, workoutDate, workoutDate === date ? linkedId : undefined)}
               testID="plan-start-workout"
             />
             {date < today ? (

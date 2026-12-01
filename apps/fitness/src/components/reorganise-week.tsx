@@ -106,7 +106,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
       </Button>
       <ConfirmButton
         className="text-link"
-        disabled={!canResetWeek(settings, days)}
+        disabled={!canResetWeek(settings, days, sync.records)}
         question={{
           title: "Reset this week?",
           description:
@@ -120,7 +120,11 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         onConfirm={(source) => {
           if (
             editStatus(seenPlan, sync.latest(settingsId)) === "current" &&
-            sync.put(resetWeek(settings, days), settingsId, settingsRevision)
+            sync.put(
+              resetWeek(settings, days, sync.records),
+              settingsId,
+              settingsRevision,
+            )
           )
             setNotice(
               "Week reset. Check the saving status above for cloud confirmation.",

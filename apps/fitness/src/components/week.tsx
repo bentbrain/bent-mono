@@ -20,6 +20,7 @@ import {
   multipleSessionsContract,
   mondayOf,
   nextSession,
+  regularSessionId,
   sessionMinutes,
   settingsId,
   totals,
@@ -270,6 +271,11 @@ function DayPanel({
 }) {
   const { sync, settings, today } = useAccount();
   const { plan } = info;
+  const linkedId =
+    plan.id ??
+    (sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
@@ -295,7 +301,13 @@ function DayPanel({
   const results = (
     <Button
       className="bent-button bent-button--outline"
-      render={<Link to="/history" search={dateSearch(day, today)} />}
+      render={
+        <Link
+          to="/history"
+          search={dateSearch(day, today)}
+          hash={info.resultId ? `result-${info.resultId}` : undefined}
+        />
+      }
     >
       View results
     </Button>
@@ -359,7 +371,7 @@ function DayPanel({
                 <Button
                   className="bent-button bent-button--primary"
                   disabled={starting || Boolean(active)}
-                  onClick={() => start(routine, today, plan.id)}
+                  onClick={() => start(routine, today, linkedId)}
                 >
                   {starting ? "Opening workout…" : "Start workout"}
                 </Button>
@@ -591,7 +603,11 @@ function AddSession({ day }: { day: string }) {
 }
 
 /** A check once the week's plan is met, otherwise a bar of the sessions done. */
-function PlanProgress({ value }: { value: { done: number; planned: number } }) {
+function PlanProgress({
+  value,
+}: {
+  value: { done: number; planned: number; plannedDone?: number };
+}) {
   const progress = planProgress(value);
   if (!progress) return null;
   return progress.met ? (
@@ -628,7 +644,8 @@ function WeekTotals({
           <div key={name}>
             <dt>{name}</dt>
             <dd>
-              <strong>{value.done}</strong> of {value.planned} planned
+              <strong>{value.plannedDone ?? value.done}</strong> of{" "}
+              {value.planned} planned
               <PlanProgress value={value} />
             </dd>
           </div>

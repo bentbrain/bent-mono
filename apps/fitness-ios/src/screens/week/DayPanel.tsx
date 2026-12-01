@@ -6,7 +6,9 @@ import { View } from "react-native";
 import {
   effectivePrescription,
   formatDate,
+  multipleSessionsContract,
   nextSession,
+  regularSessionId,
   sessionMinutes,
   settingsId,
 } from "@bent/fitness-contracts/domain";
@@ -46,6 +48,7 @@ export function DayPanel({
   const { sync, settings, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
   const { plan } = info;
+  const linkedId = plan.id ?? (sync.storedContract >= multipleSessionsContract ? regularSessionId : undefined);
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
@@ -63,7 +66,7 @@ export function DayPanel({
 
   const openHistory = () => {
     setDate(day);
-    navigation.navigate("ProgressTab", { screen: "History", initial: false });
+    navigation.navigate("ProgressTab", { screen: "History", params: { recordId: info.resultId }, initial: false });
   };
   const openRun = (date: string, sessionId?: string) => navigation.navigate("Run", { date, sessionId });
 
@@ -134,7 +137,7 @@ export function DayPanel({
                   icon="play.fill"
                   busy={starting}
                   disabled={Boolean(active)}
-                  onPress={() => start(routine, today, plan.id)}
+                  onPress={() => start(routine, today, linkedId)}
                   testID="start-workout"
                 />
               ) : null}

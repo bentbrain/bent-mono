@@ -40,7 +40,7 @@ const { loadRecords, saveRecord } = store;
 const EARLIER_ENROLLMENTS = await Bun.file(
   new URL("./fixtures/schema/enrollments-earlier.sql", import.meta.url),
 ).text();
-const { defaultSettings, settingsId } =
+const { defaultSettings, regularSessionId, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { raiseStored } = await import("../scripts/contract-raise");
 
@@ -2591,6 +2591,7 @@ describe("device import", () => {
       try {
         await applySchema(database());
         await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        const settings = defaultSettings(date, timezone);
         expect(
           (
             await saveRecord(owner, {
@@ -2598,7 +2599,10 @@ describe("device import", () => {
               id: settingsId,
               revision: 0,
               data: {
-                ...defaultSettings(date, timezone),
+                ...settings,
+                schedule: settings.schedule.map((type, index) =>
+                  index === 4 ? "run" : type,
+                ),
                 extraSessions: {
                   [date]: [
                     { type: "run", id: first },
@@ -2652,10 +2656,28 @@ describe("device import", () => {
         expect(await again.json()).toMatchObject({
           outcomes: [{ code: "already_imported" }],
         });
+        const legacy = {
+          ref: ref("r", 9),
+          name: "Running",
+          start: date + "T06:00:00+10:00",
+          duration: 1500,
+          distance: { qty: 5, units: "km" },
+        };
+        const imported = await post(key, { data: { workouts: [legacy] } });
+        expect(await imported.json()).toMatchObject({
+          outcomes: [{ code: "new" }],
+        });
+        const withMetadata = await post(key, {
+          data: { workouts: [{ ...legacy, planSessionId: regularSessionId }] },
+        });
+        expect(withMetadata.status).toBe(200);
+        expect(await withMetadata.json()).toMatchObject({
+          outcomes: [{ code: "already_imported" }],
+        });
         const plans = (await loadRecords(owner)).flatMap(({ data }) =>
           data.kind === "run" ? [data.planSessionId] : [],
         );
-        expect(plans.sort()).toEqual([first, second].sort());
+        expect(plans.sort()).toEqual([regularSessionId, first, second].sort());
       } finally {
         await separate.drop();
         setDatabaseForTests(isolated.pool());

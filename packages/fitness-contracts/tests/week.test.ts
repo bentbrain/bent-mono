@@ -5,6 +5,7 @@ import {
   defaultSettings,
   nextSession,
   scheduledSessions,
+  settingsSchema,
 } from "../src/domain";
 import type {
   Entity,
@@ -121,6 +122,55 @@ describe("additional sessions on a date", () => {
         planSessionId: strength.id,
       }),
     ).toBe(7);
+  });
+
+  test("keeps a completed regular strength slot even when its recorded routine differed", () => {
+    const records = [record(finishedWorkout(monday, routineB))];
+    const added: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [easy] },
+    };
+    const day = dayInfo(added, completedActivity(records), monday, monday);
+    expect(day.sessions.map(({ state }) => state)).toEqual(["done", "planned"]);
+  });
+
+  test("extra results do not complete other sessions or fill the weekly plan bar", () => {
+    const records = [
+      record({ ...run(monday), planSessionId: easy.id }),
+      record({ ...run(monday), planSessionId: easy.id }),
+      record(run(monday)),
+    ];
+    const summary = weeklySummary(multiple, records, monday, 1)[0];
+    expect(summary?.runs).toEqual({ done: 3, planned: 4, plannedDone: 1 });
+    expect(summary && planProgress(summary.runs)).toEqual({
+      met: false,
+      fraction: 0.25,
+    });
+  });
+
+  test("rejects a large UTF-8 plan before its mutation can exceed the request limit", () => {
+    const manySteps = Array.from({ length: 40 }, () => ({
+      name: "走".repeat(80),
+      metric: "time",
+      target: 600,
+    }));
+    const extraSessions = Object.fromEntries(
+      Array.from({ length: 130 }, (_, index) => [
+        new Date(Date.UTC(2026, 10, index + 23)).toISOString().slice(0, 10),
+        Array.from({ length: 7 }, () => ({
+          id: crypto.randomUUID(),
+          type: "run",
+          run: { name: "Intervals", steps: manySteps },
+        })),
+      ]),
+    );
+    expect(
+      settingsSchema.safeParse({ ...settings, extraSessions }).error?.issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("too large to sync"),
+      }),
+    );
   });
 
   test("can add after another session, and removes only an unstarted extra session", () => {

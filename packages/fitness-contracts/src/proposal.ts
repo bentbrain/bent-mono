@@ -75,16 +75,22 @@ const proposedRoutine = {
 export const proposedRoutineSchema = z.object(proposedRoutine).strict();
 
 /** The planning profile fields a proposal can set. */
-export const planProfileSchema = settingsSchema
-  .pick({
-    experience: true,
-    sessionMinutes: true,
-    limitations: true,
-    availableEquipment: true,
-    kettlebellsKg: true,
-    incrementsKg: true,
-  })
-  .strict();
+const {
+  experience,
+  sessionMinutes,
+  limitations,
+  availableEquipment,
+  kettlebellsKg,
+  incrementsKg,
+} = settingsSchema.shape;
+export const planProfileSchema = z.strictObject({
+  experience,
+  sessionMinutes,
+  limitations,
+  availableEquipment,
+  kettlebellsKg,
+  incrementsKg,
+});
 export type PlanProfile = z.infer<typeof planProfileSchema>;
 
 const proposalFields = {

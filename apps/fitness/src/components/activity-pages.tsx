@@ -17,6 +17,7 @@ import {
   runSchema,
   scheduled,
   scheduledSessions,
+  regularSessionId,
   completedActivity,
   sessionResults,
   multipleSessionsContract,
@@ -88,6 +89,14 @@ export function PlanScreen({
             record.data.date === date &&
             record.data.routineId === routine.id,
         );
+  const linkedId =
+    sessionId ??
+    (!recorded &&
+    sync.storedContract >= multipleSessionsContract &&
+    planned?.type === "strength" &&
+    planned.routine?.id === routine.id
+      ? regularSessionId
+      : undefined);
   const label =
     date > today
       ? "Do this workout today"
@@ -200,7 +209,7 @@ export function PlanScreen({
                 start(
                   routine,
                   workoutDate,
-                  workoutDate === date ? sessionId : undefined,
+                  workoutDate === date ? linkedId : undefined,
                 )
               }
             >
@@ -337,6 +346,17 @@ export function RunScreen({
   if (sessionId && !selected)
     return <Unavailable title={sessionCopy.unavailable} />;
   const plan = selected ?? scheduled(settings, day);
+  const regularRunPending =
+    plan.type === "run" &&
+    !sessionResults(
+      scheduledSessions(settings, day),
+      completedActivity(sync.records).get(day),
+    ).has(undefined);
+  const selectedRunId =
+    sessionId ??
+    (regularRunPending && sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
   const canEdit =
     !run &&
     (sessionId
@@ -368,8 +388,11 @@ export function RunScreen({
       distanceKm: Number(values.get("distance")),
       notes: values.get("notes"),
       planSessionId:
-        target?.data.planSessionId ??
-        (values.get("date") === day ? sessionId : undefined),
+        values.get("date") === day
+          ? target
+            ? target.data.planSessionId
+            : selectedRunId
+          : undefined,
     });
     if (!result.success) {
       setError("Enter a valid date, duration and distance.");

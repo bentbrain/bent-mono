@@ -481,7 +481,7 @@ export function readDeviceExport(
     collected.run({
       ...dated.sample,
       ...(workout.planSessionId
-        ? { planSessionId: workout.planSessionId }
+        ? { planSessionId: workout.planSessionId.toLowerCase() }
         : {}),
     });
     entries.push({ ...entry, skip: null, duplicate: false });

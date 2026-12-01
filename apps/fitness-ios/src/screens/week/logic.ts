@@ -23,7 +23,7 @@ import { runText } from "../../logic/format";
  * `@bent/fitness-contracts/week`.
  */
 
-export { dayInfo, recordedText } from "@bent/fitness-contracts/week";
+export { dayInfo } from "@bent/fitness-contracts/week";
 export type { DayState } from "@bent/fitness-contracts/week";
 
 /** Whether a value is a calendar day such as 2026-11-27. */

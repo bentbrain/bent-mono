@@ -4,6 +4,7 @@ import {
   formatDate,
   formatShortDate,
   maximumExtraSessions,
+  regularSessionId,
   reorganiseDays,
   sameData,
   scheduled,
@@ -91,7 +92,7 @@ export function dayInfo(
           ? "missed"
           : "planned";
   const status = activeRest ? "Activity recorded" : sessionStatus[state];
-  return { plan, name, state, status, done, sessions };
+  return { plan, name, state, status, done, sessions, resultId: undefined };
 }
 
 const sessionStatus = {
@@ -111,7 +112,10 @@ export function dayCards(
     return info.sessions.length ? info.sessions : [info];
   if (info.sessions.length < 2) return [];
   return info.sessions.filter(
-    ({ plan }) => active.date !== day || active.planSessionId !== plan.id,
+    ({ plan }) =>
+      active.date !== day ||
+      (active.planSessionId ?? regularSessionId) !==
+        (plan.id ?? regularSessionId),
   );
 }
 
@@ -138,14 +142,16 @@ export function recordedText(
 export function planProgress({
   done,
   planned,
+  plannedDone = done,
 }: {
   done: number;
   planned: number;
+  plannedDone?: number;
 }) {
   if (planned <= 0 && done <= 0) return null;
   return {
-    met: done >= planned,
-    fraction: planned > 0 ? Math.min(1, done / planned) : 1,
+    met: plannedDone >= planned,
+    fraction: planned > 0 ? Math.min(1, plannedDone / planned) : 1,
   };
 }
 
@@ -180,18 +186,35 @@ export function canReorganise(settings: Settings, movable: string[]) {
 }
 
 /** Whether any day of the week has a date-specific plan. */
-export function canResetWeek(settings: Settings, days: string[]) {
+export function canResetWeek(
+  settings: Settings,
+  days: string[],
+  records: RecordEntry[] = [],
+) {
   return days.some(
-    (day) => settings.dayPlans?.[day] || settings.extraSessions?.[day],
+    (day) =>
+      settings.dayPlans?.[day] ||
+      settings.extraSessions?.[day]?.some(
+        ({ id }) => !extraSessionLocked(settings, day, records, id),
+      ),
   );
 }
 
 /** The settings with this week's date-specific plans removed. */
-export function resetWeek(settings: Settings, days: string[]): Settings {
+export function resetWeek(
+  settings: Settings,
+  days: string[],
+  records: RecordEntry[] = [],
+): Settings {
   const extraSessions = Object.fromEntries(
-    Object.entries(settings.extraSessions ?? {}).filter(
-      ([day]) => !days.includes(day),
-    ),
+    Object.entries(settings.extraSessions ?? {}).flatMap(([day, sessions]) => {
+      const kept = days.includes(day)
+        ? sessions.filter(({ id }) =>
+            extraSessionLocked(settings, day, records, id),
+          )
+        : sessions;
+      return kept.length ? [[day, kept]] : [];
+    }),
   );
   return {
     ...settings,
@@ -436,7 +459,7 @@ export const sessionCopy = {
   addStructuredRun: "Add a structured run",
   remove: "Remove planned session",
   unavailable: "This planned session is no longer available.",
-  limit: `Add up to ${maximumExtraSessions} sessions to a date.`,
+  limit: `Add up to ${maximumExtraSessions} extra sessions to a date.`,
   past: "Choose today or an upcoming day.",
   started: "This session has already been started or recorded.",
   failed: "The plan could not be saved. Check sync and try again.",

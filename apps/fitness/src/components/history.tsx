@@ -51,6 +51,7 @@ export function History() {
   const completedWorkout = useLocation({
     select: (location) => location.state.fitnessCompletedWorkout,
   });
+  const target = useLocation({ select: (location) => location.hash });
   const [correcting, setCorrecting] = useState<string>();
   const [notice, setNotice] = useState("");
   const corrections = correctionsByWorkout(sync.records);
@@ -70,6 +71,15 @@ export function History() {
         b.data.date.localeCompare(a.data.date) ||
         b.updatedAt.localeCompare(a.updatedAt),
     );
+  const focusedResult = sessions.find(
+    ({ id }) => `result-${id}` === target,
+  )?.id;
+  useEffect(() => {
+    if (!focusedResult || correcting) return;
+    const element = document.getElementById(`result-${focusedResult}`);
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: "center" });
+  }, [focusedResult, correcting]);
   const removed = [...corrections.values()].flatMap((correction) => {
     const original = originals.get(correction.data.workoutId);
     return correction.data.replacement === null && original
@@ -199,7 +209,12 @@ export function History() {
         const approval = sessionApprovals[index] ?? label;
         if (record.data.kind === "run")
           return (
-            <article className="card history-entry" key={record.id}>
+            <article
+              className="card history-entry"
+              key={record.id}
+              id={`result-${record.id}`}
+              tabIndex={-1}
+            >
               <h2>{formatDate(record.data.date)} · Easy run</h2>
               <p>
                 {record.data.minutes} min · {record.data.distanceKm} km
@@ -246,9 +261,11 @@ export function History() {
         return (
           <Disclosure
             className="card history-entry"
+            id={`result-${record.id}`}
+            tabIndex={-1}
             // The day the page shows opens, as it does when the date changes.
-            key={`${record.id}:${workout.date === date}`}
-            defaultOpen={workout.date === date}
+            key={`${record.id}:${workout.date === date || focusedResult === record.id}`}
+            defaultOpen={workout.date === date || focusedResult === record.id}
             summary={
               <>
                 {formatDate(workout.date)} · {workout.name}

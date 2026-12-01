@@ -8,6 +8,7 @@ struct RunPlan: Codable {
   let distanceGoalMetres: Int?
   let run: Workout
   let planSessionId: String?
+  let label: String?
 
   struct Workout: Codable {
     let name: String
