@@ -239,9 +239,25 @@ function WeeklyRunsList({
 
 function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
   const [view, setView] = useState<"weeks" | "calendar">("weeks");
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window === "undefined"
+      ? true
+      : window.matchMedia("(min-width: 720px)").matches,
+  );
   const [selectedWeekIndex, setSelectedWeekIndex] = useState(0);
   const [expandAll, setExpandAll] = useState(false);
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(min-width: 720px)");
+    const update = () => setIsDesktop(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  const activeView = isDesktop ? view : "weeks";
 
   const zones = useMemo(() => collectZones(schedule), [schedule]);
   const safeWeekIndex = Math.min(
@@ -273,7 +289,9 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
           note:
             item.source === "weekly"
               ? `Repeating every ${item.weekday}`
-              : undefined,
+              : item.replacesLabel
+                ? `Replaces ${item.replacesLabel} on this date`
+                : undefined,
         });
       }
     }
@@ -456,14 +474,14 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         >
           <Button
             type="button"
-            aria-pressed={view === "weeks"}
+            aria-pressed={activeView === "weeks"}
             onClick={() => setView("weeks")}
           >
             Weeks
           </Button>
           <Button
             type="button"
-            aria-pressed={view === "calendar"}
+            aria-pressed={activeView === "calendar"}
             onClick={() => setView("calendar")}
           >
             Calendar
@@ -473,7 +491,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
 
       {legend}
 
-      {view === "weeks" ? (
+      {activeView === "weeks" ? (
         <>
           <div className="proposal-arc-bar">
             <div
@@ -566,7 +584,9 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       note={
                         item.source === "weekly"
                           ? `Repeating every ${item.weekday}`
-                          : undefined
+                          : item.replacesLabel
+                            ? `Replaces ${item.replacesLabel} on this date`
+                            : undefined
                       }
                     />
                   ))}
@@ -800,7 +820,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         </div>
       )}
 
-      {hasWeekly && view === "weeks" && (
+      {hasWeekly && activeView === "weeks" && (
         <div className="proposal-ongoing-section">
           {schedule.allWeeklyAfterBlock && schedule.handoffDate ? (
             <div className="proposal-handoff">
