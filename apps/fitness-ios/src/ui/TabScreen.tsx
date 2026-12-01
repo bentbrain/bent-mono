@@ -51,7 +51,7 @@ function PageTitle({
         onPressOut={() => setPressed(false)}
         className={cn(
           "relative flex-row items-center gap-1.5 rounded-full",
-          liquidGlass ? "h-9 px-3.5" : "h-8 px-2",
+          liquidGlass ? "h-11 px-4" : "h-8 px-2",
           pressed && "opacity-70",
         )}
       >
