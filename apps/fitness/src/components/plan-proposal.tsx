@@ -281,7 +281,8 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
       if (item.run && item.timeline) {
         map.set(`w:${item.weekday}`, {
           when:
-            item.startsAfterBlock && item.firstEffectiveDate
+            (item.startsAfterBlock || item.delayedByOverrides) &&
+            item.firstEffectiveDate
               ? `Every ${item.weekday} · from ${formatDate(item.firstEffectiveDate)}`
               : `Every ${item.weekday}`,
           whenTone: "weekly",
@@ -358,6 +359,11 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
               whenTone="dated"
               run={item.run}
               timeline={item.timeline}
+              note={
+                item.replacesLabel
+                  ? `Replaces ${item.replacesLabel} on this date`
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -800,9 +806,11 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
             <div className="proposal-handoff">
               <p>
                 <strong>
-                  After Week{" "}
-                  {schedule.datedRange?.weekSpan ?? schedule.weeks.length} (from{" "}
-                  {formatDate(schedule.handoffDate)}):
+                  {schedule.weeks[schedule.weeks.length - 1]?.sunday &&
+                  schedule.handoffDate >
+                    schedule.weeks[schedule.weeks.length - 1]!.sunday
+                    ? `After Week ${schedule.datedRange?.weekSpan ?? schedule.weeks.length} (from ${formatDate(schedule.handoffDate)}):`
+                    : `From ${formatDate(schedule.handoffDate)}:`}
                 </strong>{" "}
                 your repeating weekly runs take over automatically. Dated runs
                 above replace these on their dates so nothing doubles up.

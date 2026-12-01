@@ -4253,6 +4253,8 @@ legend {
   border: 1px dashed color-mix(in srgb, var(--done) 45%, transparent);
   font-size: 0.875rem;
   color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .proposal-handoff p {
   margin: 0;
@@ -4264,10 +4266,12 @@ legend {
   padding: 14px;
   display: grid;
   gap: 12px;
+  min-width: 0;
   overflow: visible;
 }
 .proposal-calendar-scroll {
   overflow-x: auto;
+  min-width: 0;
 }
 .proposal-calendar {
   width: 100%;
@@ -4346,15 +4350,19 @@ legend {
 .proposal-cal-removed-summary {
   display: grid;
   gap: 4px;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--missed-soft);
   border: 1px solid color-mix(in srgb, var(--missed) 30%, transparent);
   font-size: 0.8125rem;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 .proposal-cal-removed-summary p {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .proposal-cal-removed-summary strong {
   color: var(--missed-ink);
@@ -4408,6 +4416,7 @@ legend {
   border-radius: var(--radius-md);
   background: var(--surface-2);
   border: 1px solid var(--line);
+  min-width: 0;
 }
 .proposal-calendar-inspector .proposal-run-row {
   padding: 12px 14px;
