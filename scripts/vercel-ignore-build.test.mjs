@@ -14,6 +14,7 @@ const applications = {
   drive: "products/drive",
   trackmap: "apps/trackmap",
   stay: "apps/stay",
+  fitness: "apps/fitness",
 };
 function git(files, options = {}) {
   return (command, args) => {
@@ -63,11 +64,13 @@ test("application and shared build inputs rebuild while unrelated release change
       "SOURCE_PROVENANCE.json",
       ".gitignore",
       ".github/codeql/reviewed-flows.json",
+      "scripts/release-scope.mjs",
       "scripts/release-vercel.mjs",
+      "scripts/release-vercel-ci.mjs",
       "scripts/require-release-checks.mjs",
       "scripts/vercel-ignore-build.mjs",
       "scripts/vercel-ignore-build.test.mjs",
-      "apps/fitness/vercel.json",
+      "apps/jp/src/pages/index.astro",
     ];
     assert.equal(shouldBuild(app, environment, git(release)), false);
     for (const other of Object.values(applications).filter(
@@ -135,14 +138,7 @@ test("missing history, invalid invocations and mismatched checkouts request a bu
       true,
     );
   }
-  for (const app of [
-    undefined,
-    "",
-    "fitness",
-    "unknown",
-    "toString",
-    "__proto__",
-  ]) {
+  for (const app of [undefined, "", "jp", "unknown", "toString", "__proto__"]) {
     assert.equal(shouldBuild(app, environment, git([])), true);
   }
 });

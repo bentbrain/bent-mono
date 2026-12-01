@@ -22,12 +22,55 @@ const identifiers = {
 };
 const id = (value, prefix) =>
   typeof value === "string" && identifiers[prefix].test(value);
+const SHA = /^[a-f0-9]{40}$/;
+const TERMINAL_STATES = new Set(["READY", "ERROR", "CANCELED"]);
+
+export function isProductionGitDeployment(deployment, deploymentId, project) {
+  const source = deployment?.gitSource;
+  return (
+    deployment?.id === deploymentId &&
+    deployment.project?.id === project.id &&
+    deployment.team?.id === project.accountId &&
+    deployment.name === project.name &&
+    deployment.target === "production" &&
+    source?.type === "github" &&
+    typeof source.sha === "string" &&
+    SHA.test(source.sha) &&
+    source.ref === "main" &&
+    Number.isSafeInteger(project.link?.repoId) &&
+    project.link.repoId > 0 &&
+    source.repoId === project.link.repoId &&
+    deployment.meta?.githubCommitOrg === "bentbrain" &&
+    deployment.meta.githubCommitRepo === "bent-mono" &&
+    deployment.meta.githubCommitSha === source.sha
+  );
+}
+
+export function isTerminalDeployment(listState, readyState) {
+  return TERMINAL_STATES.has(listState) && TERMINAL_STATES.has(readyState);
+}
+
+const validPriorFirstReleaseIds = (config) => {
+  const prior = config.expectedPriorFirstReleaseIds;
+  if (prior === undefined) return true;
+  if (
+    config.firstRelease !== true ||
+    !Array.isArray(prior) ||
+    prior.length === 0
+  )
+    return false;
+  return (
+    prior.every((entry) => id(entry, "dpl")) &&
+    new Set(prior).size === prior.length
+  );
+};
 const validProductionAnchor = (config) =>
   (config.firstRelease === undefined ||
     typeof config.firstRelease === "boolean") &&
   (config.firstRelease === true
     ? config.expectedProductionId === null
-    : id(config.expectedProductionId, "dpl"));
+    : id(config.expectedProductionId, "dpl")) &&
+  validPriorFirstReleaseIds(config);
 function productionId(project) {
   const target = project.targets?.production;
   if (target === undefined || target === null) return null;
@@ -84,7 +127,7 @@ export function validateTarget({
   inspection = false,
 }) {
   if (
-    !/^[a-f0-9]{40}$/.test(sha) ||
+    !SHA.test(sha) ||
     !id(config.teamId, "team") ||
     !id(config.projectId, "prj") ||
     !validProductionAnchor(config) ||
@@ -105,20 +148,10 @@ export function validateTarget({
   )
     fail("Vercel project does not match the monorepo application.");
   if (
-    deployment.id !== deploymentId ||
-    deployment.project?.id !== project.id ||
-    deployment.team?.id !== config.teamId ||
-    deployment.name !== project.name ||
-    deployment.target !== "production" ||
+    !isProductionGitDeployment(deployment, deploymentId, project) ||
     deployment.readyState !== "READY" ||
     deployment.nodeVersion !== "24.x" ||
-    deployment.gitSource?.type !== "github" ||
-    deployment.gitSource.sha !== sha ||
-    deployment.gitSource.ref !== "main" ||
-    deployment.gitSource.repoId !== project.link.repoId ||
-    deployment.meta?.githubCommitOrg !== "bentbrain" ||
-    deployment.meta.githubCommitRepo !== "bent-mono" ||
-    deployment.meta.githubCommitSha !== sha
+    deployment.gitSource.sha !== sha
   )
     fail("Deployment is not the exact qualified production source.");
   if (
@@ -202,6 +235,11 @@ export async function fitnessRecordsContract(checkout = root) {
   return Number(match[1]);
 }
 
+const REQUIRED_CHECK_NAMES = new Set([
+  "Release qualification",
+  "Monorepo Quality deployment-alias",
+]);
+
 function requiredPolicy(config, definitions) {
   if (!Array.isArray(definitions)) fail("Malformed Vercel check inventory.");
   const selected = definitions.filter(
@@ -209,7 +247,7 @@ function requiredPolicy(config, definitions) {
   );
   if (
     selected.length !== 1 ||
-    selected[0].name !== "Release qualification" ||
+    !REQUIRED_CHECK_NAMES.has(selected[0].name) ||
     selected[0].source?.kind !== "git-provider" ||
     selected[0].source.provider !== "github" ||
     selected[0].source.externalCheckName !== "Release qualification" ||
@@ -287,6 +325,54 @@ async function deploymentInventory(vercel, projectId) {
   fail("Production inventory exceeds the safe pagination limit.");
 }
 
+async function verifyFirstReleaseInventory({
+  deployments,
+  config,
+  action,
+  deploymentId,
+  project,
+  vercel,
+}) {
+  const expected = new Set(config.expectedPriorFirstReleaseIds ?? []);
+  if (action === "promote") expected.add(deploymentId);
+  const mismatch = () =>
+    fail(
+      "First release requires empty production history before staging and only its candidate before promotion, except for verified recovery deployments.",
+    );
+
+  if (
+    deployments.length !== expected.size ||
+    (action === "promote" &&
+      config.expectedPriorFirstReleaseIds?.includes(deploymentId))
+  ) {
+    mismatch();
+  }
+  for (const item of deployments) {
+    const itemId = item?.uid ?? item?.id;
+    if (
+      !expected.delete(itemId) ||
+      (item.uid && item.id && item.uid !== item.id)
+    )
+      mismatch();
+  }
+
+  for (const item of deployments) {
+    const itemId = item.uid ?? item.id;
+    if (action === "promote" && itemId === deploymentId) continue;
+    const prior = await vercel(
+      `/v13/deployments/${itemId}?withGitRepoInfo=true`,
+    );
+    if (
+      !isProductionGitDeployment(prior, itemId, project) ||
+      !isTerminalDeployment(item.state, prior.readyState)
+    ) {
+      fail(
+        "First release recovery requires verified terminal production deployments from main.",
+      );
+    }
+  }
+}
+
 export async function protectedJson(path) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -346,7 +432,9 @@ export async function releaseVercel(
     fail("Unsupported release target, journal or action.");
   await checkout(sha);
   const quality = await qualify(sha);
-  const project = await vercel(`/v9/projects/${config.projectId}`);
+  const project = await vercel(
+    `/v9/projects/${config.projectId}?rollbackInfo=true`,
+  );
   if (action === "stage") {
     if (
       project.id !== config.projectId ||
@@ -411,6 +499,16 @@ export async function releaseVercel(
   // Read potentially long history before final source admission. Its newest
   // page is checked again below, so a build created while paging is not missed.
   const inventory = await deploymentInventory(vercel, config.projectId);
+  if (config.firstRelease === true) {
+    await verifyFirstReleaseInventory({
+      deployments: inventory.deployments,
+      config,
+      action,
+      deploymentId,
+      project,
+      vercel,
+    });
+  }
   await checkout(sha);
   const finalQuality = await qualify(sha);
   if (canonical(finalQuality) !== canonical(quality))
@@ -425,7 +523,7 @@ export async function releaseVercel(
     finalRuns,
     finalInventoryHead,
   ] = await Promise.all([
-    vercel(`/v9/projects/${config.projectId}`),
+    vercel(`/v9/projects/${config.projectId}?rollbackInfo=true`),
     vercel(`/v2/projects/${config.projectId}/checks`),
     action === "promote"
       ? vercel(`/v13/deployments/${deploymentId}?withGitRepoInfo=true`)
@@ -440,24 +538,6 @@ export async function releaseVercel(
   requiredPolicy(config, finalDefinitions.checks);
   if (inventoryHead(finalInventoryHead) !== inventory.head)
     fail("Production deployment inventory changed during admission.");
-  if (config.firstRelease === true) {
-    const onlyCandidate =
-      inventory.deployments.length === 1 &&
-      (() => {
-        const item = inventory.deployments[0];
-        return (
-          (item.uid ?? item.id) === deploymentId &&
-          (!item.uid || !item.id || item.uid === item.id)
-        );
-      })();
-    if (
-      action === "stage" ? inventory.deployments.length !== 0 : !onlyCandidate
-    ) {
-      fail(
-        "First release requires empty production history before staging and only its candidate before promotion.",
-      );
-    }
-  }
   if (
     inventory.deployments.some(
       (item) =>
@@ -473,7 +553,7 @@ export async function releaseVercel(
     productionId(finalProject) !== config.expectedProductionId ||
     finalProject.autoAssignCustomDomains !== false ||
     (finalProject.lastAliasRequest &&
-      finalProject.lastAliasRequest.jobStatus !== "success")
+      finalProject.lastAliasRequest.jobStatus !== "succeeded")
   )
     fail("Release settings or production changed during admission.");
   if (action === "promote") {
@@ -536,7 +616,13 @@ export async function releaseVercel(
       JSON.stringify({ status: "accepted-readback-required", result }) + "\n",
     );
     await handle.sync();
-    return { ...report, status: "accepted-readback-required" };
+    const stagedId =
+      action === "stage" ? (result?.id ?? result?.uid) : undefined;
+    return {
+      ...report,
+      ...(id(stagedId, "dpl") ? { stagedDeploymentId: stagedId } : {}),
+      status: "accepted-readback-required",
+    };
   } finally {
     await handle.close();
   }
@@ -566,7 +652,12 @@ export async function vercelApi(path, method = "GET", body) {
     );
   if (response.status === 204) return {};
   const text = await response.text();
-  return text.trim() ? JSON.parse(text) : {};
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SyntaxError("Vercel returned an unreadable response.");
+  }
 }
 
 if (
@@ -604,6 +695,10 @@ if (
       "Select a plain Vercel application from deployments.json; paired application releases retain their guarded routes.",
     );
   const config = await protectedJson(options["--config"]);
+  if (Object.hasOwn(config, "expectedPriorFirstReleaseIds"))
+    fail(
+      "Manual first release requires empty production history before staging and only its candidate before promotion.",
+    );
   if (config.teamId !== process.env.VERCEL_ORG_ID)
     fail("Vercel credential scope and protected configuration disagree.");
   const git = (args) =>

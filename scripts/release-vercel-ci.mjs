@@ -1,0 +1,2312 @@
+import { execFileSync } from "node:child_process";
+import {
+  appendFile,
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isAppAffected, loadApplications } from "./release-scope.mjs";
+import {
+  fitnessRecordsContract,
+  isProductionGitDeployment,
+  isTerminalDeployment,
+  releaseVercel,
+  vercelApi,
+} from "./release-vercel.mjs";
+import {
+  githubApi,
+  requireReleaseChecks,
+  validateReleaseEvent,
+} from "./require-release-checks.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const REPOSITORY = "bentbrain/bent-mono";
+export const DEPLOY_WORKFLOW_FILE = "deploy-vercel.yml";
+export const STAGE_STEP_NAME = "Stage candidate deployment";
+export const STAGE_NO_MUTATION_STEP_NAME = "Confirm no stage mutation was sent";
+export const PROMOTE_STEP_NAME = "Promote qualified deployment";
+export const PROMOTE_NO_MUTATION_STEP_NAME =
+  "Confirm no promote mutation was sent";
+export const QUALIFY_JOB_NAME = "Qualify main release";
+const WORKFLOW_RUN_LIMIT = 1_000;
+const SHA = /^[a-f0-9]{40}$/;
+const TEAM_ID = /^team_[A-Za-z0-9-]+$/;
+const PROJECT_ID = /^prj_[A-Za-z0-9-]+$/;
+const CHECK_ID = /^chk_[A-Za-z0-9-]+$/;
+const DEPLOYMENT_ID = /^dpl_[A-Za-z0-9-]+$/;
+const POSITIVE_INT = /^[1-9]\d*$/;
+const RECONCILED_ATTEMPT = /^[1-9]\d*-[1-9]\d*$/;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const isMatch = (pattern, value) =>
+  typeof value === "string" && pattern.test(value);
+export const HISTORY_LIMIT_TOKEN = "history-limit";
+const QUEUED_JOB_STATUSES = new Set(["queued", "waiting", "pending"]);
+const ALLOWED_SUMMARY_PHASES = new Set([
+  "scope-checked",
+  "stage-intent",
+  "stage-accepted",
+  "staged-ready",
+  "qualified",
+  "promote-intent",
+  "promote-accepted",
+  "promoted",
+]);
+const ALLOWED_SUMMARY_STATUSES = new Set([
+  "in-progress",
+  "skipped",
+  "promoted",
+  "failed",
+]);
+const VERCEL_HOST =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$/;
+const DOMAIN_HOST =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const OAUTH_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const UNLISTED_OAUTH_CLIENT = "release-check-unlisted-client";
+const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
+const PENDING_ALIAS_STATUSES = new Set(["pending", "in-progress", "queued"]);
+const VALID_PHASES = new Set(["all", "check", "stage", "qualify", "promote"]);
+
+export function normalizeHttpsOrigin(value) {
+  if (typeof value !== "string" || !value) return null;
+  const trimmed = value.replace(/\/$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === "https:" &&
+      DOMAIN_HOST.test(parsed.hostname) &&
+      parsed.port === "" &&
+      parsed.username === "" &&
+      parsed.password === "" &&
+      parsed.pathname === "/" &&
+      parsed.search === "" &&
+      parsed.hash === "" &&
+      trimmed === parsed.origin
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export const ERROR_CODES = new Set([
+  "INVALID_CONFIG",
+  "INVALID_INPUT",
+  "PRIOR_MUTATION_UNRESOLVED",
+  "STAY_UNSUPPORTED",
+  "STAGE_FAILED",
+  "STAGED_BUILD_FAILED",
+  "STAGED_BUILD_TIMEOUT",
+  "INSPECT_FAILED",
+  "AUTH_PROTECTION_BLOCKED",
+  "SMOKE_CHECK_FAILED",
+  "CONTRACT_CHECK_FAILED",
+  "PROMOTE_FAILED",
+  "LIVE_VERIFICATION_FAILED",
+  "INTERNAL_ERROR",
+]);
+
+export class ReleaseCiError extends Error {
+  constructor(code, message) {
+    const safeCode = ERROR_CODES.has(code) ? code : "INTERNAL_ERROR";
+    super(message);
+    this.name = "ReleaseCiError";
+    this.code = safeCode;
+  }
+}
+
+const fail = (code, message) => {
+  throw new ReleaseCiError(code, message);
+};
+
+const delay = (ms) =>
+  new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+
+export function resolveProjectConfig(appName, env = process.env) {
+  const teamId = env.VERCEL_ORG_ID;
+  if (!isMatch(TEAM_ID, teamId))
+    fail("INVALID_CONFIG", "Scoped VERCEL_ORG_ID is required.");
+
+  if (env.VERCEL_PROJECTS_JSON) {
+    let projects;
+    try {
+      projects = JSON.parse(env.VERCEL_PROJECTS_JSON);
+    } catch {
+      fail("INVALID_CONFIG", "Malformed VERCEL_PROJECTS_JSON.");
+    }
+    const entry =
+      projects && typeof projects === "object" && !Array.isArray(projects)
+        ? projects[appName]
+        : null;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !isMatch(PROJECT_ID, entry.projectId) ||
+      !isMatch(CHECK_ID, entry.requiredCheckId)
+    ) {
+      fail(
+        "INVALID_CONFIG",
+        `Missing or invalid Vercel project configuration for ${appName}.`,
+      );
+    }
+    if (appName === "fitness") {
+      const oauthIssuer = normalizeHttpsOrigin(entry.oauthIssuer);
+      if (!isMatch(OAUTH_CLIENT_ID, entry.oauthClientId) || !oauthIssuer) {
+        fail(
+          "INVALID_CONFIG",
+          "Fitness Vercel project configuration requires valid oauthClientId and oauthIssuer.",
+        );
+      }
+      return {
+        teamId,
+        projectId: entry.projectId,
+        requiredCheckId: entry.requiredCheckId,
+        oauthClientId: entry.oauthClientId,
+        oauthIssuer,
+      };
+    }
+    return {
+      teamId,
+      projectId: entry.projectId,
+      requiredCheckId: entry.requiredCheckId,
+    };
+  }
+
+  const projectId = env.VERCEL_PROJECT_ID;
+  const requiredCheckId = env.VERCEL_REQUIRED_CHECK_ID;
+  if (!isMatch(PROJECT_ID, projectId) || !isMatch(CHECK_ID, requiredCheckId)) {
+    fail(
+      "INVALID_CONFIG",
+      `Missing Vercel project or check ID for ${appName}.`,
+    );
+  }
+  if (appName === "fitness") {
+    const oauthClientId = env.FITNESS_OAUTH_CLIENT_ID;
+    const oauthIssuer = normalizeHttpsOrigin(env.FITNESS_OAUTH_ISSUER);
+    if (!isMatch(OAUTH_CLIENT_ID, oauthClientId) || !oauthIssuer) {
+      fail(
+        "INVALID_CONFIG",
+        "Fitness CI release requires valid FITNESS_OAUTH_CLIENT_ID and FITNESS_OAUTH_ISSUER.",
+      );
+    }
+    return {
+      teamId,
+      projectId,
+      requiredCheckId,
+      oauthClientId,
+      oauthIssuer,
+    };
+  }
+  return { teamId, projectId, requiredCheckId };
+}
+
+export function automationBypassSecret(project) {
+  const bypass = project?.protectionBypass;
+  if (!bypass || typeof bypass !== "object") return null;
+  for (const [secret, entry] of Object.entries(bypass)) {
+    if (
+      entry?.scope === "automation-bypass" &&
+      typeof secret === "string" &&
+      secret.length >= 16
+    ) {
+      return secret;
+    }
+  }
+  return null;
+}
+
+export async function readProductionAliases(app, { vercel = vercelApi } = {}) {
+  const domains = Array.isArray(app.domains) ? app.domains : [];
+  if (domains.length === 0) {
+    fail("INVALID_CONFIG", `No production domains configured for ${app.name}.`);
+  }
+  const aliases = [];
+  for (const domain of domains) {
+    if (!isMatch(DOMAIN_HOST, domain)) {
+      fail(
+        "INVALID_CONFIG",
+        `Invalid production domain configured for ${app.name}.`,
+      );
+    }
+    try {
+      const record = await vercel(`/v4/aliases/${encodeURIComponent(domain)}`);
+      aliases.push({
+        domain,
+        deploymentId: record?.deploymentId ?? null,
+        projectId: record?.projectId ?? null,
+        redirect: record?.redirect ?? null,
+      });
+    } catch {
+      aliases.push({
+        domain,
+        deploymentId: null,
+        projectId: null,
+        redirect: null,
+      });
+    }
+  }
+  return aliases;
+}
+
+export async function waitForDeploymentReady(
+  deploymentId,
+  {
+    vercel = vercelApi,
+    pollIntervalMs = 5_000,
+    timeoutMs = 15 * 60_000,
+    sleep = delay,
+    now = Date.now,
+  } = {},
+) {
+  if (!isMatch(DEPLOYMENT_ID, deploymentId))
+    fail("INVALID_INPUT", "Invalid staged deployment ID.");
+  const deadline = now() + timeoutMs;
+  while (true) {
+    const deployment = await vercel(
+      `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
+    );
+    if (deployment?.readyState === "READY") return deployment;
+    if (["ERROR", "CANCELED"].includes(deployment?.readyState)) {
+      fail(
+        "STAGED_BUILD_FAILED",
+        `Staged deployment ${deploymentId} did not become READY (${deployment.readyState}).`,
+      );
+    }
+    if (now() >= deadline) {
+      fail(
+        "STAGED_BUILD_TIMEOUT",
+        `Timed out waiting for staged deployment ${deploymentId} to become READY.`,
+      );
+    }
+    await sleep(pollIntervalMs);
+  }
+}
+
+export async function qualifyStagedDeployment({
+  app,
+  deployment,
+  project,
+  projectConfig,
+  recordsContract,
+  fetchImpl = fetch,
+  retries = 3,
+  retryDelayMs = 2_000,
+  sleep = delay,
+}) {
+  if (app.name === "stay") {
+    fail(
+      "STAY_UNSUPPORTED",
+      "Stay requires authenticated host and guest runtime qualification and cannot be promoted by unauthenticated CI smoke checks.",
+    );
+  }
+  const host = deployment?.url;
+  if (!isMatch(VERCEL_HOST, host)) {
+    fail(
+      "SMOKE_CHECK_FAILED",
+      "Staged deployment returned an unexpected host.",
+    );
+  }
+  const bypassSecret = automationBypassSecret(project);
+  const headers = {
+    Accept: "text/html,application/json",
+    ...(bypassSecret ? { "x-vercel-protection-bypass": bypassSecret } : {}),
+  };
+
+  const rootUrl = new URL("/", `https://${host}`);
+  let rootOk = false;
+  let lastSmokeStatus = 0;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    const response = await fetchImpl(rootUrl, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    lastSmokeStatus = Number.isInteger(response.status) ? response.status : 0;
+    const contentType = response.headers.get("content-type") ?? "";
+    const location = response.headers.get("location") ?? "";
+    const body = await response.text();
+    if (
+      (response.status === 302 && location.includes("vercel.com/sso-api")) ||
+      (response.status === 401 &&
+        body.includes("Protected by Vercel Authentication"))
+    ) {
+      fail(
+        "AUTH_PROTECTION_BLOCKED",
+        `Staged deployment for ${app.name} is protected by Vercel Authentication; enable automation protection bypass on the Vercel project.`,
+      );
+    }
+    if (
+      response.status === 200 &&
+      contentType.toLowerCase().includes("text/html") &&
+      /(?:<!doctype\s+html|<html[\s>])/i.test(body)
+    ) {
+      rootOk = true;
+      break;
+    }
+    if (attempt < retries) await sleep(retryDelayMs);
+  }
+  if (!rootOk) {
+    fail(
+      "SMOKE_CHECK_FAILED",
+      `Staged smoke check for ${app.name} failed with HTTP ${lastSmokeStatus}.`,
+    );
+  }
+
+  const checks = { applicationSmoke: true };
+  if (app.name === "fitness") {
+    const contractUrl = new URL("/api/contract", `https://${host}`);
+    let contractBody = null;
+    let lastContractStatus = 0;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      const response = await fetchImpl(contractUrl, {
+        method: "GET",
+        headers,
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      });
+      lastContractStatus = Number.isInteger(response.status)
+        ? response.status
+        : 0;
+      if (response.status === 200) {
+        let body;
+        try {
+          body = await response.json();
+        } catch {
+          fail(
+            "CONTRACT_CHECK_FAILED",
+            "Staged Fitness /api/contract returned unreadable JSON.",
+          );
+        }
+        if (
+          !body ||
+          typeof body !== "object" ||
+          body.deployment !== deployment.id ||
+          body.highest !== recordsContract ||
+          !Number.isSafeInteger(body.minimum) ||
+          body.minimum < 1 ||
+          body.minimum > body.highest
+        ) {
+          fail(
+            "CONTRACT_CHECK_FAILED",
+            "Staged Fitness /api/contract reply does not match the staged deployment or declared records contract.",
+          );
+        }
+        contractBody = body;
+        break;
+      }
+      if (attempt < retries) await sleep(retryDelayMs);
+    }
+    if (!contractBody) {
+      fail(
+        "CONTRACT_CHECK_FAILED",
+        `Staged Fitness /api/contract failed with HTTP ${lastContractStatus}.`,
+      );
+    }
+    checks.recordsContract = { status: 200, body: contractBody };
+
+    const exportUrl = new URL("/api/export", `https://${host}`);
+    const exportResponse = await fetchImpl(exportUrl, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (exportResponse.status !== 403) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        `Staged Fitness /api/export returned unexpected HTTP ${Number.isInteger(exportResponse.status) ? exportResponse.status : 0}.`,
+      );
+    }
+
+    const reportUrl = new URL(
+      "/api/app/illustration-reports",
+      `https://${host}`,
+    );
+    const reportResponse = await fetchImpl(reportUrl, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "X-Fitness-Contract": String(recordsContract),
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (reportResponse.status !== 401) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        `Staged Fitness /api/app/illustration-reports returned unexpected HTTP ${Number.isInteger(reportResponse.status) ? reportResponse.status : 0}.`,
+      );
+    }
+
+    const oauthClientId = projectConfig?.oauthClientId;
+    const oauthIssuer = normalizeHttpsOrigin(projectConfig?.oauthIssuer);
+    if (!isMatch(OAUTH_CLIENT_ID, oauthClientId) || !oauthIssuer) {
+      fail(
+        "INVALID_CONFIG",
+        "Fitness staged qualification requires valid oauthClientId and oauthIssuer.",
+      );
+    }
+
+    const protectedResourceUrl = new URL(
+      "/.well-known/oauth-protected-resource",
+      `https://${host}`,
+    );
+    const protectedResourceResponse = await fetchImpl(protectedResourceUrl, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (protectedResourceResponse.status !== 200) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        `Staged Fitness OAuth protected-resource metadata returned HTTP ${Number.isInteger(protectedResourceResponse.status) ? protectedResourceResponse.status : 0}.`,
+      );
+    }
+    let protectedResourceBody;
+    try {
+      protectedResourceBody = await protectedResourceResponse.json();
+    } catch {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        "Staged Fitness OAuth protected-resource metadata returned unreadable JSON.",
+      );
+    }
+    if (
+      protectedResourceBody?.resource !== `https://${app.domains[0]}/api/mcp` ||
+      !Array.isArray(protectedResourceBody?.authorization_servers) ||
+      protectedResourceBody.authorization_servers.length !== 1 ||
+      normalizeHttpsOrigin(protectedResourceBody.authorization_servers[0]) !==
+        oauthIssuer
+    ) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        "Staged Fitness OAuth protected-resource metadata does not match the production issuer or resource.",
+      );
+    }
+
+    const unlistedReadyUrl = new URL(
+      `/api/health/devices/ready?clientId=${encodeURIComponent(UNLISTED_OAUTH_CLIENT)}`,
+      `https://${host}`,
+    );
+    const unlistedReadyResponse = await fetchImpl(unlistedReadyUrl, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    let unlistedReadyBody;
+    try {
+      unlistedReadyBody = await unlistedReadyResponse.json();
+    } catch {
+      unlistedReadyBody = null;
+    }
+    if (
+      unlistedReadyResponse.status !== 403 ||
+      unlistedReadyBody?.code !== "client_not_allowed"
+    ) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        "Staged Fitness /api/health/devices/ready did not reject an unlisted OAuth client ID.",
+      );
+    }
+
+    const deviceReadyUrl = new URL(
+      `/api/health/devices/ready?clientId=${encodeURIComponent(oauthClientId)}`,
+      `https://${host}`,
+    );
+    const deviceReadyResponse = await fetchImpl(deviceReadyUrl, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (deviceReadyResponse.status !== 200) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        `Staged Fitness /api/health/devices/ready returned HTTP ${Number.isInteger(deviceReadyResponse.status) ? deviceReadyResponse.status : 0}.`,
+      );
+    }
+    let deviceReadyBody;
+    try {
+      deviceReadyBody = await deviceReadyResponse.json();
+    } catch {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        "Staged Fitness /api/health/devices/ready returned unreadable JSON.",
+      );
+    }
+    if (deviceReadyBody?.enrollment !== "enabled") {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        "Staged Fitness /api/health/devices/ready did not report enrollment enabled for the production iPhone client.",
+      );
+    }
+  }
+  return checks;
+}
+
+function redirectMatchesTarget(location, expectedHost, requestUrl) {
+  if (!location || !isMatch(DOMAIN_HOST, expectedHost)) return false;
+  try {
+    const resolved = new URL(location, requestUrl);
+    return (
+      resolved.protocol === "https:" &&
+      resolved.hostname === expectedHost &&
+      resolved.port === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyLiveProduction({
+  app,
+  projectId,
+  deploymentId,
+  recordsContract,
+  vercel = vercelApi,
+  fetchImpl = fetch,
+  pollIntervalMs = 3_000,
+  timeoutMs = 60_000,
+  sleep = delay,
+  now = Date.now,
+}) {
+  const deadline = now() + timeoutMs;
+  let verifiedAliases = [];
+  while (true) {
+    const project = await vercel(`/v9/projects/${projectId}?rollbackInfo=true`);
+    if (project?.autoAssignCustomDomains !== false) {
+      fail(
+        "LIVE_VERIFICATION_FAILED",
+        "Vercel automatic custom domain assignment changed during release.",
+      );
+    }
+    const aliasSettled =
+      !project?.lastAliasRequest ||
+      project.lastAliasRequest.jobStatus === "succeeded";
+    const aliases = await readProductionAliases(app, { vercel });
+    const allBound =
+      aliasSettled &&
+      project?.targets?.production?.id === deploymentId &&
+      aliases.every(
+        (alias) =>
+          alias.deploymentId === deploymentId && alias.projectId === projectId,
+      );
+    if (allBound) {
+      verifiedAliases = aliases;
+      break;
+    }
+    if (now() >= deadline) {
+      fail(
+        "LIVE_VERIFICATION_FAILED",
+        `Vercel production target or aliases did not converge to ${deploymentId}.`,
+      );
+    }
+    await sleep(pollIntervalMs);
+  }
+
+  const primaryDomain = app.domains[0];
+  let fitnessContract = null;
+  for (const alias of verifiedAliases) {
+    const isPrimaryFitness =
+      alias.domain === primaryDomain && app.name === "fitness";
+    if (isPrimaryFitness && alias.redirect) {
+      fail(
+        "LIVE_VERIFICATION_FAILED",
+        "Primary Fitness domain must serve directly without a redirect.",
+      );
+    }
+    const livePath = isPrimaryFitness ? "/api/contract" : "/";
+    const liveUrl = new URL(livePath, `https://${alias.domain}`);
+    while (true) {
+      let ok = false;
+      try {
+        const response = await fetchImpl(liveUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (isPrimaryFitness) {
+          if (response.status === 200) {
+            const body = await response.json();
+            if (
+              body &&
+              typeof body === "object" &&
+              body.deployment === deploymentId &&
+              Number.isSafeInteger(body.highest) &&
+              Number.isSafeInteger(body.minimum) &&
+              body.minimum >= 1 &&
+              body.minimum <= body.highest &&
+              (recordsContract === undefined ||
+                body.highest === recordsContract)
+            ) {
+              fitnessContract = {
+                highest: body.highest,
+                minimum: body.minimum,
+              };
+              ok = true;
+            }
+          }
+        } else if (alias.redirect) {
+          ok =
+            REDIRECT_STATUSES.has(response.status) &&
+            redirectMatchesTarget(
+              response.headers.get("location"),
+              alias.redirect,
+              liveUrl,
+            );
+        } else {
+          ok = response.status === 200;
+        }
+      } catch {
+        // Retry until propagation deadline.
+      }
+      if (ok) break;
+      if (now() >= deadline) {
+        fail(
+          "LIVE_VERIFICATION_FAILED",
+          `Live verification at https://${alias.domain}${livePath} did not confirm deployment ${deploymentId}.`,
+        );
+      }
+      await sleep(pollIntervalMs);
+    }
+  }
+  if (app.name === "fitness" && !fitnessContract) {
+    fail(
+      "LIVE_VERIFICATION_FAILED",
+      "Live Fitness verification did not confirm the records contract.",
+    );
+  }
+
+  return {
+    domains: verifiedAliases.map((alias) => ({
+      domain: alias.domain,
+      redirect: alias.redirect,
+    })),
+    deploymentId,
+    ...(fitnessContract ? { contract: fitnessContract } : {}),
+  };
+}
+
+async function resolveServedSha({
+  app,
+  projectId,
+  liveProductionId,
+  liveProductionSha,
+  vercel,
+}) {
+  if (!liveProductionId) {
+    return {
+      servedSha: null,
+      aliasesAligned: false,
+      primaryAliasDeploymentId: null,
+    };
+  }
+  const aliases = await readProductionAliases(app, { vercel });
+  const aliasesAligned = aliases.every(
+    (alias) =>
+      alias.deploymentId === liveProductionId && alias.projectId === projectId,
+  );
+  if (aliasesAligned) {
+    return {
+      servedSha: liveProductionSha,
+      aliasesAligned: true,
+      primaryAliasDeploymentId: liveProductionId,
+    };
+  }
+  const primaryAliasId = aliases[0]?.deploymentId ?? null;
+  if (!isMatch(DEPLOYMENT_ID, primaryAliasId)) {
+    return {
+      servedSha: null,
+      aliasesAligned: false,
+      primaryAliasDeploymentId: null,
+    };
+  }
+  try {
+    const served = await vercel(
+      `/v13/deployments/${primaryAliasId}?withGitRepoInfo=true`,
+    );
+    return {
+      servedSha: served?.meta?.githubCommitSha ?? null,
+      aliasesAligned: false,
+      primaryAliasDeploymentId: primaryAliasId,
+    };
+  } catch {
+    return {
+      servedSha: null,
+      aliasesAligned: false,
+      primaryAliasDeploymentId: primaryAliasId,
+    };
+  }
+}
+
+const ALLOWED_STATUSES = new Set([
+  "deploy-required",
+  "staged",
+  "qualified",
+  "promoted",
+  "skipped",
+]);
+const ALLOWED_REASONS = new Set([
+  "already deployed at head",
+  "application inputs unchanged",
+]);
+
+export function formatPublicResult(result) {
+  const safeSha = (value) => (isMatch(SHA, value) ? value : null);
+  const safeDpl = (value) => (isMatch(DEPLOYMENT_ID, value) ? value : null);
+  const safeLive = result?.live
+    ? {
+        deploymentId: safeDpl(result.live.deploymentId),
+        domains: Array.isArray(result.live.domains)
+          ? result.live.domains
+              .filter((item) => isMatch(DOMAIN_HOST, item?.domain))
+              .map((item) => ({
+                domain: item.domain,
+                redirect: isMatch(DOMAIN_HOST, item?.redirect)
+                  ? item.redirect
+                  : null,
+              }))
+          : [],
+        ...(result.live.contract &&
+        Number.isSafeInteger(result.live.contract.highest) &&
+        Number.isSafeInteger(result.live.contract.minimum)
+          ? {
+              contract: {
+                highest: result.live.contract.highest,
+                minimum: result.live.contract.minimum,
+              },
+            }
+          : {}),
+      }
+    : undefined;
+
+  const status = ALLOWED_STATUSES.has(result?.status)
+    ? result.status
+    : "skipped";
+  return {
+    app: typeof result?.app === "string" ? result.app : "",
+    sha: safeSha(result?.sha),
+    status,
+    ...(status === "skipped"
+      ? {
+          liveProductionId: safeDpl(result.liveProductionId),
+          liveProductionSha: safeSha(result.liveProductionSha),
+          reason: ALLOWED_REASONS.has(result.reason)
+            ? result.reason
+            : "application inputs unchanged",
+        }
+      : {
+          previousProductionId: safeDpl(result?.previousProductionId),
+          previousProductionSha: safeSha(result?.previousProductionSha),
+          ...(safeDpl(result?.deploymentId)
+            ? { deploymentId: safeDpl(result.deploymentId) }
+            : {}),
+        }),
+    ...(safeLive ? { live: safeLive } : {}),
+  };
+}
+
+async function assertPrivateFile(target) {
+  let info;
+  try {
+    info = await lstat(target);
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    fail("INVALID_INPUT", "Release state file must be a private regular file.");
+  }
+  return true;
+}
+
+async function writePrivateJson(filePath, data) {
+  const target = resolve(filePath);
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  await assertPrivateFile(target);
+  await writeFile(target, JSON.stringify(data, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  await chmod(target, 0o600);
+}
+
+async function readPrivateJson(filePath) {
+  const target = resolve(filePath);
+  const exists = await assertPrivateFile(target);
+  if (!exists) {
+    fail("INVALID_INPUT", "Missing required release phase state file.");
+  }
+  try {
+    return JSON.parse(await readFile(target, "utf8"));
+  } catch {
+    fail("INVALID_INPUT", "Malformed release phase state file.");
+  }
+}
+
+function parsePositiveInt(value) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && POSITIVE_INT.test(value)) {
+    return Number(value);
+  }
+  return null;
+}
+
+function parseIsoMs(value) {
+  if (typeof value !== "string" || !value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseJobActivityMs(job) {
+  const completed = parseIsoMs(job?.completed_at);
+  const started = parseIsoMs(job?.started_at);
+  if (completed !== null && started !== null) {
+    return Math.max(completed, started);
+  }
+  return completed ?? started;
+}
+
+function parseReconciledRuns(reconciledRun, eventName, allowLocal = false) {
+  if (
+    reconciledRun === undefined ||
+    reconciledRun === null ||
+    reconciledRun === ""
+  ) {
+    return null;
+  }
+  if (typeof reconciledRun !== "string") {
+    fail("INVALID_INPUT", "Malformed reconciled_run value.");
+  }
+  if (eventName !== "workflow_dispatch") {
+    fail(
+      "INVALID_INPUT",
+      "Reconciliation requires a manual workflow_dispatch run.",
+    );
+  }
+  const tokens = reconciledRun.split(",").map((token) => token.trim());
+  if (tokens.length === 0) {
+    fail("INVALID_INPUT", "Malformed reconciled_run value.");
+  }
+  const parsed = new Set();
+  for (const token of tokens) {
+    const valid =
+      isMatch(RECONCILED_ATTEMPT, token) ||
+      token === HISTORY_LIMIT_TOKEN ||
+      (allowLocal && token === "local");
+    if (!valid || parsed.has(token)) {
+      fail("INVALID_INPUT", "Malformed reconciled_run value.");
+    }
+    parsed.add(token);
+  }
+  return parsed;
+}
+
+function stepConfirmedNoMutation(job, stepName) {
+  const matches = job.steps.filter((step) => step?.name === stepName);
+  return (
+    matches.length === 1 &&
+    matches[0].status === "completed" &&
+    matches[0].conclusion === "success"
+  );
+}
+
+function isNonMutatingJobFailure(job) {
+  if (!Array.isArray(job?.steps) || job.steps.length === 0) return false;
+  const stageSteps = job.steps.filter((step) => step?.name === STAGE_STEP_NAME);
+  const promoteSteps = job.steps.filter(
+    (step) => step?.name === PROMOTE_STEP_NAME,
+  );
+  if (stageSteps.length !== 1 || promoteSteps.length !== 1) return false;
+  const [stageStep] = stageSteps;
+  const [promoteStep] = promoteSteps;
+  if (stageStep.status !== "completed" || promoteStep.status !== "completed") {
+    return false;
+  }
+  const stageSafe =
+    stageStep.conclusion === "skipped" ||
+    stageStep.conclusion === "success" ||
+    (stageStep.conclusion === "failure" &&
+      stepConfirmedNoMutation(job, STAGE_NO_MUTATION_STEP_NAME));
+  const promoteSafe =
+    promoteStep.conclusion === "skipped" ||
+    (promoteStep.conclusion === "failure" &&
+      stepConfirmedNoMutation(job, PROMOTE_NO_MUTATION_STEP_NAME));
+  return stageSafe && promoteSafe;
+}
+
+export async function checkPriorMutationIntent({
+  appName,
+  summaryFile,
+  currentRunId = null,
+  currentRunAttempt = 1,
+  eventName = "",
+  reconciledRun = "",
+  github = githubApi,
+  maxJobLookups = 20,
+  maxRunPages = 10,
+}) {
+  const runId = parsePositiveInt(currentRunId);
+  const runAttempt = parsePositiveInt(currentRunAttempt) ?? 1;
+  const reconciledSet = parseReconciledRuns(
+    reconciledRun,
+    eventName,
+    runId === null,
+  );
+  const unresolved = [];
+
+  if (summaryFile) {
+    const target = resolve(summaryFile);
+    let existingRaw = null;
+    try {
+      existingRaw = await readFile(target, "utf8");
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        fail(
+          "PRIOR_MUTATION_UNRESOLVED",
+          "Could not read prior release summary; inspect Vercel before reconciling.",
+        );
+      }
+    }
+    if (existingRaw !== null) {
+      let parsed;
+      try {
+        parsed = JSON.parse(existingRaw);
+      } catch {
+        fail(
+          "PRIOR_MUTATION_UNRESOLVED",
+          "Prior release summary is unreadable; inspect Vercel before reconciling.",
+        );
+      }
+      if (parsed?.mutationUncertain === true) {
+        const key =
+          parsePositiveInt(parsed.runId) && parsePositiveInt(parsed.runAttempt)
+            ? `${parsed.runId}-${parsed.runAttempt}`
+            : "local";
+        unresolved.push(key);
+      }
+    }
+  }
+
+  const workflowRuns = [];
+  const seenRunIds = new Set();
+  let allPagesRead = false;
+  let expectedTotal;
+  for (let page = 1; page <= maxRunPages; page++) {
+    let runsReply;
+    try {
+      runsReply = await github(
+        `/repos/${REPOSITORY}/actions/workflows/${DEPLOY_WORKFLOW_FILE}/runs?branch=main&per_page=100&page=${page}`,
+      );
+    } catch {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        "Failed to verify prior Deploy Vercel workflow history.",
+      );
+    }
+    const pageRuns = runsReply?.workflow_runs;
+    const totalCount = runsReply?.total_count;
+    const hasTotalCount = Number.isSafeInteger(totalCount) && totalCount >= 0;
+    if (
+      !Array.isArray(pageRuns) ||
+      pageRuns.length > 100 ||
+      (totalCount !== undefined && !hasTotalCount)
+    ) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        "Malformed Deploy Vercel workflow history response.",
+      );
+    }
+    if (page === 1) expectedTotal = totalCount;
+    else if (totalCount !== expectedTotal) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        "Deploy Vercel workflow history changed while reading its pages.",
+      );
+    }
+    for (const run of pageRuns) {
+      const itemId = parsePositiveInt(run?.id);
+      if (!itemId) {
+        fail(
+          "PRIOR_MUTATION_UNRESOLVED",
+          "Malformed run metadata in Deploy Vercel workflow history.",
+        );
+      }
+      if (seenRunIds.has(itemId)) {
+        fail(
+          "PRIOR_MUTATION_UNRESOLVED",
+          "Deploy Vercel workflow history changed while reading its pages.",
+        );
+      }
+      seenRunIds.add(itemId);
+      workflowRuns.push(run);
+    }
+    if (
+      hasTotalCount &&
+      workflowRuns.length === totalCount &&
+      totalCount < WORKFLOW_RUN_LIMIT
+    ) {
+      allPagesRead = true;
+      break;
+    }
+    if (pageRuns.length < 100) {
+      allPagesRead = !hasTotalCount;
+      break;
+    }
+  }
+
+  const normalizedRuns = [];
+  for (const run of workflowRuns) {
+    const itemId = parsePositiveInt(run?.id);
+    const itemAttempt = parsePositiveInt(run?.run_attempt);
+    if (!itemId || !itemAttempt) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        "Malformed run metadata in Deploy Vercel workflow history.",
+      );
+    }
+    if (runId !== null && itemId === runId) continue;
+    // A single-attempt workflow run that is skipped or still unstarted
+    // (queued/waiting/pending) never executed any job and cannot have mutated Vercel.
+    if (
+      itemAttempt === 1 &&
+      ((run.status === "completed" && run.conclusion === "skipped") ||
+        QUEUED_JOB_STATUSES.has(run.status))
+    ) {
+      continue;
+    }
+    normalizedRuns.push({
+      id: itemId,
+      runAttempt: itemAttempt,
+      status: run.status,
+      // Only trust updated_at for execution-activity ordering; never fall back
+      // to created_at, because a rerun of an older run executes after created_at.
+      updatedMs: parseIsoMs(run.updated_at),
+    });
+  }
+  // Sort by latest execution activity (updated_at) descending so reruns of
+  // older workflow run IDs are inspected before earlier successes. Runs with
+  // missing/invalid updated_at sort first so they are never skipped behind a cutoff.
+  normalizedRuns.sort((a, b) => {
+    const aTime = a.updatedMs ?? Number.POSITIVE_INFINITY;
+    const bTime = b.updatedMs ?? Number.POSITIVE_INFINITY;
+    if (bTime !== aTime) return bTime - aTime;
+    return b.id - a.id;
+  });
+
+  const attemptsToCheck = [];
+  if (runId !== null && runAttempt > 1) {
+    for (let attempt = runAttempt - 1; attempt >= 1; attempt--) {
+      attemptsToCheck.push({
+        id: runId,
+        attempt,
+        status: "completed",
+        runUpdatedMs: null,
+      });
+    }
+  }
+  for (const run of normalizedRuns) {
+    for (let attempt = run.runAttempt; attempt >= 1; attempt--) {
+      const attemptStatus =
+        attempt === run.runAttempt ? run.status : "completed";
+      // Skip an unstarted latest attempt without spending a job lookup, while
+      // still inspecting earlier completed attempts of the same run.
+      if (
+        attempt === run.runAttempt &&
+        QUEUED_JOB_STATUSES.has(attemptStatus)
+      ) {
+        continue;
+      }
+      attemptsToCheck.push({
+        id: run.id,
+        attempt,
+        status: attemptStatus,
+        runUpdatedMs: run.updatedMs,
+      });
+    }
+  }
+
+  const targetJobName = `Deploy ${appName}`;
+  let lookups = 0;
+  let latestSuccessMs = null;
+  let budgetExceeded = false;
+  const unresolvedRecords = [];
+  const succeededRuns = new Set();
+
+  for (const entry of attemptsToCheck) {
+    if (
+      latestSuccessMs !== null &&
+      entry.runUpdatedMs !== null &&
+      entry.runUpdatedMs < latestSuccessMs
+    ) {
+      break;
+    }
+    // Earlier attempts of the same run always preceded a later successful attempt
+    // of that same run.
+    if (succeededRuns.has(entry.id)) {
+      continue;
+    }
+    if (lookups >= maxJobLookups) {
+      budgetExceeded = true;
+      break;
+    }
+    lookups++;
+    let jobsReply;
+    try {
+      jobsReply = await github(
+        `/repos/${REPOSITORY}/actions/runs/${entry.id}/attempts/${entry.attempt}/jobs?per_page=100`,
+      );
+    } catch {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Failed to inspect Deploy Vercel attempt ${entry.id}-${entry.attempt}.`,
+      );
+    }
+    const jobs = jobsReply?.jobs;
+    if (
+      !Array.isArray(jobs) ||
+      (Number.isSafeInteger(jobsReply?.total_count) &&
+        jobsReply.total_count > jobs.length)
+    ) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Incomplete job history for Deploy Vercel attempt ${entry.id}-${entry.attempt}.`,
+      );
+    }
+    const appJob = jobs.find((job) => job?.name === targetJobName);
+    if (!appJob) {
+      // With complete job listing (total_count <= jobs.length), absence of
+      // Deploy <app> means this attempt never started a job for <app>.
+      continue;
+    }
+    if (QUEUED_JOB_STATUSES.has(appJob.status)) {
+      // Queued/waiting/pending jobs have not started executing any steps and
+      // wait behind the concurrency group lock regardless of run ID order.
+      continue;
+    }
+    if (appJob.status !== "completed") {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Deploy Vercel attempt ${entry.id}-${entry.attempt} for ${appName} is still in progress.`,
+      );
+    }
+    if (appJob.conclusion === "success") {
+      succeededRuns.add(entry.id);
+      const doneMs = parseJobActivityMs(appJob);
+      if (doneMs !== null) {
+        latestSuccessMs =
+          latestSuccessMs === null ? doneMs : Math.max(latestSuccessMs, doneMs);
+      }
+      continue;
+    }
+    if (
+      appJob.conclusion === "skipped" &&
+      (!Array.isArray(appJob.steps) ||
+        appJob.steps.every((step) => step?.conclusion === "skipped"))
+    ) {
+      continue;
+    }
+    if (isNonMutatingJobFailure(appJob)) {
+      continue;
+    }
+    unresolvedRecords.push({
+      key: `${entry.id}-${entry.attempt}`,
+      timeMs: parseJobActivityMs(appJob),
+    });
+  }
+
+  for (const record of unresolvedRecords) {
+    if (
+      latestSuccessMs === null ||
+      record.timeMs === null ||
+      record.timeMs >= latestSuccessMs
+    ) {
+      if (!unresolved.includes(record.key)) {
+        unresolved.push(record.key);
+      }
+    }
+  }
+
+  // A rerun can wait in the queue after it was requested, so a recent success
+  // cannot rule out newer activity on a run beyond the history limit.
+  if (budgetExceeded || !allPagesRead) {
+    if (!unresolved.includes(HISTORY_LIMIT_TOKEN)) {
+      unresolved.push(HISTORY_LIMIT_TOKEN);
+    }
+  }
+
+  if (unresolved.length > 0) {
+    const matched =
+      reconciledSet !== null &&
+      reconciledSet.size === unresolved.length &&
+      unresolved.every((key) => reconciledSet.has(key));
+    if (!matched) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Prior Deploy Vercel attempt(s) ${unresolved.join(",")} for ${appName} have unresolved mutation intent; inspect Vercel and dispatch with reconciled_run=${unresolved.join(",")} after verifying live state.`,
+      );
+    }
+  }
+
+  return { unresolved, reconciled: unresolved.length > 0 };
+}
+
+async function writeSanitizedSummary(summaryFile, fields) {
+  if (!summaryFile) return;
+  const target = resolve(summaryFile);
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  const safeApp = isMatch(/^[a-z0-9-]+$/, fields.app) ? fields.app : "";
+  const safeSha = isMatch(SHA, fields.sha) ? fields.sha : null;
+  const safePhase = ALLOWED_SUMMARY_PHASES.has(fields.phase)
+    ? fields.phase
+    : "scope-checked";
+  const safeStatus = ALLOWED_SUMMARY_STATUSES.has(fields.status)
+    ? fields.status
+    : "failed";
+  const safePreviousId = isMatch(DEPLOYMENT_ID, fields.previousProductionId)
+    ? fields.previousProductionId
+    : null;
+  const safeStagedId = isMatch(DEPLOYMENT_ID, fields.stagedDeploymentId)
+    ? fields.stagedDeploymentId
+    : null;
+  const safeErrorCode =
+    typeof fields.errorCode === "string" && ERROR_CODES.has(fields.errorCode)
+      ? fields.errorCode
+      : undefined;
+  const safeRunId = parsePositiveInt(fields.runId);
+  const safeRunAttempt = parsePositiveInt(fields.runAttempt);
+  const safeAt =
+    isMatch(ISO_TIMESTAMP, fields.at) && parseIsoMs(fields.at) !== null
+      ? fields.at
+      : new Date().toISOString();
+  const sanitized = {
+    app: safeApp,
+    sha: safeSha,
+    phase: safePhase,
+    status: safeStatus,
+    mutationUncertain: Boolean(fields.mutationUncertain),
+    previousProductionId: safePreviousId,
+    stagedDeploymentId: safeStagedId,
+    ...(safeRunId ? { runId: safeRunId, runAttempt: safeRunAttempt ?? 1 } : {}),
+    at: safeAt,
+    ...(safeErrorCode ? { errorCode: safeErrorCode } : {}),
+  };
+  await writeFile(target, JSON.stringify(sanitized, null, 2) + "\n", {
+    mode: 0o600,
+  });
+}
+
+function classifyError(error, phase) {
+  if (error instanceof ReleaseCiError) return error;
+  if (phase === "stage-intent") {
+    return new ReleaseCiError("STAGE_FAILED", "Vercel stage failed.");
+  }
+  if (phase === "staged-ready") {
+    return new ReleaseCiError("INSPECT_FAILED", "Vercel inspect failed.");
+  }
+  if (phase === "promote-intent") {
+    return new ReleaseCiError("PROMOTE_FAILED", "Vercel promote failed.");
+  }
+  return new ReleaseCiError("INTERNAL_ERROR", "Release failed unexpectedly.");
+}
+
+async function waitForProjectAliasSettled(
+  projectId,
+  {
+    vercel = vercelApi,
+    pollIntervalMs = 3_000,
+    timeoutMs = 60_000,
+    sleep = delay,
+    now = Date.now,
+  } = {},
+) {
+  const deadline = now() + timeoutMs;
+  while (true) {
+    let project;
+    try {
+      project = await vercel(`/v9/projects/${projectId}?rollbackInfo=true`);
+    } catch {
+      fail("STAGE_FAILED", "Failed to read Vercel project metadata.");
+    }
+    const aliasStatus = project?.lastAliasRequest?.jobStatus;
+    if (!project?.lastAliasRequest || aliasStatus === "succeeded") {
+      return project;
+    }
+    if (!PENDING_ALIAS_STATUSES.has(aliasStatus)) {
+      fail(
+        "STAGE_FAILED",
+        "Vercel project has a failed or unknown alias assignment.",
+      );
+    }
+    if (now() >= deadline) {
+      fail(
+        "STAGE_FAILED",
+        "Timed out waiting for pending Vercel alias assignment to settle.",
+      );
+    }
+    await sleep(pollIntervalMs);
+  }
+}
+
+async function isJournalAbsent(journalPath) {
+  try {
+    await lstat(journalPath);
+    return false;
+  } catch (error) {
+    return error?.code === "ENOENT";
+  }
+}
+
+function buildReleaseConfig(
+  projectConfig,
+  previousProductionId,
+  expectedPriorFirstReleaseIds,
+) {
+  if (
+    previousProductionId !== null &&
+    !isMatch(DEPLOYMENT_ID, previousProductionId)
+  ) {
+    fail("INVALID_CONFIG", "Malformed live Vercel production deployment ID.");
+  }
+  const hasPriorIds =
+    previousProductionId === null &&
+    Array.isArray(expectedPriorFirstReleaseIds) &&
+    expectedPriorFirstReleaseIds.length > 0 &&
+    expectedPriorFirstReleaseIds.every((entry) =>
+      isMatch(DEPLOYMENT_ID, entry),
+    );
+  return {
+    teamId: projectConfig.teamId,
+    projectId: projectConfig.projectId,
+    expectedProductionId: previousProductionId,
+    requiredCheckId: projectConfig.requiredCheckId,
+    ...(previousProductionId === null ? { firstRelease: true } : {}),
+    ...(hasPriorIds ? { expectedPriorFirstReleaseIds } : {}),
+  };
+}
+
+function validateReleaseBasics(app, sha) {
+  if (!isMatch(SHA, sha))
+    fail("INVALID_INPUT", "Release source must be a full commit SHA.");
+  if (app.name === "stay") {
+    fail(
+      "STAY_UNSUPPORTED",
+      "Stay requires authenticated host and guest runtime qualification and cannot be promoted by unauthenticated CI smoke checks.",
+    );
+  }
+}
+
+async function inspectFirstReleaseInventory({
+  sha,
+  project,
+  projectConfig,
+  vercel,
+}) {
+  const empty = {
+    resumableCandidateId: null,
+    expectedPriorFirstReleaseIds: [],
+  };
+  let inventory;
+  try {
+    inventory = await vercel(
+      `/v6/deployments?projectId=${projectConfig.projectId}&target=production&limit=100`,
+    );
+  } catch {
+    return empty;
+  }
+  const deployments = Array.isArray(inventory?.deployments)
+    ? inventory.deployments
+    : null;
+  if (!deployments || inventory?.pagination?.next || deployments.length === 0) {
+    return empty;
+  }
+
+  const isTerminal = (entry) =>
+    isTerminalDeployment(entry.state, entry.deployment.readyState);
+
+  const verified = [];
+  for (const item of deployments) {
+    const candidateId = item?.uid ?? item?.id;
+    if (
+      !isMatch(DEPLOYMENT_ID, candidateId) ||
+      (item?.uid && item?.id && item.uid !== item.id)
+    ) {
+      return empty;
+    }
+    let deployment;
+    try {
+      deployment = await vercel(
+        `/v13/deployments/${candidateId}?withGitRepoInfo=true`,
+      );
+    } catch {
+      return empty;
+    }
+    if (!isProductionGitDeployment(deployment, candidateId, project)) {
+      return empty;
+    }
+    verified.push({
+      id: candidateId,
+      created: typeof item.created === "number" ? item.created : 0,
+      state: item.state,
+      deployment,
+    });
+  }
+
+  const viable = verified
+    .filter(
+      (entry) =>
+        entry.deployment.nodeVersion === "24.x" &&
+        !["ERROR", "CANCELED"].includes(entry.state) &&
+        !["ERROR", "CANCELED"].includes(entry.deployment.readyState) &&
+        entry.deployment.gitSource.sha === sha,
+    )
+    .sort((a, b) => b.created - a.created);
+
+  if (viable.length > 0) {
+    const chosen = viable[0];
+    const others = verified.filter((entry) => entry.id !== chosen.id);
+    const othersSafe = others.every(
+      (entry) => isTerminal(entry) && entry.created <= chosen.created,
+    );
+    if (othersSafe) {
+      return {
+        resumableCandidateId: chosen.id,
+        expectedPriorFirstReleaseIds: others.map((entry) => entry.id),
+      };
+    }
+  }
+
+  // Allow first-release recovery staging when every prior production deployment
+  // is a verified terminal main build for this project (e.g., failed ERROR/CANCELED
+  // candidate, superseded SHA, or older READY superseded by a newer terminal failure).
+  if (verified.every((entry) => isTerminal(entry))) {
+    return {
+      resumableCandidateId: null,
+      expectedPriorFirstReleaseIds: verified.map((entry) => entry.id),
+    };
+  }
+  return empty;
+}
+
+function noMutationMarkerPath(stateFile, appName, phaseName) {
+  return stateFile
+    ? join(dirname(resolve(stateFile)), `${appName}-${phaseName}-no-mutation`)
+    : null;
+}
+
+async function createPrivateWorkDir(stateFile, tempBase, appName) {
+  const base = stateFile ? dirname(resolve(stateFile)) : tempBase;
+  await mkdir(base, { recursive: true, mode: 0o700 });
+  const workDir = await mkdtemp(join(base, `release-vercel-${appName}-`));
+  await chmod(workDir, 0o700);
+  return workDir;
+}
+
+async function runCheckPhase(
+  {
+    app,
+    sha,
+    projectConfig,
+    force = false,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    currentRunId = null,
+    currentRunAttempt = 1,
+    eventName = "",
+    reconciledRun = "",
+    repoRoot = root,
+  },
+  {
+    vercel = vercelApi,
+    github = githubApi,
+    checkAffected = (appName, baseSha, headSha) =>
+      isAppAffected(appName, baseSha, headSha, { root: repoRoot }),
+    fetchImpl = fetch,
+    livePollIntervalMs = 3_000,
+    liveTimeoutMs = 60_000,
+    maxJobLookups = 20,
+    sleep = delay,
+    now = Date.now,
+  } = {},
+) {
+  validateReleaseBasics(app, sha);
+  const prior = await checkPriorMutationIntent({
+    appName: app.name,
+    summaryFile,
+    currentRunId,
+    currentRunAttempt,
+    eventName,
+    reconciledRun,
+    github,
+    maxJobLookups,
+  });
+
+  let liveProductionId = null;
+  try {
+    const project = await waitForProjectAliasSettled(projectConfig.projectId, {
+      vercel,
+      pollIntervalMs: livePollIntervalMs,
+      timeoutMs: liveTimeoutMs,
+      sleep,
+      now,
+    });
+    liveProductionId = project?.targets?.production?.id ?? null;
+    const liveProductionSha =
+      project?.targets?.production?.meta?.githubCommitSha ?? null;
+
+    if (
+      liveProductionId !== null &&
+      !isMatch(DEPLOYMENT_ID, liveProductionId)
+    ) {
+      fail("INVALID_CONFIG", "Malformed live Vercel production deployment ID.");
+    }
+
+    if (!force) {
+      const { servedSha, aliasesAligned } = await resolveServedSha({
+        app,
+        projectId: projectConfig.projectId,
+        liveProductionId,
+        liveProductionSha,
+        vercel,
+      });
+      // Only skip when EVERY configured production domain alias is aligned to the
+      // live production deployment; divergent aliases always require reconciliation.
+      if (aliasesAligned && liveProductionId) {
+        const scope = checkAffected(app.name, servedSha, sha);
+        if (!scope.affected) {
+          let live;
+          if (servedSha === sha || prior.reconciled) {
+            live = await verifyLiveProduction({
+              app,
+              projectId: projectConfig.projectId,
+              deploymentId: liveProductionId,
+              recordsContract,
+              vercel,
+              fetchImpl,
+              pollIntervalMs: livePollIntervalMs,
+              timeoutMs: liveTimeoutMs,
+              sleep,
+              now,
+            });
+          }
+          await writeSanitizedSummary(summaryFile, {
+            app: app.name,
+            sha,
+            phase: "scope-checked",
+            status: "skipped",
+            mutationUncertain: false,
+            previousProductionId: liveProductionId,
+            stagedDeploymentId: null,
+            runId: currentRunId,
+            runAttempt: currentRunAttempt,
+            at: new Date(now()).toISOString(),
+          });
+          return {
+            shouldDeploy: false,
+            result: formatPublicResult({
+              app: app.name,
+              sha,
+              liveProductionId,
+              liveProductionSha: servedSha,
+              status: "skipped",
+              reason: scope.reason,
+              ...(live ? { live } : {}),
+            }),
+          };
+        }
+      }
+    }
+
+    const firstReleaseInventory =
+      liveProductionId === null
+        ? await inspectFirstReleaseInventory({
+            sha,
+            project,
+            projectConfig,
+            vercel,
+          })
+        : { resumableCandidateId: null, expectedPriorFirstReleaseIds: [] };
+    const { resumableCandidateId, expectedPriorFirstReleaseIds } =
+      firstReleaseInventory;
+
+    const state = {
+      app: app.name,
+      sha,
+      previousProductionId: liveProductionId,
+      previousProductionSha: isMatch(SHA, liveProductionSha)
+        ? liveProductionSha
+        : null,
+      ...(resumableCandidateId
+        ? { stagedDeploymentId: resumableCandidateId }
+        : {}),
+      ...(expectedPriorFirstReleaseIds.length > 0
+        ? { expectedPriorFirstReleaseIds }
+        : {}),
+    };
+    if (stateFile) {
+      await writePrivateJson(stateFile, state);
+    }
+    await writeSanitizedSummary(summaryFile, {
+      app: app.name,
+      sha,
+      phase: resumableCandidateId ? "stage-accepted" : "scope-checked",
+      status: "in-progress",
+      mutationUncertain: false,
+      previousProductionId: liveProductionId,
+      stagedDeploymentId: resumableCandidateId,
+      runId: currentRunId,
+      runAttempt: currentRunAttempt,
+      at: new Date(now()).toISOString(),
+    });
+    return {
+      shouldDeploy: true,
+      shouldStage: !resumableCandidateId,
+      state,
+      project,
+      result: formatPublicResult({
+        app: app.name,
+        sha,
+        previousProductionId: liveProductionId,
+        previousProductionSha: state.previousProductionSha,
+        ...(resumableCandidateId ? { deploymentId: resumableCandidateId } : {}),
+        status: "deploy-required",
+      }),
+    };
+  } catch (error) {
+    const safeError = classifyError(error, "scope-checked");
+    await writeSanitizedSummary(summaryFile, {
+      app: app.name,
+      sha,
+      phase: "scope-checked",
+      status: "failed",
+      mutationUncertain: false,
+      previousProductionId: liveProductionId,
+      stagedDeploymentId: null,
+      runId: currentRunId,
+      runAttempt: currentRunAttempt,
+      at: new Date(now()).toISOString(),
+      errorCode: safeError.code,
+    });
+    throw safeError;
+  }
+}
+
+async function runStagePhase(
+  {
+    app,
+    sha,
+    projectConfig,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    state: initialState,
+    currentRunId = null,
+    currentRunAttempt = 1,
+    eventName = "",
+    reconciledRun = "",
+    tempBase = process.env.RUNNER_TEMP || tmpdir(),
+  },
+  {
+    vercel = vercelApi,
+    github = githubApi,
+    qualify = (commit) => requireReleaseChecks(commit, github),
+    checkout,
+    maxJobLookups = 20,
+    now = Date.now,
+  } = {},
+) {
+  validateReleaseBasics(app, sha);
+  await checkPriorMutationIntent({
+    appName: app.name,
+    summaryFile,
+    currentRunId,
+    currentRunAttempt,
+    eventName,
+    reconciledRun,
+    github,
+    maxJobLookups,
+  });
+
+  const state = initialState ?? (await readPrivateJson(stateFile));
+  if (state?.app !== app.name || state?.sha !== sha) {
+    fail("INVALID_INPUT", "Release state does not match target app or commit.");
+  }
+  const liveProductionId = state.previousProductionId ?? null;
+  const config = buildReleaseConfig(
+    projectConfig,
+    liveProductionId,
+    state.expectedPriorFirstReleaseIds,
+  );
+
+  const workDir = await createPrivateWorkDir(stateFile, tempBase, app.name);
+  const stageJournal = join(workDir, `${app.name}-stage.journal.jsonl`);
+  const noMutationMarker = noMutationMarkerPath(stateFile, app.name, "stage");
+  let stagedDeploymentId = null;
+
+  const recordSummary = (status, mutationUncertain, errorCode, phase) =>
+    writeSanitizedSummary(summaryFile, {
+      app: app.name,
+      sha,
+      phase,
+      status,
+      mutationUncertain,
+      previousProductionId: liveProductionId,
+      stagedDeploymentId,
+      runId: currentRunId,
+      runAttempt: currentRunAttempt,
+      at: new Date(now()).toISOString(),
+      errorCode,
+    });
+
+  try {
+    if (noMutationMarker) {
+      await rm(noMutationMarker, { force: true });
+    }
+    await recordSummary("in-progress", true, undefined, "stage-intent");
+    const stageReport = await releaseVercel(
+      {
+        action: "stage",
+        app,
+        config,
+        sha,
+        journalPath: stageJournal,
+        recordsContract,
+      },
+      { vercel, qualify, checkout },
+    );
+
+    stagedDeploymentId = stageReport.stagedDeploymentId ?? null;
+    if (!isMatch(DEPLOYMENT_ID, stagedDeploymentId)) {
+      fail(
+        "STAGE_FAILED",
+        "Vercel stage request did not return a deployment ID.",
+      );
+    }
+
+    const nextState = { ...state, stagedDeploymentId };
+    if (stateFile) {
+      await writePrivateJson(stateFile, nextState);
+    }
+    await recordSummary("in-progress", false, undefined, "stage-accepted");
+    return {
+      state: nextState,
+      result: formatPublicResult({
+        app: app.name,
+        sha,
+        previousProductionId: liveProductionId,
+        previousProductionSha: state.previousProductionSha ?? null,
+        deploymentId: stagedDeploymentId,
+        status: "staged",
+      }),
+    };
+  } catch (error) {
+    const safeError = classifyError(error, "stage-intent");
+    const journalAbsent = await isJournalAbsent(stageJournal);
+    const unresolved = !journalAbsent;
+    if (journalAbsent && noMutationMarker) {
+      await writeFile(noMutationMarker, "stage-preflight-only\n", {
+        mode: 0o600,
+      });
+    }
+    await recordSummary("failed", unresolved, safeError.code, "stage-intent");
+    throw safeError;
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+async function runQualifyPhase(
+  {
+    app,
+    sha,
+    projectConfig,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    state: initialState,
+    project: initialProject,
+    currentRunId = null,
+    currentRunAttempt = 1,
+  },
+  {
+    vercel = vercelApi,
+    github = githubApi,
+    qualify = (commit) => requireReleaseChecks(commit, github),
+    checkout,
+    fetchImpl = fetch,
+    pollIntervalMs = 5_000,
+    readyTimeoutMs = 15 * 60_000,
+    retryDelayMs = 2_000,
+    sleep = delay,
+    now = Date.now,
+  } = {},
+) {
+  validateReleaseBasics(app, sha);
+  const state = initialState ?? (await readPrivateJson(stateFile));
+  if (
+    state?.app !== app.name ||
+    state?.sha !== sha ||
+    !isMatch(DEPLOYMENT_ID, state?.stagedDeploymentId)
+  ) {
+    fail("INVALID_INPUT", "Missing staged deployment ID in release state.");
+  }
+  const liveProductionId = state.previousProductionId ?? null;
+  const stagedDeploymentId = state.stagedDeploymentId;
+  const config = buildReleaseConfig(
+    projectConfig,
+    liveProductionId,
+    state.expectedPriorFirstReleaseIds,
+  );
+  let phase = "stage-accepted";
+
+  const recordSummary = (status, errorCode) =>
+    writeSanitizedSummary(summaryFile, {
+      app: app.name,
+      sha,
+      phase,
+      status,
+      mutationUncertain: false,
+      previousProductionId: liveProductionId,
+      stagedDeploymentId,
+      runId: currentRunId,
+      runAttempt: currentRunAttempt,
+      at: new Date(now()).toISOString(),
+      errorCode,
+    });
+
+  try {
+    const readyDeployment = await waitForDeploymentReady(stagedDeploymentId, {
+      vercel,
+      pollIntervalMs,
+      timeoutMs: readyTimeoutMs,
+      sleep,
+      now,
+    });
+    phase = "staged-ready";
+    await recordSummary("in-progress");
+
+    const project =
+      initialProject ??
+      (await vercel(
+        `/v9/projects/${projectConfig.projectId}?rollbackInfo=true`,
+      ));
+
+    const inspectReport = await releaseVercel(
+      {
+        action: "inspect",
+        app,
+        config,
+        sha,
+        deploymentId: stagedDeploymentId,
+        recordsContract,
+      },
+      { vercel, qualify, checkout },
+    );
+
+    const checks = await qualifyStagedDeployment({
+      app,
+      deployment: readyDeployment,
+      project,
+      projectConfig,
+      recordsContract,
+      fetchImpl,
+      retryDelayMs,
+      sleep,
+    });
+    phase = "qualified";
+    const receipt = {
+      at: new Date(now()).toISOString(),
+      app: app.name,
+      deploymentId: stagedDeploymentId,
+      sourceRevision: sha,
+      configurationSha256: inspectReport.configurationSha256,
+      runtimeQualified: true,
+      checks,
+    };
+    const nextState = { ...state, receipt };
+    if (stateFile) {
+      await writePrivateJson(stateFile, nextState);
+    }
+    await recordSummary("in-progress");
+    return {
+      state: nextState,
+      result: formatPublicResult({
+        app: app.name,
+        sha,
+        previousProductionId: liveProductionId,
+        previousProductionSha: state.previousProductionSha ?? null,
+        deploymentId: stagedDeploymentId,
+        status: "qualified",
+      }),
+    };
+  } catch (error) {
+    const safeError = classifyError(error, phase);
+    await recordSummary("failed", safeError.code);
+    throw safeError;
+  }
+}
+
+async function runPromotePhase(
+  {
+    app,
+    sha,
+    projectConfig,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    state: initialState,
+    currentRunId = null,
+    currentRunAttempt = 1,
+    eventName = "",
+    reconciledRun = "",
+    tempBase = process.env.RUNNER_TEMP || tmpdir(),
+  },
+  {
+    vercel = vercelApi,
+    github = githubApi,
+    qualify = (commit) => requireReleaseChecks(commit, github),
+    checkout,
+    fetchImpl = fetch,
+    livePollIntervalMs = 3_000,
+    liveTimeoutMs = 60_000,
+    maxJobLookups = 20,
+    sleep = delay,
+    now = Date.now,
+  } = {},
+) {
+  validateReleaseBasics(app, sha);
+  await checkPriorMutationIntent({
+    appName: app.name,
+    summaryFile,
+    currentRunId,
+    currentRunAttempt,
+    eventName,
+    reconciledRun,
+    github,
+    maxJobLookups,
+  });
+
+  const state = initialState ?? (await readPrivateJson(stateFile));
+  if (
+    state?.app !== app.name ||
+    state?.sha !== sha ||
+    !isMatch(DEPLOYMENT_ID, state?.stagedDeploymentId) ||
+    !state?.receipt ||
+    typeof state.receipt !== "object"
+  ) {
+    fail("INVALID_INPUT", "Missing qualified staged release state.");
+  }
+  const liveProductionId = state.previousProductionId ?? null;
+  const stagedDeploymentId = state.stagedDeploymentId;
+  const config = buildReleaseConfig(
+    projectConfig,
+    liveProductionId,
+    state.expectedPriorFirstReleaseIds,
+  );
+
+  const workDir = await createPrivateWorkDir(stateFile, tempBase, app.name);
+  const promoteJournal = join(workDir, `${app.name}-promote.journal.jsonl`);
+  const noMutationMarker = noMutationMarkerPath(stateFile, app.name, "promote");
+  let phase = "promote-intent";
+
+  const recordSummary = (status, mutationUncertain, errorCode) =>
+    writeSanitizedSummary(summaryFile, {
+      app: app.name,
+      sha,
+      phase,
+      status,
+      mutationUncertain,
+      previousProductionId: liveProductionId,
+      stagedDeploymentId,
+      runId: currentRunId,
+      runAttempt: currentRunAttempt,
+      at: new Date(now()).toISOString(),
+      errorCode,
+    });
+
+  try {
+    if (noMutationMarker) {
+      await rm(noMutationMarker, { force: true });
+    }
+    await recordSummary("in-progress", true);
+    await releaseVercel(
+      {
+        action: "promote",
+        app,
+        config,
+        sha,
+        deploymentId: stagedDeploymentId,
+        receipt: state.receipt,
+        journalPath: promoteJournal,
+        recordsContract,
+      },
+      { vercel, qualify, checkout },
+    );
+    phase = "promote-accepted";
+    await recordSummary("in-progress", true);
+
+    const live = await verifyLiveProduction({
+      app,
+      projectId: projectConfig.projectId,
+      deploymentId: stagedDeploymentId,
+      recordsContract,
+      vercel,
+      fetchImpl,
+      pollIntervalMs: livePollIntervalMs,
+      timeoutMs: liveTimeoutMs,
+      sleep,
+      now,
+    });
+
+    phase = "promoted";
+    await recordSummary("promoted", false);
+    return formatPublicResult({
+      app: app.name,
+      sha,
+      previousProductionId: liveProductionId,
+      previousProductionSha: state.previousProductionSha ?? null,
+      deploymentId: stagedDeploymentId,
+      status: "promoted",
+      live,
+    });
+  } catch (error) {
+    const safeError = classifyError(error, phase);
+    const journalAbsent = await isJournalAbsent(promoteJournal);
+    const unresolved = !journalAbsent;
+    if (journalAbsent && noMutationMarker) {
+      await writeFile(noMutationMarker, "promote-preflight-only\n", {
+        mode: 0o600,
+      });
+    }
+    await recordSummary("failed", unresolved, safeError.code);
+    throw safeError;
+  } finally {
+    // Always remove raw Vercel mutation journals from runner temp so private
+    // provider responses are never left on disk or uploaded publicly.
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+export async function releaseVercelInCi(
+  {
+    app,
+    sha,
+    projectConfig,
+    phase = "all",
+    force = false,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    currentRunId = null,
+    currentRunAttempt = 1,
+    eventName = "",
+    reconciledRun = "",
+    tempBase = process.env.RUNNER_TEMP || tmpdir(),
+    repoRoot = root,
+  },
+  deps = {},
+) {
+  if (!VALID_PHASES.has(phase)) {
+    fail("INVALID_INPUT", "Invalid release phase.");
+  }
+  const commonInput = {
+    app,
+    sha,
+    projectConfig,
+    force,
+    recordsContract,
+    summaryFile,
+    stateFile,
+    currentRunId,
+    currentRunAttempt,
+    eventName,
+    reconciledRun,
+    tempBase,
+    repoRoot,
+  };
+
+  if (phase === "check") {
+    const checked = await runCheckPhase(commonInput, deps);
+    return checked.result;
+  }
+  if (phase === "stage") {
+    const staged = await runStagePhase(commonInput, deps);
+    return staged.result;
+  }
+  if (phase === "qualify") {
+    const qualified = await runQualifyPhase(commonInput, deps);
+    return qualified.result;
+  }
+  if (phase === "promote") {
+    return runPromotePhase(commonInput, deps);
+  }
+
+  const checked = await runCheckPhase(commonInput, deps);
+  if (!checked.shouldDeploy) {
+    return checked.result;
+  }
+  const staged = checked.shouldStage
+    ? await runStagePhase({ ...commonInput, state: checked.state }, deps)
+    : { state: checked.state };
+  const qualified = await runQualifyPhase(
+    { ...commonInput, state: staged.state, project: checked.project },
+    deps,
+  );
+  return runPromotePhase({ ...commonInput, state: qualified.state }, deps);
+}
+
+function parseArgs(argv) {
+  const options = { force: false, phase: "all" };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--force") {
+      options.force = true;
+      continue;
+    }
+    if (
+      ![
+        "--app",
+        "--phase",
+        "--state-file",
+        "--summary-file",
+        "--reconciled-run",
+        "--github-output",
+      ].includes(arg) ||
+      !argv[i + 1] ||
+      options[arg]
+    ) {
+      fail(
+        "INVALID_INPUT",
+        "Usage: node scripts/release-vercel-ci.mjs --app <name> [--phase all|check|stage|qualify|promote] [--state-file <file>] [--summary-file <file>] [--reconciled-run <run-attempt>] [--github-output <file>] [--force]",
+      );
+    }
+    options[arg] = argv[++i];
+  }
+  const phase = options["--phase"] ?? "all";
+  if (!options["--app"] || !VALID_PHASES.has(phase)) {
+    fail(
+      "INVALID_INPUT",
+      "Usage: node scripts/release-vercel-ci.mjs --app <name> [--phase all|check|stage|qualify|promote] [--state-file <file>] [--summary-file <file>] [--reconciled-run <run-attempt>] [--github-output <file>] [--force]",
+    );
+  }
+  if (phase !== "all" && !options["--state-file"]) {
+    fail(
+      "INVALID_INPUT",
+      "Phased execution requires --state-file <private-file>.",
+    );
+  }
+  return {
+    app: options["--app"],
+    phase,
+    stateFile: options["--state-file"],
+    summaryFile: options["--summary-file"],
+    reconciledRun: options["--reconciled-run"] ?? "",
+    githubOutput: options["--github-output"],
+    force: options.force,
+  };
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const applications = loadApplications(root);
+  const app = applications.find(
+    (item) => item.name === options.app && item.platform === "vercel",
+  );
+  if (!app) {
+    fail(
+      "INVALID_INPUT",
+      `Application "${options.app}" is not a plain Vercel application in deployments.json.`,
+    );
+  }
+  const git = (args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const sha = process.env.RELEASE_SHA || git(["rev-parse", "HEAD"]);
+  const inActions = process.env.GITHUB_ACTIONS === "true";
+  validateReleaseEvent(
+    process.env,
+    inActions
+      ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"))
+      : {},
+    sha,
+  );
+  let currentRunId = null;
+  let currentRunAttempt = 1;
+  if (inActions) {
+    currentRunId = parsePositiveInt(process.env.GITHUB_RUN_ID);
+    currentRunAttempt = parsePositiveInt(process.env.GITHUB_RUN_ATTEMPT);
+    if (!currentRunId || !currentRunAttempt) {
+      fail(
+        "INVALID_INPUT",
+        "GitHub Actions release requires valid GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.",
+      );
+    }
+  }
+  const checkout = async (expected) => {
+    if (
+      git(["rev-parse", "HEAD"]) !== expected ||
+      git(["status", "--porcelain", "--untracked-files=normal"])
+    ) {
+      fail("INVALID_INPUT", "Release requires a clean exact-source checkout.");
+    }
+  };
+  const projectConfig = resolveProjectConfig(app.name, process.env);
+  const recordsContract =
+    app.name === "fitness" ? await fitnessRecordsContract(root) : undefined;
+  const result = await releaseVercelInCi(
+    {
+      app,
+      sha,
+      projectConfig,
+      phase: options.phase,
+      force: options.force,
+      stateFile: options.stateFile,
+      summaryFile: options.summaryFile,
+      currentRunId,
+      currentRunAttempt,
+      eventName: process.env.GITHUB_EVENT_NAME ?? "",
+      reconciledRun: options.reconciledRun,
+      recordsContract,
+    },
+    { checkout },
+  );
+  if (options.phase === "check" && options.githubOutput) {
+    const shouldDeploy = result.status === "deploy-required" ? "true" : "false";
+    const shouldStage =
+      result.status === "deploy-required" && !result.deploymentId
+        ? "true"
+        : "false";
+    await appendFile(
+      options.githubOutput,
+      `should_deploy=${shouldDeploy}\nshould_stage=${shouldStage}\n`,
+    );
+  }
+  console.log(JSON.stringify(formatPublicResult(result)));
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  await main().catch((error) => {
+    const safe =
+      error instanceof ReleaseCiError
+        ? error
+        : new ReleaseCiError("INTERNAL_ERROR", "Release failed.");
+    console.error(`[${safe.code}] ${safe.message}`);
+    process.exitCode = 1;
+  });
+}

@@ -295,6 +295,13 @@ test.skipIf(!configured)(
       await admin.unsafe(
         `GRANT INSERT, UPDATE ON fitness_accounts TO ${role}; GRANT INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ${role}`,
       );
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(
+        `GRANT INSERT, UPDATE ON fitness_illustration_reports TO ${role}`,
+      );
+      await admin.unsafe(`REVOKE SELECT ON fitness_photos FROM ${role}`);
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(`GRANT SELECT ON fitness_photos TO ${role}`);
       expect(await reply()).toMatchObject({
         status: 200,
         body: { highest: appContract, minimum: 4 },
@@ -1706,7 +1713,7 @@ async function roleWith(grants: string) {
   };
 }
 const runtimeGrants =
-  "GRANT SELECT, UPDATE ON fitness_records_contract TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ROLE";
+  "GRANT SELECT, UPDATE ON fitness_records_contract TO ROLE; GRANT SELECT ON fitness_photos TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_illustration_reports TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ROLE";
 
 /** A pool whose search_path puts `first` before this suite's schema. */
 function pathFirst(first: string) {
