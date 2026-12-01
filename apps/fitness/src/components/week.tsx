@@ -1,7 +1,8 @@
 import {
+  formatRunSummaryStats,
   runningContract,
   runCopy,
-  runStepCount,
+  runTimeline,
 } from "@bent/fitness-contracts/running";
 import { sessionName } from "@bent/fitness-contracts/week";
 import { dayKet } from "@bent/fitness-contracts/ket";
@@ -30,6 +31,7 @@ import {
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
+import { RunTimelineBar } from "./run-plan";
 import { DateBar } from "./date-bar";
 import { ExerciseHelp, ExerciseThumb, prescriptionText } from "./exercises";
 import { Icon } from "./icons";
@@ -326,21 +328,40 @@ function DayPanel({
               )}
             </>
           ) : plan.type === "run" ? (
-            <>
-              <p>{plan.run ? runStepCount(plan.run) : runCopy.easy}</p>
-              <div className="now-actions">
-                <Button
-                  className="bent-button bent-button--primary"
-                  render={<Link to="/run" search={dateSearch(day, today)} />}
-                >
-                  {plan.run ||
-                  day > today ||
-                  (day === today && sync.storedContract >= runningContract)
-                    ? "View run plan"
-                    : "Record run"}
-                </Button>
-              </div>
-            </>
+            (() => {
+              const timeline = plan.run ? runTimeline(plan.run) : undefined;
+              const stats = timeline ? formatRunSummaryStats(timeline) : "";
+              return (
+                <>
+                  {timeline ? (
+                    <div className="day-run-preview">
+                      {stats && <p className="now-meta">{stats}</p>}
+                      <RunTimelineBar
+                        timeline={timeline}
+                        size="compact"
+                        showFormula
+                      />
+                    </div>
+                  ) : (
+                    <p>{runCopy.easy}</p>
+                  )}
+                  <div className="now-actions">
+                    <Button
+                      className="bent-button bent-button--primary"
+                      render={
+                        <Link to="/run" search={dateSearch(day, today)} />
+                      }
+                    >
+                      {plan.run ||
+                      day > today ||
+                      (day === today && sync.storedContract >= runningContract)
+                        ? "View run plan"
+                        : "Record run"}
+                    </Button>
+                  </div>
+                </>
+              );
+            })()
           ) : (
             <>
               <p>

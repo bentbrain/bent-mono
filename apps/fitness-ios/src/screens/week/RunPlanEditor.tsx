@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { sameData, settingsId } from "@bent/fitness-contracts/domain";
 import {
   blankRunStep,
   duplicateRunStep,
+  formatRunSummaryStats,
   maximumRunSteps,
   moveRunStep,
   parseRunPlan,
   runCopy,
   runDraft,
+  runTimelineFromDraft,
   runWeekday,
 } from "@bent/fitness-contracts/running";
 import type { RunStepDraft, StructuredRun } from "@bent/fitness-contracts/running";
@@ -18,6 +20,8 @@ import { Button } from "../../ui/Button";
 import { Field, NumberField, Segmented, TextField } from "../../ui/Form";
 import { Card, Notice } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
+import { shape } from "../../ui/typography";
+import { RunTimelineBar } from "./RunTimeline";
 
 export function RunPlanEditor({ day, run, onClose }: { day: string; run?: StructuredRun; onClose: () => void }) {
   const { settings, sync, today } = useConfiguredAccount();
@@ -28,6 +32,11 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
   const [repeat, setRepeat] = useState(Boolean(weekly && !settings.dayPlans?.[day]));
   const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
   const [error, setError] = useState("");
+  const preview = useMemo(
+    () => runTimelineFromDraft(draft.name, draft.steps, draft.distance),
+    [draft.name, draft.steps, draft.distance],
+  );
+  const previewStats = preview ? formatRunSummaryStats(preview.timeline) : "";
   function update(index: number, patch: Partial<RunStepDraft>) {
     setDraft((current) => ({
       ...current,
@@ -55,6 +64,21 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
       <AppText textRole="headline" weight="bold" accessibilityRole="header">
         {run ? runCopy.edit : runCopy.schedule}
       </AppText>
+      {preview ? (
+        <View className="gap-2 bg-card-alt p-3" style={{ borderRadius: shape.control, borderCurve: "continuous" }}>
+          <View className="flex-row items-center justify-between gap-2">
+            <AppText textRole="caption" weight="semibold" tone="muted" className="uppercase">
+              Live preview
+            </AppText>
+            {previewStats ? (
+              <AppText textRole="caption" tone="muted">
+                {previewStats}
+              </AppText>
+            ) : null}
+          </View>
+          <RunTimelineBar timeline={preview.timeline} showFormula />
+        </View>
+      ) : null}
       <TextField
         label={runCopy.name}
         maxLength={160}

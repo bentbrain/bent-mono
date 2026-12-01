@@ -17,6 +17,7 @@ import {
   toKg,
 } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry, Routine, Settings } from "@bent/fitness-contracts/domain";
+import type { StructuredRun } from "@bent/fitness-contracts/running";
 import type { photoTypes } from "@bent/fitness-contracts";
 import { z } from "zod";
 
@@ -136,7 +137,13 @@ export function saveStatus(notice: string, sync: { error: string; pending: numbe
 export const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export const weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 
-export type PreviewDay = { day: string; weekday: string; type: "strength" | "run" | "rest"; title: string };
+export type PreviewDay = {
+  day: string;
+  weekday: string;
+  type: "strength" | "run" | "rest";
+  title: string;
+  run?: StructuredRun;
+};
 
 /** This week and next as the edited plan would schedule them, or null when it cannot. */
 export function rotationPreview(draft: Settings, today: string): { label: string; days: PreviewDay[] }[] | null {
@@ -157,6 +164,7 @@ export function rotationPreview(draft: Settings, today: string): { label: string
             : plan.type === "run"
               ? (plan.run?.name ?? "Run")
               : "Rest",
+        ...(plan.type === "run" && plan.run ? { run: plan.run } : {}),
       };
     }),
   }));

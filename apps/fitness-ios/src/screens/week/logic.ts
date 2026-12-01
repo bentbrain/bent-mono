@@ -194,3 +194,15 @@ export function runForm(run: Run | undefined, day: string, today: string) {
 export function runSummary(run: Run) {
   return `${formatDate(run.date)} · ${runText(run)}`;
 }
+
+/** Finds the segment index for a horizontal touch ratio across a run timeline bar. */
+export function segmentIndexAtPosition(segments: readonly { fraction: number }[], ratio: number) {
+  if (!segments.length) return 0;
+  const clamped = Math.max(0, Math.min(0.999999, ratio));
+  let cursor = 0;
+  for (const [index, segment] of segments.entries()) {
+    cursor += segment.fraction;
+    if (clamped < cursor) return index;
+  }
+  return segments.length - 1;
+}

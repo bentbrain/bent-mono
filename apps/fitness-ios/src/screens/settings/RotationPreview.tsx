@@ -1,10 +1,12 @@
 import { View } from "react-native";
 import type { Settings } from "@bent/fitness-contracts/domain";
+import { runTimeline } from "@bent/fitness-contracts/running";
 import { useAccount } from "../../account/AccountProvider";
 import { Card, SectionTitle } from "../../ui/Layout";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
 import { cn, shape } from "../../ui/typography";
+import { RunTimelineBar } from "../week/RunTimeline";
 import { rotationPreview } from "./rules";
 
 const styles = {
@@ -44,9 +46,14 @@ export function RotationPreview({ draft }: { draft: Settings }) {
                   {day.weekday}
                 </AppText>
                 <Symbol name={style.icon} size={15} tintColorClassName={style.tint} />
-                <AppText weight="semibold" tone={style.tone} className="flex-1" numberOfLines={1}>
-                  {day.title}
-                </AppText>
+                <View className="flex-1 gap-1.5">
+                  <AppText weight="semibold" tone={style.tone} numberOfLines={1}>
+                    {day.title}
+                  </AppText>
+                  {day.type === "run" && day.run ? (
+                    <RunTimelineBar timeline={runTimeline(day.run)} size="micro" interactive={false} />
+                  ) : null}
+                </View>
               </View>
             );
           })}

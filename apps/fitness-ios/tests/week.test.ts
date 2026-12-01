@@ -14,6 +14,7 @@ import {
   runForm,
   runSummary,
   saveStatus,
+  segmentIndexAtPosition,
   workoutProgress,
 } from "../src/screens/week/logic";
 
@@ -200,5 +201,16 @@ describe("recording a run", () => {
     expect(editStatus(opened, { revision: 2, data: run("2026-11-24", 40) })).toBe("changed");
     expect(editStatus(opened, { revision: 3, data: null })).toBe("removed");
     expect(editStatus(opened, undefined)).toBe("removed");
+  });
+
+  test("segmentIndexAtPosition maps touch ratios proportionally across run steps", () => {
+    const segments = [{ fraction: 0.25 }, { fraction: 0.5 }, { fraction: 0.25 }];
+    expect(segmentIndexAtPosition(segments, -0.1)).toBe(0);
+    expect(segmentIndexAtPosition(segments, 0.1)).toBe(0);
+    expect(segmentIndexAtPosition(segments, 0.3)).toBe(1);
+    expect(segmentIndexAtPosition(segments, 0.74)).toBe(1);
+    expect(segmentIndexAtPosition(segments, 0.76)).toBe(2);
+    expect(segmentIndexAtPosition(segments, 1.5)).toBe(2);
+    expect(segmentIndexAtPosition([], 0.5)).toBe(0);
   });
 });

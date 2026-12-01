@@ -17,7 +17,12 @@ import {
   toKg,
   withNutrient,
 } from "@bent/fitness-contracts/domain";
-import { runCopy, runningContract } from "@bent/fitness-contracts/running";
+import {
+  runCopy,
+  runningContract,
+  runTimeline,
+} from "@bent/fitness-contracts/running";
+import { RunTimelineBar } from "./run-plan";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
 import { storedExercises } from "@bent/fitness-contracts";
 import { libraryExercises } from "@bent/fitness-contracts/custom";
@@ -1099,6 +1104,13 @@ function RotationPreview({ draft }: { draft: Settings }) {
                         ? (plan.run?.name ?? "Run")
                         : "Rest"}
                   </b>
+                  {plan.type === "run" && plan.run && (
+                    <RunTimelineBar
+                      timeline={runTimeline(plan.run)}
+                      size="micro"
+                      interactive={false}
+                    />
+                  )}
                 </li>
               );
             })}

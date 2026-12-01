@@ -13,9 +13,10 @@ import { editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
-import { runCopy, runDistanceGoal, runningContract, runStepDetail } from "@bent/fitness-contracts/running";
+import { runCopy, runningContract } from "@bent/fitness-contracts/running";
 import { lockedDay } from "@bent/fitness-contracts/week";
 import { RunPlanEditor } from "./RunPlanEditor";
+import { RunStepsTimeline } from "./RunTimeline";
 
 /**
  * Records a completed run, or edits one. Saving checks the run still
@@ -60,7 +61,6 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
   if (!isDay(day) || (runId && !editing)) return <Unavailable title="Run unavailable" />;
 
   const plan = scheduled(settings, day);
-  const distance = plan.run && runDistanceGoal(plan.run);
   const canEdit =
     !run && !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract;
   function closePlan() {
@@ -127,19 +127,7 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           <AppText textRole="headline" weight="bold" accessibilityRole="header">
             {runCopy.steps}
           </AppText>
-          {distance === undefined ? null : (
-            <AppText textRole="footnote" tone="secondary">
-              {distance / 1000} km total
-            </AppText>
-          )}
-          {plan.run.steps.map((step, index) => (
-            <AppText key={index}>
-              <AppText weight="semibold" tone="primary">
-                {index + 1}.{" "}
-              </AppText>
-              <AppText weight="semibold">{step.name}</AppText> · {runStepDetail(step)}
-            </AppText>
-          ))}
+          <RunStepsTimeline run={plan.run} />
         </Card>
       ) : null}
       {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
