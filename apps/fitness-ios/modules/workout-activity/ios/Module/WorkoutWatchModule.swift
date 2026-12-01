@@ -16,8 +16,8 @@ public final class WorkoutWatchModule: Module {
     OnStopObserving {
       WorkoutWatchBridge.shared.listen(nil)
     }
-    AsyncFunction("startRun") { (day: String) async -> Bool in
-      await WorkoutWatchBridge.shared.startRun(day: day)
+    AsyncFunction("startRun") { (day: String, sessionId: String?) async -> Bool in
+      await WorkoutWatchBridge.shared.startRun(day: day, sessionId: sessionId)
     }
     Function("setRunVoiceScope") { (scope: String?) in
       WorkoutWatchBridge.shared.setRunVoiceScope(scope)
@@ -56,6 +56,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   private struct RunStart {
     let id: UUID
     let scope: String
+    let sessionId: String?
     let data: Data
     let answer: (Bool) -> Void
   }
@@ -86,7 +87,13 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       guard snapshot != json else { return }
       snapshot = json
       version = max(Date().timeIntervalSince1970 * 1000, version + 1)
-      packet = ["snapshot": json, "sequence": version]
+      var outgoing = json
+      if var fields = snapshotFields(json), fields.removeValue(forKey: "runningOptions") != nil,
+        let data = try? JSONSerialization.data(withJSONObject: fields),
+        let message = String(data: data, encoding: .utf8) {
+        outgoing = message
+      }
+      packet = ["snapshot": outgoing, "sequence": version]
       sendContext()
     }
   }
@@ -95,10 +102,12 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
   }
 
-  private func currentRun() -> PublishedRun? {
+  private func currentRun(sessionId: String?) -> PublishedRun? {
     guard let fields = snapshotFields(snapshot),
-      let scope = fields["scope"] as? String,
-      let run = fields["running"] as? [String: Any],
+      let scope = fields["scope"] as? String
+    else { return nil }
+    let options = fields["runningOptions"] as? [[String: Any]] ?? [fields["running"] as? [String: Any]].compactMap { $0 }
+    guard let run = options.first(where: { ($0["planSessionId"] as? String) == sessionId }),
       let day = run["day"] as? String,
       let expiresAt = run["expiresAt"] as? Double, expiresAt > Date().timeIntervalSince1970 * 1000,
       let data = try? JSONSerialization.data(withJSONObject: run, options: .sortedKeys)
@@ -106,17 +115,17 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     return PublishedRun(scope: scope, day: day, data: data)
   }
 
-  func startRun(day: String) async -> Bool {
+  func startRun(day: String, sessionId: String?) async -> Bool {
     await withCheckedContinuation { continuation in
       queue.async {
         guard WCSession.isSupported(), WCSession.default.isWatchAppInstalled,
-          self.runStart == nil, let run = self.currentRun(), run.day == day
+          self.runStart == nil, let run = self.currentRun(sessionId: sessionId), run.day == day
         else {
           continuation.resume(returning: false)
           return
         }
         let id = UUID()
-        self.runStart = RunStart(id: id, scope: run.scope, data: run.data, answer: {
+        self.runStart = RunStart(id: id, scope: run.scope, sessionId: sessionId, data: run.data, answer: {
           continuation.resume(returning: $0)
         })
         let configuration = HKWorkoutConfiguration()
@@ -207,7 +216,8 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
           replyHandler([:])
           return
         }
-        guard let run = self.currentRun(), run.scope == pending.scope, run.data == pending.data else {
+        guard let run = self.currentRun(sessionId: pending.sessionId),
+          run.scope == pending.scope, run.data == pending.data else {
           self.failRunStart(pending.id)
           replyHandler([:])
           return

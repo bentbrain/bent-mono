@@ -22,12 +22,12 @@ public enum RunDistance: Codable, Sendable, Equatable {
 /// One Health sample, as the sync engine handles it.
 public enum HealthSample: Sendable, Equatable {
   case weight(id: UUID, date: Date, kg: Double)
-  case run(id: UUID, start: Date, end: Date, seconds: Double, distance: RunDistance)
+  case run(id: UUID, start: Date, end: Date, seconds: Double, distance: RunDistance, planSessionId: UUID? = nil)
 
   public var id: UUID {
     switch self {
     case let .weight(id, _, _): id
-    case let .run(id, _, _, _, _): id
+    case let .run(id, _, _, _, _, _): id
     }
   }
 
@@ -40,7 +40,7 @@ public enum HealthSample: Sendable, Equatable {
   public var start: Date {
     switch self {
     case let .weight(_, date, _): date
-    case let .run(_, start, _, _, _): start
+    case let .run(_, start, _, _, _, _): start
     }
   }
 
@@ -104,8 +104,9 @@ public struct ImportRequest: Encodable, Sendable, Equatable {
     public let end: String
     public let duration: Double
     public let distance: Quantity?
+    public let planSessionId: String?
 
-    private enum CodingKeys: String, CodingKey { case ref, name, start, end, duration, distance }
+    private enum CodingKeys: String, CodingKey { case ref, name, start, end, duration, distance, planSessionId }
 
     public func encode(to encoder: Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
@@ -116,6 +117,7 @@ public struct ImportRequest: Encodable, Sendable, Equatable {
       try container.encode(duration, forKey: .duration)
       // A run without a distance leaves the key out.
       try container.encodeIfPresent(distance, forKey: .distance)
+      try container.encodeIfPresent(planSessionId, forKey: .planSessionId)
     }
   }
 
@@ -154,7 +156,7 @@ public struct ImportRequest: Encodable, Sendable, Equatable {
       switch sample {
       case let .weight(id, date, kg):
         points.append(WeightPoint(ref: Refs.make(.weight, id), date: timestamps.string(date), qty: kg))
-      case let .run(id, start, end, seconds, distance):
+      case let .run(id, start, end, seconds, distance, planSessionId):
         let quantity: Quantity?
         switch distance {
         case let .km(km): quantity = Quantity(qty: km, units: "km")
@@ -164,7 +166,8 @@ public struct ImportRequest: Encodable, Sendable, Equatable {
         workouts.append(
           Workout(
             ref: Refs.make(.run, id), name: "Running", start: timestamps.string(start),
-            end: timestamps.string(end), duration: seconds, distance: quantity))
+            end: timestamps.string(end), duration: seconds, distance: quantity,
+            planSessionId: planSessionId?.uuidString.lowercased()))
       }
       submitted.append(Submitted(ref: sample.ref, kind: sample.kind))
     }

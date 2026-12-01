@@ -7,6 +7,7 @@ import {
   runSchema,
   sameData,
   scheduled,
+  scheduledSessions,
   sessionMinutes,
   trainingRecords,
 } from "@bent/fitness-contracts/domain";
@@ -37,6 +38,7 @@ export type DayInfo = ReturnType<typeof dayInfo>;
  * with "6 exercises · about 45 min", "Easy run", or "Rest day".
  */
 export function sessionText(info: DayInfo): { title: string; detail: string | null } {
+  if (info.sessions.length > 1) return { title: info.name, detail: info.sessions.map(({ name }) => name).join(" · ") };
   const { plan } = info;
   if (plan.type === "strength") {
     if (!plan.routine) return { title: info.name, detail: "Strength session" };
@@ -94,17 +96,23 @@ export function saveStatus(sync: { online: boolean; saving: boolean; error: stri
 // The workout plan page
 
 /** The routine a plan page shows: the requested one, or the day's planned routine. */
-export function planRoutine(settings: Settings, date: string, routineId?: string) {
+export function planRoutine(settings: Settings, date: string, routineId?: string, sessionId?: string) {
   if (!isDay(date)) return undefined;
-  const planned = scheduled(settings, date);
-  const routine: Routine | undefined = routineId
-    ? planned.type === "strength" && planned.routine?.id === routineId
+  const planned = sessionId
+    ? scheduledSessions(settings, date).find(({ id }) => id === sessionId)
+    : scheduled(settings, date);
+  const routine: Routine | undefined = sessionId
+    ? planned?.type === "strength"
       ? planned.routine
-      : settings.routines.find((item) => item.id === routineId)
-    : planned.type === "strength"
-      ? planned.routine
-      : undefined;
-  return routine ? { routine, intro: planned.intro } : undefined;
+      : undefined
+    : routineId
+      ? planned?.type === "strength" && planned.routine?.id === routineId
+        ? planned.routine
+        : settings.routines.find((item) => item.id === routineId)
+      : planned?.type === "strength"
+        ? planned.routine
+        : undefined;
+  return routine ? { routine, intro: planned?.intro ?? false } : undefined;
 }
 
 /** A finished workout of this routine recorded for the date. */

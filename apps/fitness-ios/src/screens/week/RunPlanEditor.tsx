@@ -15,7 +15,7 @@ import {
   runWeekday,
 } from "@bent/fitness-contracts/running";
 import type { RunStepDraft, StructuredRun } from "@bent/fitness-contracts/running";
-import { saveRunPlan } from "@bent/fitness-contracts/week";
+import { saveExtraSession, saveRunPlan } from "@bent/fitness-contracts/week";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { Field, NumberField, Segmented, TextField } from "../../ui/Form";
@@ -24,14 +24,27 @@ import { AppText } from "../../ui/Text";
 import { shape } from "../../ui/typography";
 import { RunTimelineBar } from "./RunTimeline";
 
-export function RunPlanEditor({ day, run, onClose }: { day: string; run?: StructuredRun; onClose: () => void }) {
+export function RunPlanEditor({
+  day,
+  run,
+  sessionId,
+  addSession,
+  onClose,
+}: {
+  day: string;
+  run?: StructuredRun;
+  sessionId?: string;
+  addSession?: boolean;
+  onClose: () => void;
+}) {
   const { settings, sync, today } = useConfiguredAccount();
   const [origin] = useState(() => sync.latest(settingsId));
   const weekday = runWeekday(day);
-  const weekly = weekday && settings.weeklyRuns?.[weekday];
+  const datedSession = Boolean(sessionId || addSession);
+  const weekly = !datedSession && weekday && settings.weeklyRuns?.[weekday];
   const dated = settings.dayPlans?.[day]?.run;
   const [repeat, setRepeat] = useState(Boolean(weekly && !settings.dayPlans?.[day]));
-  const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
+  const [draft, setDraft] = useState(() => runDraft(run ?? (weekly || undefined)));
   const [error, setError] = useState("");
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const stepInputs = useRef<Record<string, TextInputInstance | null>>({});
@@ -57,7 +70,13 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
       setError(runCopy.conflict);
       return;
     }
-    const result = saveRunPlan(latest.data, day, today, sync.records, repeat, plan);
+    const result = sessionId
+      ? saveExtraSession(latest.data, day, today, sync.records, { id: sessionId, run: plan })
+      : addSession && plan
+        ? saveExtraSession(latest.data, day, today, sync.records, {
+            add: { id: crypto.randomUUID(), type: "run", run: plan },
+          })
+        : saveRunPlan(latest.data, day, today, sync.records, repeat, plan);
     if ("error" in result) setError(result.error);
     else if (sync.put(result.settings, settingsId, origin.revision)) onClose();
     else setError(runCopy.failed);
@@ -99,17 +118,19 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
         value={draft.name}
         onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
       />
-      <Field label={runCopy.frequency}>
-        <Segmented
-          label={runCopy.frequency}
-          value={repeat ? "weekly" : "once"}
-          options={[
-            { value: "once", label: runCopy.once },
-            { value: "weekly", label: runCopy.weekly(weekday) },
-          ]}
-          onChange={(value) => setRepeat(value === "weekly")}
-        />
-      </Field>
+      {!datedSession ? (
+        <Field label={runCopy.frequency}>
+          <Segmented
+            label={runCopy.frequency}
+            value={repeat ? "weekly" : "once"}
+            options={[
+              { value: "once", label: runCopy.once },
+              { value: "weekly", label: runCopy.weekly(weekday) },
+            ]}
+            onChange={(value) => setRepeat(value === "weekly")}
+          />
+        </Field>
+      ) : null}
       <NumberField
         label={runCopy.distance}
         hint={runCopy.distanceHelp}
@@ -242,7 +263,7 @@ export function RunPlanEditor({ day, run, onClose }: { day: string; run?: Struct
           else setError(result.error);
         }}
       />
-      {(repeat ? weekly : dated) ? (
+      {!datedSession && (repeat ? weekly : dated) ? (
         <Button label={repeat ? runCopy.clear : runCopy.reset} tone="secondary" onPress={() => save(null)} />
       ) : null}
       <Button label="Cancel" tone="secondary" onPress={onClose} />

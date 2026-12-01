@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { View } from "react-native";
-import { completedActivity, mondayOf } from "@bent/fitness-contracts/domain";
+import { completedActivity, mondayOf, multipleSessionsContract } from "@bent/fitness-contracts/domain";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Card } from "../../ui/Layout";
@@ -8,7 +8,9 @@ import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { DateBar } from "../shared/DateBar";
 import { DayPanel } from "./DayPanel";
-import { dayInfo } from "./logic";
+import { dayCards, dayInfo, recordedText } from "@bent/fitness-contracts/week";
+import { AddSession } from "./AddSession";
+import { ResumePanel } from "./parts";
 import { ReorganiseWeek } from "./ReorganiseWeek";
 import { WeekBoard } from "./WeekBoard";
 import { WeekTotals } from "./WeekTotals";
@@ -21,6 +23,7 @@ export function WeekScreen() {
   const monday = mondayOf(date);
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
+  const visible = dayCards(info, date, workout.active?.data);
   const [refreshing, setRefreshing] = useState(false);
   // A workout finished or discarded elsewhere ends its Live Activity.
   useEndFinishedActivities(sync.records, sync.loaded);
@@ -48,7 +51,18 @@ export function WeekScreen() {
         <View className="h-px bg-separator" />
         <ReorganiseWeek key={monday} monday={monday} />
       </Card>
-      <DayPanel day={date} info={info} workout={workout} />
+      {date >= today && sync.storedContract >= multipleSessionsContract ? <AddSession key={date} day={date} /> : null}
+      {workout.active ? <ResumePanel record={workout.active} /> : null}
+      {visible.map((card, index) => (
+        <DayPanel
+          key={card.plan.id ?? "day"}
+          day={date}
+          info={card}
+          recorded={index === 0 ? recordedText(info, date, today) : null}
+          showExercises={info.sessions.length <= 1}
+          workout={workout}
+        />
+      ))}
       <WeekTotals monday={monday} />
     </TabScreen>
   );

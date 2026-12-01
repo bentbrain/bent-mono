@@ -7,6 +7,7 @@ struct RunPlan: Codable {
   let expiresAt: Double
   let distanceGoalMetres: Int?
   let run: Workout
+  let planSessionId: String?
 
   struct Workout: Codable {
     let name: String

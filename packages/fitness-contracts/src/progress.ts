@@ -2,7 +2,7 @@ import {
   addDays,
   loadTypeOf,
   mondayOf,
-  scheduled,
+  scheduledSessions,
   trainingRecords,
   linkedExerciseId,
 } from "./domain";
@@ -47,11 +47,12 @@ export function weeklySummary(
     for (let offset = 0; offset < 7; offset++) {
       const day = addDays(monday, offset);
       // Days before the plan start date had no plan.
-      const plan =
-        day < settings.startDate ? "rest" : scheduled(settings, day).type;
       const done = activity.get(day);
-      if (plan === "strength") summary.strength.planned++;
-      if (plan === "run") summary.runs.planned++;
+      for (const plan of scheduledSessions(settings, day)) {
+        if (day < settings.startDate && !plan.id) continue;
+        if (plan.type === "strength") summary.strength.planned++;
+        if (plan.type === "run") summary.runs.planned++;
+      }
       summary.strength.done += done?.strength ?? 0;
       summary.runs.done += done?.runs ?? 0;
     }

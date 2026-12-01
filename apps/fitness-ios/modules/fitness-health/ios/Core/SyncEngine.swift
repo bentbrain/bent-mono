@@ -277,7 +277,7 @@ public struct SyncEngine: Sendable {
   /// read distance for the run's start, or the user chose to send such runs.
   func eligibility(_ sample: HealthSample, at time: Date) -> Eligibility {
     if sample.start > time { return .deferred(.future) }
-    if case let .run(id, start, end, _, distance) = sample {
+    if case let .run(id, start, end, _, distance, _) = sample {
       switch distance {
       case .unknown: return .unknown
       case .none where end > time.addingTimeInterval(-limits.distanceWait): return .deferred(.awaitingDistance)
@@ -357,7 +357,7 @@ public struct SyncEngine: Sendable {
         state.deferred[id] = nil
         state.approvedWithoutDistance.remove(id)
         state.backfill?.resolved.insert(id)
-        if case .run(_, _, _, _, .none) = sample { state.runsWithoutDistance += 1 }
+        if case .run(_, _, _, _, .none, _) = sample { state.runsWithoutDistance += 1 }
       }
     }
   }

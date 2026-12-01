@@ -150,10 +150,13 @@ final class HealthKitSource: HealthSource, @unchecked Sendable {
             id: quantity.uuid, date: quantity.startDate,
             kg: quantity.quantity.doubleValue(for: .gramUnit(with: .kilo))))
       } else if let workout = sample as? HKWorkout, workout.workoutActivityType == .running {
+        let planSessionId = (workout.metadata?["build.bent.fitness.planSessionId"] as? String)
+          .flatMap { UUID(uuidString: $0) }
         converted.append(
           .run(
             id: workout.uuid, start: workout.startDate, end: workout.endDate,
-            seconds: workout.duration, distance: await distance(of: workout)))
+            seconds: workout.duration, distance: await distance(of: workout),
+            planSessionId: planSessionId))
       }
     }
     return converted

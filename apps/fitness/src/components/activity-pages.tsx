@@ -16,6 +16,10 @@ import {
   progression,
   runSchema,
   scheduled,
+  scheduledSessions,
+  completedActivity,
+  sessionResults,
+  multipleSessionsContract,
   sessionMinutes,
   setResult,
   trainingRecords,
@@ -28,7 +32,11 @@ import { TextField } from "./fields";
 import { WorkoutEditor } from "./workout";
 import type { Entity } from "@bent/fitness-contracts/domain";
 import { runningContract, runCopy } from "@bent/fitness-contracts/running";
-import { lockedDay } from "@bent/fitness-contracts/week";
+import {
+  extraSessionLocked,
+  lockedDay,
+  sessionCopy,
+} from "@bent/fitness-contracts/week";
 import { RunPlanEditor, RunSteps } from "./run-plan";
 import { EditConflict, editStatus } from "./record-edit";
 import type { Opened } from "./record-edit";
@@ -36,34 +44,50 @@ import type { Opened } from "./record-edit";
 export function PlanScreen({
   date: suppliedDate,
   routineId,
+  sessionId,
 }: {
   date: string;
   routineId: string;
+  sessionId?: string;
 }) {
   const { sync, settings, date: selectedDate, today } = useAccount();
   const date = suppliedDate || selectedDate;
   const { start, starting, active } = useStartWorkout();
   const valid = z.iso.date().safeParse(date).success;
-  const planned = valid ? scheduled(settings, date) : undefined;
-  const routine = routineId
-    ? planned?.type === "strength" && planned.routine?.id === routineId
+  const sessions = valid ? scheduledSessions(settings, date) : [];
+  const planned = valid
+    ? sessionId
+      ? sessions.find(({ id }) => id === sessionId)
+      : scheduled(settings, date)
+    : undefined;
+  const routine = sessionId
+    ? planned?.type === "strength"
       ? planned.routine
-      : settings.routines.find((item) => item.id === routineId)
-    : planned?.type === "strength"
-      ? planned.routine
-      : undefined;
+      : undefined
+    : routineId
+      ? planned?.type === "strength" && planned.routine?.id === routineId
+        ? planned.routine
+        : settings.routines.find((item) => item.id === routineId)
+      : planned?.type === "strength"
+        ? planned.routine
+        : undefined;
   if (!valid || !routine) return <Unavailable title="Plan unavailable" />;
   const intro = planned?.intro ?? false;
   // A future plan is done today, so it uses today's introduction setting.
   const workoutDate = date > today ? today : date;
   const workoutIntro = scheduled(settings, workoutDate).intro;
-  const recorded = trainingRecords(sync.records).find(
-    (record) =>
-      record.data.kind === "workout" &&
-      Boolean(record.data.finishedAt) &&
-      record.data.date === date &&
-      record.data.routineId === routine.id,
-  );
+  const recorded =
+    sessionId || sessions.length > 1
+      ? sessionResults(sessions, completedActivity(sync.records).get(date)).has(
+          sessionId,
+        )
+      : trainingRecords(sync.records).find(
+          (record) =>
+            record.data.kind === "workout" &&
+            Boolean(record.data.finishedAt) &&
+            record.data.date === date &&
+            record.data.routineId === routine.id,
+        );
   const label =
     date > today
       ? "Do this workout today"
@@ -172,7 +196,13 @@ export function PlanScreen({
             <Button
               appearance="primary"
               disabled={starting}
-              onClick={() => start(routine, workoutDate)}
+              onClick={() =>
+                start(
+                  routine,
+                  workoutDate,
+                  workoutDate === date ? sessionId : undefined,
+                )
+              }
             >
               {starting ? "Opening workout…" : label}
             </Button>
@@ -262,10 +292,14 @@ export function RunScreen({
   date,
   runId,
   editPlan,
+  sessionId,
+  addSession,
 }: {
   date: string;
   runId?: string;
   editPlan?: boolean;
+  sessionId?: string;
+  addSession?: boolean;
 }) {
   const { sync, settings, date: selectedDate, today } = useAccount();
   const live = sync.records.find((record) => record.id === runId);
@@ -277,7 +311,11 @@ export function RunScreen({
   );
   const [formVersion, setFormVersion] = useState(0);
   const [editingPlan, setEditingPlan] = useState(
-    Boolean(editPlan && !runId && sync.storedContract >= runningContract),
+    !runId &&
+      Boolean(
+        (addSession && sync.storedContract >= multipleSessionsContract) ||
+        (editPlan && sync.storedContract >= runningContract),
+      ),
   );
   const editButton = useRef<HTMLButtonElement>(null);
   const [checked, setChecked] = useState<"changed" | "removed">();
@@ -291,14 +329,24 @@ export function RunScreen({
   const [error, setError] = useState("");
   if (!z.iso.date().safeParse(day).success || (runId && !editing))
     return <Unavailable title="Run unavailable" />;
-  const plan = scheduled(settings, day);
+  const selected = sessionId
+    ? scheduledSessions(settings, day).find(
+        ({ id, type }) => id === sessionId && type === "run",
+      )
+    : undefined;
+  if (sessionId && !selected)
+    return <Unavailable title={sessionCopy.unavailable} />;
+  const plan = selected ?? scheduled(settings, day);
   const canEdit =
     !run &&
-    !lockedDay(day, today, sync.records) &&
-    plan.type !== "strength" &&
-    sync.storedContract >= runningContract;
+    (sessionId
+      ? day >= today &&
+        !extraSessionLocked(settings, day, sync.records, sessionId)
+      : !lockedDay(day, today, sync.records) &&
+        plan.type !== "strength" &&
+        sync.storedContract >= runningContract);
   function closePlan() {
-    if (editPlan) {
+    if (editPlan || addSession) {
       void navigate({ to: "/", search: dateSearch(day, today), replace: true });
     } else {
       setEditingPlan(false);
@@ -319,6 +367,9 @@ export function RunScreen({
       minutes: Number(values.get("minutes")),
       distanceKm: Number(values.get("distance")),
       notes: values.get("notes"),
+      planSessionId:
+        target?.data.planSessionId ??
+        (values.get("date") === day ? sessionId : undefined),
     });
     if (!result.success) {
       setError("Enter a valid date, duration and distance.");
@@ -356,7 +407,10 @@ export function RunScreen({
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </p>
         <h1>
-          {run ? "Run" : (plan.run?.name ?? (editPlan ? "Run" : "Easy run"))}
+          {run
+            ? "Run"
+            : ((addSession ? undefined : plan.run?.name) ??
+              (editPlan || addSession ? "Run" : "Easy run"))}
         </h1>
         {!run && plan.type === "run" && !plan.run && !editingPlan && (
           <p className="subtitle">{runCopy.easy}</p>
@@ -369,7 +423,13 @@ export function RunScreen({
         </section>
       )}
       {editingPlan ? (
-        <RunPlanEditor day={day} run={plan.run} onClose={closePlan} />
+        <RunPlanEditor
+          day={day}
+          run={addSession ? undefined : plan.run}
+          sessionId={sessionId}
+          addSession={addSession}
+          onClose={closePlan}
+        />
       ) : canEdit ? (
         <div className="run-plan-actions">
           <Button

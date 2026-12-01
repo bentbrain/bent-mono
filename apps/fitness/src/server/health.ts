@@ -213,6 +213,7 @@ async function decide(
       l.minutes !== null &&
       record?.revision === l.revision &&
       record.data.kind === "run" &&
+      !record.data.planSessionId &&
       record.data.date === l.date
     );
   });
@@ -221,7 +222,33 @@ async function decide(
   const displaced = new Set<string>();
   let savedRuns = 0;
   const fresh = samples.runs.filter((r) => !links.has(runKey(r.start)));
-  for (const date of new Set(fresh.map((r) => r.date))) {
+  const settings = records.find(({ id }) => id === settingsId)?.data;
+  const sessionIds = new Map<string, string>();
+  for (const run of fresh) {
+    const id = run.planSessionId;
+    if (
+      !id ||
+      settings?.kind !== "settings" ||
+      !settings.extraSessions?.[run.date]?.some(
+        (session) => session.id === id && session.type === "run",
+      )
+    )
+      continue;
+    sessionIds.set(run.start, id);
+    const existing = entered.find(
+      ({ data, id: recordId }) =>
+        data.kind === "run" &&
+        data.date === run.date &&
+        data.planSessionId === id &&
+        !linkedIds.has(recordId),
+    );
+    if (existing) {
+      linkedIds.add(existing.id);
+      pairs.set(run.start, existing);
+    }
+  }
+  const unlinked = fresh.filter(({ start }) => !sessionIds.has(start));
+  for (const date of new Set(unlinked.map((r) => r.date))) {
     const held = movable.filter((l) => l.date === date);
     const candidates = entered.filter(
       (r) =>
@@ -229,7 +256,7 @@ async function decide(
         r.data.date === date &&
         (!linkedIds.has(r.id) || held.some((l) => l.recordId === r.id)),
     );
-    const today = fresh.filter((r) => r.date === date);
+    const today = unlinked.filter((r) => r.date === date);
     const result = assignRuns(
       [...held.map((l) => ({ distanceKm: l.distanceKm ?? 0 })), ...today],
       candidates.map((r) => ({
@@ -326,6 +353,9 @@ async function decide(
           minutes: run.minutes,
           distanceKm: Math.round(run.distanceKm * 1000) / 1000,
           notes: "Apple Health",
+          ...(sessionIds.has(run.start)
+            ? { planSessionId: sessionIds.get(run.start) }
+            : {}),
         }),
       ),
     );

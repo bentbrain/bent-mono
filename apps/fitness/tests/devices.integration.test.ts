@@ -42,6 +42,7 @@ const EARLIER_ENROLLMENTS = await Bun.file(
 ).text();
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
+const { raiseStored } = await import("../scripts/contract-raise");
 
 const owner = syntheticOwner.id;
 const timezone = "Australia/Brisbane";
@@ -2577,6 +2578,90 @@ describe("device import", () => {
     );
   }
   const deviceKey = () => enrolled();
+  test.skipIf(!configured)(
+    "keeps a planned Watch run linked to its session even at the same distance as a different run",
+    async () => {
+      const date = "2026-11-20";
+      const second = crypto.randomUUID();
+      const first = crypto.randomUUID();
+      const separate = isolatedSchema("fitness_session_import", {
+        database: true,
+      });
+      await separate.create();
+      try {
+        await applySchema(database());
+        await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        expect(
+          (
+            await saveRecord(owner, {
+              operationId: crypto.randomUUID(),
+              id: settingsId,
+              revision: 0,
+              data: {
+                ...defaultSettings(date, timezone),
+                extraSessions: {
+                  [date]: [
+                    { type: "run", id: first },
+                    { type: "run", id: second },
+                  ],
+                },
+              },
+            })
+          ).status,
+        ).toBe("saved");
+        const firstRecord = crypto.randomUUID();
+        expect(
+          (
+            await saveRecord(owner, {
+              operationId: crypto.randomUUID(),
+              id: firstRecord,
+              revision: 0,
+              data: {
+                kind: "run",
+                date,
+                minutes: 25,
+                distanceKm: 5,
+                notes: "",
+                planSessionId: first,
+              },
+            })
+          ).status,
+        ).toBe("saved");
+
+        const key = await deviceKey();
+        const body = {
+          data: {
+            workouts: [
+              {
+                ref: ref("r", 8),
+                name: "Running",
+                start: date + "T08:00:00+10:00",
+                duration: 1500,
+                distance: { qty: 5, units: "km" },
+                planSessionId: second,
+              },
+            ],
+          },
+        };
+        const result = await post(key, body);
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({
+          outcomes: [{ result: "added" }],
+        });
+        const again = await post(key, body);
+        expect(await again.json()).toMatchObject({
+          outcomes: [{ code: "already_imported" }],
+        });
+        const plans = (await loadRecords(owner)).flatMap(({ data }) =>
+          data.kind === "run" ? [data.planSessionId] : [],
+        );
+        expect(plans.sort()).toEqual([first, second].sort());
+      } finally {
+        await separate.drop();
+        setDatabaseForTests(isolated.pool());
+      }
+    },
+  );
   const weighIns = (data: object[]) => ({
     data: { metrics: [{ name: "weight_body_mass", units: "kg", data }] },
   });
@@ -2596,7 +2681,7 @@ describe("device import", () => {
         weighIns([weighIn(n, "2026-09-15T06:00:00+10:00")]);
       const before = (await loadRecords(owner)).length;
       try {
-        await sql`UPDATE fitness_records_contract SET contract = 7 WHERE singleton`;
+        await sql`UPDATE fitness_records_contract SET contract = 8 WHERE singleton`;
         // iPhone builds update; the reply carries only the message.
         const updating = await post(device, body(1));
         expect(updating.status).toBe(426);

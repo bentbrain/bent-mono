@@ -199,7 +199,8 @@ final class WireTests: XCTestCase {
         Sample.weight(1, date("2026-11-19T20:10:00Z"), kg: 80.4),
         .run(
           id: Sample.id(2), start: date("2026-11-19T20:00:00Z").addingTimeInterval(0.25),
-          end: date("2026-11-19T20:32:00Z"), seconds: 1815, distance: .km(5.2)),
+          end: date("2026-11-19T20:32:00Z"), seconds: 1815, distance: .km(5.2),
+          planSessionId: Sample.id(8)),
         Sample.run(3, date("2026-11-18T20:00:00Z"), km: RunDistance.none),
       ],
       timestamps: brisbane, expectedTimezone: "Australia/Brisbane")
@@ -218,7 +219,9 @@ final class WireTests: XCTestCase {
     XCTAssertEqual(workouts[0]["start"] as? String, "2026-11-20T06:00:00.250+10:00")
     XCTAssertEqual(workouts[0]["duration"] as? Double, 1815)
     XCTAssertEqual((workouts[0]["distance"] as? [String: Any])?["units"] as? String, "km")
+    XCTAssertEqual(workouts[0]["planSessionId"] as? String, Sample.id(8).uuidString.lowercased())
     XCTAssertNil(workouts[1]["distance"])
+    XCTAssertNil(workouts[1]["planSessionId"])
     XCTAssertEqual(request.submitted.map(\.kind), [.weight, .run, .run])
     XCTAssertThrowsError(try ImportRequest(
       samples: [Sample.run(4, date("2026-11-18T20:00:00Z"), km: .unknown)], timestamps: brisbane,

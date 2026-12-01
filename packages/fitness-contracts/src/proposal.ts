@@ -431,7 +431,7 @@ export function reviewPlan(
   // Validate the prescriptions in proposed routines. A running-only edit
   // keeps the account's established strength prescriptions.
   const check = plan.routines
-    ? checkPlan({ ...candidate, dayPlans: {} })
+    ? checkPlan({ ...candidate, dayPlans: {}, extraSessions: undefined })
     : undefined;
   if (check && !check.ok) return check;
   const warnings = check?.warnings ?? [];

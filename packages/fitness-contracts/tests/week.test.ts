@@ -3,8 +3,17 @@ import {
   completedActivity,
   createWorkout,
   defaultSettings,
+  nextSession,
+  scheduledSessions,
 } from "../src/domain";
-import type { Entity, RecordEntry, Settings } from "../src/domain";
+import type {
+  Entity,
+  ExtraSession,
+  RecordEntry,
+  Settings,
+} from "../src/domain";
+import { requiredContract } from "../src/app";
+import { weeklySummary } from "../src/progress";
 import {
   canReorganise,
   canResetWeek,
@@ -17,6 +26,7 @@ import {
   reorderPreview,
   reorderWeek,
   resetWeek,
+  saveExtraSession,
   weekDays,
   weekSlots,
 } from "../src/week";
@@ -61,6 +71,106 @@ const run = (
   minutes,
   distanceKm,
   notes: "",
+});
+
+describe("additional sessions on a date", () => {
+  const strength: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000071",
+    type: "strength",
+    routine: routineA,
+  };
+  const easy: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000072",
+    type: "run",
+  };
+  const secondRun: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000073",
+    type: "run",
+  };
+  const multiple: Settings = {
+    ...settings,
+    extraSessions: { [monday]: [strength, easy, secondRun] },
+  };
+
+  test("counts duplicate types, linking each result to just the selected session", () => {
+    const records = [
+      record(finishedWorkout(monday)),
+      record({ ...run(monday), planSessionId: secondRun.id }),
+    ];
+    const info = dayInfo(multiple, completedActivity(records), monday, monday);
+    expect(info.name).toBe("4 sessions");
+    expect(info.state).toBe("planned");
+    expect(info.sessions.map(({ state }) => state)).toEqual([
+      "done",
+      "planned",
+      "planned",
+      "done",
+    ]);
+    expect(nextSession(multiple, monday, records)?.plan.id).toBe(strength.id);
+    expect(weeklySummary(multiple, records, monday, 1)[0]).toMatchObject({
+      strength: { done: 1, planned: 4 },
+      runs: { done: 1, planned: 4 },
+    });
+    expect(requiredContract(multiple)).toBe(7);
+    expect(
+      requiredContract({ ...run(monday), planSessionId: secondRun.id }),
+    ).toBe(7);
+    expect(
+      requiredContract({
+        ...finishedWorkout(monday),
+        planSessionId: strength.id,
+      }),
+    ).toBe(7);
+  });
+
+  test("can add after another session, and removes only an unstarted extra session", () => {
+    const records = [record(finishedWorkout(monday))];
+    const added = saveExtraSession(settings, monday, monday, records, {
+      add: strength,
+    });
+    if ("error" in added) throw Error(added.error);
+    const started = record(
+      createWorkout(settings, routineA, monday, false, records, strength.id),
+    );
+    expect(
+      saveExtraSession(added.settings, monday, monday, [...records, started], {
+        id: strength.id,
+        run: null,
+      }),
+    ).toHaveProperty("error");
+    const removed = saveExtraSession(added.settings, monday, monday, records, {
+      id: strength.id,
+      run: null,
+    });
+    if ("error" in removed) throw Error(removed.error);
+    expect(scheduledSessions(removed.settings, monday)).toEqual(
+      scheduledSessions(settings, monday),
+    );
+    expect(requiredContract(removed.settings)).toBe(requiredContract(settings));
+  });
+
+  test("reorganises a whole day and resets it to the repeating week", () => {
+    const thursday = "2026-11-26";
+    const order = days.map((date) =>
+      date === monday ? thursday : date === thursday ? monday : date,
+    );
+    const moved = planWeek(
+      { settings: multiple, revision: 1 },
+      { data: multiple, revision: 1 },
+      days,
+      order,
+      monday,
+      [],
+    );
+    if ("error" in moved) throw Error(moved.error);
+    expect(
+      scheduledSessions(moved.settings, thursday).map(({ id }) => id),
+    ).toEqual([undefined, strength.id, easy.id, secondRun.id]);
+    expect(scheduledSessions(moved.settings, monday)).toEqual([]);
+    expect(scheduledSessions(resetWeek(moved.settings, days), monday)).toEqual(
+      scheduledSessions(settings, monday),
+    );
+  });
 });
 
 describe("daily plan status", () => {

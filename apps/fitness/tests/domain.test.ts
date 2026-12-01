@@ -350,7 +350,7 @@ describe("workout corrections", () => {
     expect(trainingRecords(removed)).toEqual([]);
     expect(lastExercise(removed, "squat")).toBeUndefined();
     expect(completedActivity(removed).size).toBe(0);
-    expect(completedActivity(records).get("2026-01-05")).toEqual({
+    expect(completedActivity(records).get("2026-01-05")).toMatchObject({
       strength: true,
       run: false,
     });

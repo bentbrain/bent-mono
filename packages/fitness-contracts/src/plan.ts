@@ -138,6 +138,10 @@ export function checkPlan(
   });
   for (const [date, plan] of Object.entries(settings.dayPlans ?? {}))
     if (plan.routine) checkRoutine(plan.routine, `dayPlans.${date}.routine`);
+  for (const [date, sessions] of Object.entries(settings.extraSessions ?? {}))
+    for (const [index, session] of sessions.entries())
+      if (session.type === "strength")
+        checkRoutine(session.routine, `extraSessions.${date}.${index}.routine`);
 
   const strengthDays = settings.schedule.filter(
     (day) => day === "strength",

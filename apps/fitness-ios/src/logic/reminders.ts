@@ -91,6 +91,14 @@ export function reminderText(
   // A completed plan, an active rest day or a workout in progress needs no reminder.
   if (info.state === "done") return null;
   if (training.some(({ data }) => data.kind === "workout" && !data.finishedAt && data.date === day)) return null;
+  if (info.sessions.length > 1)
+    return {
+      title: `Today: ${info.name}`,
+      body: info.sessions
+        .filter(({ state }) => state !== "done")
+        .map(({ name }) => name)
+        .join(" · "),
+    };
   const { title, detail } = sessionText(info);
   if (info.plan.type === "strength") return { title: `Today: ${title}`, body: detail ?? "Strength session" };
   if (info.plan.type === "run")

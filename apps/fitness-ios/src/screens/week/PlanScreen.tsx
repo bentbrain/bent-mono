@@ -1,6 +1,7 @@
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
+  completedActivity,
   displayLoad,
   effectivePrescription,
   formatDate,
@@ -8,7 +9,9 @@ import {
   loadNote,
   loadWording,
   progression,
+  scheduledSessions,
   sessionMinutes,
+  sessionResults,
   setResult,
 } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
@@ -23,16 +26,21 @@ import { ExerciseHelp, Unavailable } from "./parts";
 import { useStartWorkout } from "./useStartWorkout";
 
 /** A routine's plan for a day: each exercise with last time's results and the suggested load. */
-export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineId?: string }>) {
+export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineId?: string; sessionId?: string }>) {
   const { sync, settings, date: selectedDate, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
   const { start, starting, active } = useStartWorkout();
   const date = route.params.date || selectedDate;
-  const plan = planRoutine(settings, date, route.params.routineId);
+  const { routineId, sessionId } = route.params;
+  const plan = planRoutine(settings, date, routineId, sessionId);
   if (!plan) return <Unavailable title="Plan unavailable" />;
   const { routine, intro } = plan;
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
-  const recorded = recordedWorkout(sync.records, date, routine.id);
+  const sessions = scheduledSessions(settings, date);
+  const recorded =
+    sessionId || sessions.length > 1
+      ? sessionResults(sessions, completedActivity(sync.records).get(date)).has(sessionId)
+      : recordedWorkout(sync.records, date, routine.id);
 
   return (
     <Screen testID="screen-plan">
@@ -93,7 +101,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               label={starting ? "Opening workout…" : label}
               icon="play.fill"
               busy={starting}
-              onPress={() => start(routine, workoutDate)}
+              onPress={() => start(routine, workoutDate, workoutDate === date ? sessionId : undefined)}
               testID="plan-start-workout"
             />
             {date < today ? (
