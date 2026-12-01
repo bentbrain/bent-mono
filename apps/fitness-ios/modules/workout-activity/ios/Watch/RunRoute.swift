@@ -7,21 +7,25 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   private let manager = CLLocationManager()
   private let builder: HKWorkoutRouteBuilder
   private let isRunning: () -> Bool
+  private let isForeground: () -> Bool
   private let didStartRecording: () -> Void
   private var activeSince: Date?
   private var lastLocationAt: Date?
   private var insertion: Task<Void, Never>?
   private var insertionFailed = false
+  private var permissionRequested = false
   private(set) var hasLocations: Bool
 
   init(
     builder: HKWorkoutRouteBuilder,
     recoveredLocations: Bool,
     isRunning: @escaping () -> Bool,
+    isForeground: @escaping () -> Bool,
     didStartRecording: @escaping () -> Void
   ) {
     self.builder = builder
     self.isRunning = isRunning
+    self.isForeground = isForeground
     self.didStartRecording = didStartRecording
     hasLocations = recoveredLocations
     super.init()
@@ -30,12 +34,9 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     manager.allowsBackgroundLocationUpdates = true
   }
 
-  func resume(at date: Date, requestPermission: Bool = false) {
+  func resume(at date: Date) {
     activeSince = date
-    if requestPermission, manager.authorizationStatus == .notDetermined {
-      manager.requestWhenInUseAuthorization()
-    }
-    updateRecording()
+    refreshRecording()
   }
 
   func pause() {
@@ -47,20 +48,28 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
   }
 
-  private func updateRecording() {
-    if locationAuthorized, activeSince != nil, isRunning() {
-      manager.startUpdatingLocation()
-    } else {
+  func refreshRecording() {
+    guard activeSince != nil, isRunning() else {
       manager.stopUpdatingLocation()
+      return
     }
+    if locationAuthorized {
+      if isForeground() { manager.startUpdatingLocation() }
+      return
+    }
+    manager.stopUpdatingLocation()
+    guard isForeground(), manager.authorizationStatus == .notDetermined, !permissionRequested else { return }
+    permissionRequested = true
+    manager.requestWhenInUseAuthorization()
   }
 
   nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-    Task { @MainActor [weak self] in self?.updateRecording() }
+    MainActor.assumeIsolated { refreshRecording() }
   }
 
   nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    Task { @MainActor [weak self] in self?.record(locations) }
+    // The manager delivers callbacks on the run loop where we created it.
+    MainActor.assumeIsolated { record(locations) }
   }
 
   private func record(_ locations: [CLLocation]) {

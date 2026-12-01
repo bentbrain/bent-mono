@@ -28,6 +28,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   private var route: RunRoute?
+  private var watchForeground = false
   private var startedAt: Date?
   private let halfwayLegKey = "build.bent.fitness.halfwayLeg"
   private let stepIndexKey = "build.bent.fitness.runStep.index"
@@ -120,7 +121,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       guard session === workout, !saving else { return }
       collecting = true
       attachRoute(live, recoveredLocations: false)
-      route?.resume(at: start, requestPermission: true)
+      route?.resume(at: start)
       announceStep()
       startClock()
     } catch {
@@ -146,7 +147,13 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       let routeBuilder = live.seriesBuilder(for: routeType) as? HKWorkoutRouteBuilder else { return }
     route = RunRoute(builder: routeBuilder, recoveredLocations: recoveredLocations,
       isRunning: { [weak self] in self?.session?.state == .running && self?.pauseRequested == false },
+      isForeground: { [weak self] in self?.watchForeground == true },
       didStartRecording: { [weak self] in self?.saveCheckpoint() })
+  }
+
+  func setWatchForeground(_ foreground: Bool) {
+    watchForeground = foreground
+    if foreground { route?.refreshRecording() }
   }
 
   func recover() async {
@@ -363,6 +370,37 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
   }
 
+  private func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {
+    guard route?.hasLocations == true else { return nil }
+    if let identifier = builder.metadata[HKMetadataKeyExternalUUID] as? String { return identifier }
+    let identifier = UUID().uuidString
+    do {
+      try await builder.addMetadata([HKMetadataKeyExternalUUID: identifier])
+      return identifier
+    } catch {
+      // A directly returned workout can still take the route.
+      return nil
+    }
+  }
+
+  private func savedRouteWorkout(identifier: String) async -> HKWorkout? {
+    let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+      HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [identifier]),
+      HKQuery.predicateForObjects(from: HKSource.default()),
+      HKQuery.predicateForWorkouts(with: .running),
+    ])
+    let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
+    for _ in 0..<10 {
+      if let workout = try? await query.result(for: health).first { return workout }
+      do {
+        try await Task.sleep(for: .seconds(3))
+      } catch {
+        return nil
+      }
+    }
+    return nil
+  }
+
   private func saveWorkout(_ builder: HKLiveWorkoutBuilder, at date: Date) async {
     saving = true
     collecting = false
@@ -374,9 +412,14 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       saveCheckpoint()
     }
     let segmentsSaved = await saveSegments(builder)
+    let routeIdentifier = await routeWorkoutIdentifier(builder)
     do {
       try await builder.endCollection(at: date)
-      let workout = try await builder.finishWorkout()
+      var workout = try await builder.finishWorkout()
+      if workout == nil, let routeIdentifier {
+        // Keep the route builder while HealthKit waits for the device to unlock.
+        workout = await savedRouteWorkout(identifier: routeIdentifier)
+      }
       let routeSaved = await route?.finish(with: workout) ?? true
       message = "Run saved to Apple Health."
       if !segmentsSaved { message = "Run saved to Apple Health. Run steps could not be saved." }

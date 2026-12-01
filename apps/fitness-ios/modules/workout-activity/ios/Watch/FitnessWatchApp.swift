@@ -67,8 +67,9 @@ private struct WorkoutView: View {
       .padding(.bottom, 8)
     }
     .tint(Color(red: 0.16, green: 0.44, blue: 1))
-    .onChange(of: scenePhase) { _, phase in
-      if phase == .active { phone.refresh() }
+    .onChange(of: scenePhase, initial: true) { previous, phase in
+      run.setWatchForeground(phase == .active)
+      if previous != phase, phase == .active { phone.refresh() }
     }
   }
 
