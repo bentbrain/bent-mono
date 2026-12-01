@@ -52,17 +52,6 @@ final class ScreenTourTests: XCTestCase {
     return control
   }
 
-  private func assertTitleHasKet(
-    _ title: String, in row: XCUIElement, file: StaticString = #filePath, line: UInt = #line
-  ) {
-    let heading = row.staticTexts[title]
-    let art = row.descendants(matching: .any)
-      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
-    XCTAssertTrue(heading.waitForExistence(timeout: 5), "The \(title) heading is missing.", file: file, line: line)
-    XCTAssertTrue(art.exists, "Ket is missing from \(title).", file: file, line: line)
-    XCTAssertLessThan(art.frame.maxX, heading.frame.minX, "Ket should sit to the left of \(title).", file: file, line: line)
-  }
-
   /// Taps the element with this test ID or label, if it appears.
   @discardableResult
   private func tap(_ id: String, timeout: TimeInterval = 5) -> Bool {
@@ -380,28 +369,33 @@ final class ScreenTourTests: XCTestCase {
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     XCTAssertTrue(element("day-panel").waitForExistence(timeout: 20), "The Today card is missing.")
     assertHeaderHasNoKet(control: "sync-status")
-    assertTitleHasKet("Your week", in: element("page-title"))
+    let weekTitle = element("page-title")
+    assertTitleHasKet("Your week", in: weekTitle)
+    let initialTitleTop = weekTitle.frame.minY
     let cardKet = element("day-panel").descendants(matching: .any)
       .matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
     XCTAssertFalse(cardKet.exists, "Ket appears in the Today card.")
     capture("header-week")
-    let week = app.scrollViews["screen-week"]
+    let week = scrollView(for: "screen-week")
     let weekBar = app.navigationBars.containing(.any, identifier: "sync-status").firstMatch
     let compactWeek = weekBar.descendants(matching: .any)["compact-page-title"].firstMatch
     week.swipeUp()
-    assertTitleHasKet("Your week", in: compactWeek)
+    let compactWeekButton = assertCompactTitleHasKet("Your week", in: weekBar)
     capture("header-week-scrolled")
-    week.swipeDown(velocity: .fast)
-    XCTAssertTrue(compactWeek.waitForNonExistence(timeout: 5), "The compact Week title should disappear at the top.")
+    compactWeekButton.tap()
+    XCTAssertTrue(compactWeek.waitForNonExistence(timeout: 5), "Tapping the compact Week title should scroll to top.")
+    let atTop = NSPredicate { _, _ in abs(weekTitle.frame.minY - initialTitleTop) <= 4 }
+    let settled = XCTNSPredicateExpectation(predicate: atTop, object: weekTitle)
+    XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed, "Week title should return to top.")
+    assertTitleHasKet("Your week", in: weekTitle)
 
     openTab("Food")
     let addFood = assertHeaderHasNoKet(control: "food-add")
     assertTitleHasKet("Food", in: element("page-title"))
     capture("header-food")
-    app.scrollViews["screen-food"].swipeUp()
+    scrollView(for: "screen-food").swipeUp()
     let foodBar = app.navigationBars.containing(.any, identifier: "food-add").firstMatch
-    let compactFood = foodBar.descendants(matching: .any)["compact-page-title"].firstMatch
-    assertTitleHasKet("Food", in: compactFood)
+    _ = assertCompactTitleHasKet("Food", in: foodBar)
     capture("header-food-scrolled")
     guard addFood.exists else { return }
     addFood.tap()
@@ -491,5 +485,46 @@ final class ScreenTourTests: XCTestCase {
       capture("20-sync")
       dismissSheet()
     }
+  }
+}
+
+private extension ScreenTourTests {
+  func scrollView(for id: String) -> XCUIElement {
+    let direct = app.scrollViews[id]
+    if direct.exists { return direct }
+    let nested = app.descendants(matching: .any)[id].scrollViews.firstMatch
+    return nested.exists ? nested : app.scrollViews.firstMatch
+  }
+
+  func assertTitleHasKet(
+    _ title: String, in row: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertTrue(row.waitForExistence(timeout: 5), "The \(title) title row is missing.", file: file, line: line)
+    let predicate = NSPredicate(format: "label == %@", title)
+    let heading = app.staticTexts.matching(predicate).allElementsBoundByIndex.first { $0.frame.intersects(row.frame) }
+      ?? row.staticTexts[title]
+    let ketQuery = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-"))
+    let art = ketQuery.allElementsBoundByIndex.first { $0.frame.intersects(row.frame) }
+      ?? row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5), "The \(title) heading is missing.", file: file, line: line)
+    XCTAssertTrue(art.exists, "Ket is missing from \(title).", file: file, line: line)
+    XCTAssertLessThan(art.frame.maxX, heading.frame.minX, "Ket should sit to the left of \(title).", file: file, line: line)
+  }
+
+  func assertCompactTitleHasKet(
+    _ title: String, in bar: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+  ) -> XCUIElement {
+    let row = bar.descendants(matching: .any)["compact-page-title"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5), "The compact \(title) title is missing.", file: file, line: line)
+    let predicate = NSPredicate(format: "label == %@", title)
+    let button = bar.buttons.matching(predicate).allElementsBoundByIndex.first { $0.frame.intersects(row.frame) }
+      ?? bar.buttons[title]
+    let ketQuery = bar.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-"))
+    let art = ketQuery.allElementsBoundByIndex.first { $0.frame.intersects(row.frame) }
+      ?? row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "ket-")).firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 5), "The compact \(title) button is missing.", file: file, line: line)
+    XCTAssertTrue(art.exists, "Ket is missing from compact \(title).", file: file, line: line)
+    XCTAssertLessThan(art.frame.maxX, button.frame.minX, "Ket should sit to the left of \(title).", file: file, line: line)
+    return button
   }
 }
