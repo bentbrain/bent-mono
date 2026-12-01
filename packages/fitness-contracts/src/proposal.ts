@@ -709,7 +709,9 @@ export type ProposalWeekBlock = {
   days: ProposalWeekDay[];
   runs: ProposalWeekRun[];
   totalDistanceMetres?: number;
+  distanceEstimated?: boolean;
   totalSeconds?: number;
+  secondsEstimated?: boolean;
 };
 
 export type ProposalWeeklyRunItem = {
@@ -892,6 +894,10 @@ export function proposalRunSchedule(
     });
   }
 
+  const activeWeeklyWeekdays = new Set(
+    weekly.filter((item) => item.run !== undefined).map((item) => item.weekday),
+  );
+
   const byMonday = new Map<string, [string, StructuredRun][]>();
   for (const entry of datedEntries) {
     const monday = mondayOf(entry[0]);
@@ -932,7 +938,7 @@ export function proposalRunSchedule(
             dayPlan.type === "run" &&
             dayPlan.run &&
             !preview.dayPlans?.[date] &&
-            plan.weeklyRuns?.[weekday]
+            activeWeeklyWeekdays.has(weekday)
           ? "weekly"
           : dayPlan.type === "run" && dayPlan.run
             ? "existing"
@@ -978,6 +984,9 @@ export function proposalRunSchedule(
           0,
         )
       : undefined;
+    const distanceEstimated =
+      allHaveDistance &&
+      runs.some((item) => item.timeline.distanceMetres === undefined);
     const allHaveTime =
       runs.length > 0 &&
       runs.every(
@@ -993,6 +1002,9 @@ export function proposalRunSchedule(
           0,
         )
       : undefined;
+    const secondsEstimated =
+      allHaveTime &&
+      runs.some((item) => item.timeline.exactSeconds === undefined);
 
     weeks.push({
       weekNumber,
@@ -1001,8 +1013,10 @@ export function proposalRunSchedule(
       gapWeeksBefore,
       days,
       runs,
-      ...(totalDistanceMetres !== undefined ? { totalDistanceMetres } : {}),
-      ...(totalSeconds !== undefined ? { totalSeconds } : {}),
+      ...(totalDistanceMetres !== undefined
+        ? { totalDistanceMetres, distanceEstimated }
+        : {}),
+      ...(totalSeconds !== undefined ? { totalSeconds, secondsEstimated } : {}),
     });
   }
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, View } from "react-native";
+import type { ViewInstance } from "react-native";
 import {
   formatRunClock,
   formatRunSummaryStats,
@@ -68,6 +69,8 @@ export function RunTimelineBar({
   const [selected, setSelected] = useState<number | null>(showReadout ? 0 : null);
   const [showAllSteps, setShowAllSteps] = useState(false);
   const selectedRef = useRef<number | null>(selected);
+  const trackRef = useRef<ViewInstance>(null);
+  const trackPageX = useRef<number | null>(null);
   const trackWidth = useRef(0);
   const segmentBounds = useRef<(SegmentBounds | undefined)[]>([]);
   const segmentsRef = useRef(timeline.segments);
@@ -111,15 +114,27 @@ export function RunTimelineBar({
     pickAtRef.current = pickAt;
   });
 
-  // Claim only horizontal scrubs so vertical ScrollView scrolling is never blocked.
+  // Outer View claims horizontal scrubs via capture so Pressable never overwrites
+  // panHandlers and vertical ScrollView drags continue uninterrupted.
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, gesture) =>
+        onStartShouldSetPanResponderCapture: () => false,
+        onMoveShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponderCapture: (_, gesture) =>
           interactiveRef.current && Math.abs(gesture.dx) > Math.abs(gesture.dy) && Math.abs(gesture.dx) > 6,
-        onPanResponderGrant: (event) => pickAtRef.current(event.nativeEvent.locationX),
-        onPanResponderMove: (event) => pickAtRef.current(event.nativeEvent.locationX),
+        onPanResponderGrant: (event) => {
+          const { locationX, pageX } = event.nativeEvent;
+          trackRef.current?.measureInWindow((x) => {
+            trackPageX.current = x;
+          });
+          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX);
+        },
+        onPanResponderMove: (event) => {
+          const { locationX, pageX } = event.nativeEvent;
+          pickAtRef.current(trackPageX.current !== null ? pageX - trackPageX.current : locationX);
+        },
         onPanResponderTerminationRequest: () => true,
       }),
     [],
@@ -128,62 +143,70 @@ export function RunTimelineBar({
   const dense = timeline.segments.length > 20;
   const height = size === "micro" ? 7 : size === "compact" ? 15 : 24;
   const radius = size === "micro" ? 3 : size === "compact" ? 5 : 7;
-  const gap = size === "micro" || dense ? 1 : 2;
-  const minSegWidth = size === "micro" ? 2 : dense ? 2 : 5;
+  const gap = size === "micro" ? 0 : dense ? 1 : 2;
+  const minSegWidth = size === "micro" ? 0 : dense ? 2 : 5;
 
   return (
     <View className={size === "micro" ? "w-full" : "gap-2.5"}>
-      <Pressable
+      <View
+        ref={trackRef}
         {...(interactive ? panResponder.panHandlers : {})}
-        disabled={!interactive}
         onLayout={(event) => {
           trackWidth.current = event.nativeEvent.layout.width;
+          trackRef.current?.measureInWindow((x) => {
+            trackPageX.current = x;
+          });
         }}
-        onPress={(event) => pickAt(event.nativeEvent.locationX)}
-        accessible={interactive}
-        accessibilityRole={interactive ? "adjustable" : undefined}
-        accessibilityLabel={interactive ? "Run workout timeline" : undefined}
-        accessibilityHint={interactive ? "Swipe up or down to read each step." : undefined}
-        accessibilityValue={
-          interactive && activeSegment
-            ? { text: segmentSpoken(activeSegment, timeline.segments.length) }
-            : interactive
-              ? { text: timeline.formula }
-              : undefined
-        }
-        accessibilityActions={interactive ? [{ name: "increment" }, { name: "decrement" }] : undefined}
-        onAccessibilityAction={(event) => {
-          if (!interactive || !timeline.segments.length) return;
-          const delta = event.nativeEvent.actionName === "increment" ? 1 : -1;
-          const base = current ?? (delta > 0 ? -1 : timeline.segments.length);
-          const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
-          selectIndex(next);
-        }}
-        className="w-full flex-row overflow-hidden bg-card-alt"
-        style={{ height, borderRadius: radius, gap }}
+        className="w-full"
       >
-        {timeline.segments.map((segment, index) => {
-          const isActive = current === index;
-          const dimmed = interactive && current !== null && !isActive;
-          return (
-            <View
-              key={index}
-              pointerEvents="none"
-              onLayout={(event) => {
-                const { x, width } = event.nativeEvent.layout;
-                segmentBounds.current[index] = { x, width };
-              }}
-              className={cn(zoneBackground[segment.zone], dimmed && "opacity-35")}
-              style={{
-                flexGrow: segment.fraction,
-                flexBasis: 0,
-                minWidth: minSegWidth,
-                borderRadius: size === "micro" ? 1 : 2,
-              }}
-            />
-          );
-        })}
-      </Pressable>
+        <Pressable
+          disabled={!interactive}
+          onPress={(event) => pickAt(event.nativeEvent.locationX)}
+          accessible={interactive}
+          accessibilityRole={interactive ? "adjustable" : undefined}
+          accessibilityLabel={interactive ? "Run workout timeline" : undefined}
+          accessibilityHint={interactive ? "Swipe up or down to read each step." : undefined}
+          accessibilityValue={
+            interactive && activeSegment
+              ? { text: segmentSpoken(activeSegment, timeline.segments.length) }
+              : interactive
+                ? { text: timeline.formula }
+                : undefined
+          }
+          accessibilityActions={interactive ? [{ name: "increment" }, { name: "decrement" }] : undefined}
+          onAccessibilityAction={(event) => {
+            if (!interactive || !timeline.segments.length) return;
+            const delta = event.nativeEvent.actionName === "increment" ? 1 : -1;
+            const base = current ?? (delta > 0 ? -1 : timeline.segments.length);
+            const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
+            selectIndex(next);
+          }}
+          className="w-full flex-row overflow-hidden bg-card-alt"
+          style={{ height, borderRadius: radius, gap }}
+        >
+          {timeline.segments.map((segment, index) => {
+            const isActive = current === index;
+            const dimmed = interactive && current !== null && !isActive;
+            return (
+              <View
+                key={index}
+                pointerEvents="none"
+                onLayout={(event) => {
+                  const { x, width } = event.nativeEvent.layout;
+                  segmentBounds.current[index] = { x, width };
+                }}
+                className={cn(zoneBackground[segment.zone], dimmed && "opacity-35")}
+                style={{
+                  flexGrow: segment.fraction,
+                  flexBasis: 0,
+                  minWidth: minSegWidth,
+                  borderRadius: size === "micro" ? 0 : 2,
+                }}
+              />
+            );
+          })}
+        </Pressable>
+      </View>
 
       {interactive && activeSegment && (showReadout || current !== null) ? (
         <View

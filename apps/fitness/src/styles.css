@@ -3702,6 +3702,7 @@ legend {
 .run-steps-block {
   display: grid;
   gap: 10px;
+  min-width: 0;
 }
 .run-steps-block > .subtitle {
   margin: 0;
@@ -3741,7 +3742,7 @@ legend {
 }
 .run-timeline.is-micro .run-timeline-bar {
   height: 7px;
-  gap: 1px;
+  gap: 0;
   border-radius: 3px;
 }
 .run-timeline-seg {
@@ -3766,8 +3767,8 @@ legend {
   }
 }
 .run-timeline.is-micro .run-timeline-seg {
-  min-width: 2px;
-  border-radius: 1px;
+  min-width: 0;
+  border-radius: 0;
 }
 .run-timeline-seg.is-warmup,
 .run-zone-dot.is-warmup,
@@ -3915,6 +3916,7 @@ legend {
 .run-timeline-breakdown {
   display: grid;
   gap: 8px;
+  min-width: 0;
 }
 .run-group-list {
   display: grid;
@@ -3922,6 +3924,10 @@ legend {
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
+}
+.run-group-list li {
+  min-width: 0;
 }
 .run-group-row {
   display: flex;
@@ -3930,6 +3936,7 @@ legend {
   justify-content: space-between;
   gap: 6px 12px;
   width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -3950,18 +3957,30 @@ legend {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.run-group-title strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .run-group-detail {
   font-family: var(--mono);
   font-size: 0.8125rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .run-all-steps {
   border-top: 1px solid var(--line);
   padding-top: 8px;
+  min-width: 0;
 }
 .run-all-steps .steps {
   margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.run-all-steps .steps li {
+  overflow-wrap: anywhere;
 }
 .day-run-preview {
   display: grid;

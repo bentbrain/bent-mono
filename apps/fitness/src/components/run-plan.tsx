@@ -100,18 +100,34 @@ export function RunTimelineBar({
 
   useLayoutEffect(() => {
     if (!showFloatingPopover || active === null) return;
-    const wrap = trackWrapRef.current;
-    const pop = popoverRef.current;
-    if (!wrap || !pop) return;
-    const wrapRect = wrap.getBoundingClientRect();
-    const segRect = segRefs.current[active]?.getBoundingClientRect();
-    const anchorX = segRect
-      ? segRect.left - wrapRect.left + segRect.width / 2
-      : activeMid * wrapRect.width;
-    const popWidth = pop.offsetWidth;
-    const maxLeft = Math.max(0, wrapRect.width - popWidth);
-    const clamped = Math.max(0, Math.min(maxLeft, anchorX - popWidth / 2));
-    setPopoverLeft(clamped);
+    const position = () => {
+      const wrap = trackWrapRef.current;
+      const pop = popoverRef.current;
+      if (!wrap || !pop) return;
+      const wrapRect = wrap.getBoundingClientRect();
+      const segRect = segRefs.current[active]?.getBoundingClientRect();
+      const anchorX = segRect
+        ? segRect.left - wrapRect.left + segRect.width / 2
+        : activeMid * wrapRect.width;
+      const popWidth = pop.offsetWidth;
+      const maxLeft = Math.max(0, wrapRect.width - popWidth);
+      const clamped = Math.max(0, Math.min(maxLeft, anchorX - popWidth / 2));
+      setPopoverLeft(clamped);
+    };
+    position();
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(position)
+        : undefined;
+    if (observer) {
+      if (trackWrapRef.current) observer.observe(trackWrapRef.current);
+      if (popoverRef.current) observer.observe(popoverRef.current);
+    }
+    window.addEventListener("resize", position);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+    };
   }, [showFloatingPopover, active, activeMid]);
 
   const hasRepeats = timeline.groups.some((group) => group.repeats > 1);

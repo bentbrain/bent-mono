@@ -429,9 +429,14 @@ export function formatRunClock(seconds: number) {
     : `${minutes}:${String(secs).padStart(2, "0")}`;
 }
 
-export function formatRunDuration(seconds: number) {
+export function formatRunDuration(seconds: number, approximate = false) {
   const rounded = Math.max(1, Math.round(seconds));
   if (rounded < 60) return `${rounded} sec`;
+  if (!approximate && rounded < 3600) {
+    const mins = Math.floor(rounded / 60);
+    const secs = rounded % 60;
+    return secs ? `${mins} min ${secs} sec` : `${mins} min`;
+  }
   const mins = Math.round(rounded / 60);
   if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
@@ -455,9 +460,9 @@ export function formatRunSummaryStats(timeline: RunTimeline) {
     );
   }
   if (timeline.exactSeconds !== undefined) {
-    parts.push(formatRunDuration(timeline.exactSeconds));
+    parts.push(formatRunDuration(timeline.exactSeconds, false));
   } else if (timeline.estimatedSeconds !== undefined) {
-    parts.push(`~${formatRunDuration(timeline.estimatedSeconds)}`);
+    parts.push(`~${formatRunDuration(timeline.estimatedSeconds, true)}`);
   }
   return parts.join(" · ");
 }
@@ -590,12 +595,16 @@ export function runTimeline(run: StructuredRun): RunTimeline {
     allTime ||
     steps.every((step) => step.metric === "time" || step.pace !== undefined);
 
-  const weights = steps.map((step) => {
-    if (allTime) return step.target;
-    if (allDistance && !canEstimateTime) return step.target;
+  const rawSeconds = steps.map((step) => {
     if (step.metric === "time") return step.target;
     const pace = stepMidPace(step) ?? fallbackPace;
-    return Math.max(1, (step.target / 1000) * pace);
+    return (step.target / 1000) * pace;
+  });
+
+  const weights = steps.map((step, index) => {
+    if (allTime) return step.target;
+    if (allDistance && !canEstimateTime) return step.target;
+    return Math.max(0.01, rawSeconds[index]!);
   });
   const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
 
@@ -603,7 +612,7 @@ export function runTimeline(run: StructuredRun): RunTimeline {
     ? steps.reduce((sum, step) => sum + step.target, 0)
     : undefined;
   const estimatedSeconds = canEstimateTime
-    ? Math.round(weights.reduce((sum, w) => sum + w, 0))
+    ? Math.max(1, Math.round(rawSeconds.reduce((sum, s) => sum + s, 0)))
     : undefined;
 
   const distanceMetres = runDistanceGoal(run);
@@ -650,8 +659,9 @@ export function runTimeline(run: StructuredRun): RunTimeline {
   let elapsed = 0;
   const segments: RunTimelineSegment[] = steps.map((step, index) => {
     const weight = weights[index]!;
+    const stepSeconds = rawSeconds[index]!;
     const startSeconds = canEstimateTime ? Math.round(elapsed) : undefined;
-    elapsed += weight;
+    elapsed += stepSeconds;
     const endSeconds = canEstimateTime ? Math.round(elapsed) : undefined;
     return {
       index,

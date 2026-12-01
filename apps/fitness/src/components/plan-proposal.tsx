@@ -95,10 +95,18 @@ const shortWeekdays = [
 
 function formatWeekTotal(week: ProposalWeekBlock) {
   if (week.totalDistanceMetres !== undefined) {
-    return `${Number((week.totalDistanceMetres / 1000).toFixed(1))} km`;
+    const prefix = week.distanceEstimated ? "~" : "";
+    if (week.totalDistanceMetres < 1000) {
+      return `${prefix}${Math.max(1, Math.round(week.totalDistanceMetres))} m`;
+    }
+    const km = week.distanceEstimated
+      ? Number((week.totalDistanceMetres / 1000).toFixed(1))
+      : week.totalDistanceMetres / 1000;
+    return `${prefix}${km} km`;
   }
   if (week.totalSeconds !== undefined) {
-    return formatRunDuration(week.totalSeconds);
+    const approx = Boolean(week.secondsEstimated);
+    return `${approx ? "~" : ""}${formatRunDuration(week.totalSeconds, approx)}`;
   }
   return `${week.runs.length} ${week.runs.length === 1 ? "run" : "runs"}`;
 }

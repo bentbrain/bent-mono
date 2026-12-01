@@ -485,6 +485,25 @@ test("runTimeline compresses 2-rep intervals and preserves exact metre and short
     steps: [{ name: "Sprint", metric: "time", target: 1 }],
   });
   expect(formatRunSummaryStats(runTimeline(tinyTimed))).toBe("1 m · 1 sec");
+
+  const ninetySec = structuredRunSchema.parse({
+    name: "Short timed run",
+    steps: [{ name: "Easy", metric: "time", target: 90 }],
+  });
+  expect(formatRunSummaryStats(runTimeline(ninetySec))).toBe("1 min 30 sec");
+
+  const fortyTinyMetres = structuredRunSchema.parse({
+    name: "Forty 1 m steps",
+    steps: Array.from({ length: 40 }, () => ({
+      name: "Easy",
+      metric: "distance" as const,
+      target: 1,
+      pace: { fast: 360, slow: 360 },
+    })),
+  });
+  const fortyTimeline = runTimeline(fortyTinyMetres);
+  expect(fortyTimeline.estimatedSeconds).toBe(14);
+  expect(formatRunSummaryStats(fortyTimeline)).toBe("40 m · ~14 sec");
 });
 
 test("proposalRunSchedule respects occupied overrides, excludes past weekday runs, searches past 60 overrides and names removed day types", () => {
@@ -585,4 +604,45 @@ test("proposalRunSchedule respects occupied overrides, excludes past weekday run
   );
   expect(longView.allWeeklyAfterBlock).toBe(true);
   expect(longView.handoffDate).toBe("2028-02-29");
+
+  // Reactivating a stored weekly run by flipping Rest -> Run via schedule includes it in dated weeks and totals.
+  const oneKm = structuredRunSchema.parse({
+    name: "Exact 1001 m",
+    steps: [{ name: "Easy", metric: "distance", target: 1001 }],
+  });
+  const dormantWeekly = settingsSchema.parse({
+    ...settings,
+    schedule: ["rest", "rest", "rest", "run", "rest", "rest", "rest"],
+    weeklyRuns: { Tuesday: oneKm },
+  });
+  const reactivatePlan = storePlan({
+    summary: "Restore Tuesday run day plus dated Thursdays.",
+    schedule: ["strength", "run", "rest", "run", "rest", "rest", "rest"],
+    routines: settings.routines.map((r) => ({
+      name: r.name,
+      exercises: r.exercises.map((e) => ({
+        id: e.id,
+        sets: e.sets,
+        min: e.min,
+        max: e.max,
+        rest: e.rest,
+      })),
+    })),
+    datedRuns: { "2026-12-03": oneKm, "2026-12-10": oneKm },
+  });
+  const reactivateCheck = reviewPlan(dormantWeekly, reactivatePlan, monday);
+  if (!reactivateCheck.ok)
+    throw new Error(JSON.stringify(reactivateCheck.errors));
+  const reactivateView = proposalRunSchedule(
+    dormantWeekly,
+    reactivatePlan,
+    monday,
+    reactivateCheck.settings,
+  );
+  expect(reactivateView.weeks[0]?.runs.map((r) => [r.date, r.source])).toEqual([
+    ["2026-12-01", "weekly"],
+    ["2026-12-03", "dated"],
+  ]);
+  expect(reactivateView.weeks[0]?.totalDistanceMetres).toBe(2002);
+  expect(reactivateView.weeks[0]?.distanceEstimated).toBe(false);
 });
