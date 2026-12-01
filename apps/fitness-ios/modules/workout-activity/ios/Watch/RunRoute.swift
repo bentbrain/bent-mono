@@ -159,6 +159,22 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     MainActor.assumeIsolated { record(locations) }
   }
 
+  nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    MainActor.assumeIsolated {
+      guard updatingLocation else { return }
+      let code = (error as? CLError)?.code
+      if code == .denied { stopLocationUpdates() }
+      guard activeSince != nil, isRunning() else { return }
+      if code == .locationUnknown {
+        if lastLocationAt != nil { coverageInterrupted = true }
+        statusChanged(.waiting)
+      } else {
+        coverageInterrupted = true
+        statusChanged(code == .denied ? .locationAccess : .unavailable)
+      }
+    }
+  }
+
   private func record(_ locations: [CLLocation]) {
     guard let builder, let activeSince, locationAuthorized, manager.accuracyAuthorization == .fullAccuracy,
       isRunning() else { return }

@@ -28,6 +28,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var sending = false
   @Published private(set) var message: String?
 
+  private var showCommandErrors = true
   private var sequence = 0.0
   private var retry: WorkoutRequest?
   private var refreshing = false
@@ -99,10 +100,16 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     )
   }
 
+  func dismissCommandErrors() {
+    showCommandErrors = false
+    message = nil
+  }
+
   func send(_ command: WorkoutCommand, from shown: WorkoutSnapshot) {
     guard !sending, let scope = shown.scope, let identity = shown.identity,
       scope == snapshot?.scope, identity == snapshot?.identity
     else { return }
+    showCommandErrors = true
     guard reachable else {
       message = disconnected
       return
@@ -127,7 +134,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           guard let self else { return }
           self.apply(packet)
           self.sending = false
-          self.message = packet.error
+          if self.showCommandErrors { self.message = packet.error }
           if packet.error == nil {
             self.retry = nil
             WKInterfaceDevice.current().play(.success)
@@ -138,7 +145,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in
           guard let self else { return }
           self.sending = false
-          self.message = self.disconnected
+          if self.showCommandErrors { self.message = self.disconnected }
           self.refresh()
         }
       }

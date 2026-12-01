@@ -147,6 +147,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   private func attach(_ workout: HKWorkoutSession) -> HKLiveWorkoutBuilder {
+    WatchConnection.shared.dismissCommandErrors()
     let live = workout.associatedWorkoutBuilder()
     live.dataSource = HKLiveWorkoutDataSource(healthStore: health, workoutConfiguration: workout.workoutConfiguration)
     live.delegate = self
