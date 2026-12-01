@@ -19,7 +19,8 @@ const sources = [
   "Shared/WorkoutActivityAttributes.swift",
   "Shared/TodaySnapshot.swift",
 ];
-const ketResources = ["default", "nudge", "focus", "rest", "wink", "celebrate"].flatMap(
+const ketExpressions = ["default", "nudge", "focus", "rest", "wink", "celebrate"];
+const ketResources = ketExpressions.flatMap(
   (expression) => [`ket-${expression}.png`, `ket-${expression}-template.png`],
 );
 const deploymentTarget = "16.4";
@@ -244,7 +245,7 @@ function withWorkoutActivity(config) {
     });
     return mod;
   });
-  return withWatchTarget(config);
+  return withWatchTarget(config, ketExpressions);
 }
 
 module.exports = withWorkoutActivity;

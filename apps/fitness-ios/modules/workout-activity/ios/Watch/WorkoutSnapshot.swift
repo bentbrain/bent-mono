@@ -6,8 +6,24 @@ struct WorkoutSnapshot: Decodable {
   let identity: String?
   let title: String
   let status: String?
+  let ket: String?
   let plan: Plan?
   let workout: Workout?
+  let food: Food?
+
+  struct Food: Decodable {
+    let end: Double
+    let calories: FoodAmount
+    let protein: FoodAmount
+    let nutrients: [FoodAmount]
+  }
+
+  struct FoodAmount: Decodable {
+    let label: String
+    let unit: String
+    let value: Double
+    let target: Double?
+  }
 
   struct Plan: Decodable {
     let day: String

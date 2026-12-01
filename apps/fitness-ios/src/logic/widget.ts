@@ -99,7 +99,7 @@ function dayPlan(settings: Settings, records: RecordEntry[], day: string, today:
 }
 
 /** The food part of a day: calories, protein and each tracked nutrient against its target. */
-function dayFood(settings: Settings, records: RecordEntry[], day: string): WidgetDay["food"] {
+export function dayFood(settings: Settings, records: RecordEntry[], day: string): WidgetDay["food"] {
   const summary = daySummary(records, day, settings);
   return {
     calories: {

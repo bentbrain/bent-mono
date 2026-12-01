@@ -56,12 +56,13 @@ function Privacy() {
 
       <h2>The Apple Watch companion</h2>
       <p>
-        The iPhone sends the current training plan or workout to your paired
-        Apple Watch through Watch Connectivity. The watch can show the last plan
-        or workout it received while your iPhone is out of reach. Set results
-        and workout actions go back to the iPhone, which saves them to your
-        Fitness account. Signing out clears the watch's copy when it receives
-        the update from the iPhone.
+        The iPhone sends the current training plan or workout and your daily
+        food totals and targets to your paired Apple Watch through Watch
+        Connectivity. The watch can show the last plan or workout it received
+        while your iPhone is out of reach. It shows food totals through the end
+        of the day in your account's time zone. Set results and workout actions
+        go back to the iPhone, which saves them to your Fitness account. Signing
+        out clears the watch's copy when it receives the update from the iPhone.
       </p>
 
       <h2>What Apple Health sync reads</h2>
