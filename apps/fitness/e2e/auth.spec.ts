@@ -581,13 +581,15 @@ test("a save Fitness kept while the account switched, and one queued behind it, 
   // Fitness keeps the first weigh-in; its reply waits until the test lets it.
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
-  let held = 0;
+  let held = false;
+  let responseStatus: number | undefined;
   await page.route("**/_serverFn/**", async (route) => {
     const name = serverFn(route.request().url()) ?? "";
-    if (!name.startsWith("save_") || held > 0) return route.continue();
-    held += 1;
+    if (!name.startsWith("save_") || held) return route.continue();
+    held = true;
     const response = await route.fetch();
     const body = await response.text();
+    responseStatus = response.status();
     await released;
     await route.fulfill({ response, body }).catch(() => undefined);
   });
@@ -597,7 +599,10 @@ test("a save Fitness kept while the account switched, and one queued behind it, 
     await page.getByRole("button", { name: "Save weigh-in" }).click();
   };
   await weighIn("2026-01-05", "70");
-  await expect.poll(() => held).toBe(1);
+  await expect.poll(() => responseStatus).toBe(200);
+  expect(await weighIns(page)).toContainEqual({
+    data: { kind: "weight", date: "2026-01-05", kg: 70 },
+  });
   await expect(page.getByLabel("Weight · kg", { exact: true })).toHaveValue("");
   await weighIn("2026-01-06", "71");
   const pending = () =>
