@@ -17,6 +17,7 @@ import { Button } from "../../ui/Button";
 import { Badge, Card, Notice } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
+import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, stateTone } from "./parts";
@@ -66,7 +67,11 @@ export function DayPanel({
 
   const openHistory = () => {
     setDate(day);
-    navigation.navigate("ProgressTab", { screen: "History", params: { recordId: info.resultId }, initial: false });
+    navigation.navigate("ProgressTab", {
+      screen: "History",
+      params: historyResultParams(info.resultId),
+      initial: false,
+    });
   };
   const openRun = (date: string, sessionId?: string) => navigation.navigate("Run", { date, sessionId });
 

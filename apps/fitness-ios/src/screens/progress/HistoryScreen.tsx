@@ -181,8 +181,8 @@ function WorkoutCard({
   );
 }
 
-export function HistoryScreen({ route }: StaticScreenProps<{ recordId?: string } | undefined>) {
-  const recordId = route.params?.recordId;
+export function HistoryScreen({ route }: StaticScreenProps<{ recordId?: string; focusRequest?: string } | undefined>) {
+  const { recordId, focusRequest } = route.params ?? {};
   const { sync, settings, date, today } = useConfiguredAccount();
   const scroll = useRef<ScrollHandle>(null);
   const scrolledFor = useRef<string | null>(null);
@@ -205,7 +205,7 @@ export function HistoryScreen({ route }: StaticScreenProps<{ recordId?: string }
   // A chosen day other than today, such as from "View results", scrolls into view.
   const selected = sessions.find(({ id }) => id === recordId);
   const target = selected?.data.date ?? (date === today ? undefined : groupFor(groups, date));
-  const key = selected?.id ?? target;
+  const key = selected ? (focusRequest ?? selected.id) : target;
 
   function focusLayout(kind: "group" | "item", y: number) {
     if (!key || scrolledFor.current === key) return;

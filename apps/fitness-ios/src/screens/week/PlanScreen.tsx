@@ -19,6 +19,7 @@ import { Button } from "../../ui/Button";
 import { Card, Notice, Screen } from "../../ui/Layout";
 import { ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
+import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
 import { workoutPlanResultId } from "@bent/fitness-contracts/week";
 import { planAction, planRoutine } from "./logic";
@@ -79,7 +80,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
                 setDate(date);
                 navigation.navigate("ProgressTab", {
                   screen: "History",
-                  params: { recordId: recordedId },
+                  params: historyResultParams(recordedId),
                   initial: false,
                 });
               }}

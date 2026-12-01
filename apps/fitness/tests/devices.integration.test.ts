@@ -2647,17 +2647,22 @@ describe("device import", () => {
         ).toBe("saved");
 
         const firstWithId = { ...firstSample, planSessionId: first };
+        const separateRun = {
+          ...firstWithId,
+          ref: ref("r", 7),
+          start: date + "T06:30:00+10:00",
+        };
         const reconciled = await post(key, {
-          data: { workouts: [firstWithId] },
+          data: { workouts: [separateRun, firstWithId] },
         });
         expect(await reconciled.json()).toMatchObject({
-          outcomes: [{ code: "matched_existing" }],
+          outcomes: [{ code: "new" }, { code: "matched_existing" }],
         });
-        expect(
-          (await loadRecords(owner))
-            .filter(({ data }) => data.kind === "run")
-            .map(({ id }) => id),
-        ).toEqual([firstRecord]);
+        const results = (await loadRecords(owner)).filter(
+          ({ data }) => data.kind === "run",
+        );
+        expect(results).toHaveLength(2);
+        expect(results.map(({ id }) => id)).toContain(firstRecord);
         const body = {
           data: {
             workouts: [
@@ -2700,20 +2705,13 @@ describe("device import", () => {
           outcomes: [{ code: "already_imported" }],
         });
         const plans = (await loadRecords(owner)).flatMap(({ data }) =>
-          data.kind === "run" ? [data.planSessionId] : [],
+          data.kind === "run" ? [data.planSessionId ?? "unlinked"] : [],
         );
-        expect(plans.sort()).toEqual([regularSessionId, first, second].sort());
+        expect(plans.sort()).toEqual(
+          [regularSessionId, first, second, "unlinked"].sort(),
+        );
 
-        const separateRun = {
-          ...firstWithId,
-          ref: ref("r", 7),
-          start: date + "T09:00:00+10:00",
-        };
         const separateBody = { data: { workouts: [separateRun] } };
-        const another = await post(key, separateBody);
-        expect(await another.json()).toMatchObject({
-          outcomes: [{ code: "new" }],
-        });
         const repeated = await post(key, separateBody);
         expect(await repeated.json()).toMatchObject({
           outcomes: [{ code: "already_imported" }],

@@ -8,6 +8,11 @@ export type RunEntry = RecordEntry & { data: Run };
 export type CorrectionEntry = RecordEntry & { data: Correction };
 export type SessionEntry = WorkoutEntry | RunEntry;
 
+/** A fresh request lets History refocus a result when its screen is reused. */
+export function historyResultParams(recordId?: string) {
+  return { recordId, focusRequest: recordId ? crypto.randomUUID() : undefined };
+}
+
 /** The saved correction for each workout, by workout ID. */
 export function correctionsByWorkout(records: RecordEntry[]) {
   const corrections = new Map<string, CorrectionEntry>();

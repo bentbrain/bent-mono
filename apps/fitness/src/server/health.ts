@@ -27,6 +27,7 @@ import {
   assignRuns,
   readDeviceExport,
   readHealthExport,
+  sameRun,
 } from "./health-export";
 import type { DeviceEntry } from "./health-export";
 import { checkDeviceReply } from "./device-reply";
@@ -228,7 +229,13 @@ async function decide(
   const replacedLinks = new Set<string>();
   const reserved = new Set<string>();
   const identified = new Set<string>();
-  for (const run of samples.runs) {
+  // Reconcile samples we already know before a new sample can claim a result.
+  const runsForMatching = [...samples.runs].sort(
+    (first, second) =>
+      Number(links.has(runKey(second.start))) -
+      Number(links.has(runKey(first.start))),
+  );
+  for (const run of runsForMatching) {
     const id = run.planSessionId;
     if (
       !id ||
@@ -256,10 +263,10 @@ async function decide(
         data.date === run.date &&
         data.planSessionId === id,
     );
-    if (existing) {
+    if (existing?.data.kind === "run") {
       reserved.add(slot);
       // A separate sample whose slot is taken keeps its own result and link.
-      if (linkedIds.has(existing.id)) continue;
+      if (linkedIds.has(existing.id) || !sameRun(run, existing.data)) continue;
       linkedIds.add(existing.id);
       if (link && linked) {
         // Retire the unchanged duplicate that this same sample imported.
