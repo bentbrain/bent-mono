@@ -226,6 +226,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         fromPendingFinish: fromFinish,
         checkpointSuppressRestart: saved?.suppressRestart == true
       ) {
+        ending = true
         await finalizeStoppedRecovery(live, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart)
       } else {
         saving = true
