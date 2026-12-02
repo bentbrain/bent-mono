@@ -15,7 +15,7 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 | `fitness_update_saved_meal`   | Changes a saved meal                                                                                                                |
 | `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                                                      |
 | `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                                                 |
-| `fitness_log_weight`          | Records the day's bodyweight in kg or lb, replacing that date's value                                                               |
+| `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                                            |
 | `fitness_log_run`             | Records a run today or earlier                                                                                                      |
 | `fitness_list_exercises`      | The exercise catalogue with other names, whether each guide has pictures, equipment, load type, movement pattern, muscles and level |
 | `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal                           |
@@ -40,6 +40,8 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 | `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
 
 A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
+
+A write-only weigh-in receipt echoes the submitted date and weight. Check Fitness to confirm the weigh-in was saved. Fitness preserves weigh-ins from the app and other connections in write-only mode.
 
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
 

@@ -157,7 +157,7 @@ export function instructions(access: AgentAccess) {
         : "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. This connection cannot see saved meals, so each call saves every distinct meal it lists. Save each meal once.",
       access.read
         ? "Before editing or removing entries, call fitness_get_day, or fitness_list_saved_meals for saved meals, to find their IDs and revisions. Do not add a meal that is already logged for that day unless the user ate it again."
-        : "This connection can change entries but not read them. Edit or remove only entries this connection saved, using the IDs and revisions from their receipts. Report what each call saved.",
+        : "Use IDs and revisions from this connection’s receipts to edit or remove entries it saved. Report weigh-ins as submitted and ask the user to confirm them in Fitness.",
       "Weights are stored in kilograms; pass the unit the user gave.",
     );
   if (access.targets)
@@ -331,8 +331,9 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       "fitness_log_weight",
       {
         title: "Log bodyweight",
-        description:
-          "Records bodyweight for a day. A day keeps one weigh-in, so this replaces any existing value for that date.",
+        description: access.read
+          ? "Records bodyweight for a day, replacing that date’s value."
+          : "Submits bodyweight for a day. Fitness keeps weigh-ins from other sources. Check Fitness to confirm a submission was saved.",
         inputSchema: {
           requestId,
           date: date.optional(),

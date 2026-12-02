@@ -116,6 +116,7 @@ export async function saveRecord(
 }
 /** A record rule rejected the change. The message is safe to show. */
 export class StoreRuleError extends Error {}
+export class ConnectionEntryDenied extends StoreRuleError {}
 export class BatchConflict extends Error {
   constructor(readonly current: RecordEntry | null) {
     super("A record changed before this change could be saved.");
@@ -379,7 +380,7 @@ function accountChange(
           WHERE owner_id=${owner} AND id=${request.id}
             AND deleted=false AND mcp_connection=${agent.connectionId}`;
         if (!owned)
-          throw new StoreRuleError(
+          throw new ConnectionEntryDenied(
             request.data === null
               ? connectionRemovalUnavailable
               : connectionEntryUnavailable,
@@ -497,7 +498,7 @@ export async function changeOnce(
   receipt: {
     id: string;
     fingerprint: string;
-    legacy?: { id: string; fingerprint: string };
+    legacy?: { id: string; fingerprints: string[] };
   },
   work: (change: AccountChange) => Promise<object>,
   agent?: AgentWriter,
@@ -519,7 +520,8 @@ export async function changeOnce(
       // the change or return the earlier connection's data.
       const [accepted] = await sql`
         SELECT 1 FROM ${t.operations}
-        WHERE owner_id=${owner} AND id=${receipt.legacy.id} AND fingerprint=${receipt.legacy.fingerprint}`;
+        WHERE owner_id=${owner} AND id=${receipt.legacy.id}
+          AND fingerprint = ANY(${receipt.legacy.fingerprints}::text[])`;
       if (accepted)
         throw new StoreRuleError(
           "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",

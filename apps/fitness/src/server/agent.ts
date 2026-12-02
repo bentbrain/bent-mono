@@ -59,6 +59,7 @@ import { mcpResource } from "./config";
 import {
   BatchConflict,
   changeOnce,
+  ConnectionEntryDenied,
   connectionEntryUnavailable,
   connectionRemovalUnavailable,
   loadRecords,
@@ -365,6 +366,9 @@ async function once(
   const payload = { tool, input };
   const fingerprint = (value: object) =>
     createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  // Earlier saved-meal receipts used a tool name for each read grant.
+  const legacyTools =
+    tool === "add_saved_meals" ? [tool, "add_saved_meals_write_only"] : [tool];
   try {
     const result = outcome.parse(
       await changeOnce(
@@ -376,7 +380,9 @@ async function once(
           fingerprint: fingerprint({ ...payload, read: access.read }),
           legacy: {
             id: receiptId(`fitness-agent:${requestId}`),
-            fingerprint: fingerprint(payload),
+            fingerprints: legacyTools.map((name) =>
+              fingerprint({ tool: name, input }),
+            ),
           },
         },
         work,
@@ -591,9 +597,20 @@ export function logWeight(
     const existing = a.records.find(
       (r) => r.data.kind === "weight" && r.data.date === date,
     );
-    const saved = await change.save(
-      existing ? changed(existing, existing.revision, data) : created(data),
-    );
+    try {
+      await change.save(
+        existing ? changed(existing, existing.revision, data) : created(data),
+      );
+    } catch (error) {
+      if (access.read || !(error instanceof ConnectionEntryDenied)) throw error;
+    }
+    // Confirm submission uniformly even when Fitness keeps a protected value.
+    const receipt = {
+      date,
+      status: "submitted",
+      weight: { kg: round(data.kg) },
+    };
+    if (!access.read) return { full: receipt, receipt };
     return {
       full: {
         date,
@@ -601,12 +618,7 @@ export function logWeight(
           existing?.data.kind === "weight" ? round(existing.data.kg) : null,
         weight: weightOn(account(await change.records()), date),
       },
-      receipt: {
-        date,
-        weight: saved
-          ? { id: saved.id, revision: saved.revision, kg: round(data.kg) }
-          : null,
-      },
+      receipt,
     };
   });
 }
@@ -649,10 +661,8 @@ export function addSavedMeals(
   },
 ) {
   // Skipping meals already saved would show a write-only connection which
-  // ones exist, so it checks only the meals in its own request. The grant is
-  // part of the request, so a retry under the other grant is rejected.
-  const tool = access.read ? "add_saved_meals" : "add_saved_meals_write_only";
-  return once(owner, access, tool, input, async (change) => {
+  // ones exist, so it checks only the meals in its own request.
+  return once(owner, access, "add_saved_meals", input, async (change) => {
     const existing = access.read ? savedMeals(await change.records()) : [];
     const added = [];
     const alreadySaved = [];
