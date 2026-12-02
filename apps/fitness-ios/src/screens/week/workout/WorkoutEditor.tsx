@@ -98,7 +98,11 @@ export function WorkoutEditor({
     inputs.commit({ keys: [], change: (current) => ({ ...current, restUntil }), place: "timer" });
   }
 
-  function setRestLength(seconds: number) {
+  function setRestLength(seconds: number | null) {
+    if (seconds === null) {
+      clearRestOverride();
+      return;
+    }
     setRestOverride(seconds);
     try {
       drafts.set(owner, restKey, String(seconds));

@@ -5,7 +5,7 @@ import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Pressable, View } from "react-native";
 import type { Workout } from "@bent/fitness-contracts/domain";
-import { elapsedSeconds, formatDuration, remainingRest } from "@bent/fitness-contracts/timing";
+import { elapsedSeconds, formatDuration, prescribedRestLabel, remainingRest } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
 import { Notice } from "../../../ui/Layout";
 import { Symbol } from "../../../ui/Symbol";
@@ -169,10 +169,12 @@ export function RestControls({
   workout: Workout;
   restOverride: number | null;
   onRest: (restUntil: number) => void;
-  onRestLength: (seconds: number) => void;
+  onRestLength: (seconds: number | null) => void;
 }) {
-  const restDuration = restOverride ?? suggestedRest(workout);
+  const prescribedRest = suggestedRest(workout);
+  const restDuration = restOverride ?? prescribedRest;
   const choices = restChoices(workout, restOverride);
+  const selected = restOverride ?? 0;
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
@@ -205,14 +207,17 @@ export function RestControls({
             <Host matchContents testID="rest-length">
               <Picker
                 label="Rest length"
-                selection={restDuration}
-                onSelectionChange={(seconds: number) => {
-                  if (seconds === restDuration) return;
+                selection={selected}
+                onSelectionChange={(value: number) => {
+                  if (value === selected) return;
                   haptic("selection");
-                  onRestLength(seconds);
+                  onRestLength(value === 0 ? null : value);
                 }}
                 modifiers={[pickerStyle("menu")]}
               >
+                <SwiftText key={0} modifiers={[tag(0)]}>
+                  {prescribedRestLabel(prescribedRest)}
+                </SwiftText>
                 {choices.map((seconds) => (
                   <SwiftText key={seconds} modifiers={[tag(seconds)]}>
                     {formatDuration(seconds)}

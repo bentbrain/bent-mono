@@ -30,6 +30,7 @@ import {
   elapsedSeconds,
   formatDuration,
   parseRestOverride,
+  prescribedRestLabel,
   remainingRest,
   restChoices,
   restDurationForSet,
@@ -126,7 +127,8 @@ export function WorkoutEditor({
       setRestOverride(null);
     }
   }, [restStorageKey]);
-  const restDuration = restOverride ?? suggestedRest(workout);
+  const prescribedRest = suggestedRest(workout);
+  const restDuration = restOverride ?? prescribedRest;
   const restOptions = restChoices(workout, restOverride);
   function clearRestOverride() {
     setRestOverride(null);
@@ -216,12 +218,22 @@ export function WorkoutEditor({
           <SelectField
             label="Rest length"
             required
-            items={restOptions.map((seconds) => ({
-              value: String(seconds),
-              label: formatDuration(seconds),
-            }))}
-            value={String(restDuration)}
+            items={[
+              {
+                value: "prescribed",
+                label: prescribedRestLabel(prescribedRest),
+              },
+              ...restOptions.map((seconds) => ({
+                value: String(seconds),
+                label: formatDuration(seconds),
+              })),
+            ]}
+            value={restOverride === null ? "prescribed" : String(restOverride)}
             onValueChange={(value) => {
+              if (value === "prescribed") {
+                clearRestOverride();
+                return;
+              }
               const seconds = Number(value);
               // Only an offered length; a blank one would make a 0:00 rest.
               if (value && restOptions.includes(seconds))

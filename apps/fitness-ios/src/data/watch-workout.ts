@@ -258,6 +258,7 @@ export function applyWatchCommand(
     hold,
     hasDraft,
     restOverride,
+    clearRestOverride,
     put,
     latest,
   }: {
@@ -268,6 +269,7 @@ export function applyWatchCommand(
     hold: Hold | null;
     hasDraft: (id: string) => boolean;
     restOverride?: (id: string) => number | null;
+    clearRestOverride?: (id: string) => void;
     put: SyncEngine["put"];
     latest: SyncEngine["latest"];
   },
@@ -310,7 +312,12 @@ export function applyWatchCommand(
   }
 
   const next = currentSet(workout);
-  if (command.action === "finish") return next ? changed : save(finishChange(new Date(now))(workout));
+  if (command.action === "finish") {
+    if (next) return changed;
+    const error = save(finishChange(new Date(now))(workout));
+    if (error === null) clearRestOverride?.(workoutId);
+    return error;
+  }
   if (command.action === "skipRest")
     return workout.restUntil === null || workout.restUntil <= now ? changed : save({ ...workout, restUntil: null });
   if (

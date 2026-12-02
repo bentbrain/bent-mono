@@ -1,4 +1,8 @@
-import { legacyWorkoutInputKey, workoutInputKey } from "../storage-keys";
+import {
+  legacyWorkoutInputKey,
+  workoutInputKey,
+  workoutRestKey,
+} from "../storage-keys";
 import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
@@ -245,12 +249,20 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
   const navigate = useNavigate();
   const entry = sync.records.find((record) => record.id === workoutId);
   const finished = entry?.data.kind === "workout" && entry.data.finishedAt;
+  const gone = sync.ready && !entry;
   useEffect(() => {
-    // Values typed on this device are no longer needed once a workout is finished.
-    if (!finished) return;
-    localStorage.removeItem(workoutInputKey(owner, workoutId));
-    localStorage.removeItem(legacyWorkoutInputKey(owner, workoutId));
-  }, [finished, owner, workoutId]);
+    // Values typed on this device are no longer needed once a workout is finished or discarded.
+    if (!finished && !gone) return;
+    try {
+      if (finished) {
+        localStorage.removeItem(workoutInputKey(owner, workoutId));
+        localStorage.removeItem(legacyWorkoutInputKey(owner, workoutId));
+      }
+      localStorage.removeItem(workoutRestKey(owner, workoutId));
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }, [finished, gone, owner, workoutId]);
   if (!entry || entry.data.kind !== "workout")
     return <Unavailable title="Workout unavailable" />;
   const workoutDate = entry.data.date;

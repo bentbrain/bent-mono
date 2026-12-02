@@ -57,7 +57,20 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
               now,
               identity,
               hasDraft: (id) => Object.values(workoutInputKeys(id)).some((key) => drafts.get(owner, key) !== null),
-              restOverride: (id) => parseRestOverride(drafts.get(owner, workoutRestKey(id))),
+              restOverride: (id) => {
+                try {
+                  return parseRestOverride(drafts.get(owner, workoutRestKey(id)));
+                } catch {
+                  return null;
+                }
+              },
+              clearRestOverride: (id) => {
+                try {
+                  drafts.remove(owner, workoutRestKey(id));
+                } catch {
+                  // Ignore unavailable device storage.
+                }
+              },
               put: (data, id, revision) => engine.put(data, id, revision),
               latest: (id) => engine.latest(id),
             });

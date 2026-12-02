@@ -4,6 +4,7 @@ import {
   elapsedSeconds,
   formatDuration,
   parseRestOverride,
+  prescribedRestLabel,
   remainingRest,
   restChoices,
   restDurationForSet,
@@ -59,6 +60,7 @@ describe("workout timing and rest rules", () => {
       [],
     );
     expect(suggestedRest(base)).toBe(75);
+    expect(prescribedRestLabel(75)).toBe("Prescribed (1:15)");
     const choices = restChoices(base, 90);
     expect(choices).toEqual([...choices].sort((a, b) => a - b));
     for (const value of [30, 60, 75, 90, 120, 180])

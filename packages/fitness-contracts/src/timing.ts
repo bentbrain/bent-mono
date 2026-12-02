@@ -49,6 +49,11 @@ export function suggestedRest(workout: Workout) {
   );
 }
 
+/** Label for the picker option that follows each exercise's prescribed rest. */
+export function prescribedRestLabel(seconds: number) {
+  return `Prescribed (${formatDuration(seconds)})`;
+}
+
 /** Rest lengths to choose from: common lengths, every prescribed rest in the workout and any chosen override, shortest first. */
 export function restChoices(workout: Workout, override?: number | null) {
   return [
