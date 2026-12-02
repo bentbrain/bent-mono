@@ -14,10 +14,12 @@ import {
   loadNote,
   loadWording,
   progression,
+  plannedSession,
   runSchema,
   scheduled,
   scheduledSessions,
   regularSessionId,
+  unplannedWorkoutSessionId,
   completedActivity,
   sessionResults,
   multipleSessionsContract,
@@ -55,14 +57,14 @@ export function PlanScreen({
   const date = suppliedDate || selectedDate;
   const { start, starting, active } = useStartWorkout();
   const valid = z.iso.date().safeParse(date).success;
-  const sessions = valid ? scheduledSessions(settings, date) : [];
   const planned = valid
     ? sessionId
-      ? sessions.find(({ id }) => id === sessionId)
+      ? plannedSession(settings, date, sessionId)
       : scheduled(settings, date)
     : undefined;
   const routine = sessionId
-    ? planned?.type === "strength"
+    ? planned?.type === "strength" &&
+      (!routineId || planned.routine?.id === routineId)
       ? planned.routine
       : undefined
     : routineId
@@ -84,14 +86,19 @@ export function PlanScreen({
     sessionId,
     sync.records,
   );
-  const linkedId =
-    sessionId ??
-    (!recordedId &&
-    sync.storedContract >= multipleSessionsContract &&
-    planned?.type === "strength" &&
-    planned.routine?.id === routine.id
-      ? regularSessionId
-      : undefined);
+  const independentWorkoutId =
+    sync.storedContract >= multipleSessionsContract
+      ? unplannedWorkoutSessionId
+      : undefined;
+  const startSessionId =
+    recordedId || workoutDate !== date
+      ? independentWorkoutId
+      : (sessionId ??
+        (sync.storedContract >= multipleSessionsContract &&
+        planned?.type === "strength" &&
+        planned.routine?.id === routine.id
+          ? regularSessionId
+          : undefined));
   const label =
     date > today
       ? "Do this workout today"
@@ -206,13 +213,7 @@ export function PlanScreen({
             <Button
               appearance="primary"
               disabled={starting}
-              onClick={() =>
-                start(
-                  routine,
-                  workoutDate,
-                  workoutDate === date ? linkedId : undefined,
-                )
-              }
+              onClick={() => start(routine, workoutDate, startSessionId)}
             >
               {starting ? "Opening workout…" : label}
             </Button>
@@ -220,7 +221,7 @@ export function PlanScreen({
               <Button
                 appearance="outline"
                 disabled={starting}
-                onClick={() => start(routine, today)}
+                onClick={() => start(routine, today, independentWorkoutId)}
               >
                 Do this workout today
               </Button>
@@ -340,11 +341,9 @@ export function RunScreen({
   if (!z.iso.date().safeParse(day).success || (runId && !editing))
     return <Unavailable title="Run unavailable" />;
   const selected = sessionId
-    ? scheduledSessions(settings, day).find(
-        ({ id, type }) => id === sessionId && type === "run",
-      )
+    ? plannedSession(settings, day, sessionId)
     : undefined;
-  if (sessionId && !selected)
+  if (sessionId && selected?.type !== "run")
     return <Unavailable title={sessionCopy.unavailable} />;
   const plan = selected ?? scheduled(settings, day);
   const regularRunPending =
@@ -353,16 +352,17 @@ export function RunScreen({
       scheduledSessions(settings, day),
       completedActivity(sync.records).get(day),
     ).has(undefined);
+  const datedSessionId = sessionId === regularSessionId ? undefined : sessionId;
   const selectedRunId =
-    sessionId ??
+    datedSessionId ??
     (regularRunPending && sync.storedContract >= multipleSessionsContract
       ? regularSessionId
       : undefined);
   const canEdit =
     !run &&
-    (sessionId
+    (datedSessionId
       ? day >= today &&
-        !extraSessionLocked(settings, day, sync.records, sessionId)
+        !extraSessionLocked(settings, day, sync.records, datedSessionId)
       : !lockedDay(day, today, sync.records) &&
         plan.type !== "strength" &&
         sync.storedContract >= runningContract);
@@ -451,7 +451,7 @@ export function RunScreen({
         <RunPlanEditor
           day={day}
           run={addSession ? undefined : plan.run}
-          sessionId={sessionId}
+          sessionId={datedSessionId}
           addSession={addSession}
           onClose={closePlan}
         />

@@ -9,7 +9,7 @@ import { AppText } from "../../ui/Text";
 import { DateBar } from "../shared/DateBar";
 import { DayPanel } from "./DayPanel";
 import { dayCards, dayInfo, recordedText } from "@bent/fitness-contracts/week";
-import { AddSession } from "./AddSession";
+import { SessionActions } from "./SessionActions";
 import { ResumePanel } from "./parts";
 import { ReorganiseWeek } from "./ReorganiseWeek";
 import { WeekBoard } from "./WeekBoard";
@@ -51,7 +51,9 @@ export function WeekScreen() {
         <View className="h-px bg-separator" />
         <ReorganiseWeek key={monday} monday={monday} />
       </Card>
-      {date >= today && sync.storedContract >= multipleSessionsContract ? <AddSession key={date} day={date} /> : null}
+      {date >= today && sync.storedContract >= multipleSessionsContract ? (
+        <SessionActions key={date} day={date} />
+      ) : null}
       {workout.active ? <ResumePanel record={workout.active} /> : null}
       {visible.map((card, index) => (
         <DayPanel

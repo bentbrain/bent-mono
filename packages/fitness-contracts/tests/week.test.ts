@@ -3,9 +3,12 @@ import {
   completedActivity,
   createWorkout,
   defaultSettings,
+  maximumExtraSessions,
   nextSession,
+  regularSessionId,
   scheduledSessions,
   settingsSchema,
+  unplannedWorkoutSessionId,
 } from "../src/domain";
 import type {
   Entity,
@@ -18,16 +21,22 @@ import { weeklySummary } from "../src/progress";
 import {
   canReorganise,
   canResetWeek,
+  dayCards,
   dayInfo,
+  daySessionLimitReached,
   lockedDay,
   movableDays,
   planProgress,
   planWeek,
+  movedWeekDays,
   recordedText,
+  removableDaySessions,
+  removeDaySession,
   reorderPreview,
   reorderWeek,
   resetWeek,
   saveExtraSession,
+  sessionCopy,
   weekDays,
   weekSlots,
   workoutPlanResultId,
@@ -93,6 +102,218 @@ describe("additional sessions on a date", () => {
     ...settings,
     extraSessions: { [monday]: [strength, easy, secondRun] },
   };
+
+  test("day editing lets either unstarted session be removed from the date", () => {
+    const initial = { ...settings, extraSessions: { [monday]: [easy] } };
+    const choices = removableDaySessions(initial, monday, monday, []);
+    expect(choices.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: regularSessionId, name: routineA.name },
+      { id: easy.id, name: "Easy run" },
+    ]);
+    const regular = choices.find(({ id }) => id === regularSessionId);
+    if (!regular) throw Error("Expected a strength session");
+    const records = [record({ ...run(monday), planSessionId: easy.id })];
+    expect(removableDaySessions(initial, monday, monday, records)).toEqual([
+      regular,
+    ]);
+    const removed = removeDaySession(initial, monday, monday, records, regular);
+    if ("error" in removed) throw Error(removed.error);
+    expect(
+      scheduledSessions(removed.settings, monday).map(({ id }) => id),
+    ).toEqual([easy.id]);
+    expect(scheduledSessions(removed.settings, "2026-11-30")).toEqual(
+      scheduledSessions(initial, "2026-11-30"),
+    );
+    expect(movedWeekDays(initial, removed.settings)).toEqual([]);
+    expect(
+      removeDaySession(
+        initial,
+        monday,
+        monday,
+        [record(finishedWorkout(monday))],
+        regular,
+      ),
+    ).toHaveProperty("error");
+  });
+
+  test("a removal applies only to the session displayed by the editor", () => {
+    const choice = removableDaySessions(multiple, monday, monday, [])[0]!;
+    const changed: Settings = {
+      ...multiple,
+      dayPlans: { [monday]: { type: "strength", routine: routineB } },
+    };
+    expect(removeDaySession(changed, monday, monday, [], choice)).toEqual({
+      error: sessionCopy.unavailable,
+    });
+  });
+
+  test("removing either kind of session frees room on the date", () => {
+    const initial: Settings = {
+      ...settings,
+      extraSessions: {
+        [monday]: Array.from({ length: maximumExtraSessions }, () => ({
+          ...easy,
+          id: crypto.randomUUID(),
+        })),
+      },
+    };
+    expect(daySessionLimitReached(initial, monday)).toBe(true);
+    const choices = removableDaySessions(initial, monday, monday, []);
+    for (const choice of [choices[0]!, choices[1]!]) {
+      const removed = removeDaySession(initial, monday, monday, [], choice);
+      if ("error" in removed) throw Error(removed.error);
+      expect(daySessionLimitReached(removed.settings, monday)).toBe(false);
+      const added = saveExtraSession(removed.settings, monday, monday, [], {
+        add: { id: crypto.randomUUID(), type: "run" },
+      });
+      if ("error" in added) throw Error(added.error);
+      expect(daySessionLimitReached(added.settings, monday)).toBe(true);
+      expect(scheduledSessions(added.settings, monday)).toHaveLength(
+        maximumExtraSessions + 1,
+      );
+      expect(movedWeekDays(removed.settings, added.settings)).toEqual([]);
+    }
+  });
+
+  test("an active workout leaves other planned cards visible", () => {
+    const settingsWithRun = {
+      ...multiple,
+      dayPlans: { [monday]: { type: "rest" as const, routine: null } },
+      extraSessions: { [monday]: [easy] },
+    };
+    const info = dayInfo(settingsWithRun, new Map(), monday, monday);
+    const active = createWorkout(settings, routineA, "2026-11-22", true, []);
+    expect(dayCards(info, monday, active)).toEqual(info.sessions);
+    expect(dayCards(info, monday, { ...active, date: monday })).toEqual(
+      info.sessions,
+    );
+  });
+
+  test("a regular plan link stays separate from another session with the same routine", () => {
+    const ownResult = record(finishedWorkout(monday));
+    const otherResult = record({
+      ...finishedWorkout(monday),
+      planSessionId: strength.id,
+    });
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, regularSessionId, [
+        ownResult,
+        otherResult,
+      ]),
+    ).toBe(ownResult.id);
+
+    const choice = removableDaySessions(multiple, monday, monday, [
+      otherResult,
+    ])[0]!;
+    const removed = removeDaySession(
+      multiple,
+      monday,
+      monday,
+      [otherResult],
+      choice,
+    );
+    if ("error" in removed) throw Error(removed.error);
+    expect(
+      workoutPlanResultId(
+        removed.settings,
+        monday,
+        routineA.id,
+        regularSessionId,
+        [otherResult],
+      ),
+    ).toBeUndefined();
+    expect(
+      workoutPlanResultId(removed.settings, monday, routineA.id, strength.id, [
+        otherResult,
+      ]),
+    ).toBe(otherResult.id);
+  });
+
+  test("repeating a completed workout leaves the rest of the plan and results intact", () => {
+    const original = record({
+      ...finishedWorkout(monday),
+      planSessionId: strength.id,
+    });
+    const repeat = {
+      ...createWorkout(
+        multiple,
+        routineA,
+        monday,
+        false,
+        [],
+        unplannedWorkoutSessionId,
+      ),
+      startedAt: `${monday}T11:00:00.000Z`,
+    };
+    const active = record(repeat);
+    const before = dayInfo(
+      multiple,
+      completedActivity([original]),
+      monday,
+      monday,
+    );
+    expect(dayCards(before, monday, active.data)).toEqual(before.sessions);
+    expect(
+      removableDaySessions(multiple, monday, monday, [original, active]).map(
+        ({ id }) => id,
+      ),
+    ).toContain(regularSessionId);
+
+    const completedRepeatData = {
+      ...finishedWorkout(monday),
+      planSessionId: unplannedWorkoutSessionId,
+    };
+    const completedRepeat = record(completedRepeatData);
+    const after = dayInfo(
+      multiple,
+      completedActivity([completedRepeat, original]),
+      monday,
+      monday,
+    );
+    expect(after.sessions.map(({ resultId }) => resultId)).toEqual([
+      undefined,
+      original.id,
+      undefined,
+      undefined,
+    ]);
+    const regularResult = record(finishedWorkout(monday));
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, regularSessionId, [
+        completedRepeat,
+        regularResult,
+      ]),
+    ).toBe(regularResult.id);
+    expect(
+      workoutPlanResultId(settings, monday, routineA.id, undefined, [
+        completedRepeat,
+        regularResult,
+      ]),
+    ).toBe(regularResult.id);
+    expect(
+      workoutPlanResultId(settings, monday, routineA.id, undefined, [
+        completedRepeat,
+      ]),
+    ).toBeUndefined();
+
+    const correctedDate = "2026-11-30";
+    const correction = record({
+      kind: "workoutCorrection",
+      workoutId: completedRepeat.id,
+      replacement: { ...completedRepeatData, date: correctedDate },
+      reason: "Corrected date",
+    });
+    const corrected = completedActivity([completedRepeat, correction]);
+    expect(
+      dayInfo(settings, corrected, correctedDate, correctedDate).sessions[0]
+        ?.state,
+    ).toBe("planned");
+    expect(
+      workoutPlanResultId(settings, correctedDate, routineA.id, undefined, [
+        completedRepeat,
+        correction,
+      ]),
+    ).toBeUndefined();
+  });
 
   test("counts duplicate types, linking each result to just the selected session", () => {
     const records = [

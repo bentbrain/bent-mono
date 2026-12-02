@@ -1,6 +1,6 @@
 import { recordedWorkout } from "@bent/fitness-contracts/week";
 import { describe, expect, test } from "bun:test";
-import { createWorkout, defaultSettings } from "@bent/fitness-contracts/domain";
+import { createWorkout, defaultSettings, regularSessionId } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import {
   activeWorkout,
@@ -113,6 +113,19 @@ describe("workout plan page", () => {
     expect(planRoutine(settings, "not-a-day", routineA.id)).toBeUndefined();
     expect(planRoutine(settings, "2026-11-23", "00000000-0000-4000-8000-0000000000ff")).toBeUndefined();
     expect(planRoutine(settings, "2026-11-23")?.intro).toBe(true);
+  });
+
+  test("a session link cannot fall back to a routine after that session was removed", () => {
+    expect(planRoutine(settings, monday, routineA.id, regularSessionId)?.routine.id).toBe(routineA.id);
+    expect(planRoutine(settings, monday, routineB.id, regularSessionId)).toBeUndefined();
+    const secondId = "00000000-0000-4000-8000-000000000071";
+    const remaining = {
+      ...settings,
+      dayPlans: { [monday]: { type: "rest" as const, routine: null } },
+      extraSessions: { [monday]: [{ id: secondId, type: "strength" as const, routine: routineA }] },
+    };
+    expect(planRoutine(remaining, monday, routineA.id, regularSessionId)).toBeUndefined();
+    expect(planRoutine(remaining, monday, routineA.id, secondId)?.routine.id).toBe(routineA.id);
   });
 
   test("recordedWorkout finds the finished workout for the routine and date", () => {

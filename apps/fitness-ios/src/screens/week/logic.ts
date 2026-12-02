@@ -7,7 +7,7 @@ import {
   runSchema,
   sameData,
   scheduled,
-  scheduledSessions,
+  plannedSession,
   sessionMinutes,
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
@@ -97,11 +97,9 @@ export function saveStatus(sync: { online: boolean; saving: boolean; error: stri
 /** The routine a plan page shows: the requested one, or the day's planned routine. */
 export function planRoutine(settings: Settings, date: string, routineId?: string, sessionId?: string) {
   if (!isDay(date)) return undefined;
-  const planned = sessionId
-    ? scheduledSessions(settings, date).find(({ id }) => id === sessionId)
-    : scheduled(settings, date);
+  const planned = sessionId ? plannedSession(settings, date, sessionId) : scheduled(settings, date);
   const routine: Routine | undefined = sessionId
-    ? planned?.type === "strength"
+    ? planned?.type === "strength" && (!routineId || planned.routine?.id === routineId)
       ? planned.routine
       : undefined
     : routineId

@@ -9,6 +9,7 @@ import {
   loadWording,
   multipleSessionsContract,
   regularSessionId,
+  unplannedWorkoutSessionId,
   progression,
   scheduledSessions,
   sessionMinutes,
@@ -40,13 +41,15 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
   const sessions = scheduledSessions(settings, date);
   const recordedId = workoutPlanResultId(settings, date, routine.id, sessionId, sync.records);
-  const linkedId =
-    sessionId ??
-    (!recordedId &&
-    sync.storedContract >= multipleSessionsContract &&
-    sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
-      ? regularSessionId
-      : undefined);
+  const independentWorkoutId = sync.storedContract >= multipleSessionsContract ? unplannedWorkoutSessionId : undefined;
+  const startSessionId =
+    recordedId || workoutDate !== date
+      ? independentWorkoutId
+      : (sessionId ??
+        (sync.storedContract >= multipleSessionsContract &&
+        sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
+          ? regularSessionId
+          : undefined));
 
   return (
     <Screen testID="screen-plan">
@@ -111,7 +114,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               label={starting ? "Opening workout…" : label}
               icon="play.fill"
               busy={starting}
-              onPress={() => start(routine, workoutDate, workoutDate === date ? linkedId : undefined)}
+              onPress={() => start(routine, workoutDate, startSessionId)}
               testID="plan-start-workout"
             />
             {date < today ? (
@@ -119,7 +122,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
                 label="Do this workout today"
                 tone="secondary"
                 disabled={starting}
-                onPress={() => start(routine, today)}
+                onPress={() => start(routine, today, independentWorkoutId)}
                 testID="plan-start-today"
               />
             ) : null}

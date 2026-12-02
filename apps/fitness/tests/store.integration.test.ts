@@ -9,11 +9,19 @@ import {
   createWorkout,
   defaultSettings,
   localDate,
+  maximumExtraSessions,
   mondayOf,
+  plannedSession,
+  regularSessionId,
   reorganiseDays,
   settingsId,
+  unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
-import { resetWeek } from "@bent/fitness-contracts/week";
+import {
+  removeDaySession,
+  resetWeek,
+  saveExtraSession,
+} from "@bent/fitness-contracts/week";
 import type {
   Mutation,
   Settings,
@@ -82,13 +90,14 @@ test.skipIf(!configured)(
         [],
         planSessionId,
       );
-      const race = await Promise.allSettled([
+      const race = await Promise.all([
         save(ownerA, draft),
         save(ownerA, settings, settingsId, 1),
       ]);
-      expect(race.filter(({ status }) => status === "fulfilled")).toHaveLength(
-        1,
-      );
+      expect(race.map(({ status }) => status).sort()).toEqual([
+        "conflict",
+        "saved",
+      ]);
       const live = await loadRecords(ownerA);
       const stored = live.find(({ id }) => id === settingsId)?.data;
       if (stored?.kind !== "settings") throw Error("Missing settings");
@@ -105,13 +114,14 @@ test.skipIf(!configured)(
         notes: "",
         planSessionId: runSessionId,
       };
-      const duplicate = await Promise.allSettled([
+      const duplicate = await Promise.all([
         save(ownerB, run),
         save(ownerB, run),
       ]);
-      expect(
-        duplicate.filter(({ status }) => status === "rejected"),
-      ).toHaveLength(1);
+      expect(duplicate.map(({ status }) => status).sort()).toEqual([
+        "conflict",
+        "saved",
+      ]);
       expect(
         (await loadRecords(ownerB)).filter(({ data }) => data.kind === "run"),
       ).toHaveLength(1);
@@ -140,6 +150,65 @@ test.skipIf(!configured)(
       await save(ownerB, completed);
       await expect(save(ownerB, null, correctionId, 1)).rejects.toThrow(
         "already has a result",
+      );
+      const repeat = { ...completed, planSessionId: unplannedWorkoutSessionId };
+      expect((await save(ownerB, repeat)).status).toBe("saved");
+      expect((await save(ownerB, repeat)).status).toBe("saved");
+
+      const sameDay: Settings = {
+        ...planned,
+        dayPlans: { [date]: { type: "strength", routine } },
+        extraSessions: {
+          [date]: [
+            ...planned.extraSessions[date]!,
+            ...Array.from({ length: maximumExtraSessions - 2 }, () => ({
+              id: crypto.randomUUID(),
+              type: "run" as const,
+            })),
+          ],
+        },
+      };
+      const plan = plannedSession(sameDay, date, regularSessionId);
+      if (!plan) throw Error("Expected a regular plan");
+      const removed = removeDaySession(sameDay, date, date, [], {
+        id: regularSessionId,
+        plan,
+      });
+      if ("error" in removed) throw Error(removed.error);
+
+      await save(ownerC, sameDay, settingsId);
+      await save(ownerC, { ...run, planSessionId: runSessionId });
+      expect((await save(ownerC, removed.settings, settingsId, 1)).status).toBe(
+        "saved",
+      );
+      expect(
+        await save(ownerC, { ...draft, planSessionId: regularSessionId }),
+      ).toMatchObject({
+        status: "conflict",
+        current: null,
+      });
+      const refilled = saveExtraSession(
+        removed.settings,
+        date,
+        date,
+        await loadRecords(ownerC),
+        { add: { id: crypto.randomUUID(), type: "run" } },
+      );
+      if ("error" in refilled) throw Error(refilled.error);
+      expect(
+        await save(ownerC, refilled.settings, settingsId, 2),
+      ).toMatchObject({
+        status: "saved",
+      });
+
+      await save(ownerD, sameDay, settingsId);
+      await save(ownerD, { ...draft, planSessionId: regularSessionId });
+      expect(await save(ownerD, removed.settings, settingsId, 1)).toMatchObject(
+        {
+          status: "conflict",
+          current: { id: settingsId, revision: 1 },
+          reason: "week_activity",
+        },
       );
     } finally {
       await isolated.drop();

@@ -6,6 +6,7 @@ import {
   completedActivity,
   formatDate,
   multipleSessionsContract,
+  plannedSession,
   regularSessionId,
   scheduled,
   scheduledSessions,
@@ -76,24 +77,23 @@ export function RunScreen({
 
   if (!isDay(day) || (runId && !editing)) return <Unavailable title="Run unavailable" />;
 
-  const selected = sessionId
-    ? scheduledSessions(settings, day).find(({ id, type }) => id === sessionId && type === "run")
-    : undefined;
-  if (sessionId && !selected) return <Unavailable title={sessionCopy.unavailable} />;
+  const selected = sessionId ? plannedSession(settings, day, sessionId) : undefined;
+  if (sessionId && selected?.type !== "run") return <Unavailable title={sessionCopy.unavailable} />;
   const plan = selected ?? scheduled(settings, day);
+  const datedSessionId = sessionId === regularSessionId ? undefined : sessionId;
   const sessionDone = sessionResults(scheduledSessions(settings, day), completedActivity(sync.records).get(day)).has(
-    sessionId,
+    datedSessionId,
   );
   const selectedRunId =
-    sessionId ??
+    datedSessionId ??
     (plan.type === "run" && !sessionDone && sync.storedContract >= multipleSessionsContract
       ? regularSessionId
       : undefined);
   const canStart = !sessionDone && !activeWorkout(sync.records);
   const canEdit =
     !run &&
-    (sessionId
-      ? day >= today && !extraSessionLocked(settings, day, sync.records, sessionId)
+    (datedSessionId
+      ? day >= today && !extraSessionLocked(settings, day, sync.records, datedSessionId)
       : !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract);
   function closePlan() {
     if (editPlan || addSession) navigation.goBack();
@@ -191,7 +191,7 @@ export function RunScreen({
         <RunPlanEditor
           day={day}
           run={addSession ? undefined : plan.run}
-          sessionId={sessionId}
+          sessionId={datedSessionId}
           addSession={addSession}
           onClose={closePlan}
         />

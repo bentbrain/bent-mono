@@ -11,13 +11,16 @@ import {
   localDate,
   correctionProblem,
   plannedSession,
+  regularSessionId,
   trainingRecords,
+  unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
 import type {
   Entity,
   Mutation,
   RecordEntry,
   SaveResult,
+  Settings,
   Workout,
 } from "@bent/fitness-contracts/domain";
 import {
@@ -34,7 +37,9 @@ import { customMovementSchema } from "@bent/fitness-contracts/custom";
 import type { CustomMovement } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import {
+  extraSessionLocked,
   movedWeekDays,
+  regularSessionChange,
   weekActivityConflict,
 } from "@bent/fitness-contracts/week";
 import { z } from "zod";
@@ -1193,8 +1198,20 @@ function requireUniquePlanResult(
   id: string,
   next: Extract<Entity, { kind: "run" | "workout" }>,
 ) {
-  if (
-    next.planSessionId &&
+  if (hasPlanResult(records, id, next))
+    throw new StoreRuleError(
+      "This planned session already has a result. Reload your week and try again.",
+    );
+}
+
+function hasPlanResult(
+  records: RecordEntry[],
+  id: string,
+  next: Extract<Entity, { kind: "run" | "workout" }>,
+) {
+  return (
+    Boolean(next.planSessionId) &&
+    next.planSessionId !== unplannedWorkoutSessionId &&
     trainingRecords(records).some(
       (record) =>
         record.id !== id &&
@@ -1202,54 +1219,66 @@ function requireUniquePlanResult(
         record.data.date === next.date &&
         record.data.planSessionId === next.planSessionId,
     )
-  )
-    throw new StoreRuleError(
-      "This planned session already has a result. Reload your week and try again.",
-    );
+  );
 }
 
-async function requirePlanWrite(
+async function planChangeInUse(
+  sql: TransactionSql,
+  owner: string,
+  previous: Settings,
+  next: Settings,
+) {
+  const removed = new Map<string, Set<string>>(
+    Object.entries(previous.extraSessions ?? {}).flatMap(([date, sessions]) => {
+      const gone = sessions.filter(
+        (session) =>
+          !next.extraSessions?.[date]?.some(
+            ({ id, type }) => id === session.id && type === session.type,
+          ),
+      );
+      return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
+    }),
+  );
+  const regular = regularSessionChange(previous, next);
+  if (!removed.size && !regular) return false;
+  const records = await loadRecords(owner, sql);
+  return (
+    (regular &&
+      extraSessionLocked(
+        regular.operation === "remove" ? previous : next,
+        regular.date,
+        records,
+        regularSessionId,
+      )) ||
+    trainingRecords(records).some(
+      ({ data }) =>
+        (data.kind === "workout" || data.kind === "run") &&
+        data.planSessionId &&
+        removed.get(data.date)?.has(data.planSessionId),
+    )
+  );
+}
+
+async function planWriteConflict(
   sql: TransactionSql,
   owner: string,
   id: string,
   next: Entity | null,
   previous?: Entity,
 ) {
-  if (next?.kind === "settings" && previous?.kind === "settings") {
-    const removed = new Map<string, Set<string>>(
-      Object.entries(previous.extraSessions ?? {}).flatMap(
-        ([date, sessions]) => {
-          const gone = sessions.filter(
-            (session) =>
-              !next.extraSessions?.[date]?.some(
-                ({ id, type }) => id === session.id && type === session.type,
-              ),
-          );
-          return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
-        },
-      ),
-    );
-    if (!removed.size) return;
-    const inUse = trainingRecords(await loadRecords(owner, sql)).some(
-      ({ data }) =>
-        (data.kind === "workout" || data.kind === "run") &&
-        data.planSessionId &&
-        removed.get(data.date)?.has(data.planSessionId),
-    );
-    if (inUse)
-      throw new StoreRuleError(
-        "A planned session has already been started or recorded. Reload your week and try again.",
-      );
-    return;
-  }
   if ((next?.kind !== "run" && next?.kind !== "workout") || !next.planSessionId)
-    return;
+    return false;
+  if (
+    next.kind === "workout" &&
+    next.planSessionId === unplannedWorkoutSessionId
+  )
+    return false;
   if (
     (previous?.kind === "run" || previous?.kind === "workout") &&
     previous.date === next.date &&
     previous.planSessionId === next.planSessionId
   )
-    return;
+    return false;
   const records = await loadRecords(owner, sql);
   const settings = records.find((record) => record.id === settingsId)?.data;
   const slot =
@@ -1261,10 +1290,8 @@ async function requirePlanWrite(
     slot.type !== type ||
     (next.kind === "workout" && slot.routine?.id !== next.routineId)
   )
-    throw new StoreRuleError(
-      "This planned session is no longer available. Reload your week and try again.",
-    );
-  requireUniquePlanResult(records, id, next);
+    return true;
+  return hasPlanResult(records, id, next);
 }
 async function saveWithin(
   sql: TransactionSql,
@@ -1341,10 +1368,19 @@ async function saveWithin(
           reason: weekActivityConflict.reason,
         };
     }
+    if (await planChangeInUse(sql, owner, current.data, request.data))
+      return {
+        status: "conflict",
+        current,
+        reason: weekActivityConflict.reason,
+      };
   }
   if (current?.data.kind === "workout" && current.data.finishedAt)
     throw new StoreRuleError("Completed workouts keep their original results.");
-  await requirePlanWrite(sql, owner, request.id, request.data, current?.data);
+  if (
+    await planWriteConflict(sql, owner, request.id, request.data, current?.data)
+  )
+    return { status: "conflict", current };
   let original: Workout | null = null;
   if (request.data?.kind === "workoutCorrection") {
     const correction = request.data;
