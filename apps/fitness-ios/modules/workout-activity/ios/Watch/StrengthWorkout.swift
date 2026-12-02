@@ -136,6 +136,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         pendingWorkoutIds: Set(snap.pendingWorkoutIds ?? []),
         checkedDisposition: delivery.checkedDisposition,
         isReady: isReady,
+        isCloudLoaded: snap.cloudLoaded ?? true,
         freshness: delivery.freshness
       )
     }
@@ -245,7 +246,11 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         let fresh = await WatchConnection.shared.fetchFreshSnapshot(workoutId: self.state.activeWorkoutId)
         self.tryResolvePendingRecovery()
         if self.pendingRecovery == nil { return }
-        if fresh && self.observation?.isReady == true && self.observation?.finishedWorkoutsTruncated == false { return }
+        if fresh,
+          let current = self.observation,
+          current.isReady && current.isCloudLoaded && !current.finishedWorkoutsTruncated {
+          return
+        }
         guard WatchConnection.shared.reachable else { return }
       }
     }

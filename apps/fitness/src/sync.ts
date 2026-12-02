@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { pendingPrefix } from "./storage-keys";
+import {
+  pendingPrefix,
+  pruneRestOverrides,
+  workoutRestKey,
+} from "./storage-keys";
 import {
   acknowledgedRecords,
   mutationSchema,
@@ -236,12 +240,21 @@ export function useSync(owner: string, transport: Transport) {
         const settled = queue.current.filter(
           (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
         );
-        if (!settled.length) return "";
-        for (const p of settled) forget(p.request.operationId);
-        const problem = restoreQueue();
-        if (problem) {
-          queue.current = queue.current.filter((p) => !settled.includes(p));
-          setPending(queue.current);
+        let problem = "";
+        if (settled.length) {
+          for (const p of settled) forget(p.request.operationId);
+          problem = restoreQueue();
+          if (problem) {
+            queue.current = queue.current.filter((p) => !settled.includes(p));
+            setPending(queue.current);
+          }
+        }
+        if (queue.current.length === 0) {
+          try {
+            pruneRestOverrides(localStorage, owner, cloud.current);
+          } catch {
+            // Ignore unavailable device storage.
+          }
         }
         return problem;
       }),
@@ -455,6 +468,17 @@ export function useSync(owner: string, transport: Transport) {
             if (result.contract !== undefined)
               setStoredContract(result.contract);
             forget(item.request.operationId);
+            if (
+              item.request.data === null ||
+              (item.request.data.kind === "workout" &&
+                item.request.data.finishedAt)
+            ) {
+              try {
+                localStorage.removeItem(workoutRestKey(owner, item.request.id));
+              } catch {
+                // Ignore unavailable device storage.
+              }
+            }
             const remainingProblem = restoreQueue();
             if (remainingProblem) {
               queue.current = queue.current.filter(

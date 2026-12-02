@@ -124,6 +124,7 @@ export function watchSnapshot(
   const pendingWorkoutIds = state.pendingRecordIds ?? [];
   const readyBase = {
     ...base,
+    cloudLoaded: state.loaded,
     ...finishedWorkouts(state.records),
     ...(pendingWorkoutIds.length ? { pendingWorkoutIds } : {}),
   };
@@ -225,6 +226,7 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
         ([key]) =>
           ![
             "plan",
+            "cloudLoaded",
             "finishedWorkoutIds",
             "finishedWorkoutsTruncated",
             "allFinishedWorkoutIds",

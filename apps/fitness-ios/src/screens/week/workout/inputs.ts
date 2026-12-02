@@ -172,6 +172,11 @@ export function workoutRestKey(workoutId: string) {
   return `${workoutRestPrefix}${workoutId}`;
 }
 
+/** Draft entries that hold unsaved typed values, excluding local rest preferences. */
+export function unsavedDrafts(all: Record<string, string>) {
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(workoutRestPrefix)));
+}
+
 /** Removes stored rest overrides for workouts that are no longer active. */
 export function pruneRestOverrides(
   keys: readonly string[],

@@ -67,6 +67,8 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
   let checkedDisposition: WorkoutDisposition?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
   let isReady: Bool
+  /// True once iPhone has completed a cloud load in this session (or on older builds that omit it).
+  let isCloudLoaded: Bool
   /// Freshness of this snapshot from WatchConnectivity.
   let freshness: SnapshotFreshness
 
@@ -78,6 +80,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     pendingWorkoutIds: Set<String> = [],
     checkedDisposition: WorkoutDisposition? = nil,
     isReady: Bool,
+    isCloudLoaded: Bool = true,
     freshness: SnapshotFreshness = .confirmed
   ) {
     self.scope = scope
@@ -87,6 +90,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     self.pendingWorkoutIds = pendingWorkoutIds
     self.checkedDisposition = checkedDisposition
     self.isReady = isReady
+    self.isCloudLoaded = isCloudLoaded
     self.freshness = freshness
   }
 }
@@ -151,10 +155,11 @@ struct StrengthSessionState: Equatable, Sendable {
       let signedOut = observation.scope == nil
       let suppressedPending = observation.pendingWorkoutIds.contains(suppressed)
       let startedOther =
-        !suppressedPending
+        observation.isCloudLoaded && !suppressedPending
         && observation.workoutId.map { $0 != suppressed && !observation.pendingWorkoutIds.contains($0) } == true
       let confirmedFinished =
-        !suppressedPending && observation.finishedWorkoutIds?.contains(suppressed) == true
+        observation.isCloudLoaded && !suppressedPending
+        && observation.finishedWorkoutIds?.contains(suppressed) == true
       if signedOut || startedOther || confirmedFinished {
         suppressedWorkoutId = nil
       }
@@ -197,7 +202,9 @@ struct StrengthSessionState: Equatable, Sendable {
         if observation.workoutId == activeWorkoutId {
           return .none
         }
-        guard observation.isReady, !observation.pendingWorkoutIds.contains(activeWorkoutId) else { return .none }
+        guard observation.isReady, observation.isCloudLoaded,
+          !observation.pendingWorkoutIds.contains(activeWorkoutId)
+        else { return .none }
         guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
           return .resolveDisposition(workoutId: activeWorkoutId)
         }
@@ -205,12 +212,12 @@ struct StrengthSessionState: Equatable, Sendable {
       }
       // A recovered session without a known workout ID never attaches to another
       // workout; once the phone reports live ready state, end and save it cleanly.
-      guard observation.isReady else { return .none }
+      guard observation.isReady, observation.isCloudLoaded else { return .none }
       return .end(save: true)
     }
 
     guard !sessionBusy, isForeground,
-      let observation, observation.freshness == .confirmed,
+      let observation, observation.freshness == .confirmed, observation.isCloudLoaded,
       let scope = observation.scope,
       let workoutId = observation.workoutId,
       workoutId != suppressedWorkoutId
@@ -231,7 +238,7 @@ struct StrengthSessionState: Equatable, Sendable {
     if observation.scope == nil {
       return false
     }
-    guard observation.isReady else { return nil }
+    guard observation.isReady, observation.isCloudLoaded else { return nil }
     if let activeWorkoutId, observation.workoutId != activeWorkoutId {
       if observation.pendingWorkoutIds.contains(activeWorkoutId) {
         return nil

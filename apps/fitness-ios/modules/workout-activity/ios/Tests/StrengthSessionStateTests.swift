@@ -15,12 +15,16 @@ final class StrengthSessionStateTests: XCTestCase {
     let legacyActive = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout1, finishedWorkoutIds: nil, isReady: true, freshness: .legacyReply
     )
+    let unloadedDiskCache = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isCloudLoaded: false, freshness: .confirmed
+    )
     let active = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
     )
 
     XCTAssertEqual(state.action(for: cachedActive, isForeground: true, sessionBusy: false), .none)
     XCTAssertEqual(state.action(for: legacyActive, isForeground: true, sessionBusy: false), .none)
+    XCTAssertEqual(state.action(for: unloadedDiskCache, isForeground: true, sessionBusy: false), .none)
     XCTAssertEqual(state.action(for: active, isForeground: false, sessionBusy: false), .none)
     XCTAssertEqual(state.action(for: active, isForeground: true, sessionBusy: true), .none)
     XCTAssertEqual(

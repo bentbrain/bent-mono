@@ -23,6 +23,7 @@ import {
   setKeys,
   shownText,
   unconfirmedKeys,
+  unsavedDrafts,
   workoutInputKeys,
   workoutRestKey,
 } from "../src/screens/week/workout/inputs";
@@ -482,6 +483,14 @@ describe("session and rest timers", () => {
       (key) => removed.push(key),
     );
     expect(removed).toEqual([workoutRestKey("w-finished"), workoutRestKey("w-discarded")]);
+    expect(
+      unsavedDrafts({
+        [workoutRestKey("w-active")]: "90",
+        [workoutInputKeys("w-active").current]: '{"notes":{"text":"hi","base":"","units":null}}',
+      }),
+    ).toEqual({
+      [workoutInputKeys("w-active").current]: '{"notes":{"text":"hi","base":"","units":null}}',
+    });
   });
   test("rest choices include common lengths and every prescribed rest", () => {
     const workout = fresh();
