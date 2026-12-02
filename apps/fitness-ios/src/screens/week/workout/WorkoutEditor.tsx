@@ -142,7 +142,7 @@ export function WorkoutEditor({
       </View>
 
       <View className="gap-6">
-        <RestControls workout={workout} onRest={setRest} onRestLength={setRestLength} />
+        <RestControls workout={workout} settings={settings} onRest={setRest} onRestLength={setRestLength} />
         <Notice tone="info">
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
           {loadNote(

@@ -72,13 +72,50 @@ describe("workout timing and rest rules", () => {
     expect(applyRestLength(allDone, 90)).toBe(allDone);
   });
 
-  test("restChoices keeps initial prescribed rests alongside common choices", () => {
-    const base = fresh();
-    const initial = base.exercises.map((e) => e.prescription.rest);
+  test("restChoices keeps original prescribed rests across remounts and device switches", () => {
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Missing routine");
+    const customRoutine = {
+      ...routine,
+      exercises: routine.exercises.map((exercise, index) =>
+        index === 0 ? { ...exercise, rest: 75 } : exercise,
+      ),
+    };
+    const customSettings = {
+      ...settings,
+      routines: [customRoutine, ...settings.routines.slice(1)],
+    };
+    const base = createWorkout(
+      customSettings,
+      customRoutine,
+      "2026-01-05",
+      false,
+      [],
+    );
     const updated = applyRestLength(base, 90);
-    const choices = restChoices(updated, initial);
+    // Simulates reopening the editor on another screen or device without initial mount state.
+    const choices = restChoices(updated, customSettings);
     expect(choices).toEqual([...choices].sort((a, b) => a - b));
-    for (const value of [30, 60, 90, 120, 180, ...initial])
+    for (const value of [30, 60, 75, 90, 120, 180])
       expect(choices).toContain(value);
+
+    const datedRoutine = {
+      ...routine,
+      id: "015b773b-464e-440f-8337-af9c40090001",
+      exercises: routine.exercises.map((exercise, index) =>
+        index === 0 ? { ...exercise, rest: 105 } : exercise,
+      ),
+    };
+    const datedSettings = {
+      ...settings,
+      dayPlans: {
+        "2026-01-05": { type: "strength" as const, routine: datedRoutine },
+      },
+    };
+    const datedWorkout = applyRestLength(
+      createWorkout(datedSettings, datedRoutine, "2026-01-05", false, []),
+      90,
+    );
+    expect(restChoices(datedWorkout, datedSettings)).toContain(105);
   });
 });

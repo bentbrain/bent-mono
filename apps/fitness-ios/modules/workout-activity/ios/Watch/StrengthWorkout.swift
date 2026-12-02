@@ -74,6 +74,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   private var startedAt: Date?
+  private var startupStoppedAt: Date?
   private var collecting = false
   private var ending = false
   private var shouldSaveOnEnd = true
@@ -387,9 +388,16 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       saveCheckpoint(workoutId: workoutId, scope: activeScope)
       heartRate = nil
       activeCalories = nil
+      startupStoppedAt = nil
       workout.startActivity(with: start)
       try await live.beginCollection(at: start)
-      guard session === workout, !ending else { return }
+      guard session === workout else { return }
+      if startupStoppedAt != nil || ending || workout.state == .stopped || workout.state == .ended {
+        live.discardWorkout()
+        if workout.state != .ended { workout.end() }
+        reset(suppressCurrent: suppressOnEnd || !ending)
+        return
+      }
       collecting = true
       recording = true
       try? await live.addMetadata(["build.bent.fitness.workoutId": workoutId])
@@ -464,6 +472,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     dispositionTask?.cancel()
     dispositionTask = nil
     startedAt = nil
+    startupStoppedAt = nil
     session = nil
     builder = nil
     heartRate = nil
@@ -475,43 +484,6 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     shouldSaveOnEnd = true
     suppressOnEnd = false
     coordinator.end(.strength)
-  }
-
-  private func persistSuppression() {
-    UserDefaults.standard.set(state.suppressedWorkoutId, forKey: suppressedKey)
-  }
-
-  private func refreshMetrics(from builder: HKLiveWorkoutBuilder) {
-    if let bpm = builder.statistics(for: heartRateType)?.mostRecentQuantity()?.doubleValue(for: bpmUnit) {
-      heartRate = Int(bpm.rounded())
-    }
-    if let kcal = builder.statistics(for: activeEnergyType)?.sumQuantity()?.doubleValue(for: .kilocalorie()) {
-      activeCalories = Int(kcal.rounded())
-    }
-  }
-
-  private func loadCheckpoint() -> StrengthCheckpoint? {
-    guard let checkpointURL, let data = try? Data(contentsOf: checkpointURL) else { return nil }
-    return try? JSONDecoder().decode(StrengthCheckpoint.self, from: data)
-  }
-
-  private func saveCheckpoint(workoutId: String, scope: String, decision: StrengthTerminalDecision? = nil) {
-    guard let startedAt, var url = checkpointURL else { return }
-    let value = StrengthCheckpoint(startedAt: startedAt, workoutId: workoutId, scope: scope, terminalDecision: decision)
-    guard let data = try? JSONEncoder().encode(value) else { return }
-    do {
-      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try data.write(to: url, options: .atomic)
-      var resourceValues = URLResourceValues()
-      resourceValues.isExcludedFromBackup = true
-      try url.setResourceValues(resourceValues)
-    } catch {
-      // Recording continues even if the checkpoint cannot be written.
-    }
-  }
-
-  private func clearCheckpoint() {
-    if let checkpointURL { try? FileManager.default.removeItem(at: checkpointURL) }
   }
 
   nonisolated func workoutSession(
@@ -527,7 +499,13 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         if collecting { recording = true }
       case .stopped, .ended:
         guard collecting, let builder else {
-          if !saving, pendingRecovery == nil { reset(suppressCurrent: suppressOnEnd) }
+          if starting {
+            startupStoppedAt = date
+            if !ending { suppressOnEnd = true }
+          } else if !saving, pendingRecovery == nil {
+            self.builder?.discardWorkout()
+            reset(suppressCurrent: suppressOnEnd || !ending)
+          }
           return
         }
         collecting = false
@@ -535,13 +513,16 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         if ending {
           let save = shouldSaveOnEnd
           await finalizeWorkout(builder, at: date, save: save)
-        } else if let save = state.recoveredStoppedDecision(for: observation, checkpointDecision: nil) {
-          ending = true
-          await finalizeStoppedRecovery(builder, at: date, save: save)
         } else {
-          saving = true
-          pendingRecovery = PendingStrengthRecovery(builder: builder, endDate: date, decision: nil)
-          schedulePendingRecoveryRefresh()
+          suppressOnEnd = true
+          if let save = state.recoveredStoppedDecision(for: observation, checkpointDecision: nil) {
+            ending = true
+            await finalizeStoppedRecovery(builder, at: date, save: save)
+          } else {
+            saving = true
+            pendingRecovery = PendingStrengthRecovery(builder: builder, endDate: date, decision: nil)
+            schedulePendingRecoveryRefresh()
+          }
         }
       default:
         break
@@ -553,6 +534,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     Task { @MainActor in
       guard session === workoutSession else { return }
       if !ending {
+        suppressOnEnd = true
         message = "Apple Health recording ended."
       }
     }
@@ -568,5 +550,44 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       guard collecting, let builder = self.builder else { return }
       refreshMetrics(from: builder)
     }
+  }
+}
+
+private extension StrengthWorkout {
+  func persistSuppression() {
+    UserDefaults.standard.set(state.suppressedWorkoutId, forKey: suppressedKey)
+  }
+
+  func refreshMetrics(from builder: HKLiveWorkoutBuilder) {
+    if let bpm = builder.statistics(for: heartRateType)?.mostRecentQuantity()?.doubleValue(for: bpmUnit) {
+      heartRate = Int(bpm.rounded())
+    }
+    if let kcal = builder.statistics(for: activeEnergyType)?.sumQuantity()?.doubleValue(for: .kilocalorie()) {
+      activeCalories = Int(kcal.rounded())
+    }
+  }
+
+  func loadCheckpoint() -> StrengthCheckpoint? {
+    guard let checkpointURL, let data = try? Data(contentsOf: checkpointURL) else { return nil }
+    return try? JSONDecoder().decode(StrengthCheckpoint.self, from: data)
+  }
+
+  func saveCheckpoint(workoutId: String, scope: String, decision: StrengthTerminalDecision? = nil) {
+    guard let startedAt, var url = checkpointURL else { return }
+    let value = StrengthCheckpoint(startedAt: startedAt, workoutId: workoutId, scope: scope, terminalDecision: decision)
+    guard let data = try? JSONEncoder().encode(value) else { return }
+    do {
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: url, options: .atomic)
+      var resourceValues = URLResourceValues()
+      resourceValues.isExcludedFromBackup = true
+      try url.setResourceValues(resourceValues)
+    } catch {
+      // Recording continues even if the checkpoint cannot be written.
+    }
+  }
+
+  func clearCheckpoint() {
+    if let checkpointURL { try? FileManager.default.removeItem(at: checkpointURL) }
   }
 }

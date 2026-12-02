@@ -1,4 +1,4 @@
-import type { Workout } from "./domain";
+import type { Settings, Workout } from "./domain";
 
 const defaultRestChoices = [30, 60, 90, 120, 180] as const;
 
@@ -35,11 +35,35 @@ export function suggestedRest(workout: Workout) {
   );
 }
 
+function prescribedRests(workout: Workout, settings?: Settings) {
+  if (!settings) return [];
+  const dayRoutine = settings.dayPlans?.[workout.date]?.routine;
+  const routines = [
+    ...(settings.extraSessions?.[workout.date] ?? []).flatMap((session) =>
+      session.type === "strength" &&
+      (session.id === workout.planSessionId ||
+        session.routine.id === workout.routineId)
+        ? [session.routine]
+        : [],
+    ),
+    ...(dayRoutine && dayRoutine.id === workout.routineId ? [dayRoutine] : []),
+    ...settings.routines.filter((routine) => routine.id === workout.routineId),
+  ];
+  return routines.flatMap((routine) =>
+    routine.exercises.map((exercise) => exercise.rest),
+  );
+}
+
 /** Rest lengths to choose from: common lengths, every prescribed rest and any kept session rests, shortest first. */
-export function restChoices(workout: Workout, extra: readonly number[] = []) {
+export function restChoices(
+  workout: Workout,
+  settings?: Settings,
+  extra: readonly number[] = [],
+) {
   return [
     ...new Set([
       ...defaultRestChoices,
+      ...prescribedRests(workout, settings),
       ...extra,
       ...workout.exercises.map((exercise) => exercise.prescription.rest),
     ]),

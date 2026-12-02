@@ -112,7 +112,7 @@ export function WorkoutEditor({
   const hasRemaining = hasRemainingSets(workout);
   const [manualRest, setManualRest] = useState(currentRest);
   const restDuration = hasRemaining ? currentRest : manualRest;
-  const restOptions = restChoices(workout, initialRests);
+  const restOptions = restChoices(workout, settings, initialRests);
   function setRest(restUntil: number | null, source?: string) {
     setNow(Date.now());
     const saved = inputs.commit({

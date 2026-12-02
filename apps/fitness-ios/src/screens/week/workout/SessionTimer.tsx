@@ -4,7 +4,7 @@ import { Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Pressable, View } from "react-native";
-import type { Workout } from "@bent/fitness-contracts/domain";
+import type { Settings, Workout } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration, remainingRest } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
 import { Notice } from "../../../ui/Layout";
@@ -163,10 +163,12 @@ export function SessionTimer({
 /** Rest duration and manual start controls in the scrolling workout body. */
 export function RestControls({
   workout,
+  settings,
   onRest,
   onRestLength,
 }: {
   workout: Workout;
+  settings: Settings;
   onRest: (restUntil: number) => void;
   onRestLength: (seconds: number) => void;
 }) {
@@ -175,7 +177,7 @@ export function RestControls({
   const hasRemaining = hasRemainingSets(workout);
   const [manualRest, setManualRest] = useState(currentRest);
   const restDuration = hasRemaining ? currentRest : manualRest;
-  const choices = restChoices(workout, initialRests);
+  const choices = restChoices(workout, settings, initialRests);
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
