@@ -415,6 +415,7 @@ export async function releaseVercel(
     journalPath,
     sha,
     recordsContract,
+    useWorkflowBuildSelection = false,
   },
   { vercel, qualify, checkout },
 ) {
@@ -600,6 +601,10 @@ export async function releaseVercel(
             name: app.project,
             project: config.projectId,
             target: "production",
+            // GitHub Actions compares against verified live production before staging.
+            ...(useWorkflowBuildSelection
+              ? { projectSettings: { commandForIgnoringBuildStep: "exit 1" } }
+              : {}),
             gitSource: {
               type: "github",
               repoId: finalProject.link.repoId,

@@ -1737,6 +1737,7 @@ async function runStagePhase(
         sha,
         journalPath: stageJournal,
         recordsContract,
+        useWorkflowBuildSelection: true,
       },
       { vercel, qualify, checkout },
     );
