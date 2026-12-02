@@ -8,7 +8,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { startHold } from "../src/screens/week/workout/hold";
-import { applyWatchCommand, createWatchSnapshot, watchSnapshot } from "../src/data/watch-workout";
+import { applyWatchCommand, createWatchSnapshot, runWatchRefresh, watchSnapshot } from "../src/data/watch-workout";
 import type { SyncState } from "../src/data/sync-engine";
 
 const scope = "015b773b-464e-440f-8337-af9c40020001";
@@ -474,4 +474,78 @@ test("unrelated queued saves do not rotate the Watch command identity", () => {
     now,
   );
   expect(withPendingMeal.identity).toBe(first.identity);
+});
+
+test("a delayed watch refresh that reconciles after the native reply deadline still delivers confirmation", async () => {
+  let resolveRefresh!: (value: boolean) => void;
+  let pending = true;
+  let published = 0;
+  const replies: Array<{ token: string; message: string | null; fresh: boolean }> = [];
+
+  const task = runWatchRefresh({
+    token: "tok-1",
+    active: () => true,
+    signedIn: () => true,
+    refresh: () =>
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => pending,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+
+  // Simulate the native 3.5s reply deadline expiring before cloud reconciliation completes.
+  pending = false;
+  resolveRefresh(true);
+  await task;
+
+  expect(published).toBe(1);
+  expect(replies).toEqual([{ token: "tok-1", message: null, fresh: true }]);
+
+  // A failed delayed reconciliation publishes locally without confirming the expired token.
+  replies.length = 0;
+  await runWatchRefresh({
+    token: "tok-2",
+    active: () => true,
+    signedIn: () => true,
+    refresh: async () => false,
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => false,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+  expect(published).toBe(2);
+  expect(replies).toEqual([]);
+
+  // A disposed connection never publishes or confirms a late refresh.
+  let active = true;
+  const disposed = runWatchRefresh({
+    token: "tok-3",
+    active: () => active,
+    signedIn: () => true,
+    refresh: () =>
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => false,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+  active = false;
+  resolveRefresh(true);
+  await disposed;
+  expect(published).toBe(2);
+  expect(replies).toEqual([]);
 });

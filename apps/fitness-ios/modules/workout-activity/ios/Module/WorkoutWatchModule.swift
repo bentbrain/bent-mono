@@ -47,8 +47,15 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   private struct PendingReply {
     let reply: ([String: Any]) -> Void
     let checkedWorkoutId: String?
+    let watchToken: String?
+  }
+  private struct ExpiredRefresh {
+    let checkedWorkoutId: String?
+    let watchToken: String?
+    let expiresAt: Date
   }
   private var pending: [String: PendingReply] = [:]
+  private var expiredRefreshes: [String: ExpiredRefresh] = [:]
   private var packet: [String: Any] = [:]
   private var snapshot = ""
   private var version = 0.0
@@ -242,19 +249,50 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     return (true, finishedAtMs)
   }
 
-  private func complete(_ token: String, message: String?, fresh: Bool = false) {
-    guard let entry = pending.removeValue(forKey: token) else { return }
+  private func confirmedPayload(checkedWorkoutId: String?, watchToken: String?) -> [String: Any] {
     var response = packet
-    response["fresh"] = fresh
-    if fresh, let workoutId = entry.checkedWorkoutId, let disposition = checkedWorkoutDisposition(workoutId) {
+    response["fresh"] = true
+    if let watchToken { response["watchToken"] = watchToken }
+    if let workoutId = checkedWorkoutId, let disposition = checkedWorkoutDisposition(workoutId) {
       response["checkedWorkoutId"] = workoutId
       response["checkedWorkoutFinished"] = disposition.finished
       if let finishedAtMs = disposition.finishedAtMs, finishedAtMs.isFinite {
         response["checkedWorkoutFinishedAt"] = finishedAtMs
       }
     }
-    if let message { response["error"] = message }
-    entry.reply(response)
+    return response
+  }
+
+  private func complete(_ token: String, message: String?, fresh: Bool = false, timedOut: Bool = false) {
+    let now = Date()
+    expiredRefreshes = expiredRefreshes.filter { $0.value.expiresAt > now }
+    if let entry = pending.removeValue(forKey: token) {
+      var response = fresh
+        ? confirmedPayload(checkedWorkoutId: entry.checkedWorkoutId, watchToken: entry.watchToken)
+        : packet
+      if !fresh {
+        response["fresh"] = false
+        if timedOut {
+          response["timedOut"] = true
+          if expiredRefreshes.count >= 16 { expiredRefreshes.removeAll() }
+          expiredRefreshes[token] = ExpiredRefresh(
+            checkedWorkoutId: entry.checkedWorkoutId,
+            watchToken: entry.watchToken,
+            expiresAt: now.addingTimeInterval(60)
+          )
+        }
+      }
+      if let message { response["error"] = message }
+      entry.reply(response)
+      return
+    }
+    guard fresh, message == nil, let expired = expiredRefreshes.removeValue(forKey: token),
+      WCSession.isSupported()
+    else { return }
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isReachable else { return }
+    let response = confirmedPayload(checkedWorkoutId: expired.checkedWorkoutId, watchToken: expired.watchToken)
+    session.sendMessage(response, replyHandler: nil, errorHandler: nil)
   }
 
   private func sendContext() {
@@ -341,10 +379,15 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       let checkedWorkoutId = refresh
         ? (message["workoutId"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 128 ? $0 : nil }
         : nil
-      self.pending[token] = PendingReply(reply: replyHandler, checkedWorkoutId: checkedWorkoutId)
+      let watchToken = refresh
+        ? (message["watchToken"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 128 ? $0 : nil }
+        : nil
+      self.pending[token] = PendingReply(
+        reply: replyHandler, checkedWorkoutId: checkedWorkoutId, watchToken: watchToken
+      )
       listener(token, refresh ? nil : request)
       self.queue.asyncAfter(deadline: .now() + (refresh ? 3.5 : 4)) {
-        self.complete(token, message: refresh ? nil : self.unavailable)
+        self.complete(token, message: refresh ? nil : self.unavailable, timedOut: refresh)
       }
     }
   }

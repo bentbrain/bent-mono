@@ -6,7 +6,7 @@ import { subscribeToHolds, workoutHold } from "../screens/week/workout/HoldTimer
 import { workoutInputKeys, workoutRestKey } from "../screens/week/workout/inputs";
 import { drafts } from "./storage";
 import type { SyncEngine } from "./sync-engine";
-import { applyWatchCommand, createWatchSnapshot } from "./watch-workout";
+import { applyWatchCommand, createWatchSnapshot, runWatchRefresh } from "./watch-workout";
 
 const signedOut = JSON.stringify({ version: 1, title: "Open Fitness on iPhone" });
 
@@ -39,23 +39,15 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
   const commands = native.addListener("onCommand", ({ token, request }) => {
     if (!active) return;
     if (request == null) {
-      if (!signedIn()) {
-        publish();
-        native.reply(token, null, true);
-        return;
-      }
-      void engine.refresh().then(
-        (reconciled) => {
-          if (!active || !signedIn()) return;
-          publish();
-          if (native.isPending(token)) native.reply(token, null, reconciled);
-        },
-        () => {
-          if (!active || !signedIn()) return;
-          publish();
-          if (native.isPending(token)) native.reply(token, null, false);
-        },
-      );
+      void runWatchRefresh({
+        token,
+        active: () => active,
+        signedIn,
+        refresh: () => engine.refresh(),
+        publish,
+        isPending: (id) => native.isPending(id),
+        reply: (id, message, fresh) => native.reply(id, message, fresh),
+      });
       return;
     }
     if (!native.isPending(token)) return;

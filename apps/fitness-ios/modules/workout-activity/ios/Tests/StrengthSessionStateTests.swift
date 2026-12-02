@@ -477,4 +477,28 @@ final class StrengthSessionStateTests: XCTestCase {
       StoppedRecoveryDecision(save: true, suppressRestart: true)
     )
   }
+
+  func testWatchRefreshTrackerAcceptsLatePushOnlyInSameEpoch() {
+    var tracker = WatchRefreshTracker()
+    let epoch = tracker.beginRefresh(token: "tok-1")
+    XCTAssertEqual(epoch, 0)
+
+    // Timed-out direct reply keeps token alive for the delayed iPhone confirmation push.
+    tracker.completeDirectReply(token: "tok-1", keepForLatePush: true)
+    XCTAssertTrue(tracker.acceptLatePush(token: "tok-1"))
+    // Consumed token cannot confirm twice.
+    XCTAssertFalse(tracker.acceptLatePush(token: "tok-1"))
+
+    // Non-timeout direct reply removes the token immediately.
+    _ = tracker.beginRefresh(token: "tok-2")
+    tracker.completeDirectReply(token: "tok-2", keepForLatePush: false)
+    XCTAssertFalse(tracker.acceptLatePush(token: "tok-2"))
+
+    // Epoch invalidation (reachability loss or re-foreground) rejects delayed pushes from earlier epochs.
+    _ = tracker.beginRefresh(token: "tok-3")
+    tracker.completeDirectReply(token: "tok-3", keepForLatePush: true)
+    tracker.invalidate()
+    XCTAssertEqual(tracker.epoch, 1)
+    XCTAssertFalse(tracker.acceptLatePush(token: "tok-3"))
+  }
 }

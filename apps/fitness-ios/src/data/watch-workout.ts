@@ -278,6 +278,43 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
   };
 }
 
+/**
+ * Runs a Watch refresh request and notifies the native bridge when cloud
+ * reconciliation succeeds even after the initial WatchConnectivity reply timed
+ * out, so the bridge can push confirmation to the current Watch session.
+ */
+export function runWatchRefresh(options: {
+  token: string;
+  active: () => boolean;
+  signedIn: () => boolean;
+  refresh: () => Promise<boolean>;
+  publish: () => void;
+  isPending: (token: string) => boolean;
+  reply: (token: string, message: string | null, fresh: boolean) => void;
+}) {
+  if (!options.signedIn()) {
+    options.publish();
+    options.reply(options.token, null, true);
+    return Promise.resolve();
+  }
+  return options.refresh().then(
+    (reconciled) => {
+      if (!options.active() || !options.signedIn()) return;
+      options.publish();
+      if (options.isPending(options.token) || reconciled) {
+        options.reply(options.token, null, reconciled);
+      }
+    },
+    () => {
+      if (!options.active() || !options.signedIn()) return;
+      options.publish();
+      if (options.isPending(options.token)) {
+        options.reply(options.token, null, false);
+      }
+    },
+  );
+}
+
 const changed = "Workout changed. Check the current set and try again.";
 
 /** Applies one wrist action to the same record and queue the iPhone logger uses. */

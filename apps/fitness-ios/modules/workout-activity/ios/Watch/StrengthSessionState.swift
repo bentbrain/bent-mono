@@ -64,6 +64,34 @@ final class WatchSessionCoordinator {
   }
 }
 
+/// Tracks Watch refresh tokens within the current freshness epoch so a delayed
+/// iPhone reconciliation push can confirm the session without letting stale
+/// pushes across reachability loss or re-foregrounding confirm a newer epoch.
+struct WatchRefreshTracker: Equatable, Sendable {
+  private(set) var epoch = 0
+  private var tokens: [String: Int] = [:]
+
+  mutating func beginRefresh(token: String) -> Int {
+    if tokens.count >= 16 { tokens.removeAll() }
+    tokens[token] = epoch
+    return epoch
+  }
+
+  mutating func completeDirectReply(token: String, keepForLatePush: Bool) {
+    if !keepForLatePush { tokens.removeValue(forKey: token) }
+  }
+
+  mutating func acceptLatePush(token: String?) -> Bool {
+    guard let token, let tokenEpoch = tokens.removeValue(forKey: token) else { return false }
+    return tokenEpoch == epoch
+  }
+
+  mutating func invalidate() {
+    epoch += 1
+    tokens.removeAll()
+  }
+}
+
 enum StrengthTerminalDecision: String, Codable, Equatable, Sendable {
   case save
   case discard

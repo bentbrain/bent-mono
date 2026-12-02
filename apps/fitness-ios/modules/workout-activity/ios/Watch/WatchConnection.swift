@@ -41,7 +41,8 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
 
   private var showCommandErrors = true
   private var confirmedFresh = false
-  private var freshnessEpoch = 0
+  private var refreshTracker = WatchRefreshTracker()
+  private var freshnessEpoch: Int { refreshTracker.epoch }
   private var sequence = 0.0
   private var retry: WorkoutRequest?
   private var refreshing = false
@@ -59,10 +60,22 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func invalidateFreshness() {
-    freshnessEpoch += 1
+    refreshTracker.invalidate()
     confirmedFresh = false
     guard delivery.freshness != .cached || delivery.checkedDisposition != nil else { return }
     delivery = SnapshotDelivery(snapshot: delivery.snapshot, freshness: .cached, checkedDisposition: nil)
+  }
+
+  private static func disposition(from fields: [String: Any]) -> WorkoutDisposition? {
+    (fields["checkedWorkoutId"] as? String).flatMap { id in
+      (fields["checkedWorkoutFinished"] as? Bool).map {
+        WorkoutDisposition(
+          workoutId: id,
+          finished: $0,
+          finishedAtMs: (fields["checkedWorkoutFinishedAt"] as? NSNumber)?.doubleValue
+        )
+      }
+    }
   }
 
   private func apply(
@@ -171,10 +184,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       return await fetchFreshSnapshot(workoutId: workoutId)
     }
     refreshing = true
-    let epoch = freshnessEpoch
+    let watchToken = UUID().uuidString
+    let epoch = refreshTracker.beginRefresh(token: watchToken)
     refreshingEpoch = epoch
     refreshingWorkoutId = workoutId
-    var payload: [String: Any] = ["refresh": true]
+    var payload: [String: Any] = ["refresh": true, "watchToken": watchToken]
     if let workoutId { payload["workoutId"] = workoutId }
     return await withCheckedContinuation { continuation in
       refreshWaiters.append { continuation.resume(returning: $0) }
@@ -183,25 +197,21 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         replyHandler: { [weak self] fields in
           let packet = PhonePacket(fields)
           let explicitFresh = fields["fresh"] as? Bool
-          let checked: WorkoutDisposition? =
-            (fields["checkedWorkoutId"] as? String).flatMap { id in
-              (fields["checkedWorkoutFinished"] as? Bool).map {
-                WorkoutDisposition(
-                  workoutId: id,
-                  finished: $0,
-                  finishedAtMs: (fields["checkedWorkoutFinishedAt"] as? NSNumber)?.doubleValue
-                )
-              }
-            }
+          let timedOut = fields["timedOut"] as? Bool == true
+          let checked = Self.disposition(from: fields)
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
             self.refreshingWorkoutId = nil
+            let sameEpoch = epoch == self.freshnessEpoch
             let freshness: SnapshotFreshness =
-              epoch == self.freshnessEpoch
-              ? self.replyFreshness(for: packet, explicitFresh: explicitFresh)
-              : .cached
-            self.apply(packet, freshness: freshness, checkedDisposition: freshness == .confirmed ? checked : nil)
+              sameEpoch ? self.replyFreshness(for: packet, explicitFresh: explicitFresh) : .cached
+            self.refreshTracker.completeDirectReply(
+              token: watchToken, keepForLatePush: sameEpoch && timedOut && freshness == .cached
+            )
+            if !(timedOut && sameEpoch && self.confirmedFresh && packet.sequence <= self.sequence) {
+              self.apply(packet, freshness: freshness, checkedDisposition: freshness == .confirmed ? checked : nil)
+            }
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
             for waiter in waiters { waiter(freshness != .cached) }
@@ -212,6 +222,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
             guard let self else { return }
             self.refreshing = false
             self.refreshingWorkoutId = nil
+            self.refreshTracker.completeDirectReply(token: watchToken, keepForLatePush: false)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
             for waiter in waiters { waiter(false) }
@@ -297,6 +308,20 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         refresh()
       } else {
         invalidateFreshness()
+      }
+    }
+  }
+
+  nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+    let packet = PhonePacket(message)
+    let explicitFresh = message["fresh"] as? Bool == true
+    let watchToken = message["watchToken"] as? String
+    let checked = Self.disposition(from: message)
+    Task { @MainActor in
+      if explicitFresh, packet.error == nil, refreshTracker.acceptLatePush(token: watchToken) {
+        apply(packet, freshness: .confirmed, checkedDisposition: checked)
+      } else {
+        apply(packet, freshness: confirmedFresh ? .confirmed : .cached)
       }
     }
   }
