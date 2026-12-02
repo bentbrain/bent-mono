@@ -204,12 +204,13 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   }
 
   func reply(_ token: String, message: String?) {
-    queue.async { self.complete(token, message: message) }
+    queue.async { self.complete(token, message: message, fresh: true) }
   }
 
-  private func complete(_ token: String, message: String?) {
+  private func complete(_ token: String, message: String?, fresh: Bool = false) {
     guard let callback = pending.removeValue(forKey: token) else { return }
     var response = packet
+    if fresh { response["fresh"] = true }
     if let message { response["error"] = message }
     callback(response)
   }

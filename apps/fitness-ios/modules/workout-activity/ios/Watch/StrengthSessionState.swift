@@ -124,10 +124,13 @@ struct StrengthSessionState: Equatable, Sendable {
   /// Links a recovered session that lacked a checkpoint to the active workout,
   /// and refreshes the scope if the iPhone app restarted during the same workout.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
-    if let suppressed = suppressedWorkoutId,
-      let observation,
-      observation.scope == nil || (observation.isReady && observation.workoutId != suppressed) {
-      suppressedWorkoutId = nil
+    if let suppressed = suppressedWorkoutId, let observation {
+      let signedOut = observation.scope == nil
+      let startedOther = observation.workoutId != nil && observation.workoutId != suppressed
+      let confirmedFinished = observation.finishedWorkoutIds?.contains(suppressed) == true
+      if signedOut || startedOther || confirmedFinished {
+        suppressedWorkoutId = nil
+      }
     }
     guard hasSession, let scope = observation?.scope, let workoutId = observation?.workoutId else { return }
     if activeWorkoutId == nil {
@@ -198,13 +201,14 @@ struct StrengthSessionState: Equatable, Sendable {
     if observation.scope == nil {
       return false
     }
+    guard observation.isReady else { return nil }
     if let activeWorkoutId {
-      if observation.isReady, observation.workoutId != activeWorkoutId {
+      if observation.workoutId != activeWorkoutId {
         return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
       }
       return hasFreshSnapshot ? true : nil
     }
-    if observation.isReady, observation.workoutId == nil {
+    if observation.workoutId == nil {
       return true
     }
     return hasFreshSnapshot ? true : nil

@@ -133,7 +133,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
-            let received = packet.snapshot != nil
+            let received = packet.snapshot != nil && (fields["fresh"] as? Bool == true)
             self.apply(packet)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()

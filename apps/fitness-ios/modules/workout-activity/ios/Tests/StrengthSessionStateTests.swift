@@ -106,12 +106,19 @@ final class StrengthSessionStateTests: XCTestCase {
 
   func testPersistedSuppressionPreventsAutoRestartUntilManualRetryOrWorkoutEnds() {
     var state = StrengthSessionState(suppressedWorkoutId: workout1)
+    let staleIdle = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    )
     let active1 = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
     )
     let active2 = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1], isReady: true
     )
+
+    // A stale cached idle snapshot must not erase suppression before workout1 arrives.
+    state.syncIdentity(from: staleIdle)
+    XCTAssertEqual(state.suppressedWorkoutId, workout1)
 
     state.syncIdentity(from: active1)
     XCTAssertEqual(state.action(for: active1, isForeground: true, sessionBusy: false), .none)
@@ -194,6 +201,9 @@ final class StrengthSessionStateTests: XCTestCase {
     let discarded = StrengthSnapshotObservation(
       scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
     )
+    let loading = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
     let signedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
     )
@@ -208,8 +218,9 @@ final class StrengthSessionStateTests: XCTestCase {
       true
     )
 
-    // Absent or stale active snapshot waits until phone responds freshly.
+    // Absent, loading, or stale active snapshots wait until phone responds freshly with ready state.
     XCTAssertNil(state.recoveredStoppedDecision(for: nil, checkpointDecision: nil, hasFreshSnapshot: false))
+    XCTAssertNil(state.recoveredStoppedDecision(for: loading, checkpointDecision: nil, hasFreshSnapshot: true))
     XCTAssertNil(state.recoveredStoppedDecision(for: active, checkpointDecision: nil, hasFreshSnapshot: false))
     XCTAssertEqual(
       state.recoveredStoppedDecision(for: active, checkpointDecision: nil, hasFreshSnapshot: true),

@@ -60,8 +60,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var shouldSaveOnEnd = true
   private var suppressOnEnd = false
   private var watchForeground = false
+  private struct PendingRecovery {
+    let builder: HKLiveWorkoutBuilder
+    let endDate: Date
+    let decision: StrengthTerminalDecision?
+  }
+
   private var observation: StrengthSnapshotObservation?
-  private var pendingRecovery: (builder: HKLiveWorkoutBuilder, endDate: Date, decision: StrengthTerminalDecision?)?
+  private var pendingRecovery: PendingRecovery?
   private var snapshotSubscription: AnyCancellable?
   private var reachableSubscription: AnyCancellable?
 
@@ -198,7 +204,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         await finalizeWorkout(live, at: endDate, save: save)
       } else {
         saving = true
-        pendingRecovery = (live, endDate, saved?.terminalDecision)
+        pendingRecovery = PendingRecovery(builder: live, endDate: endDate, decision: saved?.terminalDecision)
         Task { await resolvePendingRecoveryFromPhone() }
       }
       return
@@ -428,7 +434,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       guard session === workoutSession else { return }
       switch toState {
       case .running:
-        recording = true
+        if collecting { recording = true }
       case .stopped, .ended:
         guard collecting, let builder else {
           if !saving, pendingRecovery == nil { reset(suppressCurrent: suppressOnEnd) }
