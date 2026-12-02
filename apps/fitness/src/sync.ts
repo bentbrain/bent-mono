@@ -13,6 +13,7 @@ import type {
   RecordEntry,
   SaveResult,
 } from "@bent/fitness-contracts/domain";
+import { weekActivityConflict } from "@bent/fitness-contracts/week";
 import { pageOutdatedMessage } from "./page-outdated";
 /**
  * A queued change and when it was queued. `acknowledgedAt` is when Fitness
@@ -379,7 +380,9 @@ export function useSync(owner: string, transport: Transport) {
               conflictId.current = item.request.id;
               setConflict(result);
               setError(
-                "This record changed on another device. Review both versions before continuing.",
+                result.reason === weekActivityConflict.reason
+                  ? weekActivityConflict.message
+                  : "This record changed on another device. Review both versions before continuing.",
               );
               return "conflict";
             }

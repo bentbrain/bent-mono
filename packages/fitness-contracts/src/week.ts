@@ -304,6 +304,71 @@ function sameSessions(a: ScheduledSession[], b: ScheduledSession[]) {
   );
 }
 
+/** Changed added-session lists on dates with a saved override. */
+function changedExtras(
+  extras: Settings["extraSessions"],
+  other: Settings["extraSessions"],
+  dated: NonNullable<Settings["dayPlans"]>,
+) {
+  return Object.entries(extras ?? {}).filter(
+    ([day, sessions]) => dated[day] && !sameData(sessions, other?.[day]),
+  );
+}
+
+/** Which days would gain or lose sessions in a reorganisation. */
+export function movedWeekDays(before: Settings, after: Settings) {
+  const {
+    dayPlans: beforeDays,
+    extraSessions: beforeExtras,
+    ...beforeSettings
+  } = before;
+  const {
+    dayPlans: afterDays,
+    extraSessions: afterExtras,
+    ...afterSettings
+  } = after;
+  if (!afterDays || !sameData(beforeSettings, afterSettings)) return [];
+  // Reset can remove overrides. A rearrangement sets the new dated plans.
+  const changed = Object.entries(afterDays).flatMap(([day, plan]) =>
+    !sameData(beforeDays?.[day], plan) &&
+    !samePlan(scheduled(before, day), scheduled(after, day))
+      ? [day]
+      : [],
+  );
+  // A reorganisation moves each day's whole list and writes an override
+  // on both days. Reset clears those overrides while keeping recorded
+  // sessions. IDs can recur on different dates, so match full lists.
+  const removed = changedExtras(beforeExtras, afterExtras, afterDays);
+  const added = changedExtras(afterExtras, beforeExtras, afterDays);
+  const changes = new Set(changed);
+  const additionsById = new Map<string, typeof added>();
+  for (const [day, sessions] of added) {
+    const first = sessions[0];
+    if (!first) continue;
+    const matches = additionsById.get(first.id) ?? [];
+    matches.push([day, sessions]);
+    additionsById.set(first.id, matches);
+  }
+  for (const [source, sessions] of removed) {
+    const first = sessions[0];
+    if (!first) continue;
+    for (const [target, next] of additionsById.get(first.id) ?? []) {
+      if (source !== target && sameData(sessions, next)) {
+        changes.add(source);
+        changes.add(target);
+      }
+    }
+  }
+  return [...changes];
+}
+
+const dayActivityChanged =
+  "A session was recorded or started on one of these days.";
+export const weekActivityConflict = {
+  reason: "week_activity",
+  message: `${dayActivityChanged} Use the cloud version, then reopen the editor to see the updated plan.`,
+};
+
 /**
  * The fewest swaps that turn `start` into `goal`, as pairs of positions.
  * Each value names a session; a week has at most seven open days, so a
@@ -470,8 +535,7 @@ export function planWeek(
   const open = days.flatMap((day, index) =>
     lockedDay(day, today, records) ? [] : [index],
   );
-  const recorded =
-    "A session was recorded or started on one of these days. Close this sheet and reopen it to see the current week.";
+  const recorded = `${dayActivityChanged} Close this sheet and reopen it to see the current week.`;
   if (
     current.some((key, index) => !open.includes(index) && key !== wanted[index])
   )

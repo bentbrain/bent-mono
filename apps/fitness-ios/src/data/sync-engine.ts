@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { acknowledgedRecords, mutationSchema, recordSchema, settingsId } from "@bent/fitness-contracts/domain";
 import type { Entity, Mutation, RecordEntry, SaveResult, Settings } from "@bent/fitness-contracts/domain";
+import { weekActivityConflict } from "@bent/fitness-contracts/week";
 
 /**
  * The account's records on this iPhone, kept in step with Fitness.
@@ -303,7 +304,10 @@ export class SyncEngine {
           this.conflictId = item.request.id;
           this.emit({
             conflict: result,
-            error: "This record changed on another device. Review both versions before continuing.",
+            error:
+              result.reason === weekActivityConflict.reason
+                ? weekActivityConflict.message
+                : "This record changed on another device. Review both versions before continuing.",
           });
           break;
         }

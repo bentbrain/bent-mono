@@ -9,9 +9,16 @@ import {
   createWorkout,
   defaultSettings,
   localDate,
+  mondayOf,
+  reorganiseDays,
   settingsId,
 } from "@bent/fitness-contracts/domain";
-import type { Mutation, Workout } from "@bent/fitness-contracts/domain";
+import { resetWeek } from "@bent/fitness-contracts/week";
+import type {
+  Mutation,
+  Settings,
+  Workout,
+} from "@bent/fitness-contracts/domain";
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
   throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
@@ -26,7 +33,8 @@ beforeAll(async () => {
 const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
-  ownerD = "integration:" + crypto.randomUUID();
+  ownerD = "integration:" + crypto.randomUUID(),
+  ownerE = "integration:" + crypto.randomUUID();
 
 test.skipIf(!configured)(
   "serialises changes to a planned session with the result it is linked to",
@@ -142,12 +150,197 @@ test.skipIf(!configured)(
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of [ownerA, ownerB, ownerC, ownerD]) {
+  for (const owner of [ownerA, ownerB, ownerC, ownerD, ownerE]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
   }
 });
+
+test.skipIf(!configured)(
+  "week reordering refuses a planned day that gained activity after it was opened",
+  async () => {
+    const today = localDate("UTC");
+    const first = today === mondayOf(today) ? today : addDays(today, -1);
+    const second = addDays(first, 1);
+    const settings: Settings = {
+      ...defaultSettings(addDays(today, -28), "UTC"),
+      dayPlans: {
+        [first]: { type: "run", routine: null },
+        [second]: { type: "rest", routine: null },
+      },
+    };
+    expect((await write(ownerE, settingsId, 0, settings)).status).toBe("saved");
+    const proposed = reorganiseDays(settings, first, second, first, []);
+
+    const run = await write(ownerE, crypto.randomUUID(), 0, {
+      kind: "run",
+      date: first,
+      minutes: 20,
+      distanceKm: 3,
+      notes: "",
+    });
+    expect(run.status).toBe("saved");
+    expect(await write(ownerE, settingsId, 1, proposed)).toMatchObject({
+      status: "conflict",
+      reason: "week_activity",
+      current: { id: settingsId, revision: 1, data: settings },
+    });
+    expect(await loadRecords(ownerE)).toContainEqual(
+      expect.objectContaining({ id: settingsId, revision: 1, data: settings }),
+    );
+    const changedUnits: Settings = { ...settings, units: "lb" };
+    expect((await write(ownerE, settingsId, 1, changedUnits)).status).toBe(
+      "saved",
+    );
+    const reset = { ...changedUnits, dayPlans: {} };
+    expect((await write(ownerE, settingsId, 2, reset)).status).toBe("saved");
+  },
+);
+test.skipIf(!configured).each([
+  ["with an empty destination", "empty"],
+  ["with the same session ID on both dates", "reused"],
+  ["with the same sessions in different orders", "order"],
+] as const)(
+  "week reordering refuses moving an added session off a day that gained activity %s",
+  async (_case, variant) => {
+    const normal = database();
+    const isolated = isolatedSchema("fitness_week_activity", {
+      database: true,
+    });
+    await isolated.create();
+    try {
+      await applySchema(database());
+      await raiseStored(new Pool(isolated.pool(), isolated.schema), 7, null);
+      const first = mondayOf(localDate("UTC"));
+      const second = addDays(first, 1);
+      const extra = { id: crypto.randomUUID(), type: "run" as const };
+      const defaults = defaultSettings(addDays(first, -28), "UTC");
+      const routine = defaults.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const strength = {
+        id: crypto.randomUUID(),
+        type: "strength" as const,
+        routine,
+      };
+      const firstSessions = variant === "order" ? [extra, strength] : [extra];
+      const secondSessions =
+        variant === "order"
+          ? [strength, extra]
+          : variant === "reused"
+            ? [{ ...strength, id: extra.id }]
+            : undefined;
+      const settings: Settings = {
+        ...defaults,
+        dayPlans: {
+          [first]: { type: "rest", routine: null },
+          [second]: { type: "rest", routine: null },
+        },
+        extraSessions: {
+          [first]: firstSessions,
+          ...(secondSessions ? { [second]: secondSessions } : {}),
+        },
+      };
+      expect((await write(ownerE, settingsId, 0, settings)).status).toBe(
+        "saved",
+      );
+      const proposed = reorganiseDays(settings, first, second, first, []);
+      const run = await write(ownerE, crypto.randomUUID(), 0, {
+        kind: "run",
+        date: first,
+        minutes: 20,
+        distanceKm: 3,
+        notes: "",
+      });
+      expect(run.status).toBe("saved");
+      expect(await write(ownerE, settingsId, 1, proposed)).toMatchObject({
+        status: "conflict",
+        reason: "week_activity",
+        current: { id: settingsId, revision: 1, data: settings },
+      });
+      const addedOnSameDay = {
+        ...settings,
+        extraSessions: {
+          ...settings.extraSessions,
+          [first]: [...firstSessions, { ...extra, id: crypto.randomUUID() }],
+        },
+      };
+      expect((await write(ownerE, settingsId, 1, addedOnSameDay)).status).toBe(
+        "saved",
+      );
+    } finally {
+      await isolated.drop();
+      setDatabaseForTests(normal);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "reset week retains the recorded session when its ID also appeared on another day",
+  async () => {
+    const normal = database();
+    const isolated = isolatedSchema("fitness_week_reset", { database: true });
+    await isolated.create();
+    try {
+      await applySchema(database());
+      await raiseStored(new Pool(isolated.pool(), isolated.schema), 7, null);
+      const first = mondayOf(localDate("UTC"));
+      const second = addDays(first, 1);
+      const defaults = defaultSettings(addDays(first, -28), "UTC");
+      const routine = defaults.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const extra = { id: crypto.randomUUID(), type: "run" as const };
+      const settings: Settings = {
+        ...defaults,
+        dayPlans: {
+          [first]: { type: "rest", routine: null },
+          [second]: { type: "rest", routine: null },
+        },
+        extraSessions: {
+          [first]: [extra],
+          [second]: [
+            extra,
+            { id: crypto.randomUUID(), type: "strength", routine },
+          ],
+        },
+      };
+      expect((await write(ownerE, settingsId, 0, settings)).status).toBe(
+        "saved",
+      );
+      const staleSwap = reorganiseDays(settings, first, second, first, []);
+      expect(
+        (
+          await write(ownerE, crypto.randomUUID(), 0, {
+            kind: "run",
+            date: second,
+            minutes: 20,
+            distanceKm: 3,
+            notes: "",
+            planSessionId: extra.id,
+          })
+        ).status,
+      ).toBe("saved");
+      expect(await write(ownerE, settingsId, 1, staleSwap)).toMatchObject({
+        status: "conflict",
+        reason: "week_activity",
+      });
+      const reset = resetWeek(
+        settings,
+        [first, second],
+        await loadRecords(ownerE),
+      );
+      expect(reset.extraSessions).toEqual({ [second]: [extra] });
+      expect(await write(ownerE, settingsId, 1, reset)).toMatchObject({
+        status: "saved",
+        record: { revision: 2, data: reset },
+      });
+    } finally {
+      await isolated.drop();
+      setDatabaseForTests(normal);
+    }
+  },
+);
+
 test.skipIf(!configured)(
   "real Postgres isolates owners, deduplicates retries, rejects stale writes and preserves deletion revisions",
   async () => {

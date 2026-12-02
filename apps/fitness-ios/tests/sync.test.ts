@@ -261,6 +261,29 @@ describe("sync engine", () => {
     expect([...fitness.records.values()].filter((r) => r.data.kind === "meal")).toHaveLength(1);
   });
 
+  test("a week conflict explains how to retry the change after loading cloud settings", async () => {
+    const fitness = fakeFitness([settingsRecord]);
+    fitness.transport.save = async () => ({
+      status: "conflict",
+      current: settingsRecord,
+      reason: "week_activity",
+    });
+    const engine = new SyncEngine({ owner, transport: fitness.transport, storage: memoryStorage().storage });
+    await engine.start();
+    expect(engine.put({ ...settings, dayPlans: { "2026-11-20": { type: "run", routine: null } } }, settingsId)).toBe(
+      true,
+    );
+    await engine.flush();
+    expect(engine.getState()).toMatchObject({
+      conflict: { reason: "week_activity" },
+      error:
+        "A session was recorded or started on one of these days. Use the cloud version, then reopen the editor to see the updated plan.",
+      pending: 1,
+    });
+    await engine.useCloud();
+    expect(engine.getState()).toMatchObject({ conflict: null, pending: 0, settings });
+  });
+
   test("refuses a stale editor and an invalid change without queueing", async () => {
     const fitness = fakeFitness([settingsRecord]);
     const device = memoryStorage();

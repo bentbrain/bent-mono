@@ -528,6 +528,7 @@ export const resultSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("conflict"),
     current: recordSchema.nullable(),
+    reason: z.string().optional(),
     contract: z.number().int().positive().optional(),
   }),
 ]);
