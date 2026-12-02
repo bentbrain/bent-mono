@@ -74,11 +74,21 @@ bun run test:browser
 
 Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. `test`, `test:integration` and `fixtures:wire` stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change, and needs the same database variable.
 
-Release Fitness through GitHub Actions. For a schema change, run **Deploy Fitness Database** on `main` with `operation` set to `migrate` and the full qualified commit SHA. The workflow proves the live site reads the database and schema it will migrate, then applies `schema.sql` in one transaction. Run or resume **Deploy Vercel** for Fitness after the migration so it can qualify the staged website. See the [repository release instructions](../../README.md#releases).
+When Fitness inputs change on `main`, the enabled **Deploy Vercel** workflow stages the website after **Quality** passes and promotes it after runtime checks pass. Those checks cover the home page, `/api/contract`, the OAuth issuer, the production iPhone OAuth client and an unlisted client, and access controls on `/api/export` and `/api/app/illustration-reports`. The production issuer and client must match `FITNESS_OAUTH_ISSUER` and `FITNESS_OAUTH_CLIENT_ID` in EAS. See the [repository release instructions](../../README.md#releases).
+
+For a schema change, run **Deploy Fitness Database** on `main` with `operation` set to `migrate` and the full qualified commit SHA. The workflow proves the live site reads the database and schema it will migrate, then applies `schema.sql` in one transaction. Run or resume **Deploy Vercel** for Fitness after the migration so it can qualify the staged website.
 
 Configure `fitness-database-production` with `main` as the allowed deployment branch and a required reviewer. Store the production database owner connection as the environment secret `FITNESS_DATABASE_OWNER_URL`. Set the environment variable `FITNESS_DATABASE_SCHEMA` to the schema production uses if it differs from `public`. The owner role needs ownership of Fitness's tables and contract objects, with `USAGE` and `CREATE` on the schema and the read, write, trigger and function execution privileges needed by the migration and raise.
 
-A runtime role that doesn't own the tables needs `USAGE` on Fitness's schema, `SELECT` and `UPDATE` on `fitness_records_contract`, `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`, `SELECT` on `fitness_account_deletions` and `fitness_pending_clerk_deletions`, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`. `/api/contract` answers `503` until the runtime grants and schema are ready. Send an illustration report and download an export from the staged website during qualification, then release that website before a TestFlight build that uses its APIs.
+A runtime role that doesn't own the tables needs these grants for website qualification:
+
+- `USAGE` on the Fitness schema.
+- `SELECT` and `UPDATE` on `fitness_records_contract` so reads can lock the row with `FOR SHARE`.
+- `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts` and `fitness_illustration_reports`.
+- `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
+- `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`.
+
+`/api/contract` answers `503` until the runtime grants and schema are ready. During manual qualification, send an illustration report and download an export from the staged website. Release the website before a TestFlight build that uses its APIs.
 
 ### Account deletion database grants
 

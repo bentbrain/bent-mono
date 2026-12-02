@@ -113,7 +113,12 @@ function fixture(change = () => {}) {
       return { accepted: true };
     }
     if (path.startsWith("/v9/")) return structuredClone(state.project);
-    if (path.startsWith("/v13/")) return structuredClone(state.deployment);
+    if (path.startsWith("/v13/")) {
+      const deploymentId = path.split("/")[3].split("?")[0];
+      return structuredClone(
+        state.priorDeployments?.[deploymentId] ?? state.deployment,
+      );
+    }
     if (path.includes("check-runs"))
       return { runs: structuredClone(state.runs) };
     if (path.includes("/checks"))
@@ -933,5 +938,175 @@ test("the Fitness records contract comes from the checkout's source", async () =
     assert.equal(Number.isSafeInteger(await fitnessRecordsContract()), true);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("accepts Monorepo Quality deployment-alias check name and returns staged deployment ID", async () => {
+  await trial(
+    "stage",
+    (state) => {
+      state.definitions[0].name = "Monorepo Quality deployment-alias";
+    },
+    async (f, options) => {
+      const result = await releaseVercel(options, {
+        ...f,
+        vercel: async (path, method = "GET", body) =>
+          method === "POST"
+            ? (f.state.posts.push({ path, body }), { id: "dpl_stagedNew" })
+            : f.vercel(path, method, body),
+      });
+      assert.equal(result.status, "accepted-readback-required");
+      assert.equal(result.stagedDeploymentId, "dpl_stagedNew");
+    },
+  );
+});
+
+test("reads rollbackInfo=true and accepts Vercel succeeded lastAliasRequest status", async () => {
+  const projectPaths = [];
+  await trial(
+    "stage",
+    (state) => {
+      state.project.lastAliasRequest = {
+        jobStatus: "succeeded",
+        type: "promote",
+      };
+    },
+    async (f, options) => {
+      const result = await releaseVercel(options, {
+        ...f,
+        vercel: async (path, method = "GET", body) => {
+          if (path.startsWith("/v9/")) projectPaths.push(path);
+          return f.vercel(path, method, body);
+        },
+      });
+      assert.equal(result.status, "accepted-readback-required");
+      assert.equal(projectPaths.length >= 2, true);
+      assert.equal(
+        projectPaths.every((p) => p.includes("rollbackInfo=true")),
+        true,
+      );
+    },
+  );
+});
+
+test("vercelApi rejects malformed JSON with a fixed message without echoing provider body text", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalToken = process.env.VERCEL_TOKEN;
+  const originalOrg = process.env.VERCEL_ORG_ID;
+  process.env.VERCEL_TOKEN = "token_fixture";
+  process.env.VERCEL_ORG_ID = "team_fixture";
+  globalThis.fetch = async () =>
+    new Response("{PRIVATE_BODY_FRAGMENT", { status: 200 });
+  try {
+    await assert.rejects(vercelApi("/v9/projects/prj_fixture"), (error) => {
+      assert.equal(error.message, "Vercel returned an unreadable response.");
+      assert.equal(error.message.includes("PRIVATE_BODY_FRAGMENT"), false);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.VERCEL_TOKEN;
+    else process.env.VERCEL_TOKEN = originalToken;
+    if (originalOrg === undefined) delete process.env.VERCEL_ORG_ID;
+    else process.env.VERCEL_ORG_ID = originalOrg;
+  }
+});
+
+test("first release recovery accepts exact expectedPriorFirstReleaseIds while rejecting unexpected deployments", async () => {
+  await trial(
+    "stage",
+    () => {},
+    async (f, options) => {
+      firstRelease(f, options);
+      f.state.inventory = [{ uid: "dpl_failed1", created: 1, state: "ERROR" }];
+      f.state.priorDeployments = {
+        dpl_failed1: {
+          ...f.state.deployment,
+          id: "dpl_failed1",
+          readyState: "ERROR",
+        },
+      };
+      options.config.expectedPriorFirstReleaseIds = ["dpl_failed1"];
+      await releaseVercel(options, f);
+      assert.equal(f.state.posts.length, 1);
+    },
+  );
+  await trial(
+    "stage",
+    () => {},
+    async (f, options) => {
+      firstRelease(f, options);
+      f.state.inventory = [
+        { uid: "dpl_failed1", created: 1, state: "ERROR" },
+        { uid: "dpl_unexpected", created: 2, state: "READY" },
+      ];
+      options.config.expectedPriorFirstReleaseIds = ["dpl_failed1"];
+      await assert.rejects(releaseVercel(options, f), /First release requires/);
+      assert.equal(f.state.posts.length, 0);
+    },
+  );
+  await trial(
+    "promote",
+    () => {},
+    async (f, options) => {
+      firstRelease(f, options);
+      f.state.inventory = [
+        { uid: "dpl_candidate", created: 10, state: "READY" },
+        { uid: "dpl_failed1", created: 1, state: "ERROR" },
+      ];
+      f.state.priorDeployments = {
+        dpl_failed1: {
+          ...f.state.deployment,
+          id: "dpl_failed1",
+          readyState: "ERROR",
+        },
+      };
+      options.config.expectedPriorFirstReleaseIds = ["dpl_failed1"];
+      await releaseVercel(options, f);
+      assert.equal(f.state.posts.length, 1);
+    },
+  );
+});
+
+test("first release recovery refuses unrelated or nonterminal inventory before mutation", async () => {
+  for (const action of ["stage", "promote"]) {
+    for (const issue of [
+      "wrong project source",
+      "detail not terminal",
+      "list not terminal",
+    ]) {
+      await trial(
+        action,
+        () => {},
+        async (f, options) => {
+          firstRelease(f, options);
+          const source = { ...f.state.deployment.gitSource };
+          if (issue === "wrong project source") source.repoId = 456;
+          f.state.priorDeployments = {
+            dpl_previous: {
+              ...f.state.deployment,
+              id: "dpl_previous",
+              gitSource: source,
+              readyState:
+                issue === "detail not terminal" ? "BUILDING" : "READY",
+            },
+          };
+          f.state.inventory.push({
+            uid: "dpl_previous",
+            created: 1,
+            state: issue === "list not terminal" ? "BUILDING" : "READY",
+          });
+          options.config.expectedPriorFirstReleaseIds = ["dpl_previous"];
+          await assert.rejects(
+            releaseVercel(options, f),
+            /verified terminal production deployments from main/,
+          );
+          assert.deepEqual(f.state.posts, []);
+          await assert.rejects(readFile(options.journalPath), {
+            code: "ENOENT",
+          });
+        },
+      );
+    }
   }
 });

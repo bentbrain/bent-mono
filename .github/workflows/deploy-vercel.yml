@@ -1,0 +1,183 @@
+name: Deploy Vercel
+run-name: Deploy Vercel (${{ github.event.workflow_run.head_sha || github.sha }})
+on:
+  workflow_run:
+    workflows: [Quality]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Application to deploy
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - www
+          - collage
+          - drive
+          - trackmap
+          - fitness
+      force:
+        description: Deploy even if application inputs are unchanged since live production
+        required: false
+        default: false
+        type: boolean
+      reconciled_run:
+        description: Reconciled prior run attempt (<run_id>-<attempt> or history-limit) after inspecting an unresolved failure
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: read
+jobs:
+  qualify:
+    name: Qualify main release
+    if: >-
+      vars.VERCEL_DEPLOYMENT_ENABLED == 'true' &&
+      github.repository == 'bentbrain/bent-mono' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.full_name == 'bentbrain/bent-mono')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      is_current_main: ${{ steps.current.outputs.is_current_main }}
+      sha: ${{ steps.current.outputs.sha }}
+      apps: ${{ steps.apps.outputs.apps }}
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.18.0
+      - name: Check whether release commit is still current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api repos/bentbrain/bent-mono/git/ref/heads/main --jq .object.sha)"
+          echo "sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+          if [ "$main_sha" != "$RELEASE_SHA" ]; then
+            echo "Superseded release commit $RELEASE_SHA (current main is $main_sha); skipping before entering deploy queue."
+            echo "is_current_main=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_current_main=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Require exact-head Quality, CodeQL and independent review before credentials
+        if: steps.current.outputs.is_current_main == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+      - name: Select Vercel targets
+        id: apps
+        if: steps.current.outputs.is_current_main == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_APP: ${{ inputs.app }}
+          INPUT_RECONCILED_RUN: ${{ inputs.reconciled_run }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RECONCILED_RUN" ]; then
+            if [ -z "$INPUT_APP" ] || [ "$INPUT_APP" = "all" ]; then
+              echo "reconciled_run requires selecting a single application." >&2
+              exit 1
+            fi
+            if [[ ! "$INPUT_RECONCILED_RUN" =~ ^(([1-9][0-9]*-[1-9][0-9]*)|history-limit)(,(([1-9][0-9]*-[1-9][0-9]*)|history-limit))*$ ]]; then
+              echo "reconciled_run must be <run_id>-<attempt> or history-limit (comma-separated when multiple)." >&2
+              exit 1
+            fi
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_APP" ] && [ "$INPUT_APP" != "all" ]; then
+            printf 'apps=["%s"]\n' "$INPUT_APP" >> "$GITHUB_OUTPUT"
+          else
+            echo 'apps=["www","collage","drive","trackmap","fitness"]' >> "$GITHUB_OUTPUT"
+          fi
+  deploy:
+    name: Deploy ${{ matrix.app }}
+    needs: qualify
+    if: needs.qualify.outputs.is_current_main == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.qualify.outputs.apps) }}
+    concurrency:
+      group: vercel-production-${{ matrix.app }}
+      cancel-in-progress: false
+      queue: max
+    environment:
+      name: vercel-production
+    env:
+      RELEASE_SHA: ${{ needs.qualify.outputs.sha }}
+      DEPLOY_APP: ${{ matrix.app }}
+      FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+      RECONCILED_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.reconciled_run || '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.18.0
+      - name: Recheck exact-head release qualification before using Vercel credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+      - name: Release affected application
+        id: release
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECTS_JSON: ${{ vars.VERCEL_PROJECTS_JSON }}
+        run: |
+          set -euo pipefail
+          export RELEASE_WORK_DIR="$RUNNER_TEMP/release-state"
+          mkdir -m 700 "$RELEASE_WORK_DIR" "$RUNNER_TEMP/release-summary"
+          install -m 600 /dev/null "$RELEASE_WORK_DIR/retry-safe"
+          args=(
+            --app "$DEPLOY_APP"
+            --summary-file "$RUNNER_TEMP/release-summary/$DEPLOY_APP.json"
+          )
+          if [ "$FORCE_DEPLOY" = "true" ]; then
+            args+=(--force)
+          fi
+          if [ -n "$RECONCILED_RUN" ]; then
+            args+=(--reconciled-run "$RECONCILED_RUN")
+          fi
+          node scripts/release-vercel-ci.mjs "${args[@]}"
+      - name: Confirm release can retry safely
+        if: failure() && steps.release.outcome == 'failure'
+        run: test -f "$RUNNER_TEMP/release-state/retry-safe"
+      - name: Clean private release state
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/release-state"
+      - name: Upload sanitized release reconciliation summary on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-vercel-summary-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-summary
+          if-no-files-found: ignore
+          retention-days: 30
