@@ -126,9 +126,8 @@ struct StrengthSessionState: Equatable, Sendable {
     }
   }
 
-  /// Links a recovered session that lacked a checkpoint to the active workout,
-  /// refreshes the scope after an iPhone restart, and clears manual-stop
-  /// suppression only on live transitions from the phone.
+  /// Refreshes the active scope after an iPhone restart for the same workout,
+  /// and clears manual-stop suppression only on live transitions from the phone.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
     if let suppressed = suppressedWorkoutId, let observation, observation.isLive {
       let signedOut = observation.scope == nil
@@ -139,14 +138,11 @@ struct StrengthSessionState: Equatable, Sendable {
       }
     }
     guard hasSession, observation?.isLive == true,
-      let scope = observation?.scope, let workoutId = observation?.workoutId
+      let activeWorkoutId,
+      let scope = observation?.scope,
+      observation?.workoutId == activeWorkoutId
     else { return }
-    if activeWorkoutId == nil {
-      activeWorkoutId = workoutId
-      activeScope = scope
-    } else if activeWorkoutId == workoutId {
-      activeScope = scope
-    }
+    activeScope = scope
   }
 
   private func shouldSaveEndedWorkout(_ activeWorkoutId: String, observation: StrengthSnapshotObservation) -> Bool {
@@ -181,14 +177,14 @@ struct StrengthSessionState: Equatable, Sendable {
         guard observation.isReady else { return .none }
         return .end(save: shouldSaveEndedWorkout(activeWorkoutId, observation: observation))
       }
-      // A recovered session without a checkpoint stays open while a workout is active
-      // or while the iPhone app is still starting up; otherwise it saves what was recorded.
+      // A recovered session without a known workout ID never attaches to another
+      // workout; once the phone reports live ready state, end and save it cleanly.
       guard observation.isReady else { return .none }
-      return observation.workoutId == nil ? .end(save: true) : .none
+      return .end(save: true)
     }
 
     guard !sessionBusy, isForeground,
-      let observation,
+      let observation, observation.isLive,
       let scope = observation.scope,
       let workoutId = observation.workoutId,
       workoutId != suppressedWorkoutId

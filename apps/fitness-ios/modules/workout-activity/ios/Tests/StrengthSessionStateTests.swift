@@ -9,10 +9,14 @@ final class StrengthSessionStateTests: XCTestCase {
 
   func testStartsInForegroundAndKeepsRecordingWhileWorkoutActive() {
     var state = StrengthSessionState()
+    let cachedActive = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: false
+    )
     let active = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: true
     )
 
+    XCTAssertEqual(state.action(for: cachedActive, isForeground: true, sessionBusy: false), .none)
     XCTAssertEqual(state.action(for: active, isForeground: false, sessionBusy: false), .none)
     XCTAssertEqual(state.action(for: active, isForeground: true, sessionBusy: true), .none)
     XCTAssertEqual(
@@ -163,38 +167,29 @@ final class StrengthSessionStateTests: XCTestCase {
     )
   }
 
-  func testRecoveredSessionWithoutCheckpointAdoptsOrSaves() {
+  func testRecoveredSessionWithoutWorkoutIdNeverAdoptsAnotherWorkout() {
     var state = StrengthSessionState()
     state.markRecovered(workoutId: nil, scope: nil)
 
-    // A cached workout must not poison checkpointless recovery with the wrong workout ID.
-    let cachedOldWorkout = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [], isReady: true, isLive: false
+    let activeOther = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [], isReady: true, isLive: true
     )
-    state.syncIdentity(from: cachedOldWorkout)
+    state.syncIdentity(from: activeOther)
     XCTAssertNil(state.activeWorkoutId)
+    XCTAssertEqual(state.action(for: activeOther, isForeground: true, sessionBusy: true), .end(save: true))
 
-    let active = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: true
-    )
-    state.syncIdentity(from: active)
-    XCTAssertEqual(state.activeWorkoutId, workout1)
-    XCTAssertEqual(state.action(for: active, isForeground: true, sessionBusy: true), .none)
-
-    var unlinked = StrengthSessionState()
-    unlinked.markRecovered(workoutId: nil, scope: nil)
     let booting = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: true
     )
-    XCTAssertEqual(unlinked.action(for: booting, isForeground: false, sessionBusy: true), .none)
+    XCTAssertEqual(state.action(for: booting, isForeground: false, sessionBusy: true), .none)
     let idle = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true, isLive: true
     )
-    XCTAssertEqual(unlinked.action(for: idle, isForeground: false, sessionBusy: true), .end(save: true))
+    XCTAssertEqual(state.action(for: idle, isForeground: false, sessionBusy: true), .end(save: true))
     let signedOut = StrengthSnapshotObservation(
-      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: true
     )
-    XCTAssertEqual(unlinked.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
   }
 
   func testSessionLockBlocksConcurrentStartsAndHandsOffRecoveryAtomically() {

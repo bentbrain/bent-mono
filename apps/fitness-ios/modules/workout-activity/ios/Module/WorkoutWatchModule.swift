@@ -195,9 +195,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
 
   private func refreshFallbackReply() -> [String: Any] {
     var response = packet
-    if !snapshot.isEmpty, snapshotFields(snapshot)?["scope"] == nil {
-      response["fresh"] = true
-    }
+    response["fresh"] = !snapshot.isEmpty && snapshotFields(snapshot)?["scope"] == nil
     return response
   }
 
@@ -218,7 +216,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
   private func complete(_ token: String, message: String?, fresh: Bool = false) {
     guard let callback = pending.removeValue(forKey: token) else { return }
     var response = packet
-    if fresh { response["fresh"] = true }
+    response["fresh"] = fresh
     if let message { response["error"] = message }
     callback(response)
   }

@@ -96,8 +96,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
               let packet = PhonePacket(fields)
               let workoutId = fields["workoutId"] as? String
               let scope = fields["scope"] as? String
+              let matched = workoutId != nil && scope != nil
               Task { @MainActor in
-                self?.apply(packet, live: true)
+                self?.apply(packet, live: matched)
                 if let workoutId, let scope {
                   continuation.resume(returning: (workoutId, scope))
                 } else {
@@ -134,10 +135,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         ["refresh": true],
         replyHandler: { [weak self] fields in
           let packet = PhonePacket(fields)
+          let explicitFresh = fields["fresh"] as? Bool
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
-            let received = packet.snapshot != nil && (fields["fresh"] as? Bool == true)
+            let received = packet.snapshot != nil && (explicitFresh ?? (packet.error == nil))
             self.apply(packet, live: received)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
@@ -187,9 +189,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       ["request": json],
       replyHandler: { [weak self] fields in
         let packet = PhonePacket(fields)
-        let fresh = fields["fresh"] as? Bool == true
+        let explicitFresh = fields["fresh"] as? Bool
         Task { @MainActor in
           guard let self else { return }
+          let fresh = packet.snapshot != nil && (explicitFresh ?? (packet.error == nil))
           self.apply(packet, live: fresh)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }

@@ -186,8 +186,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     let start = live.startDate ?? workout.startDate ?? Date()
     startedAt = start
     let saved = loadCheckpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
+    let recoveredId = saved?.workoutId ?? (live.metadata["build.bent.fitness.workoutId"] as? String)
     state.markRecovered(
-      workoutId: saved?.workoutId,
+      workoutId: recoveredId,
       scope: saved?.scope,
       startedAtMs: start.timeIntervalSince1970 * 1000
     )
@@ -202,7 +203,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         for: observation,
         checkpointDecision: saved?.terminalDecision
       ) {
-        await finalizeWorkout(live, at: endDate, save: save)
+        await finalizeStoppedRecovery(live, at: endDate, save: save)
       } else {
         saving = true
         pendingRecovery = PendingRecovery(builder: live, endDate: endDate, decision: saved?.terminalDecision)
@@ -246,12 +247,16 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
     ending = true
+    Task { await finalizeStoppedRecovery(pending.builder, at: pending.endDate, save: save) }
+  }
+
+  private func finalizeStoppedRecovery(_ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool) async {
     if save, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
       suppressOnEnd = true
       state.suppress(workoutId: activeWorkoutId)
       persistSuppression()
     }
-    Task { await finalizeWorkout(pending.builder, at: pending.endDate, save: save) }
+    await finalizeWorkout(builder, at: endDate, save: save)
   }
 
   private func reconcile() {
@@ -320,6 +325,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       workout.startActivity(with: start)
       try await live.beginCollection(at: start)
       guard session === workout, !ending else { return }
+      try? await live.addMetadata(["build.bent.fitness.workoutId": workoutId])
       collecting = true
       recording = true
     } catch {
