@@ -1,4 +1,8 @@
-import { legacyWorkoutInputKey, workoutInputKey } from "../storage-keys";
+import {
+  legacyWorkoutInputKey,
+  workoutInputKey,
+  workoutRestKey,
+} from "../storage-keys";
 import { timerKet } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
@@ -23,12 +27,12 @@ import { useAccount } from "./account-context";
 import type { Sync } from "../sync";
 import { ExerciseHelp, prescriptionText } from "./exercises";
 import {
-  applyRestLength,
   elapsedSeconds,
   formatDuration,
-  hasRemainingSets,
+  parseRestOverride,
   remainingRest,
   restChoices,
+  restDurationForSet,
   suggestedRest,
 } from "@bent/fitness-contracts/timing";
 import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
@@ -105,14 +109,33 @@ export function WorkoutEditor({
   const nextSet = sets.find((item) => !item.set.done && !item.set.skipped);
   const completed = sets.filter((item) => item.set.done).length;
   const skipped = sets.filter((item) => item.set.skipped).length;
-  const [initialRests] = useState(() =>
-    workout.exercises.map((exercise) => exercise.prescription.rest),
-  );
-  const currentRest = suggestedRest(workout);
-  const hasRemaining = hasRemainingSets(workout);
-  const [manualRest, setManualRest] = useState(currentRest);
-  const restDuration = hasRemaining ? currentRest : manualRest;
-  const restOptions = restChoices(workout, settings, initialRests);
+  const restStorageKey = workoutRestKey(owner, entry.id);
+  const [restOverride, setRestOverride] = useState<number | null>(() => {
+    try {
+      return parseRestOverride(window.localStorage.getItem(restStorageKey));
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    try {
+      setRestOverride(
+        parseRestOverride(window.localStorage.getItem(restStorageKey)),
+      );
+    } catch {
+      setRestOverride(null);
+    }
+  }, [restStorageKey]);
+  const restDuration = restOverride ?? suggestedRest(workout);
+  const restOptions = restChoices(workout, restOverride);
+  function clearRestOverride() {
+    setRestOverride(null);
+    try {
+      window.localStorage.removeItem(restStorageKey);
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }
   function setRest(restUntil: number | null, source?: string) {
     setNow(Date.now());
     const saved = inputs.commit({
@@ -125,13 +148,12 @@ export function WorkoutEditor({
       throw new Error(`The rest timer didn't change. ${inputs.failure()}`);
   }
   function setRestLength(seconds: number) {
-    setManualRest(seconds);
-    if (!hasRemaining) return;
-    inputs.commit({
-      keys: [],
-      change: (current) => applyRestLength(current, seconds),
-      place: "timer",
-    });
+    setRestOverride(seconds);
+    try {
+      window.localStorage.setItem(restStorageKey, String(seconds));
+    } catch {
+      // Keep the override for this session when device storage is unavailable.
+    }
   }
   const history = sync.records.filter((record) => record.id !== entry.id);
   return (
@@ -216,8 +238,8 @@ export function WorkoutEditor({
           </Button>
         </div>
         <p>
-          Applies to remaining exercises in this workout. Rest starts when you
-          mark a set Done.
+          Applies to sets marked Done in this workout on this device. Rest
+          starts when you mark a set Done.
         </p>
       </Disclosure>
       <p className="session-guidance">
@@ -236,6 +258,7 @@ export function WorkoutEditor({
         inputs={inputs}
         history={history}
         startRest
+        restOverride={restOverride}
       />
       <NotesField inputs={inputs} />
       <div className="finish-bar">
@@ -254,8 +277,10 @@ export function WorkoutEditor({
                   restUntil: null,
                 }),
               })
-            )
+            ) {
+              clearRestOverride();
               onFinish();
+            }
             // A person sees why next to the fields; an agent's press fails.
             else if (details.source === "agent")
               throw new Error(`The workout didn't finish. ${inputs.failure()}`);
@@ -297,6 +322,7 @@ export function WorkoutEditor({
             if (sync.put(null, entry.id, draftRevision)) {
               // Only the values the person saw; a value typed since stays.
               inputs.clearSeen(typedHere);
+              clearRestOverride();
               onDiscard();
             } else if (source === "agent")
               throw new Error(
@@ -486,6 +512,7 @@ export function ExerciseList({
   inputs,
   history,
   startRest,
+  restOverride,
 }: {
   workout: Workout;
   settings: Settings;
@@ -494,6 +521,8 @@ export function ExerciseList({
   history?: RecordEntry[];
   /** Start the rest timer when a set is marked Done. */
   startRest?: boolean;
+  /** Custom rest length in seconds chosen for this workout on this device. */
+  restOverride?: number | null;
 }) {
   const current = startRest
     ? workout.exercises.findIndex((exercise) =>
@@ -526,7 +555,7 @@ export function ExerciseList({
           ...current,
           restUntil:
             startRest && change.done && !set.done
-              ? Date.now() + p.rest * 1000
+              ? Date.now() + restDurationForSet(p.rest, restOverride) * 1000
               : current.restUntil,
           exercises: current.exercises.map((item, i) =>
             i !== ei

@@ -1,8 +1,9 @@
+import { parseRestOverride } from "@bent/fitness-contracts/timing";
 import { AppState } from "react-native";
 import { WorkoutWatch } from "../../modules/workout-activity";
 import { activeWorkout } from "../screens/week/logic";
 import { subscribeToHolds, workoutHold } from "../screens/week/workout/HoldTimer";
-import { workoutInputKeys } from "../screens/week/workout/inputs";
+import { workoutInputKeys, workoutRestKey } from "../screens/week/workout/inputs";
 import { drafts } from "./storage";
 import type { SyncEngine } from "./sync-engine";
 import { applyWatchCommand, createWatchSnapshot } from "./watch-workout";
@@ -56,6 +57,7 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
               now,
               identity,
               hasDraft: (id) => Object.values(workoutInputKeys(id)).some((key) => drafts.get(owner, key) !== null),
+              restOverride: (id) => parseRestOverride(drafts.get(owner, workoutRestKey(id))),
               put: (data, id, revision) => engine.put(data, id, revision),
               latest: (id) => engine.latest(id),
             });

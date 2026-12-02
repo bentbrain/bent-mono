@@ -165,6 +165,11 @@ export function workoutInputKeys(workoutId: string) {
   return { current: `workout-inputs:v2:${workoutId}`, legacy: `workout-inputs:v1:${workoutId}` };
 }
 
+/** The draft key for a custom rest length chosen for one workout on this device. */
+export function workoutRestKey(workoutId: string) {
+  return `workout-rest:v1:${workoutId}`;
+}
+
 function parse<T>(raw: string | null, schema: z.ZodType<T>) {
   if (raw === null) return undefined;
   try {
@@ -212,11 +217,12 @@ export class WorkoutInputStore {
   }
 }
 
-/** Removes a workout's typed values, for example once it is finished. */
+/** Removes a workout's typed values and rest override, for example once it is finished. */
 export function forgetWorkoutInputs(backend: DraftBackend, workoutId: string) {
   const keys = workoutInputKeys(workoutId);
   backend.remove(keys.current);
   backend.remove(keys.legacy);
+  backend.remove(workoutRestKey(workoutId));
 }
 
 export type CommitOptions = {

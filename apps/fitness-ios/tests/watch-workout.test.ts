@@ -433,3 +433,23 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   expect("finishedWorkoutIds" in truncated ? truncated.finishedWorkoutIds : []).toHaveLength(50);
   expect("allFinishedWorkoutIds" in truncated ? truncated.allFinishedWorkoutIds : []).toHaveLength(55);
 });
+
+test("a wrist set uses the iPhone rest override without changing the workout prescription", () => {
+  const { context, workout, writes } = setup();
+  const originalRest = workout.exercises[0]?.prescription.rest ?? 0;
+  const done = request({
+    action: "done",
+    workoutId,
+    revision: 3,
+    exerciseIndex: 0,
+    setIndex: 0,
+    units: "lb",
+    weight: 30,
+    value: 10,
+  });
+  expect(applyWatchCommand(done, { ...context, restOverride: () => 90 })).toBeNull();
+  const saved = writes[0];
+  if (saved?.kind !== "workout") throw new Error("Expected workout");
+  expect(saved.restUntil).toBe(now + 90 * 1000);
+  expect(saved.exercises[0]?.prescription.rest).toBe(originalRest);
+});

@@ -1,4 +1,4 @@
-import type { Settings, Workout } from "./domain";
+import type { Workout } from "./domain";
 
 const defaultRestChoices = [30, 60, 90, 120, 180] as const;
 
@@ -17,11 +17,25 @@ export function remainingRest(restUntil: number | null, now: number) {
   return Math.max(0, Math.ceil(((restUntil ?? 0) - now) / 1000));
 }
 
-/** Whether the workout still has at least one unhandled set. */
-export function hasRemainingSets(workout: Workout) {
-  return workout.exercises.some((exercise) =>
-    exercise.sets.some((set) => !set.done && !set.skipped),
-  );
+function clampRest(seconds: number) {
+  return Math.min(600, Math.max(15, Math.round(seconds)));
+}
+
+/** Parses a persisted rest override (15–600 whole seconds), or null if absent or invalid. */
+export function parseRestOverride(raw: string | null | undefined) {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const seconds = Number(raw);
+  return Number.isSafeInteger(seconds) && seconds >= 15 && seconds <= 600
+    ? seconds
+    : null;
+}
+
+/** The rest duration in seconds to start after a set: the workout override if set, else the exercise prescription. */
+export function restDurationForSet(
+  prescribedRest: number,
+  restOverride?: number | null,
+) {
+  return restOverride != null ? clampRest(restOverride) : prescribedRest;
 }
 
 /** The rest of the current exercise, else the last exercise's rest, else 2 minutes. */
@@ -35,57 +49,13 @@ export function suggestedRest(workout: Workout) {
   );
 }
 
-function prescribedRests(workout: Workout, settings?: Settings) {
-  if (!settings) return [];
-  const dayRoutine = settings.dayPlans?.[workout.date]?.routine;
-  const routines = [
-    ...(settings.extraSessions?.[workout.date] ?? []).flatMap((session) =>
-      session.type === "strength" &&
-      (session.id === workout.planSessionId ||
-        session.routine.id === workout.routineId)
-        ? [session.routine]
-        : [],
-    ),
-    ...(dayRoutine && dayRoutine.id === workout.routineId ? [dayRoutine] : []),
-    ...settings.routines.filter((routine) => routine.id === workout.routineId),
-  ];
-  return routines.flatMap((routine) =>
-    routine.exercises.map((exercise) => exercise.rest),
-  );
-}
-
-/** Rest lengths to choose from: common lengths, every prescribed rest and any kept session rests, shortest first. */
-export function restChoices(
-  workout: Workout,
-  settings?: Settings,
-  extra: readonly number[] = [],
-) {
+/** Rest lengths to choose from: common lengths, every prescribed rest in the workout and any chosen override, shortest first. */
+export function restChoices(workout: Workout, override?: number | null) {
   return [
     ...new Set([
       ...defaultRestChoices,
-      ...prescribedRests(workout, settings),
-      ...extra,
       ...workout.exercises.map((exercise) => exercise.prescription.rest),
+      ...(override != null ? [clampRest(override)] : []),
     ]),
   ].sort((a, b) => a - b);
-}
-
-/**
- * Sets the rest length for every exercise in this workout that still has
- * unhandled sets, so marking a set Done uses the chosen rest.
- */
-export function applyRestLength(workout: Workout, seconds: number): Workout {
-  const rest = Math.min(600, Math.max(15, Math.round(seconds)));
-  if (!hasRemainingSets(workout)) return workout;
-  let changed = false;
-  const exercises = workout.exercises.map((exercise) => {
-    if (
-      !exercise.sets.some((set) => !set.done && !set.skipped) ||
-      exercise.prescription.rest === rest
-    )
-      return exercise;
-    changed = true;
-    return { ...exercise, prescription: { ...exercise.prescription, rest } };
-  });
-  return changed ? { ...workout, exercises } : workout;
 }

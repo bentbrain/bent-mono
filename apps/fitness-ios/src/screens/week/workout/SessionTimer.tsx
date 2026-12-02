@@ -4,7 +4,7 @@ import { Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Pressable, View } from "react-native";
-import type { Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { Workout } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration, remainingRest } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
 import { Notice } from "../../../ui/Layout";
@@ -13,7 +13,6 @@ import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { cn, shape } from "../../../ui/typography";
 import {
-  hasRemainingSets,
   progressText,
   restAnnouncement,
   restChoices,
@@ -163,21 +162,17 @@ export function SessionTimer({
 /** Rest duration and manual start controls in the scrolling workout body. */
 export function RestControls({
   workout,
-  settings,
+  restOverride,
   onRest,
   onRestLength,
 }: {
   workout: Workout;
-  settings: Settings;
+  restOverride: number | null;
   onRest: (restUntil: number) => void;
   onRestLength: (seconds: number) => void;
 }) {
-  const [initialRests] = useState(() => workout.exercises.map((exercise) => exercise.prescription.rest));
-  const currentRest = suggestedRest(workout);
-  const hasRemaining = hasRemainingSets(workout);
-  const [manualRest, setManualRest] = useState(currentRest);
-  const restDuration = hasRemaining ? currentRest : manualRest;
-  const choices = restChoices(workout, settings, initialRests);
+  const restDuration = restOverride ?? suggestedRest(workout);
+  const choices = restChoices(workout, restOverride);
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
@@ -214,8 +209,7 @@ export function RestControls({
                 onSelectionChange={(seconds: number) => {
                   if (seconds === restDuration) return;
                   haptic("selection");
-                  setManualRest(seconds);
-                  if (hasRemaining) onRestLength(seconds);
+                  onRestLength(seconds);
                 }}
                 modifiers={[pickerStyle("menu")]}
               >
@@ -236,7 +230,7 @@ export function RestControls({
             onPress={() => onRest(Date.now() + restDuration * 1000)}
           />
           <AppText textRole="footnote" tone="muted">
-            Applies to remaining exercises in this workout. Rest starts when you mark a set Done.
+            Applies to sets marked Done in this workout on this device. Rest starts when you mark a set Done.
           </AppText>
         </View>
       ) : null}

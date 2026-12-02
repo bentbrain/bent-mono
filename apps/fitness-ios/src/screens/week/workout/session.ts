@@ -1,5 +1,6 @@
 import type { Workout } from "@bent/fitness-contracts/domain";
-export { applyRestLength, hasRemainingSets, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
+import { restDurationForSet } from "@bent/fitness-contracts/timing";
+export { parseRestOverride, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
 
 /*
  * Session rules for the workout logger: set progress, the next set, rest
@@ -58,14 +59,17 @@ export function applySetChange(
   exerciseIndex: number,
   setIndex: number,
   change: Partial<SetEntry>,
-  options: { startRest: boolean; now: number },
+  options: { startRest: boolean; now: number; restSeconds?: number | null },
 ): Workout {
   const exercise = workout.exercises[exerciseIndex];
   const set = exercise?.sets[setIndex];
   const startsRest = options.startRest && change.done === true && set !== undefined && !set.done;
   return {
     ...workout,
-    restUntil: startsRest && exercise ? options.now + exercise.prescription.rest * 1000 : workout.restUntil,
+    restUntil:
+      startsRest && exercise
+        ? options.now + restDurationForSet(exercise.prescription.rest, options.restSeconds) * 1000
+        : workout.restUntil,
     exercises: workout.exercises.map((item, i) =>
       i !== exerciseIndex
         ? item

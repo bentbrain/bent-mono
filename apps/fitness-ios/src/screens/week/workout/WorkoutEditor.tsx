@@ -1,10 +1,11 @@
 import { useKeepAwake } from "expo-keep-awake";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { formatDate, loadNote } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
 import { useAccount } from "../../../account/AccountProvider";
 import type { Sync } from "../../../account/AccountProvider";
+import { drafts } from "../../../data/storage";
 import { Button } from "../../../ui/Button";
 import { Notice, Screen, SectionTitle } from "../../../ui/Layout";
 import { AppText } from "../../../ui/Text";
@@ -12,10 +13,10 @@ import { haptic } from "../../../ui/haptics";
 import { shape } from "../../../ui/typography";
 import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
-import { setKeys } from "./inputs";
+import { setKeys, workoutRestKey } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
 import { RestControls, SessionTimer } from "./SessionTimer";
-import { applyRestLength, applySetChange, finishChange, sessionProgress } from "./session";
+import { applySetChange, finishChange, parseRestOverride, sessionProgress } from "./session";
 import { endWorkoutActivity, useWorkoutActivity } from "./useWorkoutActivity";
 import { useWorkoutInputs } from "./useWorkoutInputs";
 
@@ -68,13 +69,42 @@ export function WorkoutEditor({
   }, [inputs.pending, setInputPending]);
   const progress = sessionProgress(workout);
   const history = sync.records.filter((record) => record.id !== entry.id);
+  const restKey = workoutRestKey(entry.id);
+  const [restOverride, setRestOverride] = useState<number | null>(() => {
+    try {
+      return parseRestOverride(drafts.get(owner, restKey));
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    try {
+      setRestOverride(parseRestOverride(drafts.get(owner, restKey)));
+    } catch {
+      setRestOverride(null);
+    }
+  }, [owner, restKey]);
+
+  function clearRestOverride() {
+    setRestOverride(null);
+    try {
+      drafts.remove(owner, restKey);
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }
 
   function setRest(restUntil: number | null) {
     inputs.commit({ keys: [], change: (current) => ({ ...current, restUntil }), place: "timer" });
   }
 
   function setRestLength(seconds: number) {
-    inputs.commit({ keys: [], change: (current) => applyRestLength(current, seconds), place: "timer" });
+    setRestOverride(seconds);
+    try {
+      drafts.set(owner, restKey, String(seconds));
+    } catch {
+      // Keep the override for this session when device storage is unavailable.
+    }
   }
 
   const hold = useHoldTimer({
@@ -85,7 +115,11 @@ export function WorkoutEditor({
         keys: setKeys(held.exerciseIndex, held.setIndex),
         place: `${held.exerciseIndex}:${held.setIndex}`,
         change: (current) =>
-          applySetChange(current, held.exerciseIndex, held.setIndex, change, { startRest: true, now: at }),
+          applySetChange(current, held.exerciseIndex, held.setIndex, change, {
+            startRest: true,
+            now: at,
+            restSeconds: restOverride,
+          }),
       }),
     // Starting a hold ends a rest that is still running.
     onStart: () => {
@@ -97,6 +131,7 @@ export function WorkoutEditor({
   function finish() {
     if (inputs.commit({ change: finishChange(new Date()) })) {
       endWorkoutActivity(entry.id);
+      clearRestOverride();
       haptic("success");
       onFinish();
     } else haptic("error");
@@ -115,6 +150,7 @@ export function WorkoutEditor({
           if (sync.put(null, entry.id, shown)) {
             endWorkoutActivity(entry.id);
             inputs.clear();
+            clearRestOverride();
             onDiscard();
           }
         },
@@ -142,7 +178,7 @@ export function WorkoutEditor({
       </View>
 
       <View className="gap-6">
-        <RestControls workout={workout} settings={settings} onRest={setRest} onRestLength={setRestLength} />
+        <RestControls workout={workout} restOverride={restOverride} onRest={setRest} onRestLength={setRestLength} />
         <Notice tone="info">
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
           {loadNote(
@@ -154,7 +190,15 @@ export function WorkoutEditor({
 
         <InputNotices inputs={inputs} />
 
-        <ExerciseList workout={workout} settings={settings} inputs={inputs} history={history} startRest hold={hold} />
+        <ExerciseList
+          workout={workout}
+          settings={settings}
+          inputs={inputs}
+          history={history}
+          startRest
+          restOverride={restOverride}
+          hold={hold}
+        />
 
         <NotesField inputs={inputs} />
 
