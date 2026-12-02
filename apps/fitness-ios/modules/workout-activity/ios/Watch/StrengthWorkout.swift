@@ -77,6 +77,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var startupStoppedAt: Date?
   private var collecting = false
   private var ending = false
+  private var awaitingFinishConfirmation = false
   private var shouldSaveOnEnd = true
   private var suppressOnEnd = false
   private var watchForeground = false
@@ -233,74 +234,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     }
   }
 
-  private func schedulePendingRecoveryRefresh() {
-    guard pendingRecovery != nil, pendingRecoveryTask == nil else { return }
-    pendingRecoveryTask = Task { [weak self] in
-      defer { self?.pendingRecoveryTask = nil }
-      for attempt in 0..<5 {
-        guard let self, !Task.isCancelled, self.pendingRecovery != nil else { return }
-        if attempt > 0 {
-          try? await Task.sleep(for: .seconds(2))
-          guard !Task.isCancelled, self.pendingRecovery != nil else { return }
-        }
-        let fresh = await WatchConnection.shared.fetchFreshSnapshot(workoutId: self.state.activeWorkoutId)
-        self.tryResolvePendingRecovery()
-        if self.pendingRecovery == nil { return }
-        if fresh,
-          let current = self.observation,
-          current.isReady && current.isCloudLoaded && !current.finishedWorkoutsTruncated {
-          return
-        }
-        guard WatchConnection.shared.reachable else { return }
-      }
-    }
-  }
-
-  private func tryResolvePendingRecovery() {
-    guard let pending = pendingRecovery, !ending else { return }
-    guard let save = state.recoveredStoppedDecision(
-      for: observation,
-      checkpointDecision: pending.decision
-    ) else { return }
-    pendingRecovery = nil
-    pendingRecoveryTask?.cancel()
-    pendingRecoveryTask = nil
-    ending = true
-    Task { await finalizeStoppedRecovery(pending.builder, at: pending.endDate, save: save) }
-  }
-
-  private func finalizeStoppedRecovery(_ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool) async {
-    if save, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
-      suppressOnEnd = true
-      state.suppress(workoutId: activeWorkoutId)
-      persistSuppression()
-    }
-    await finalizeWorkout(builder, at: endDate, save: save)
-  }
-
-  private func scheduleDispositionRefresh(workoutId: String) {
-    guard session != nil, !ending, dispositionTask == nil else { return }
-    dispositionTask = Task { [weak self] in
-      defer { self?.dispositionTask = nil }
-      for attempt in 0..<5 {
-        guard let self, !Task.isCancelled, self.session != nil, !self.ending else { return }
-        if attempt > 0 {
-          try? await Task.sleep(for: .seconds(2))
-          guard !Task.isCancelled, self.session != nil, !self.ending else { return }
-        }
-        _ = await WatchConnection.shared.fetchFreshSnapshot(workoutId: workoutId)
-        guard self.state.action(
-          for: self.observation,
-          isForeground: self.watchForeground,
-          sessionBusy: self.coordinator.isBusy
-        ) == .resolveDisposition(workoutId: workoutId) else { return }
-        guard WatchConnection.shared.reachable else { return }
-      }
-    }
-  }
-
   private func reconcile() {
-    guard !starting, !ending, !saving, pendingRecovery == nil else { return }
+    guard !starting, !ending, !saving, !awaitingFinishConfirmation, pendingRecovery == nil else { return }
     let action = state.action(
       for: observation,
       isForeground: watchForeground,
@@ -317,8 +252,26 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       dispositionTask = nil
       suppressOnEnd = false
       endSession(save: save)
+    case .stopAndAwaitConfirmation:
+      dispositionTask?.cancel()
+      dispositionTask = nil
+      stopAndAwaitConfirmation()
     case .resolveDisposition(let workoutId):
       scheduleDispositionRefresh(workoutId: workoutId)
+    }
+  }
+
+  private func stopAndAwaitConfirmation() {
+    guard let session, !ending, !awaitingFinishConfirmation else { return }
+    awaitingFinishConfirmation = true
+    if collecting {
+      saving = true
+      recording = false
+      session.stopActivity(with: .now)
+    } else {
+      builder?.discardWorkout()
+      session.end()
+      reset(suppressCurrent: false)
     }
   }
 
@@ -486,6 +439,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     recording = false
     collecting = false
     ending = false
+    awaitingFinishConfirmation = false
     saving = false
     shouldSaveOnEnd = true
     suppressOnEnd = false
@@ -520,7 +474,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
           let save = shouldSaveOnEnd
           await finalizeWorkout(builder, at: date, save: save)
         } else {
-          suppressOnEnd = true
+          if !awaitingFinishConfirmation { suppressOnEnd = true }
+          awaitingFinishConfirmation = false
           if let save = state.recoveredStoppedDecision(for: observation, checkpointDecision: nil) {
             ending = true
             await finalizeStoppedRecovery(builder, at: date, save: save)
@@ -560,6 +515,72 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 }
 
 private extension StrengthWorkout {
+  func schedulePendingRecoveryRefresh() {
+    guard pendingRecovery != nil, pendingRecoveryTask == nil else { return }
+    pendingRecoveryTask = Task { [weak self] in
+      defer { self?.pendingRecoveryTask = nil }
+      for attempt in 0..<5 {
+        guard let self, !Task.isCancelled, self.pendingRecovery != nil else { return }
+        if attempt > 0 {
+          try? await Task.sleep(for: .seconds(2))
+          guard !Task.isCancelled, self.pendingRecovery != nil else { return }
+        }
+        let fresh = await WatchConnection.shared.fetchFreshSnapshot(workoutId: self.state.activeWorkoutId)
+        self.tryResolvePendingRecovery()
+        if self.pendingRecovery == nil { return }
+        if fresh,
+          let current = self.observation,
+          current.isReady && current.isCloudLoaded && !current.finishedWorkoutsTruncated {
+          return
+        }
+        guard WatchConnection.shared.reachable else { return }
+      }
+    }
+  }
+
+  func tryResolvePendingRecovery() {
+    guard let pending = pendingRecovery, !ending else { return }
+    guard let save = state.recoveredStoppedDecision(
+      for: observation,
+      checkpointDecision: pending.decision
+    ) else { return }
+    pendingRecovery = nil
+    pendingRecoveryTask?.cancel()
+    pendingRecoveryTask = nil
+    ending = true
+    Task { await finalizeStoppedRecovery(pending.builder, at: pending.endDate, save: save) }
+  }
+
+  func finalizeStoppedRecovery(_ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool) async {
+    if save, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
+      suppressOnEnd = true
+      state.suppress(workoutId: activeWorkoutId)
+      persistSuppression()
+    }
+    await finalizeWorkout(builder, at: endDate, save: save)
+  }
+
+  func scheduleDispositionRefresh(workoutId: String) {
+    guard session != nil, !ending, dispositionTask == nil else { return }
+    dispositionTask = Task { [weak self] in
+      defer { self?.dispositionTask = nil }
+      for attempt in 0..<5 {
+        guard let self, !Task.isCancelled, self.session != nil, !self.ending else { return }
+        if attempt > 0 {
+          try? await Task.sleep(for: .seconds(2))
+          guard !Task.isCancelled, self.session != nil, !self.ending else { return }
+        }
+        _ = await WatchConnection.shared.fetchFreshSnapshot(workoutId: workoutId)
+        guard self.state.action(
+          for: self.observation,
+          isForeground: self.watchForeground,
+          sessionBusy: self.coordinator.isBusy
+        ) == .resolveDisposition(workoutId: workoutId) else { return }
+        guard WatchConnection.shared.reachable else { return }
+      }
+    }
+  }
+
   func persistSuppression() {
     UserDefaults.standard.set(state.suppressedWorkoutId, forKey: suppressedKey)
   }
