@@ -31,7 +31,7 @@ const draftReadWarning =
   "A saved draft could not be read. Export the browser drafts before clearing them.";
 function readDraft(key: string) {
   const raw = localStorage.getItem(key);
-  return raw ? pendingSchema.parse(JSON.parse(raw)) : undefined;
+  return raw === null ? undefined : pendingSchema.parse(JSON.parse(raw));
 }
 export type Transport = {
   /**
@@ -150,6 +150,15 @@ export function useSync(owner: string, transport: Transport) {
     for (const key of pendingKeys()) {
       const item = readDraft(key);
       if (item) items.set(item.request.operationId, item);
+    }
+    // A save acknowledgement can survive in memory when the browser
+    // refused to write it. Keep the mark only while its draft still exists.
+    for (const previous of queue.current) {
+      if (previous.acknowledgedAt === undefined) continue;
+      const id = previous.request.operationId;
+      const item = items.get(id);
+      if (item && item.acknowledgedAt === undefined)
+        items.set(id, { ...item, acknowledgedAt: previous.acknowledgedAt });
     }
     return [...items.values()].sort(
       (a, b) =>
@@ -399,14 +408,22 @@ export function useSync(owner: string, transport: Transport) {
         for (;;) {
           if (queueUnreadable.current) return;
           // Changes Fitness answered already wait for a load, not a resend.
-          const item = queue.current.find(
-            (p) => p.acknowledgedAt === undefined,
-          );
-          if (!item) break;
+          if (!queue.current.some((p) => p.acknowledgedAt === undefined)) break;
           const sent = await serial(async (signal) => {
-            // Another tab can replace the queue before this save gets the lane.
-            if (queueUnreadable.current || !queue.current.includes(item))
-              return "rescan";
+            // Read in the lane so queued saves never use a draft another
+            // tab removed, or send while another draft is unreadable.
+            if (queueUnreadable.current) return "unreadable";
+            const problem = restoreQueue();
+            if (problem) {
+              setError(problem);
+              return "unreadable";
+            }
+            if (queue.current.some((p) => p.acknowledgedAt !== undefined))
+              needsRefresh.current = true;
+            const item = queue.current.find(
+              (p) => p.acknowledgedAt === undefined,
+            );
+            if (!item) return "empty";
             const result = await transport.save(item.request, owner, signal);
             stopIfAborted(signal);
             if (!result) throw new LaneClosed();
@@ -438,16 +455,18 @@ export function useSync(owner: string, transport: Transport) {
             if (result.contract !== undefined)
               setStoredContract(result.contract);
             forget(item.request.operationId);
-            const problem = restoreQueue();
-            if (problem) {
+            const remainingProblem = restoreQueue();
+            if (remainingProblem) {
               queue.current = queue.current.filter(
                 (p) => p.request.operationId !== item.request.operationId,
               );
               setPending(queue.current);
             }
-            setError(problem);
+            setError(remainingProblem);
             return "saved";
           });
+          if (sent === "unreadable") return;
+          if (sent === "empty") break;
           if (sent === "conflict") {
             conflicted = true;
             break;

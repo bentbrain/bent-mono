@@ -1578,6 +1578,24 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
       .getByRole("alert")
       .filter({ hasText: "A saved draft could not be read." }),
   ).toBeVisible();
+  const emptyDraftKey = await page.evaluate(
+    (prefix) => {
+      const key = prefix + crypto.randomUUID();
+      localStorage.setItem(key, "");
+      return key;
+    },
+    pendingPrefix(owner, 1),
+  );
+  await page
+    .getByRole("button", { name: "Use cloud version for this record" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Review the conflict" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), hiddenDraftKey),
+  ).toContain("Change in another tab");
+  await page.evaluate((key) => localStorage.removeItem(key), emptyDraftKey);
   await page
     .getByRole("button", { name: "Use cloud version for this record" })
     .click();
