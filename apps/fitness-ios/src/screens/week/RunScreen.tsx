@@ -128,7 +128,17 @@ export function RunScreen({
       }
     }
     const planSessionId = result.run.date === day ? (target ? target.data.planSessionId : selectedRunId) : undefined;
-    if (sync.put({ ...result.run, ...(planSessionId ? { planSessionId } : {}) }, target?.id, target?.revision ?? 0)) {
+    if (
+      sync.put(
+        {
+          ...result.run,
+          ...(planSessionId ? { planSessionId } : {}),
+          ...(target?.data.unplanned ? { unplanned: true } : {}),
+        },
+        target?.id,
+        target?.revision ?? 0,
+      )
+    ) {
       haptic("success");
       setDate(result.run.date);
       // Show the saved run in History, and close this form under it.

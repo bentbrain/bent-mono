@@ -172,6 +172,12 @@ export function recordedText(
   today: string,
 ) {
   const { done } = info;
+  if (
+    info.sessions.length > 1 ||
+    (info.sessions.length === 1 &&
+      done?.sessions?.some(({ unplanned }) => unplanned))
+  )
+    return null;
   if (!done?.strength && !done?.run) return null;
   const kind = done.strength
     ? done.run

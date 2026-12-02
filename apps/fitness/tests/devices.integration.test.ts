@@ -40,8 +40,9 @@ const { loadRecords, saveRecord } = store;
 const EARLIER_ENROLLMENTS = await Bun.file(
   new URL("./fixtures/schema/enrollments-earlier.sql", import.meta.url),
 ).text();
-const { defaultSettings, regularSessionId, settingsId } =
+const { completedActivity, defaultSettings, regularSessionId, settingsId } =
   await import("@bent/fitness-contracts/domain");
+const { dayInfo, recordedText } = await import("@bent/fitness-contracts/week");
 const { raiseStored } = await import("../scripts/contract-raise");
 
 const owner = syntheticOwner.id;
@@ -2665,9 +2666,8 @@ describe("device import", () => {
             { code: "matched_existing" },
           ],
         });
-        const results = (await loadRecords(owner)).filter(
-          ({ data }) => data.kind === "run",
-        );
+        const records = await loadRecords(owner);
+        const results = records.filter(({ data }) => data.kind === "run");
         expect(results).toHaveLength(2);
         expect(results.map(({ id }) => id)).toContain(firstRecord);
         expect(results.map(({ data }) => data)).toContainEqual({
@@ -2676,7 +2676,24 @@ describe("device import", () => {
           minutes: 48,
           distanceKm: 5,
           notes: "Apple Health",
+          unplanned: true,
         });
+        const storedPlan = records.find(({ id }) => id === settingsId)?.data;
+        if (storedPlan?.kind !== "settings")
+          throw new Error("Expected the saved plan.");
+        const week = dayInfo(
+          storedPlan,
+          completedActivity(records),
+          date,
+          date,
+        );
+        expect(week.sessions).toMatchObject([
+          { state: "planned" },
+          { state: "done", resultId: firstRecord },
+          { state: "planned" },
+          { state: "planned" },
+        ]);
+        expect(recordedText(week, date, date)).toBeNull();
         const body = {
           data: {
             workouts: [
@@ -3019,7 +3036,7 @@ describe("device import", () => {
               notes: "Apple Health",
               ...(plannedMinutes === null
                 ? { planSessionId: regularSessionId }
-                : {}),
+                : { unplanned: true }),
             });
         }
       } finally {
@@ -3205,6 +3222,7 @@ describe("device import", () => {
               distanceKm: 5,
               minutes: 25,
               notes: "Edited after import",
+              unplanned: true,
             });
           const links = await store.changeHealth(owner, (change) =>
             change.links(samples),

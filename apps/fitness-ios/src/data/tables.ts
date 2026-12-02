@@ -108,6 +108,7 @@ function contractSixData(data: Entity): Entity {
     case "settings":
       return data.extraSessions ? { ...data, extraSessions: undefined } : data;
     case "run":
+      return data.planSessionId || data.unplanned ? { ...data, planSessionId: undefined, unplanned: undefined } : data;
     case "workout":
       return data.planSessionId ? { ...data, planSessionId: undefined } : data;
     case "workoutCorrection":

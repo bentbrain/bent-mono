@@ -388,6 +388,7 @@ export function RunScreen({
       minutes: Number(values.get("minutes")),
       distanceKm: Number(values.get("distance")),
       notes: values.get("notes"),
+      unplanned: target?.data.unplanned,
       planSessionId:
         values.get("date") === day
           ? target

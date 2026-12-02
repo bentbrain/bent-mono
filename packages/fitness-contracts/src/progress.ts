@@ -41,7 +41,9 @@ export function weeklySummary(
       addDays(monday, offset),
     );
     const useMatchedResults = days.some(
-      (day) => settings.extraSessions?.[day]?.length,
+      (day) =>
+        settings.extraSessions?.[day]?.length ||
+        activity.get(day)?.sessions?.some(({ unplanned }) => unplanned),
     );
     const summary: WeekSummary = {
       monday,

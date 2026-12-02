@@ -11,9 +11,11 @@ import type {
 } from "@bent/fitness-contracts";
 import {
   localDate,
+  multipleSessionsContract,
   plannedSession,
   regularSessionId,
   runSchema,
+  scheduledSessions,
   settingsId,
   settingsSchema,
   weightSchema,
@@ -225,6 +227,7 @@ async function decide(
       record?.revision === l.revision &&
       record.data.kind === "run" &&
       !record.data.planSessionId &&
+      !record.data.unplanned &&
       record.data.date === l.date
     );
   });
@@ -239,11 +242,20 @@ async function decide(
   const receivedRuns = new Map(
     samples.runs.map((run) => [runKey(run.start), run]),
   );
+  const sessionsEnabled =
+    receivedRuns.size > 0 &&
+    (await change.contract()) >= multipleSessionsContract;
+  const ambiguousRunDate = (date: string) =>
+    sessionsEnabled &&
+    settings?.kind === "settings" &&
+    scheduledSessions(settings, date).filter(({ type }) => type === "run")
+      .length > 1;
   type RunMetrics = { date: string; minutes: number; distanceKm: number };
   const identified = new Map<string, RunMetrics & { id: string }>();
   function identifyRun(sample: string, run: RunMetrics, id: string | null) {
     if (
       id &&
+      sessionsEnabled &&
       settings?.kind === "settings" &&
       plannedSession(settings, run.date, id)?.type === "run"
     )
@@ -418,7 +430,7 @@ async function decide(
           operationId: crypto.randomUUID(),
           id: linked.id,
           revision: linked.revision,
-          data: { ...linked.data, planSessionId: id },
+          data: { ...linked.data, unplanned: undefined, planSessionId: id },
         });
         if (!saved) throw new Error("Expected the saved run.");
         live.set(saved.id, saved);
@@ -435,6 +447,18 @@ async function decide(
       links.delete(sample);
       releaseClaim(link.recordId);
       replacedLinks.add(sample);
+    } else if (link && linked?.data.kind === "run" && !linked.data.unplanned) {
+      const saved = await change.save({
+        operationId: crypto.randomUUID(),
+        id: linked.id,
+        revision: linked.revision,
+        data: { ...linked.data, unplanned: true },
+      });
+      if (!saved) throw new Error("Expected the saved run.");
+      live.set(saved.id, saved);
+      const replacement = { ...link, revision: saved.revision };
+      links.set(sample, replacement);
+      moved.set(sample, replacement);
     }
   }
   const unlinked = samples.runs.filter(({ start }) => {
@@ -453,6 +477,7 @@ async function decide(
         live.has(r.id) &&
         r.data.date === date &&
         !r.data.planSessionId &&
+        !r.data.unplanned &&
         (!claimsByRecord.has(r.id) || held.some((l) => l.recordId === r.id)),
     );
     const today = unlinked.filter((r) => r.date === date);
@@ -487,6 +512,7 @@ async function decide(
             minutes: l.minutes,
             distanceKm: Math.round((l.distanceKm ?? 0) * 1000) / 1000,
             notes: "Apple Health",
+            ...(ambiguousRunDate(l.date) ? { unplanned: true } : {}),
           }),
         ),
       );
@@ -545,6 +571,9 @@ async function decide(
       });
       continue;
     }
+    const planSessionId = sessionIds.get(sample);
+    const unplanned =
+      !planSessionId && (identified.has(sample) || ambiguousRunDate(run.date));
     const saved = await change.save(
       created(
         runSchema.parse({
@@ -553,9 +582,8 @@ async function decide(
           minutes: run.minutes,
           distanceKm: Math.round(run.distanceKm * 1000) / 1000,
           notes: "Apple Health",
-          ...(sessionIds.has(sample)
-            ? { planSessionId: sessionIds.get(sample) }
-            : {}),
+          ...(planSessionId ? { planSessionId } : {}),
+          ...(unplanned ? { unplanned: true } : {}),
         }),
       ),
     );

@@ -120,6 +120,12 @@ describe("device storage", () => {
         updatedAt: "2026-11-20T02:00:00.000Z",
         data: { kind: "run", date, minutes: 25, distanceKm: 5, notes: "", planSessionId },
       },
+      {
+        id: operation(8),
+        revision: 1,
+        updatedAt: "2026-11-20T03:00:00.000Z",
+        data: { kind: "run", date, minutes: 48, distanceKm: 5, notes: "", unplanned: true },
+      },
     ];
     storage.writeSnapshot(owner, raised, 7);
     const newChange = {
@@ -133,7 +139,7 @@ describe("device storage", () => {
     const mirror = JSON.parse(
       String(sqlite.query("SELECT records FROM snapshots_v3 WHERE owner = ?").values(owner)[0]?.[0]),
     );
-    expect(mirror.map(({ data }: RecordEntry) => requiredContract(data))).toEqual([1, 1]);
+    expect(mirror.map(({ data }: RecordEntry) => requiredContract(data))).toEqual([1, 1, 1]);
     expect(rows("contracts_v3")).toEqual([{ owner, contract: 6 }]);
     expect(rows("pending_v3")).toEqual([]);
     const exportRow = sqlite.query("SELECT value FROM drafts WHERE owner = ? AND key = ?").values(owner, recordsMarker);

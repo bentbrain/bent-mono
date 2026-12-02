@@ -117,6 +117,7 @@ describe("additional sessions on a date", () => {
     expect(
       requiredContract({ ...run(monday), planSessionId: secondRun.id }),
     ).toBe(7);
+    expect(requiredContract({ ...run(monday), unplanned: true })).toBe(7);
     expect(
       requiredContract({
         ...finishedWorkout(monday),

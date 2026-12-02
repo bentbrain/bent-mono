@@ -445,11 +445,16 @@ export const runSchema = z
     kind: z.literal("run"),
     date: daySchema,
     planSessionId: identifier.optional(),
+    unplanned: z.literal(true).optional(),
     minutes: finite.positive().max(1440),
     distanceKm: finite.max(500),
     notes: z.string().max(2000),
   })
-  .strict();
+  .strict()
+  .refine(
+    (run) => !run.unplanned || !run.planSessionId,
+    "Choose a planned session or record the run separately.",
+  );
 const correctionSchema = z
   .object({
     kind: z.literal("workoutCorrection"),
@@ -895,6 +900,7 @@ type CompletedSession = {
   recordId: string;
   type: "strength" | "run";
   planSessionId?: string;
+  unplanned?: true;
 };
 export type DayActivity = {
   strength: boolean;
@@ -915,6 +921,7 @@ export function completedActivity(records: RecordEntry[]) {
       recordId: record.id,
       type: data.kind === "run" ? "run" : "strength",
       planSessionId: data.planSessionId,
+      ...(data.kind === "run" && data.unplanned ? { unplanned: true } : {}),
     });
     days.set(data.date, day);
   }
@@ -929,7 +936,7 @@ export function sessionResults(
   const results = new Map<string | undefined, string>();
   const sessions = activity?.sessions ?? [];
   for (const result of sessions) {
-    if (result.planSessionId) continue;
+    if (result.planSessionId || result.unplanned) continue;
     if (
       !results.has(undefined) &&
       plans.some(({ id, type }) => !id && type === result.type)

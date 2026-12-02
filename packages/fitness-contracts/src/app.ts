@@ -164,7 +164,7 @@ function dataContract(data: Entity): number {
   }
   if (data.kind === "meal" || data.kind === "regular")
     return nutrients.some((nutrient) => data[nutrient] !== undefined) ? 2 : 1;
-  if (data.kind === "run" && data.planSessionId)
+  if (data.kind === "run" && (data.planSessionId || data.unplanned))
     return multipleSessionsContract;
   const workout =
     data.kind === "workout"
