@@ -167,8 +167,15 @@ final class StrengthSessionStateTests: XCTestCase {
     var state = StrengthSessionState()
     state.markRecovered(workoutId: nil, scope: nil)
 
+    // A cached workout must not poison checkpointless recovery with the wrong workout ID.
+    let cachedOldWorkout = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [], isReady: true, isLive: false
+    )
+    state.syncIdentity(from: cachedOldWorkout)
+    XCTAssertNil(state.activeWorkoutId)
+
     let active = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: true
     )
     state.syncIdentity(from: active)
     XCTAssertEqual(state.activeWorkoutId, workout1)

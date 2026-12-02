@@ -193,6 +193,14 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     return reply
   }
 
+  private func refreshFallbackReply() -> [String: Any] {
+    var response = packet
+    if !snapshot.isEmpty, snapshotFields(snapshot)?["scope"] == nil {
+      response["fresh"] = true
+    }
+    return response
+  }
+
   private func failRunStart(_ id: UUID) {
     guard let pending = runStart, pending.id == id else { return }
     runStart = nil
@@ -292,7 +300,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       guard refresh || validCommand,
         let listener = self.listener, self.pending.count < 8
       else {
-        replyHandler(refresh ? self.packet : ["error": self.unavailable])
+        replyHandler(refresh ? self.refreshFallbackReply() : ["error": self.unavailable])
         return
       }
       let token = UUID().uuidString

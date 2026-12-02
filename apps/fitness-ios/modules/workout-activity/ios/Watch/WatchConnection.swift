@@ -30,6 +30,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var message: String?
 
   private var showCommandErrors = true
+  private var confirmedFresh = false
   private var sequence = 0.0
   private var retry: WorkoutRequest?
   private var refreshing = false
@@ -48,7 +49,8 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
-    if live { snapshotIsLive = true }
+    if live { confirmedFresh = true }
+    snapshotIsLive = live
     snapshot = next
   }
 
@@ -185,9 +187,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       ["request": json],
       replyHandler: { [weak self] fields in
         let packet = PhonePacket(fields)
+        let fresh = fields["fresh"] as? Bool == true
         Task { @MainActor in
           guard let self else { return }
-          self.apply(packet, live: true)
+          self.apply(packet, live: fresh)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }
           if packet.error == nil {
@@ -229,6 +232,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
 
   nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
     let packet = PhonePacket(applicationContext)
-    Task { @MainActor in apply(packet, live: true) }
+    Task { @MainActor in
+      let live = confirmedFresh
+      apply(packet, live: live)
+      if !live { refresh() }
+    }
   }
 }

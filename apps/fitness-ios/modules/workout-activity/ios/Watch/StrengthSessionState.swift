@@ -138,7 +138,9 @@ struct StrengthSessionState: Equatable, Sendable {
         suppressedWorkoutId = nil
       }
     }
-    guard hasSession, let scope = observation?.scope, let workoutId = observation?.workoutId else { return }
+    guard hasSession, observation?.isLive == true,
+      let scope = observation?.scope, let workoutId = observation?.workoutId
+    else { return }
     if activeWorkoutId == nil {
       activeWorkoutId = workoutId
       activeScope = scope
