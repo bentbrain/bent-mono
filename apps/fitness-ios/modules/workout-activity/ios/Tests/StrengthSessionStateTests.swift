@@ -48,6 +48,23 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertEqual(state.action(for: finishedAfterRestart, isForeground: false, sessionBusy: true), .end(save: true))
   }
 
+  func testCachedLaunchStateNeverDiscardsRunningOrStoppedRecovery() {
+    var state = StrengthSessionState()
+    state.markRecovered(workoutId: workout1, scope: scopeA)
+
+    let cachedIdle = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true, isLive: false
+    )
+    let cachedSignedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: false
+    )
+
+    XCTAssertEqual(state.action(for: cachedIdle, isForeground: true, sessionBusy: true), .none)
+    XCTAssertEqual(state.action(for: cachedSignedOut, isForeground: true, sessionBusy: true), .none)
+    XCTAssertNil(state.recoveredStoppedDecision(for: cachedIdle, checkpointDecision: nil))
+    XCTAssertNil(state.recoveredStoppedDecision(for: cachedSignedOut, checkpointDecision: nil))
+  }
+
   func testSavesWhenFinishedAndDiscardsWhenDeletedOrSignedOut() {
     var state = StrengthSessionState()
     state.markStarted(workoutId: workout1, scope: scopeA, startedAtMs: 5_000)
@@ -104,20 +121,28 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertEqual(state.action(for: olderPhoneSignedOut, isForeground: false, sessionBusy: true), .end(save: false))
   }
 
-  func testPersistedSuppressionPreventsAutoRestartUntilManualRetryOrWorkoutEnds() {
+  func testPersistedSuppressionSurvivesCachedSnapshotsUntilLiveTransitionOrRetry() {
     var state = StrengthSessionState(suppressedWorkoutId: workout1)
-    let staleIdle = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    let cachedIdle = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true, isLive: false
+    )
+    let cachedSignedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: false
+    )
+    let cachedOther = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [], isReady: true, isLive: false
     )
     let active1 = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: true
     )
     let active2 = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1], isReady: true
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1], isReady: true, isLive: true
     )
 
-    // A stale cached idle snapshot must not erase suppression before workout1 arrives.
-    state.syncIdentity(from: staleIdle)
+    // Cached launch snapshots (idle, signed-out, or older workout) must not erase suppression.
+    state.syncIdentity(from: cachedIdle)
+    state.syncIdentity(from: cachedSignedOut)
+    state.syncIdentity(from: cachedOther)
     XCTAssertEqual(state.suppressedWorkoutId, workout1)
 
     state.syncIdentity(from: active1)
@@ -188,57 +213,42 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertTrue(lock.begin(.strength))
   }
 
-  func testRecoveredStoppedSessionWaitsForFreshSnapshotUnlessDurableOrTerminal() {
+  func testRecoveredStoppedSessionResolvesFromLoadingToReadyLiveState() {
     var state = StrengthSessionState()
     state.markRecovered(workoutId: workout1, scope: scopeA)
 
-    let active = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
-    )
-    let finished = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
-    )
-    let discarded = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    let cachedActive = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: false
     )
     let loading = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: true
+    )
+    let liveActive = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, isLive: true
+    )
+    let finished = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true, isLive: true
+    )
+    let discarded = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true, isLive: true
     )
     let signedOut = StrengthSnapshotObservation(
-      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, isLive: true
     )
 
     // Durable checkpoint decisions resolve immediately.
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: finished, checkpointDecision: .discard, hasFreshSnapshot: false),
-      false
-    )
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: nil, checkpointDecision: .save, hasFreshSnapshot: false),
-      true
-    )
+    XCTAssertEqual(state.recoveredStoppedDecision(for: finished, checkpointDecision: .discard), false)
+    XCTAssertEqual(state.recoveredStoppedDecision(for: nil, checkpointDecision: .save), true)
 
-    // Absent, loading, or stale active snapshots wait until phone responds freshly with ready state.
-    XCTAssertNil(state.recoveredStoppedDecision(for: nil, checkpointDecision: nil, hasFreshSnapshot: false))
-    XCTAssertNil(state.recoveredStoppedDecision(for: loading, checkpointDecision: nil, hasFreshSnapshot: true))
-    XCTAssertNil(state.recoveredStoppedDecision(for: active, checkpointDecision: nil, hasFreshSnapshot: false))
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: active, checkpointDecision: nil, hasFreshSnapshot: true),
-      true
-    )
+    // Absent, cached, or live-loading snapshots wait for a live ready outcome.
+    XCTAssertNil(state.recoveredStoppedDecision(for: nil, checkpointDecision: nil))
+    XCTAssertNil(state.recoveredStoppedDecision(for: cachedActive, checkpointDecision: nil))
+    XCTAssertNil(state.recoveredStoppedDecision(for: loading, checkpointDecision: nil))
 
-    // Explicit terminal snapshots resolve immediately.
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: discarded, checkpointDecision: nil, hasFreshSnapshot: false),
-      false
-    )
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil, hasFreshSnapshot: false),
-      false
-    )
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: finished, checkpointDecision: nil, hasFreshSnapshot: false),
-      true
-    )
+    // Once phone publishes live ready state (or live sign-out), recovery resolves immediately.
+    XCTAssertEqual(state.recoveredStoppedDecision(for: liveActive, checkpointDecision: nil), true)
+    XCTAssertEqual(state.recoveredStoppedDecision(for: finished, checkpointDecision: nil), true)
+    XCTAssertEqual(state.recoveredStoppedDecision(for: discarded, checkpointDecision: nil), false)
+    XCTAssertEqual(state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil), false)
   }
 }

@@ -24,6 +24,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = WatchConnection()
 
   @Published private(set) var snapshot: WorkoutSnapshot?
+  private(set) var snapshotIsLive = false
   @Published private(set) var reachable = false
   @Published private(set) var sending = false
   @Published private(set) var message: String?
@@ -43,10 +44,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     session.activate()
   }
 
-  private func apply(_ packet: PhonePacket) {
+  private func apply(_ packet: PhonePacket, live: Bool) {
     guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
+    if live { snapshotIsLive = true }
     snapshot = next
   }
 
@@ -93,7 +95,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
               let workoutId = fields["workoutId"] as? String
               let scope = fields["scope"] as? String
               Task { @MainActor in
-                self?.apply(packet)
+                self?.apply(packet, live: true)
                 if let workoutId, let scope {
                   continuation.resume(returning: (workoutId, scope))
                 } else {
@@ -134,7 +136,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
             guard let self else { return }
             self.refreshing = false
             let received = packet.snapshot != nil && (fields["fresh"] as? Bool == true)
-            self.apply(packet)
+            self.apply(packet, live: received)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
             for waiter in waiters { waiter(received) }
@@ -185,7 +187,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         let packet = PhonePacket(fields)
         Task { @MainActor in
           guard let self else { return }
-          self.apply(packet)
+          self.apply(packet, live: true)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }
           if packet.error == nil {
@@ -211,7 +213,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     let packet = PhonePacket(session.receivedApplicationContext)
     let reachable = session.isReachable
     Task { @MainActor in
-      apply(packet)
+      apply(packet, live: false)
       self.reachable = reachable
       refresh()
     }
@@ -227,6 +229,6 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
 
   nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
     let packet = PhonePacket(applicationContext)
-    Task { @MainActor in apply(packet) }
+    Task { @MainActor in apply(packet, live: true) }
   }
 }

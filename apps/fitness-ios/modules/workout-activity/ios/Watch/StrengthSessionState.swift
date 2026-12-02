@@ -49,19 +49,24 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
   let finishedWorkoutCutoffMs: Double?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
   let isReady: Bool
+  /// True only when received live from the iPhone in this Watch process (not a
+  /// cached applicationContext read at activation).
+  let isLive: Bool
 
   init(
     scope: String?,
     workoutId: String?,
     finishedWorkoutIds: Set<String>?,
     finishedWorkoutCutoffMs: Double? = nil,
-    isReady: Bool
+    isReady: Bool,
+    isLive: Bool = true
   ) {
     self.scope = scope
     self.workoutId = workoutId
     self.finishedWorkoutIds = finishedWorkoutIds
     self.finishedWorkoutCutoffMs = finishedWorkoutCutoffMs
     self.isReady = isReady
+    self.isLive = isLive
   }
 }
 
@@ -122,9 +127,10 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   /// Links a recovered session that lacked a checkpoint to the active workout,
-  /// and refreshes the scope if the iPhone app restarted during the same workout.
+  /// refreshes the scope after an iPhone restart, and clears manual-stop
+  /// suppression only on live transitions from the phone.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
-    if let suppressed = suppressedWorkoutId, let observation {
+    if let suppressed = suppressedWorkoutId, let observation, observation.isLive {
       let signedOut = observation.scope == nil
       let startedOther = observation.workoutId != nil && observation.workoutId != suppressed
       let confirmedFinished = observation.finishedWorkoutIds?.contains(suppressed) == true
@@ -163,7 +169,8 @@ struct StrengthSessionState: Equatable, Sendable {
     sessionBusy: Bool
   ) -> StrengthSessionAction {
     if hasSession {
-      guard let observation else { return .none }
+      // Never end or discard an active or recovered session from a cached launch context.
+      guard let observation, observation.isLive else { return .none }
       guard observation.scope != nil else { return .end(save: false) }
       if let activeWorkoutId {
         if observation.workoutId == activeWorkoutId {
@@ -188,29 +195,22 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   /// Decides whether a recovered session that is already stopped or ended should
-  /// be saved (`true`), discarded (`false`), or wait for a fresh phone snapshot (`nil`).
+  /// be saved (`true`), discarded (`false`), or wait for a live ready phone state (`nil`).
   func recoveredStoppedDecision(
     for observation: StrengthSnapshotObservation?,
-    checkpointDecision: StrengthTerminalDecision?,
-    hasFreshSnapshot: Bool
+    checkpointDecision: StrengthTerminalDecision?
   ) -> Bool? {
     if let checkpointDecision {
       return checkpointDecision == .save
     }
-    guard let observation else { return nil }
+    guard let observation, observation.isLive else { return nil }
     if observation.scope == nil {
       return false
     }
     guard observation.isReady else { return nil }
-    if let activeWorkoutId {
-      if observation.workoutId != activeWorkoutId {
-        return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
-      }
-      return hasFreshSnapshot ? true : nil
+    if let activeWorkoutId, observation.workoutId != activeWorkoutId {
+      return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
     }
-    if observation.workoutId == nil {
-      return true
-    }
-    return hasFreshSnapshot ? true : nil
+    return true
   }
 }
