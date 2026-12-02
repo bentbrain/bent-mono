@@ -80,6 +80,35 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     return nil
   }
 
+  func takeStrengthStart() async -> (workoutId: String, scope: String)? {
+    let session = WCSession.default
+    for _ in 0..<40 {
+      if reachable {
+        return await withCheckedContinuation { continuation in
+          session.sendMessage(
+            ["takeStrengthStart": true],
+            replyHandler: { [weak self] fields in
+              let packet = PhonePacket(fields)
+              let workoutId = fields["workoutId"] as? String
+              let scope = fields["scope"] as? String
+              Task { @MainActor in
+                self?.apply(packet)
+                if let workoutId, let scope {
+                  continuation.resume(returning: (workoutId, scope))
+                } else {
+                  continuation.resume(returning: nil)
+                }
+              }
+            },
+            errorHandler: { _ in continuation.resume(returning: nil) }
+          )
+        }
+      }
+      try? await Task.sleep(for: .milliseconds(250))
+    }
+    return nil
+  }
+
   func refresh() {
     let session = WCSession.default
     guard reachable, !refreshing, !sending else { return }

@@ -15,7 +15,7 @@ import { useHoldTimer } from "./HoldTimer";
 import { setKeys } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
 import { RestControls, SessionTimer } from "./SessionTimer";
-import { applySetChange, finishChange, sessionProgress } from "./session";
+import { applyRestLength, applySetChange, finishChange, sessionProgress } from "./session";
 import { endWorkoutActivity, useWorkoutActivity } from "./useWorkoutActivity";
 import { useWorkoutInputs } from "./useWorkoutInputs";
 
@@ -73,6 +73,10 @@ export function WorkoutEditor({
     inputs.commit({ keys: [], change: (current) => ({ ...current, restUntil }), place: "timer" });
   }
 
+  function setRestLength(seconds: number) {
+    inputs.commit({ keys: [], change: (current) => applyRestLength(current, seconds), place: "timer" });
+  }
+
   const hold = useHoldTimer({
     workoutId: entry.id,
     workout,
@@ -120,7 +124,7 @@ export function WorkoutEditor({
 
   return (
     <Screen testID="screen-workout" stickyHeaderIndices={[1]}>
-      <View className="gap-1.5">
+      <View className="-mb-3 gap-1.5">
         <AppText textRole="footnote" weight="semibold" tone="muted" className="uppercase">
           In progress · {formatDate(workout.date)}
         </AppText>
@@ -129,7 +133,7 @@ export function WorkoutEditor({
         </AppText>
       </View>
 
-      <View className="bg-screen pb-2">
+      <View className="bg-screen pb-2 pt-3">
         <SessionTimer
           workout={workout}
           error={inputs.message?.place === "timer" ? inputs.message.text : undefined}
@@ -138,7 +142,7 @@ export function WorkoutEditor({
       </View>
 
       <View className="gap-6">
-        <RestControls workout={workout} onRest={setRest} />
+        <RestControls workout={workout} onRest={setRest} onRestLength={setRestLength} />
         <Notice tone="info">
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
           {loadNote(

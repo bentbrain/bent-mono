@@ -13,6 +13,7 @@ import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { cn, shape } from "../../../ui/typography";
 import {
+  hasRemainingSets,
   progressText,
   restAnnouncement,
   restChoices,
@@ -160,9 +161,21 @@ export function SessionTimer({
 }
 
 /** Rest duration and manual start controls in the scrolling workout body. */
-export function RestControls({ workout, onRest }: { workout: Workout; onRest: (restUntil: number) => void }) {
-  const [restDuration, setRestDuration] = useState(() => suggestedRest(workout));
-  const choices = restChoices(workout);
+export function RestControls({
+  workout,
+  onRest,
+  onRestLength,
+}: {
+  workout: Workout;
+  onRest: (restUntil: number) => void;
+  onRestLength: (seconds: number) => void;
+}) {
+  const [initialRests] = useState(() => workout.exercises.map((exercise) => exercise.prescription.rest));
+  const currentRest = suggestedRest(workout);
+  const hasRemaining = hasRemainingSets(workout);
+  const [manualRest, setManualRest] = useState(currentRest);
+  const restDuration = hasRemaining ? currentRest : manualRest;
+  const choices = restChoices(workout, initialRests);
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
@@ -191,14 +204,16 @@ export function RestControls({ workout, onRest }: { workout: Workout; onRest: (r
         <View className="gap-3 px-4 pb-4">
           <View className="h-px bg-separator" />
           <View className="min-h-11 flex-row items-center justify-between gap-3">
-            <AppText>New rest length</AppText>
+            <AppText>Rest length</AppText>
             <Host matchContents testID="rest-length">
               <Picker
-                label="New rest length"
+                label="Rest length"
                 selection={restDuration}
                 onSelectionChange={(seconds: number) => {
+                  if (seconds === restDuration) return;
                   haptic("selection");
-                  setRestDuration(seconds);
+                  setManualRest(seconds);
+                  if (hasRemaining) onRestLength(seconds);
                 }}
                 modifiers={[pickerStyle("menu")]}
               >
@@ -219,7 +234,7 @@ export function RestControls({ workout, onRest }: { workout: Workout; onRest: (r
             onPress={() => onRest(Date.now() + restDuration * 1000)}
           />
           <AppText textRole="footnote" tone="muted">
-            Rest starts when you mark a set Done. Your elapsed timer runs from the session start.
+            Applies to remaining exercises in this workout. Rest starts when you mark a set Done.
           </AppText>
         </View>
       ) : null}

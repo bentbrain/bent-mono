@@ -77,6 +77,7 @@ export const WorkoutWidget = requireOptionalNativeModule<WorkoutWidgetNative>("W
 type WorkoutWatchNative = {
   setRunVoiceScope(scope: string | null): void;
   startRun(day: string, sessionId?: string): Promise<boolean>;
+  startStrength(workoutId: string): Promise<boolean>;
   publish(snapshot: string): void;
   isPending(token: string): boolean;
   reply(token: string, message: string | null): void;

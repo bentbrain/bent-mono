@@ -26,6 +26,7 @@ import {
 } from "../src/screens/week/workout/inputs";
 import type { DraftBackend } from "../src/screens/week/workout/inputs";
 import {
+  applyRestLength,
   applySetChange,
   currentExercise,
   finishChange,
@@ -438,6 +439,15 @@ describe("session and rest timers", () => {
     expect(controlled.restUntil).toBe(workout.restUntil);
     const corrections = applySetChange(workout, 0, 0, { done: true }, { startRest: false, now: 1000 });
     expect(corrections.restUntil).toBe(workout.restUntil);
+  });
+  test("changing the rest length applies to remaining exercises when sets are marked Done", () => {
+    const workout = fresh();
+    const updated = applyRestLength(workout, 90);
+    expect(suggestedRest(updated)).toBe(90);
+    const done = applySetChange(updated, 0, 0, { done: true, skipped: false }, { startRest: true, now: 1000 });
+    expect(done.restUntil).toBe(1000 + 90 * 1000);
+    const nextExercise = applySetChange(done, 1, 0, { done: true, skipped: false }, { startRest: true, now: 5000 });
+    expect(nextExercise.restUntil).toBe(5000 + 90 * 1000);
   });
   test("rest choices include common lengths and every prescribed rest", () => {
     const workout = fresh();

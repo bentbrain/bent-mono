@@ -23,9 +23,13 @@ import { useAccount } from "./account-context";
 import type { Sync } from "../sync";
 import { ExerciseHelp, prescriptionText } from "./exercises";
 import {
+  applyRestLength,
   elapsedSeconds,
   formatDuration,
+  hasRemainingSets,
   remainingRest,
+  restChoices,
+  suggestedRest,
 } from "@bent/fitness-contracts/timing";
 import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
@@ -101,23 +105,14 @@ export function WorkoutEditor({
   const nextSet = sets.find((item) => !item.set.done && !item.set.skipped);
   const completed = sets.filter((item) => item.set.done).length;
   const skipped = sets.filter((item) => item.set.skipped).length;
-  const suggestedRest =
-    workout.exercises.find((exercise) =>
-      exercise.sets.some((set) => !set.done && !set.skipped),
-    )?.prescription.rest ??
-    workout.exercises.at(-1)?.prescription.rest ??
-    120;
-  const [restDuration, setRestDuration] = useState(suggestedRest);
-  const restChoices = [
-    ...new Set([
-      30,
-      60,
-      90,
-      120,
-      180,
-      ...workout.exercises.map((exercise) => exercise.prescription.rest),
-    ]),
-  ].sort((a, b) => a - b);
+  const [initialRests] = useState(() =>
+    workout.exercises.map((exercise) => exercise.prescription.rest),
+  );
+  const currentRest = suggestedRest(workout);
+  const hasRemaining = hasRemainingSets(workout);
+  const [manualRest, setManualRest] = useState(currentRest);
+  const restDuration = hasRemaining ? currentRest : manualRest;
+  const restOptions = restChoices(workout, initialRests);
   function setRest(restUntil: number | null, source?: string) {
     setNow(Date.now());
     const saved = inputs.commit({
@@ -128,6 +123,15 @@ export function WorkoutEditor({
     // A person sees why on the page; an agent's press fails.
     if (!saved && source === "agent")
       throw new Error(`The rest timer didn't change. ${inputs.failure()}`);
+  }
+  function setRestLength(seconds: number) {
+    setManualRest(seconds);
+    if (!hasRemaining) return;
+    inputs.commit({
+      keys: [],
+      change: (current) => applyRestLength(current, seconds),
+      place: "timer",
+    });
   }
   const history = sync.records.filter((record) => record.id !== entry.id);
   return (
@@ -188,9 +192,9 @@ export function WorkoutEditor({
       <Disclosure className="rest-controls" summary="Rest controls">
         <div className="timer-actions">
           <SelectField
-            label="New rest length"
+            label="Rest length"
             required
-            items={restChoices.map((seconds) => ({
+            items={restOptions.map((seconds) => ({
               value: String(seconds),
               label: formatDuration(seconds),
             }))}
@@ -198,8 +202,8 @@ export function WorkoutEditor({
             onValueChange={(value) => {
               const seconds = Number(value);
               // Only an offered length; a blank one would make a 0:00 rest.
-              if (value && restChoices.includes(seconds))
-                setRestDuration(seconds);
+              if (value && restOptions.includes(seconds))
+                setRestLength(seconds);
             }}
           />
           <Button
@@ -212,8 +216,8 @@ export function WorkoutEditor({
           </Button>
         </div>
         <p>
-          Rest starts when you mark a set Done. Your elapsed timer runs from the
-          session start.
+          Applies to remaining exercises in this workout. Rest starts when you
+          mark a set Done.
         </p>
       </Disclosure>
       <p className="session-guidance">

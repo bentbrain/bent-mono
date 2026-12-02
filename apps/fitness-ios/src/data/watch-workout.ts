@@ -84,6 +84,18 @@ function holdPhases(hold: Hold) {
   return phases;
 }
 
+function finishedWorkoutIds(records: SyncState["records"]) {
+  return records
+    .flatMap((record) =>
+      record.data.kind === "workout" && record.data.finishedAt
+        ? [{ id: record.id, finishedAt: record.data.finishedAt }]
+        : [],
+    )
+    .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
+    .slice(0, 10)
+    .map((entry) => entry.id);
+}
+
 export function watchSnapshot(
   state: SyncState,
   scope: string,
@@ -91,7 +103,13 @@ export function watchSnapshot(
   now: number,
   voiceScope: string | null = null,
 ) {
-  const base = { version: 1, scope, ...(voiceScope ? { voiceScope } : {}) };
+  const finished = finishedWorkoutIds(state.records);
+  const base = {
+    version: 1,
+    scope,
+    ...(voiceScope ? { voiceScope } : {}),
+    ...(finished.length ? { finishedWorkoutIds: finished } : {}),
+  };
   const settings = state.settings;
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
   const record = activeWorkout(state.records);

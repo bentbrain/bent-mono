@@ -8,7 +8,7 @@ struct FitnessWatchApp: App {
 
   var body: some Scene {
     WindowGroup {
-      WorkoutView(phone: .shared, run: delegate.run)
+      WorkoutView(phone: .shared, run: delegate.run, strength: delegate.strength)
     }
   }
 }
@@ -16,19 +16,38 @@ struct FitnessWatchApp: App {
 @MainActor
 final class FitnessWatchDelegate: NSObject, WKApplicationDelegate {
   let run = RunWorkout()
+  let strength = StrengthWorkout()
+  private let health = HKHealthStore()
+
+  override init() {
+    super.init()
+    strength.bind(to: .shared)
+  }
 
   func handleActiveWorkoutRecovery() {
-    Task { await run.recover() }
+    Task {
+      guard let workout = try? await health.recoverActiveWorkoutSession() else { return }
+      if workout.workoutConfiguration.activityType == .running {
+        await run.recover(workout)
+      } else {
+        await strength.recover(workout)
+      }
+    }
   }
 
   func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
-    guard workoutConfiguration.activityType == .running else { return }
-    Task {
-      guard let plan = await WatchConnection.shared.takeRunStart() else {
-        run.startFailed()
-        return
+    if workoutConfiguration.activityType == .running {
+      Task {
+        guard let plan = await WatchConnection.shared.takeRunStart() else {
+          run.startFailed()
+          return
+        }
+        await run.start(plan)
       }
-      await run.start(plan)
+    } else if workoutConfiguration.activityType == .traditionalStrengthTraining {
+      Task {
+        await strength.startFromPhoneLaunch()
+      }
     }
   }
 }
@@ -36,6 +55,7 @@ final class FitnessWatchDelegate: NSObject, WKApplicationDelegate {
 private struct WorkoutView: View {
   @ObservedObject var phone: WatchConnection
   @ObservedObject var run: RunWorkout
+  @ObservedObject var strength: StrengthWorkout
   @Environment(\.scenePhase) private var scenePhase
 
   private var phoneMessage: String? { run.plan == nil ? phone.message : nil }
@@ -44,6 +64,13 @@ private struct WorkoutView: View {
     guard run.plan == nil, phone.snapshot?.workout == nil, phoneMessage == nil else { return nil }
     return run.message
   }
+
+  private var strengthMessage: String? {
+    guard run.plan == nil, phoneMessage == nil, runMessage == nil else { return nil }
+    return strength.message
+  }
+
+  private var hasActiveRun: Bool { run.plan != nil || run.starting }
 
   var body: some View {
     ScrollView {
@@ -54,6 +81,18 @@ private struct WorkoutView: View {
           VStack(alignment: .leading, spacing: 3) {
             Text(message).font(.footnote)
             Button { run.dismissMessage() } label: {
+              Text("Dismiss")
+                .font(.footnote)
+                .foregroundStyle(.tint)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+          }
+        } else if let message = strengthMessage {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(message).font(.footnote)
+            Button { strength.dismissMessage() } label: {
               Text("Dismiss")
                 .font(.footnote)
                 .foregroundStyle(.tint)
@@ -88,7 +127,11 @@ private struct WorkoutView: View {
     .tint(Color(red: 0.16, green: 0.44, blue: 1))
     .onChange(of: scenePhase, initial: true) { previous, phase in
       run.setWatchForeground(phase == .active)
+      strength.setContext(foreground: phase == .active, hasActiveRun: hasActiveRun)
       if previous != phase, phase == .active { phone.refresh() }
+    }
+    .onChange(of: hasActiveRun) { _, activeRun in
+      strength.setContext(foreground: scenePhase == .active, hasActiveRun: activeRun)
     }
     .onChange(of: runMessage) { _, message in
       if let message { AccessibilityNotification.Announcement(message).post() }
@@ -114,8 +157,11 @@ private struct WorkoutView: View {
       action("Start workout", .start(plan), from: snapshot)
     }
     if let plan = snapshot.running, plan.isCurrent {
-      Button("Start \(plan.label ?? plan.run.name)") { Task { await run.start(plan) } }
-        .buttonStyle(.borderedProminent)
+      Button("Start \(plan.label ?? plan.run.name)") {
+        strength.dismissMessage()
+        Task { await run.start(plan) }
+      }
+      .buttonStyle(.borderedProminent)
     }
     if let food = snapshot.food {
       FoodToday(food: food)
@@ -128,6 +174,7 @@ private struct WorkoutView: View {
       let now = context.date.timeIntervalSince1970 * 1000
       let resting = (workout.restUntil ?? 0) > now
       VStack(alignment: .leading, spacing: 8) {
+        healthStatusBar
         if let hold = workout.hold {
           Text(hold.exercise).font(.headline)
           if let phase = hold.phases.first(where: { $0.endsAt > now }) {
@@ -155,6 +202,7 @@ private struct WorkoutView: View {
           Text("\(workout.completed)/\(workout.total) sets done").font(.footnote)
           action("Finish workout", .workout("finish", workout), from: snapshot)
         }
+        healthControlButton
       }
       .onChange(of: resting) { wasResting, isResting in
         if wasResting, !isResting, scenePhase == .active,
@@ -162,6 +210,45 @@ private struct WorkoutView: View {
           WKInterfaceDevice.current().play(.notification)
         }
       }
+    }
+  }
+
+  @ViewBuilder
+  private var healthStatusBar: some View {
+    if strength.recording {
+      HStack(spacing: 4) {
+        Image(systemName: "heart.fill")
+          .foregroundStyle(.red)
+        if let bpm = strength.heartRate {
+          Text("\(bpm) bpm").monospacedDigit()
+        } else {
+          Text("Apple Health")
+        }
+        if let kcal = strength.activeCalories, kcal > 0 {
+          Text("· \(kcal) kcal").monospacedDigit().foregroundStyle(.secondary)
+        }
+      }
+      .font(.caption2)
+      .accessibilityElement(children: .combine)
+    } else if strength.saving {
+      Text("Saving to Apple Health…").font(.caption2).foregroundStyle(.secondary)
+    }
+  }
+
+  @ViewBuilder
+  private var healthControlButton: some View {
+    if strength.recording {
+      Button("Stop Health recording") { strength.stopManually() }
+        .buttonStyle(.plain)
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, minHeight: 44)
+    } else if !strength.starting && !strength.saving {
+      Button("Record to Apple Health") { strength.startManually() }
+        .buttonStyle(.plain)
+        .font(.caption2)
+        .foregroundStyle(.tint)
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
   }
 
@@ -179,6 +266,7 @@ private struct WorkoutView: View {
   private func action(_ title: String, _ command: WorkoutCommand, from snapshot: WorkoutSnapshot) -> some View {
     Button(title) {
       run.dismissMessage()
+      strength.dismissMessage()
       phone.send(command, from: snapshot)
     }
       .buttonStyle(.borderedProminent)

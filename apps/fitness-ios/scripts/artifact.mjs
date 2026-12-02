@@ -167,6 +167,8 @@ export function checkWatchInfoPlist(plist, companion, variant) {
     throw new Error("The Watch app requires the Audio background mode for workout haptics.");
   if (!plist.UIBackgroundModes.includes("location") || !plist.NSLocationWhenInUseUsageDescription)
     throw new Error("The Watch app requires background location and a location purpose string for workout routes.");
+  if (!Array.isArray(plist.WKSupportsLiveActivityLaunchAttributeTypes))
+    throw new Error("The Watch app requires WKSupportsLiveActivityLaunchAttributeTypes to open from Live Activities.");
   if (
     plist.CFBundleShortVersionString !== companion.CFBundleShortVersionString ||
     plist.CFBundleVersion !== companion.CFBundleVersion

@@ -10,6 +10,7 @@ struct WorkoutSnapshot: Decodable {
   let ket: String?
   let plan: Plan?
   let workout: Workout?
+  let finishedWorkoutIds: [String]?
   let food: Food?
 
   struct Food: Decodable {

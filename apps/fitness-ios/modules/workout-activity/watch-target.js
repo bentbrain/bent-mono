@@ -11,6 +11,8 @@ const sourcePaths = [
   "RunProgress.swift",
   "RunRoute.swift",
   "RunWorkout.swift",
+  "StrengthSessionState.swift",
+  "StrengthWorkout.swift",
 ];
 const watchEntitlements = { "com.apple.developer.healthkit": true };
 
@@ -154,9 +156,9 @@ function withWatchTarget(config, ketExpressions) {
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>NSHealthShareUsageDescription</key>
-  <string>Fitness reads distance for pace coaching and accesses workouts and routes to save your GPS route.</string>
+  <string>Fitness reads heart rate, active energy and running distance during workouts, and accesses workouts and routes to save your GPS route.</string>
   <key>NSHealthUpdateUsageDescription</key>
-  <string>Fitness saves runs, workout steps and recorded routes to Apple Health.</string>
+  <string>Fitness saves strength workouts, runs, workout steps, active energy and recorded routes to Apple Health.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>Fitness uses your location during a run to record its route on Apple Watch.</string>
   <key>WKBackgroundModes</key>
@@ -169,6 +171,8 @@ function withWatchTarget(config, ketExpressions) {
   <string>${escape(appId)}</string>
   <key>WKRunsIndependentlyOfCompanionApp</key>
   <false/>
+  <key>WKSupportsLiveActivityLaunchAttributeTypes</key>
+  <array/>
 </dict>
 </plist>
 `,

@@ -193,47 +193,52 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 
   func recover() async {
     guard !starting, session == nil else { return }
-    starting = true
-    defer { starting = false }
     do {
       guard let workout = try await health.recoverActiveWorkoutSession() else {
         clearCheckpoint()
         return
       }
-      let live = attach(workout)
-      let start = live.startDate ?? workout.startDate ?? Date()
-      startedAt = start
-      let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
-      plan = saved?.plan ?? RunPlan(
-        scope: "", voiceScope: nil, day: "", expiresAt: 0, distanceGoalMetres: nil,
-        run: RunPlan.Workout(name: "Recovered run", steps: []), planSessionId: nil, label: nil
-      )
-      progress = saved?.progress ?? RunProgress()
-      halfway = saved?.halfway
-      paused = workout.state == .paused
-      let recoveredAt = Date()
-      seconds = live.elapsedTime(at: recoveredAt)
-      metres = recordedDistance(live)
-      if step != nil {
-        if progress.index == 0 {
-          progress.beginRecording(at: start)
-        } else {
-          progress.beginRecording(at: recoveredAt, seconds: seconds, metres: metres)
-        }
-      }
-      lastInstructionSeconds = seconds
-      collecting = true
-      prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
-      connectRoute(to: live)
-      saveCheckpoint()
-      if workout.state == .ended || workout.state == .stopped {
-        await saveWorkout(live, at: workout.endDate ?? Date())
-      } else {
-        if !paused { route?.resume(at: .now) }
-        startClock()
-      }
+      await recover(workout)
     } catch {
       message = "The run could not be recovered."
+    }
+  }
+
+  func recover(_ workout: HKWorkoutSession) async {
+    guard !starting, session == nil else { return }
+    starting = true
+    defer { starting = false }
+    let live = attach(workout)
+    let start = live.startDate ?? workout.startDate ?? Date()
+    startedAt = start
+    let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
+    plan = saved?.plan ?? RunPlan(
+      scope: "", voiceScope: nil, day: "", expiresAt: 0, distanceGoalMetres: nil,
+      run: RunPlan.Workout(name: "Recovered run", steps: []), planSessionId: nil, label: nil
+    )
+    progress = saved?.progress ?? RunProgress()
+    halfway = saved?.halfway
+    paused = workout.state == .paused
+    let recoveredAt = Date()
+    seconds = live.elapsedTime(at: recoveredAt)
+    metres = recordedDistance(live)
+    if step != nil {
+      if progress.index == 0 {
+        progress.beginRecording(at: start)
+      } else {
+        progress.beginRecording(at: recoveredAt, seconds: seconds, metres: metres)
+      }
+    }
+    lastInstructionSeconds = seconds
+    collecting = true
+    prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
+    connectRoute(to: live)
+    saveCheckpoint()
+    if workout.state == .ended || workout.state == .stopped {
+      await saveWorkout(live, at: workout.endDate ?? Date())
+    } else {
+      if !paused { route?.resume(at: .now) }
+      startClock()
     }
   }
 

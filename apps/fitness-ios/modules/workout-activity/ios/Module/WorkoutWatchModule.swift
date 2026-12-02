@@ -19,6 +19,9 @@ public final class WorkoutWatchModule: Module {
     AsyncFunction("startRun") { (day: String, sessionId: String?) async -> Bool in
       await WorkoutWatchBridge.shared.startRun(day: day, sessionId: sessionId)
     }
+    AsyncFunction("startStrength") { (workoutId: String) async -> Bool in
+      await WorkoutWatchBridge.shared.startStrength(workoutId: workoutId)
+    }
     Function("setRunVoiceScope") { (scope: String?) in
       WorkoutWatchBridge.shared.setRunVoiceScope(scope)
     }
@@ -60,7 +63,13 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     let data: Data
     let answer: (Bool) -> Void
   }
+  private struct StrengthStart {
+    let workoutId: String
+    let scope: String
+    let expiresAt: Date
+  }
   private var runStart: RunStart?
+  private var strengthStart: StrengthStart?
   private let unavailable = "Open Fitness on iPhone and try again."
 
   func activate() {
@@ -139,6 +148,52 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     }
   }
 
+  private func currentStrength(workoutId: String?) -> (workoutId: String, scope: String)? {
+    guard let fields = snapshotFields(snapshot),
+      let scope = fields["scope"] as? String,
+      let workout = fields["workout"] as? [String: Any],
+      let id = workout["workoutId"] as? String,
+      workoutId == nil || workoutId == id
+    else { return nil }
+    return (id, scope)
+  }
+
+  func startStrength(workoutId: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+      queue.async {
+        guard WCSession.isSupported(), WCSession.default.isWatchAppInstalled,
+          let active = self.currentStrength(workoutId: workoutId)
+        else {
+          continuation.resume(returning: false)
+          return
+        }
+        self.strengthStart = StrengthStart(
+          workoutId: active.workoutId, scope: active.scope, expiresAt: Date().addingTimeInterval(30)
+        )
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .traditionalStrengthTraining
+        configuration.locationType = .indoor
+        self.health.startWatchApp(with: configuration) { launched, _ in
+          continuation.resume(returning: launched)
+        }
+      }
+    }
+  }
+
+  private func strengthStartReply() -> [String: Any] {
+    var reply = packet
+    if let pending = strengthStart, pending.expiresAt > Date(),
+      let active = currentStrength(workoutId: pending.workoutId), active.scope == pending.scope {
+      strengthStart = nil
+      reply["workoutId"] = active.workoutId
+      reply["scope"] = active.scope
+    } else if let active = currentStrength(workoutId: nil) {
+      reply["workoutId"] = active.workoutId
+      reply["scope"] = active.scope
+    }
+    return reply
+  }
+
   private func failRunStart(_ id: UUID) {
     guard let pending = runStart, pending.id == id else { return }
     runStart = nil
@@ -209,6 +264,10 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
           }
         }
         replyHandler([:])
+        return
+      }
+      if message["takeStrengthStart"] as? Bool == true {
+        replyHandler(self.strengthStartReply())
         return
       }
       if message["takeRunStart"] as? Bool == true {

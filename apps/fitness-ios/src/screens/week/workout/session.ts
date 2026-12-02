@@ -1,4 +1,5 @@
 import type { Workout } from "@bent/fitness-contracts/domain";
+export { applyRestLength, hasRemainingSets, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
 
 /*
  * Session rules for the workout logger: set progress, the next set, rest
@@ -36,22 +37,6 @@ export function progressText(progress: { total: number; completed: number; skipp
 /** The first exercise with a set still to handle, or -1 when every set is handled. */
 export function currentExercise(workout: Workout) {
   return workout.exercises.findIndex((exercise) => exercise.sets.some((set) => !set.done && !set.skipped));
-}
-
-/** The rest of the current exercise, else the last exercise's rest, else 2 minutes. */
-export function suggestedRest(workout: Workout) {
-  return (
-    workout.exercises.find((exercise) => exercise.sets.some((set) => !set.done && !set.skipped))?.prescription.rest ??
-    workout.exercises.at(-1)?.prescription.rest ??
-    120
-  );
-}
-
-/** Rest lengths to choose from: common lengths and every prescribed rest, shortest first. */
-export function restChoices(workout: Workout) {
-  return [...new Set([30, 60, 90, 120, 180, ...workout.exercises.map((exercise) => exercise.prescription.rest)])].sort(
-    (a, b) => a - b,
-  );
 }
 
 /** Whether the "Rest done" state shows for the rest that ended at `endedDeadline`. */
