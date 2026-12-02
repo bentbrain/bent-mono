@@ -227,13 +227,77 @@ export async function checkTestFlight(
 const debugVariable =
   /^(GH_DEBUG|DEBUG|GIT_TRACE.*|GIT_CURL_VERBOSE|GH_HOST|GH_REPO|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GITHUB_API_URL|GITHUB_SERVER_URL)$/;
 
+const testFlightLogPath =
+  /^repos\/bentbrain\/bent-mono\/actions\/jobs\/\d+\/logs$/;
+const githubLogStorage =
+  /^(productionresultssa\d+\.blob\.core\.windows\.net|results-receiver\.actions\.githubusercontent\.com)$/;
+
+async function testFlightLog(
+  path: string,
+  token: string,
+  timeout: number,
+  fetcher: (url: string, init: BunFetchRequestInit) => Promise<Response>,
+) {
+  const signal = AbortSignal.timeout(timeout);
+  try {
+    // Request the download link from GitHub, then fetch the log without the token.
+    const request = await fetcher(`https://api.github.com/${path}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+      },
+      redirect: "manual",
+      signal,
+      verbose: false,
+    });
+    if (request.status !== 302)
+      throw new RaiseRefused(
+        `GitHub returned HTTP ${request.status} for the TestFlight job log.`,
+      );
+    const location = URL.parse(request.headers.get("location") ?? "");
+    if (
+      location?.protocol !== "https:" ||
+      location.username ||
+      location.password ||
+      location.port ||
+      !githubLogStorage.test(location.hostname)
+    )
+      throw new RaiseRefused(
+        "GitHub returned an invalid TestFlight job log link.",
+      );
+    const log = await fetcher(location.href, {
+      redirect: "error",
+      signal,
+      verbose: false,
+    });
+    if (!log.ok)
+      throw new RaiseRefused(
+        `TestFlight job log storage returned HTTP ${log.status}.`,
+      );
+    return await log.text();
+  } catch (error) {
+    if (error instanceof RaiseRefused) throw error;
+    // Transport errors can include the signed download link.
+    throw new RaiseRefused(
+      "Couldn't download the TestFlight job log from GitHub.",
+    );
+  }
+}
+
 /**
- * `gh api path` on github.com, run without debug or host settings. Its
- * output is read only as
- * data: a failure reports the exit code and never what `gh` printed,
- * which can hold signed URLs or tokens.
+ * Requests GitHub evidence. On Actions, download TestFlight job logs via
+ * their signed links. Other requests use `gh api` without debug or host
+ * settings and report its exit code on failure.
  */
-export async function githubApi(path: string, raw = false, timeout?: number) {
+export async function githubApi(
+  path: string,
+  raw = false,
+  timeout?: number,
+  fetcher: Fetch = fetch,
+) {
+  const token = process.env.GH_TOKEN;
+  if (raw && token && testFlightLogPath.test(path))
+    return testFlightLog(path, token, timeout ?? 30_000, fetcher);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !debugVariable.test(name)),
   );
