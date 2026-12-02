@@ -33,9 +33,11 @@
       --color-chart: #6ea10b;
       --color-done: #15803d;
       --color-done-foreground: #13753a;
+      --color-on-done: #ffffff;
       --color-done-soft: #e8f7ee;
       --color-missed: #d9480f;
       --color-missed-foreground: #b13a0a;
+      --color-on-missed: #ffffff;
       --color-missed-soft: #fff1e9;
       --color-danger: #c62828;
       --color-danger-foreground: #c62828;
@@ -71,9 +73,11 @@
       --color-chart: #c8f53b;
       --color-done: #30d158;
       --color-done-foreground: #4ade80;
+      --color-on-done: #081c14;
       --color-done-soft: #0f2e1a;
       --color-missed: #ff8a4c;
       --color-missed-foreground: #ff9f6b;
+      --color-on-missed: #1f0e05;
       --color-missed-soft: #3a1a0a;
       --color-danger: #ff6b6b;
       --color-danger-foreground: #ff6b6b;

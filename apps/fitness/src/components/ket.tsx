@@ -1,14 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
-import type { createKetRenderer } from "@bent/fitness-contracts/ket-live";
+import type {
+  KetAppearance,
+  createKetRenderer,
+} from "@bent/fitness-contracts/ket-live";
 import neutral from "@bent/fitness-contracts/ket-assets/ket-default.png";
 import nudge from "@bent/fitness-contracts/ket-assets/ket-nudge.png";
 import focus from "@bent/fitness-contracts/ket-assets/ket-focus.png";
 import rest from "@bent/fitness-contracts/ket-assets/ket-rest.png";
 import wink from "@bent/fitness-contracts/ket-assets/ket-wink.png";
 import celebrate from "@bent/fitness-contracts/ket-assets/ket-celebrate.png";
+import neutralDark from "@bent/fitness-contracts/ket-assets/ket-default-dark.png";
+import nudgeDark from "@bent/fitness-contracts/ket-assets/ket-nudge-dark.png";
+import focusDark from "@bent/fitness-contracts/ket-assets/ket-focus-dark.png";
+import restDark from "@bent/fitness-contracts/ket-assets/ket-rest-dark.png";
+import winkDark from "@bent/fitness-contracts/ket-assets/ket-wink-dark.png";
+import celebrateDark from "@bent/fitness-contracts/ket-assets/ket-celebrate-dark.png";
 
-const assets = { default: neutral, nudge, focus, rest, wink, celebrate };
+const assets: Record<KetAppearance, Record<KetExpression, string>> = {
+  light: { default: neutral, nudge, focus, rest, wink, celebrate },
+  dark: {
+    default: neutralDark,
+    nudge: nudgeDark,
+    focus: focusDark,
+    rest: restDark,
+    wink: winkDark,
+    celebrate: celebrateDark,
+  },
+};
 
 /** Decorative artwork. The surrounding labels carry the state and action. */
 export function Ket({
@@ -16,24 +35,31 @@ export function Ket({
   size = 28,
   motion = false,
   continuous = false,
+  appearance = "light",
 }: {
   expression?: KetExpression;
   size?: number;
   motion?: boolean;
   continuous?: boolean;
+  appearance?: KetAppearance;
 }) {
   const image = (
     <img
       className="ket"
       data-ket={expression}
-      src={assets[expression]}
+      src={assets[appearance][expression]}
       width={size}
       height={size}
       alt=""
     />
   );
   return motion ? (
-    <LiveKet expression={expression} size={size} continuous={continuous}>
+    <LiveKet
+      expression={expression}
+      size={size}
+      continuous={continuous}
+      appearance={appearance}
+    >
       {image}
     </LiveKet>
   ) : (
@@ -45,11 +71,13 @@ function LiveKet({
   expression,
   size,
   continuous,
+  appearance,
   children,
 }: {
   expression: KetExpression;
   size: number;
   continuous: boolean;
+  appearance: KetAppearance;
   children: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -97,7 +125,10 @@ function LiveKet({
         const { createKetRenderer } =
           await import("@bent/fitness-contracts/ket-live");
         if (request !== current || gl.isContextLost()) return;
-        renderer = createKetRenderer(gl, expression, { continuous });
+        renderer = createKetRenderer(gl, expression, {
+          continuous,
+          appearance,
+        });
         renderer.draw(0, look.current);
         if (gl.getError() !== gl.NO_ERROR) {
           stop();
@@ -135,7 +166,7 @@ function LiveKet({
       surface.removeEventListener("webglcontextlost", contextLost);
       surface.removeEventListener("webglcontextrestored", startDrawing);
     };
-  }, [expression, continuous]);
+  }, [expression, continuous, appearance]);
 
   return (
     <span className="ket-live" style={{ width: size, height: size }}>

@@ -20,7 +20,6 @@ struct WorkoutActivityWidget: Widget {
     ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
       LockScreenView(context: context)
         .activityBackgroundTint(nil)
-        .activitySystemActionForegroundColor(accent)
     } dynamicIsland: { context in
       let view = Content(context: context)
       return DynamicIsland {

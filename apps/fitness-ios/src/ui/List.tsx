@@ -107,7 +107,18 @@ export function ListRow({
       {icon ? (
         iconTile ? (
           <View className={cn("size-8 items-center justify-center rounded-[9px]", iconTile)}>
-            <Symbol name={icon} size={17} weight="semibold" tintColorClassName="accent-primary-foreground" />
+            <Symbol
+              name={icon}
+              size={17}
+              weight="semibold"
+              tintColorClassName={
+                iconTile === "bg-done"
+                  ? "accent-on-done"
+                  : iconTile === "bg-missed"
+                    ? "accent-on-missed"
+                    : "accent-primary-foreground"
+              }
+            />
           </View>
         ) : (
           <View className="size-7 items-center justify-center">

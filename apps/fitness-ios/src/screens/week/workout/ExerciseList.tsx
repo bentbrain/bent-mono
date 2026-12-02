@@ -432,7 +432,7 @@ function SetAction({
     : "bg-card border border-border";
   const tint = selected
     ? tone === "done"
-      ? "accent-primary-foreground"
+      ? "accent-on-done"
       : "accent-foreground"
     : tone === "done"
       ? "accent-done"
@@ -454,7 +454,7 @@ function SetAction({
       <AppText
         textRole="footnote"
         weight="semibold"
-        tone={selected ? (tone === "done" ? "inverse" : "default") : tone === "done" ? "done" : "secondary"}
+        tone={selected ? (tone === "done" ? "onDone" : "default") : tone === "done" ? "done" : "secondary"}
       >
         {label}
       </AppText>

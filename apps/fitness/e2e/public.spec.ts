@@ -97,6 +97,7 @@ test("fails closed without provider configuration and serves installation assets
   await expect(liveKet).toBeHidden();
   await expect(mascot).toBeVisible();
   for (const src of [
+    "/favicon-32x32.png",
     "/apple-touch-icon.png",
     "/icon-192.png",
     "/icon-512.png",
@@ -105,6 +106,8 @@ test("fails closed without provider configuration and serves installation assets
     expect(response.ok()).toBe(true);
     expect(response.headers()["content-type"]).toContain("image/png");
   }
+  const favicon = await request.get("/favicon.ico");
+  expect(favicon.ok()).toBe(true);
 });
 
 test.describe("Ket rendering fallback", () => {

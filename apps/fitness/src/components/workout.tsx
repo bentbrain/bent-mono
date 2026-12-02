@@ -180,7 +180,11 @@ export function WorkoutEditor({
       </div>
       <div className={`workout-timing ${restDone ? "rest-finished" : ""}`}>
         <div className="timing-row">
-          <Ket expression={timerKet(rest > 0, restDone)} size={36} />
+          <Ket
+            expression={timerKet(rest > 0, restDone)}
+            size={36}
+            appearance="dark"
+          />
           <div role="timer" aria-label="Workout elapsed time">
             <span>Elapsed</span> <strong>{formatDuration(elapsed)}</strong>
           </div>

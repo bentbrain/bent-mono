@@ -36,7 +36,7 @@ struct WidgetKet: View {
   @Environment(\.colorScheme) private var colorScheme
   let expression: KetExpression
   let size: CGFloat
-  var darkSurface: Bool? = nil
+  var darkSurface: Bool?
 
   var body: some View {
     let dark = darkSurface ?? (colorScheme == .dark)
