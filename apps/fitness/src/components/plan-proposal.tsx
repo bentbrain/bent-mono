@@ -16,12 +16,14 @@ import type {
 } from "@bent/fitness-contracts/domain";
 import {
   proposalCustomExercises,
+  proposalAdditions,
   proposalRunSchedule,
   proposedPrescription,
 } from "@bent/fitness-contracts/proposal";
 import type {
   ProposalRunSchedule,
   ProposalWeekBlock,
+  ProposalWeekRun,
   ProposalWeeklyRunItem,
   StoredPlan,
 } from "@bent/fitness-contracts/proposal";
@@ -92,6 +94,20 @@ const shortWeekdays = [
   "Sat",
   "Sun",
 ] as const;
+
+function addedSessionNote(labels: readonly string[]) {
+  return labels.length
+    ? `Alongside ${labels.join(", ")}`
+    : "Adds a session on this date";
+}
+
+function proposedRunNote(item: ProposalWeekRun) {
+  if (item.alongsideLabels) return addedSessionNote(item.alongsideLabels);
+  if (item.replacesLabel) return `Replaces ${item.replacesLabel} on this date`;
+  return item.source === "weekly"
+    ? `Repeating every ${item.weekday}`
+    : undefined;
+}
 
 function formatWeekTotal(week: ProposalWeekBlock) {
   if (week.totalDistanceMetres !== undefined) {
@@ -265,6 +281,9 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
     Math.max(0, schedule.weeks.length - 1),
   );
   const activeWeek = schedule.weeks[safeWeekIndex];
+  const hasAddedRuns = schedule.weeks.some((week) =>
+    week.runs.some((item) => item.alongsideLabels !== undefined),
+  );
 
   const calendarItems = useMemo(() => {
     const map = new Map<
@@ -280,18 +299,13 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
     >();
     for (const week of schedule.weeks) {
       for (const item of week.runs) {
-        map.set(`d:${item.date}`, {
+        map.set(item.key, {
           when: `Week ${week.weekNumber} · ${formatDate(item.date)}`,
           whenTone: item.source,
           title: item.run.name,
           run: item.run,
           timeline: item.timeline,
-          note:
-            item.source === "weekly"
-              ? `Repeating every ${item.weekday}`
-              : item.replacesLabel
-                ? `Replaces ${item.replacesLabel} on this date`
-                : undefined,
+          note: proposedRunNote(item),
         });
       }
     }
@@ -372,16 +386,12 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         <div className="card proposal-runs-card">
           {runs.map((item) => (
             <ProposalRunRow
-              key={item.date}
+              key={item.key}
               when={formatDate(item.date)}
               whenTone="dated"
               run={item.run}
               timeline={item.timeline}
-              note={
-                item.replacesLabel
-                  ? `Replaces ${item.replacesLabel} on this date`
-                  : undefined
-              }
+              note={proposedRunNote(item)}
             />
           ))}
         </div>
@@ -401,24 +411,24 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
         </div>
         <WeeklyRunsList items={schedule.weekly} hasDatedBlock={false} />
         <div className="proposal-phase-head">
-          <h2 className="section-label">Date-specific overrides</h2>
-          <p className="subtitle">
-            Replaces the repeating week on these dates.
-          </p>
+          <h2 className="section-label">
+            {hasAddedRuns ? "Scheduled runs" : "Date-specific overrides"}
+          </h2>
+          {!hasAddedRuns && (
+            <p className="subtitle">
+              Replaces the repeating week on these dates.
+            </p>
+          )}
         </div>
         <div className="card proposal-runs-card">
           {datedRuns.map((item) => (
             <ProposalRunRow
-              key={item.date}
+              key={item.key}
               when={formatDate(item.date)}
               whenTone="dated"
               run={item.run}
               timeline={item.timeline}
-              note={
-                item.replacesLabel
-                  ? `Replaces ${item.replacesLabel} on this date`
-                  : undefined
-              }
+              note={proposedRunNote(item)}
             />
           ))}
         </div>
@@ -526,7 +536,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                         );
                         return (
                           <i
-                            key={item.date}
+                            key={item.key}
                             className={`proposal-arc-pip is-${item.timeline.peakZone}`}
                             style={{ height: `${height}px` }}
                           />
@@ -576,18 +586,12 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                   </div>
                   {week.runs.map((item) => (
                     <ProposalRunRow
-                      key={item.date}
+                      key={item.key}
                       when={formatDate(item.date)}
                       whenTone={item.source}
                       run={item.run}
                       timeline={item.timeline}
-                      note={
-                        item.source === "weekly"
-                          ? `Repeating every ${item.weekday}`
-                          : item.replacesLabel
-                            ? `Replaces ${item.replacesLabel} on this date`
-                            : undefined
-                      }
+                      note={proposedRunNote(item)}
                     />
                   ))}
                 </div>
@@ -628,58 +632,48 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                         <span>{formatWeekTotal(week)}</span>
                       </th>
                       {week.days.map((day) => {
-                        if (
-                          day.type === "run" &&
-                          day.run &&
-                          (day.runSource === "dated" ||
-                            day.runSource === "weekly")
-                        ) {
-                          const key = `d:${day.date}`;
-                          const entry = calendarItems.get(key);
-                          const isSelected = currentInspectKey === key;
-                          return (
-                            <td key={day.date} className="proposal-cal-cell">
-                              <Button
-                                type="button"
-                                className={`proposal-cal-run is-${day.runSource}${isSelected ? " is-selected" : ""}`}
-                                aria-pressed={isSelected}
-                                onClick={() => setInspectedKey(key)}
-                              >
-                                <span className="proposal-cal-run-name">
-                                  {day.run.name}
-                                </span>
-                                {entry?.timeline && (
-                                  <RunTimelineBar
-                                    timeline={entry.timeline}
-                                    size="micro"
-                                    interactive={false}
-                                  />
-                                )}
-                              </Button>
-                            </td>
-                          );
-                        }
-                        if (day.type === "strength") {
-                          return (
-                            <td key={day.date} className="proposal-cal-cell">
+                        const runs = week.runs.filter(
+                          (item) => item.date === day.date,
+                        );
+                        const hasRegularRun = runs.some(
+                          (item) => !item.alongsideLabels,
+                        );
+                        return (
+                          <td key={day.date} className="proposal-cal-cell">
+                            {!hasRegularRun && day.type === "strength" && (
                               <span className="proposal-cal-strength">
                                 {day.title}
                               </span>
-                            </td>
-                          );
-                        }
-                        if (day.type === "run") {
-                          return (
-                            <td key={day.date} className="proposal-cal-cell">
+                            )}
+                            {!hasRegularRun && day.type === "run" && (
                               <span className="proposal-cal-easy">
                                 {day.title}
                               </span>
-                            </td>
-                          );
-                        }
-                        return (
-                          <td key={day.date} className="proposal-cal-cell">
-                            <span className="proposal-cal-rest">Rest</span>
+                            )}
+                            {day.type === "rest" && runs.length === 0 && (
+                              <span className="proposal-cal-rest">Rest</span>
+                            )}
+                            {runs.map((item) => {
+                              const isSelected = currentInspectKey === item.key;
+                              return (
+                                <Button
+                                  key={item.key}
+                                  type="button"
+                                  className={`proposal-cal-run is-${item.source}${isSelected ? " is-selected" : ""}`}
+                                  aria-pressed={isSelected}
+                                  onClick={() => setInspectedKey(item.key)}
+                                >
+                                  <span className="proposal-cal-run-name">
+                                    {item.run.name}
+                                  </span>
+                                  <RunTimelineBar
+                                    timeline={item.timeline}
+                                    size="micro"
+                                    interactive={false}
+                                  />
+                                </Button>
+                              );
+                            })}
                           </td>
                         );
                       })}
@@ -692,7 +686,9 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       <td colSpan={8}>
                         {schedule.allWeeklyAfterBlock && schedule.handoffDate
                           ? `Ongoing repeating week (from ${formatDate(schedule.handoffDate)})`
-                          : "Ongoing repeating week (fills dates without a dated run)"}
+                          : hasAddedRuns
+                            ? "Ongoing repeating week"
+                            : "Ongoing repeating week (fills dates without a dated run)"}
                       </td>
                     </tr>
                     <tr>
@@ -832,15 +828,18 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                     ? `After Week ${schedule.datedRange?.weekSpan ?? schedule.weeks.length} (from ${formatDate(schedule.handoffDate)}):`
                     : `From ${formatDate(schedule.handoffDate)}:`}
                 </strong>{" "}
-                your repeating weekly runs take over automatically. Dated runs
-                above replace these on their dates so nothing doubles up.
+                {hasAddedRuns
+                  ? "Your repeating weekly runs begin."
+                  : "your repeating weekly runs take over automatically. Dated runs above replace these on their dates so nothing doubles up."}
               </p>
             </div>
           ) : (
             <div className="proposal-handoff">
               <p>
-                <strong>Repeating weekly runs:</strong> dated runs above replace
-                these on their dates so nothing doubles up.
+                <strong>Repeating weekly runs:</strong>{" "}
+                {hasAddedRuns
+                  ? "Check the notes on each dated run to see how it fits."
+                  : "dated runs above replace these on their dates so nothing doubles up."}
               </p>
             </div>
           )}
@@ -981,6 +980,20 @@ export function ProposalScreen() {
   const { plan } = proposal;
   const library = proposalCustomExercises(settings, plan);
   const written = plan.customExercises ?? [];
+  const routines = [
+    ...(plan.routines ?? []).map((routine) => ({ routine, note: undefined })),
+    ...proposalAdditions(check?.accepted ?? settings, plan).flatMap(
+      ({ date, session, alongsideLabels }) =>
+        session.type === "strength"
+          ? [
+              {
+                routine: { ...session.routine, id: session.id },
+                note: `${formatDate(date)} · ${addedSessionNote(alongsideLabels)}`,
+              },
+            ]
+          : [],
+    ),
+  ];
   const blocked = !check?.ok;
   const unsaved = sync.pending > 0;
   const weeklyLabels = new Set(weekdays.map((day) => `Every ${day}`));
@@ -990,7 +1003,9 @@ export function ProposalScreen() {
   const acceptText =
     plan.routines || plan.schedule
       ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}.`
-      : "Accepting updates your run schedule.";
+      : plan.additionalSessions && !plan.weeklyRuns && !plan.datedRuns
+        ? "Accepting adds these sessions to your current plan."
+        : "Accepting updates your run schedule.";
   return (
     <section
       className="proposal-screen"
@@ -1031,18 +1046,20 @@ export function ProposalScreen() {
         accepted={check?.accepted}
         records={sync.records}
       />
-      {plan.routines?.map((routine) => {
+      {routines.map(({ routine, note }) => {
         const exercises = routineExercises(routine, library);
         return (
           <section className="proposal-routine" key={routine.id}>
             <h2 className="section-label">{routine.name}</h2>
+            {note && <p className="subtitle">{note}</p>}
             <p className="subtitle">
               About{" "}
               {sessionMinutes(
                 { id: routine.id, name: routine.name, exercises },
                 false,
               )}{" "}
-              min · {exercises.length} exercises
+              min · {exercises.length}{" "}
+              {exercises.length === 1 ? "exercise" : "exercises"}
             </p>
             <div className="plan-list">
               {exercises.map((exercise, index) => (

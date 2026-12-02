@@ -31,6 +31,7 @@ export type KnownExercise = Pick<Exercise, "id" | "mode" | "side"> & {
 export function checkPlan(
   candidate: unknown,
   custom: readonly KnownExercise[] = [],
+  { checkRepeating = true } = {},
 ): PlanCheck {
   const parsed = settingsSchema.safeParse(candidate);
   if (!parsed.success)
@@ -126,16 +127,17 @@ export function checkPlan(
     }
   };
 
-  settings.routines.forEach((routine, r) => {
-    const at = `routines.${r}`;
-    if (routineIds.has(routine.id))
-      errors.push({
-        path: `${at}.id`,
-        message: `${routine.name}: give each routine its own id.`,
-      });
-    routineIds.add(routine.id);
-    checkRoutine(routine, at);
-  });
+  if (checkRepeating)
+    settings.routines.forEach((routine, r) => {
+      const at = `routines.${r}`;
+      if (routineIds.has(routine.id))
+        errors.push({
+          path: `${at}.id`,
+          message: `${routine.name}: give each routine its own id.`,
+        });
+      routineIds.add(routine.id);
+      checkRoutine(routine, at);
+    });
   for (const [date, plan] of Object.entries(settings.dayPlans ?? {}))
     if (plan.routine) checkRoutine(plan.routine, `dayPlans.${date}.routine`);
   for (const [date, sessions] of Object.entries(settings.extraSessions ?? {}))
@@ -146,12 +148,12 @@ export function checkPlan(
   const strengthDays = settings.schedule.filter(
     (day) => day === "strength",
   ).length;
-  if (strengthDays === 0)
+  if (checkRepeating && strengthDays === 0)
     warnings.push({
       path: "schedule",
       message: "The repeating week has no strength days.",
     });
-  else if (settings.routines.length > strengthDays * 2)
+  else if (checkRepeating && settings.routines.length > strengthDays * 2)
     warnings.push({
       path: "routines",
       message: `${settings.routines.length} routines take turns over ${strengthDays} strength ${strengthDays === 1 ? "day" : "days"} a week, so each comes round less than once a fortnight.`,
