@@ -82,6 +82,8 @@ export type SyncState = {
   error: string;
   conflict: (SaveResult & { status: "conflict" }) | null;
   pending: number;
+  /** Record IDs with a change still in the sync queue, including acknowledged saves awaiting reload. */
+  pendingRecordIds?: string[];
   profilePending: boolean;
   saving: boolean;
   online: boolean;
@@ -163,10 +165,12 @@ export class SyncEngine {
       return next;
     }, this.cloud);
     const settings = records.find((r) => r.id === settingsId)?.data;
+    const pendingRecordIds = [...new Set(this.queue.map((item) => item.request.id))];
     return {
       ...this.base,
       records,
       pending: this.queue.length,
+      pendingRecordIds,
       profilePending: this.queue.some((item) => item.request.id === settingsId),
       settings: settings?.kind === "settings" ? settings : undefined,
     };
@@ -431,7 +435,7 @@ export class SyncEngine {
       this.storage.removePending(this.owner, item.request.operationId);
     this.readQueue();
     this.conflictId = null;
-    this.emit({ conflict: null, error: "" });
+    this.emit({ conflict: null, error: "", loaded: false });
     if (await this.refresh()) this.emit({ editorReset: this.base.editorReset + 1 });
   }
 

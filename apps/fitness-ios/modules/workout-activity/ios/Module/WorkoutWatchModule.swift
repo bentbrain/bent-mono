@@ -19,6 +19,9 @@ public final class WorkoutWatchModule: Module {
     AsyncFunction("startRun") { (day: String, sessionId: String?) async -> Bool in
       await WorkoutWatchBridge.shared.startRun(day: day, sessionId: sessionId)
     }
+    AsyncFunction("startStrength") { (workoutId: String) async -> Bool in
+      await WorkoutWatchBridge.shared.startStrength(workoutId: workoutId)
+    }
     Function("setRunVoiceScope") { (scope: String?) in
       WorkoutWatchBridge.shared.setRunVoiceScope(scope)
     }
@@ -28,8 +31,8 @@ public final class WorkoutWatchModule: Module {
     Function("isPending") { (token: String) in
       WorkoutWatchBridge.shared.isPending(token)
     }
-    Function("reply") { (token: String, message: String?) in
-      WorkoutWatchBridge.shared.reply(token, message: message)
+    Function("reply") { (token: String, message: String?, fresh: Bool?) in
+      WorkoutWatchBridge.shared.reply(token, message: message, fresh: fresh ?? false)
     }
   }
 }
@@ -41,7 +44,18 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
 
   private let queue = DispatchQueue(label: "build.bent.fitness.watch")
   private var listener: ((String, String?) -> Void)?
-  private var pending: [String: ([String: Any]) -> Void] = [:]
+  private struct PendingReply {
+    let reply: ([String: Any]) -> Void
+    let checkedWorkoutId: String?
+    let watchToken: String?
+  }
+  private struct ExpiredRefresh {
+    let checkedWorkoutId: String?
+    let watchToken: String?
+    let expiresAt: Date
+  }
+  private var pending: [String: PendingReply] = [:]
+  private var expiredRefreshes: [String: ExpiredRefresh] = [:]
   private var packet: [String: Any] = [:]
   private var snapshot = ""
   private var version = 0.0
@@ -60,7 +74,13 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     let data: Data
     let answer: (Bool) -> Void
   }
+  private struct StrengthStart {
+    let workoutId: String
+    let scope: String
+    let expiresAt: Date
+  }
   private var runStart: RunStart?
+  private var strengthStart: StrengthStart?
   private let unavailable = "Open Fitness on iPhone and try again."
 
   func activate() {
@@ -88,10 +108,15 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       snapshot = json
       version = max(Date().timeIntervalSince1970 * 1000, version + 1)
       var outgoing = json
-      if var fields = snapshotFields(json), fields.removeValue(forKey: "runningOptions") != nil,
-        let data = try? JSONSerialization.data(withJSONObject: fields),
-        let message = String(data: data, encoding: .utf8) {
-        outgoing = message
+      if var fields = snapshotFields(json) {
+        let strippedRun = fields.removeValue(forKey: "runningOptions") != nil
+        let strippedHistory = fields.removeValue(forKey: "allFinishedWorkoutIds") != nil
+        let strippedTimes = fields.removeValue(forKey: "allFinishedWorkoutTimes") != nil
+        if strippedRun || strippedHistory || strippedTimes,
+          let data = try? JSONSerialization.data(withJSONObject: fields),
+          let message = String(data: data, encoding: .utf8) {
+          outgoing = message
+        }
       }
       packet = ["snapshot": outgoing, "sequence": version]
       sendContext()
@@ -139,6 +164,57 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     }
   }
 
+  private func currentStrength(workoutId: String?) -> (workoutId: String, scope: String)? {
+    guard let fields = snapshotFields(snapshot),
+      let scope = fields["scope"] as? String,
+      let workout = fields["workout"] as? [String: Any],
+      let id = workout["workoutId"] as? String,
+      workoutId == nil || workoutId == id
+    else { return nil }
+    return (id, scope)
+  }
+
+  func startStrength(workoutId: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+      queue.async {
+        guard WCSession.isSupported(), WCSession.default.isWatchAppInstalled,
+          let active = self.currentStrength(workoutId: workoutId)
+        else {
+          continuation.resume(returning: false)
+          return
+        }
+        self.strengthStart = StrengthStart(
+          workoutId: active.workoutId, scope: active.scope, expiresAt: Date().addingTimeInterval(30)
+        )
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .traditionalStrengthTraining
+        configuration.locationType = .indoor
+        self.health.startWatchApp(with: configuration) { launched, _ in
+          continuation.resume(returning: launched)
+        }
+      }
+    }
+  }
+
+  private func strengthStartReply() -> [String: Any] {
+    var reply = packet
+    guard let pending = strengthStart else { return reply }
+    strengthStart = nil
+    guard pending.expiresAt > Date(),
+      let active = currentStrength(workoutId: pending.workoutId),
+      active.scope == pending.scope
+    else { return reply }
+    reply["workoutId"] = active.workoutId
+    reply["scope"] = active.scope
+    return reply
+  }
+
+  private func refreshFallbackReply() -> [String: Any] {
+    var response = packet
+    response["fresh"] = !snapshot.isEmpty && snapshotFields(snapshot)?["scope"] == nil
+    return response
+  }
+
   private func failRunStart(_ id: UUID) {
     guard let pending = runStart, pending.id == id else { return }
     runStart = nil
@@ -149,15 +225,74 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.sync { pending[token] != nil }
   }
 
-  func reply(_ token: String, message: String?) {
-    queue.async { self.complete(token, message: message) }
+  func reply(_ token: String, message: String?, fresh: Bool = false) {
+    queue.async { self.complete(token, message: message, fresh: fresh) }
   }
 
-  private func complete(_ token: String, message: String?) {
-    guard let callback = pending.removeValue(forKey: token) else { return }
+  private func checkedWorkoutDisposition(_ workoutId: String) -> (finished: Bool, finishedAtMs: Double?)? {
+    guard let fields = snapshotFields(snapshot) else { return nil }
+    if let pendingIds = fields["pendingWorkoutIds"] as? [String], pendingIds.contains(workoutId) {
+      return nil
+    }
+    let finished: Bool
+    if let all = fields["allFinishedWorkoutIds"] as? [String] {
+      finished = all.contains(workoutId)
+    } else if let recent = fields["finishedWorkoutIds"] as? [String] {
+      finished = recent.contains(workoutId)
+    } else {
+      return nil
+    }
+    guard finished else { return (false, nil) }
+    let allTimes = fields["allFinishedWorkoutTimes"] as? [String: Any]
+    let recentTimes = fields["finishedWorkoutTimes"] as? [String: Any]
+    let finishedAtMs = ((allTimes?[workoutId] ?? recentTimes?[workoutId]) as? NSNumber)?.doubleValue
+    return (true, finishedAtMs)
+  }
+
+  private func confirmedPayload(checkedWorkoutId: String?, watchToken: String?) -> [String: Any] {
     var response = packet
-    if let message { response["error"] = message }
-    callback(response)
+    response["fresh"] = true
+    if let watchToken { response["watchToken"] = watchToken }
+    if let workoutId = checkedWorkoutId, let disposition = checkedWorkoutDisposition(workoutId) {
+      response["checkedWorkoutId"] = workoutId
+      response["checkedWorkoutFinished"] = disposition.finished
+      if let finishedAtMs = disposition.finishedAtMs, finishedAtMs.isFinite {
+        response["checkedWorkoutFinishedAt"] = finishedAtMs
+      }
+    }
+    return response
+  }
+
+  private func complete(_ token: String, message: String?, fresh: Bool = false, timedOut: Bool = false) {
+    let now = Date()
+    expiredRefreshes = expiredRefreshes.filter { $0.value.expiresAt > now }
+    if let entry = pending.removeValue(forKey: token) {
+      var response = fresh
+        ? confirmedPayload(checkedWorkoutId: entry.checkedWorkoutId, watchToken: entry.watchToken)
+        : packet
+      if !fresh {
+        response["fresh"] = false
+        if timedOut {
+          response["timedOut"] = true
+          if expiredRefreshes.count >= 16 { expiredRefreshes.removeAll() }
+          expiredRefreshes[token] = ExpiredRefresh(
+            checkedWorkoutId: entry.checkedWorkoutId,
+            watchToken: entry.watchToken,
+            expiresAt: now.addingTimeInterval(60)
+          )
+        }
+      }
+      if let message { response["error"] = message }
+      entry.reply(response)
+      return
+    }
+    guard fresh, message == nil, let expired = expiredRefreshes.removeValue(forKey: token),
+      WCSession.isSupported()
+    else { return }
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isReachable else { return }
+    let response = confirmedPayload(checkedWorkoutId: expired.checkedWorkoutId, watchToken: expired.watchToken)
+    session.sendMessage(response, replyHandler: nil, errorHandler: nil)
   }
 
   private func sendContext() {
@@ -211,6 +346,10 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         replyHandler([:])
         return
       }
+      if message["takeStrengthStart"] as? Bool == true {
+        replyHandler(self.strengthStartReply())
+        return
+      }
       if message["takeRunStart"] as? Bool == true {
         guard let pending = self.runStart else {
           replyHandler([:])
@@ -233,14 +372,22 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       guard refresh || validCommand,
         let listener = self.listener, self.pending.count < 8
       else {
-        replyHandler(refresh ? self.packet : ["error": self.unavailable])
+        replyHandler(refresh ? self.refreshFallbackReply() : ["error": self.unavailable])
         return
       }
       let token = UUID().uuidString
-      self.pending[token] = replyHandler
+      let checkedWorkoutId = refresh
+        ? (message["workoutId"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 128 ? $0 : nil }
+        : nil
+      let watchToken = refresh
+        ? (message["watchToken"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 128 ? $0 : nil }
+        : nil
+      self.pending[token] = PendingReply(
+        reply: replyHandler, checkedWorkoutId: checkedWorkoutId, watchToken: watchToken
+      )
       listener(token, refresh ? nil : request)
-      self.queue.asyncAfter(deadline: .now() + (refresh ? 1.5 : 4)) {
-        self.complete(token, message: refresh ? nil : self.unavailable)
+      self.queue.asyncAfter(deadline: .now() + (refresh ? 3.5 : 4)) {
+        self.complete(token, message: refresh ? nil : self.unavailable, timedOut: refresh)
       }
     }
   }

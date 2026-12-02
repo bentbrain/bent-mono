@@ -5,7 +5,7 @@ import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Pressable, View } from "react-native";
 import type { Workout } from "@bent/fitness-contracts/domain";
-import { elapsedSeconds, formatDuration, remainingRest } from "@bent/fitness-contracts/timing";
+import { elapsedSeconds, formatDuration, prescribedRestLabel, remainingRest } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
 import { Notice } from "../../../ui/Layout";
 import { Symbol } from "../../../ui/Symbol";
@@ -160,9 +160,21 @@ export function SessionTimer({
 }
 
 /** Rest duration and manual start controls in the scrolling workout body. */
-export function RestControls({ workout, onRest }: { workout: Workout; onRest: (restUntil: number) => void }) {
-  const [restDuration, setRestDuration] = useState(() => suggestedRest(workout));
-  const choices = restChoices(workout);
+export function RestControls({
+  workout,
+  restOverride,
+  onRest,
+  onRestLength,
+}: {
+  workout: Workout;
+  restOverride: number | null;
+  onRest: (restUntil: number) => void;
+  onRestLength: (seconds: number | null) => void;
+}) {
+  const prescribedRest = suggestedRest(workout);
+  const restDuration = restOverride ?? prescribedRest;
+  const choices = restChoices(workout, restOverride);
+  const selected = restOverride ?? 0;
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
@@ -191,17 +203,21 @@ export function RestControls({ workout, onRest }: { workout: Workout; onRest: (r
         <View className="gap-3 px-4 pb-4">
           <View className="h-px bg-separator" />
           <View className="min-h-11 flex-row items-center justify-between gap-3">
-            <AppText>New rest length</AppText>
+            <AppText>Rest length</AppText>
             <Host matchContents testID="rest-length">
               <Picker
-                label="New rest length"
-                selection={restDuration}
-                onSelectionChange={(seconds: number) => {
+                label="Rest length"
+                selection={selected}
+                onSelectionChange={(value: number) => {
+                  if (value === selected) return;
                   haptic("selection");
-                  setRestDuration(seconds);
+                  onRestLength(value === 0 ? null : value);
                 }}
                 modifiers={[pickerStyle("menu")]}
               >
+                <SwiftText key={0} modifiers={[tag(0)]}>
+                  {prescribedRestLabel(prescribedRest)}
+                </SwiftText>
                 {choices.map((seconds) => (
                   <SwiftText key={seconds} modifiers={[tag(seconds)]}>
                     {formatDuration(seconds)}
@@ -219,7 +235,7 @@ export function RestControls({ workout, onRest }: { workout: Workout; onRest: (r
             onPress={() => onRest(Date.now() + restDuration * 1000)}
           />
           <AppText textRole="footnote" tone="muted">
-            Rest starts when you mark a set Done. Your elapsed timer runs from the session start.
+            Applies to sets marked Done in this workout on this device. Rest starts when you mark a set Done.
           </AppText>
         </View>
       ) : null}

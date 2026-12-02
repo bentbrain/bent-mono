@@ -74,6 +74,7 @@ export function ExerciseList({
   inputs,
   history,
   startRest = false,
+  restOverride,
   hold,
 }: {
   workout: Workout;
@@ -83,6 +84,8 @@ export function ExerciseList({
   history?: RecordEntry[];
   /** Start the rest timer when a set is marked Done. */
   startRest?: boolean;
+  /** Custom rest length in seconds chosen for this workout on this device. */
+  restOverride?: number | null;
   /** The hold timer for timed sets. */
   hold?: HoldTimer;
 }) {
@@ -99,6 +102,7 @@ export function ExerciseList({
           inputs={inputs}
           history={history}
           startRest={startRest}
+          restOverride={restOverride}
           current={ei === current}
           focus={focus}
           hold={hold}
@@ -115,6 +119,7 @@ function ExerciseCard({
   inputs,
   history,
   startRest,
+  restOverride,
   current,
   focus,
   hold,
@@ -125,6 +130,7 @@ function ExerciseCard({
   inputs: WorkoutInputs;
   history?: RecordEntry[];
   startRest: boolean;
+  restOverride?: number | null;
   current: boolean;
   focus: ReturnType<typeof useSetFocus>;
   hold?: HoldTimer;
@@ -142,7 +148,8 @@ function ExerciseCard({
       keys: setKeys(ei, si),
       dropInvalid: change.skipped === true,
       place: `${ei}:${si}`,
-      change: (value) => applySetChange(value, ei, si, change, { startRest, now: Date.now() }),
+      change: (value) =>
+        applySetChange(value, ei, si, change, { startRest, now: Date.now(), restSeconds: restOverride }),
     });
   }
 

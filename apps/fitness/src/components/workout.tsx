@@ -1,4 +1,8 @@
-import { legacyWorkoutInputKey, workoutInputKey } from "../storage-keys";
+import {
+  legacyWorkoutInputKey,
+  workoutInputKey,
+  workoutRestKey,
+} from "../storage-keys";
 import { timerKet } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
@@ -25,7 +29,12 @@ import { ExerciseHelp, prescriptionText } from "./exercises";
 import {
   elapsedSeconds,
   formatDuration,
+  parseRestOverride,
+  prescribedRestLabel,
   remainingRest,
+  restChoices,
+  restDurationForSet,
+  suggestedRest,
 } from "@bent/fitness-contracts/timing";
 import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
 import { fits, Hidden, SelectField } from "./fields";
@@ -101,23 +110,42 @@ export function WorkoutEditor({
   const nextSet = sets.find((item) => !item.set.done && !item.set.skipped);
   const completed = sets.filter((item) => item.set.done).length;
   const skipped = sets.filter((item) => item.set.skipped).length;
-  const suggestedRest =
-    workout.exercises.find((exercise) =>
-      exercise.sets.some((set) => !set.done && !set.skipped),
-    )?.prescription.rest ??
-    workout.exercises.at(-1)?.prescription.rest ??
-    120;
-  const [restDuration, setRestDuration] = useState(suggestedRest);
-  const restChoices = [
-    ...new Set([
-      30,
-      60,
-      90,
-      120,
-      180,
-      ...workout.exercises.map((exercise) => exercise.prescription.rest),
-    ]),
-  ].sort((a, b) => a - b);
+  const restStorageKey = workoutRestKey(owner, entry.id);
+  const [restOverride, setRestOverride] = useState<number | null>(() => {
+    try {
+      return parseRestOverride(window.localStorage.getItem(restStorageKey));
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    const read = () => {
+      try {
+        setRestOverride(
+          parseRestOverride(window.localStorage.getItem(restStorageKey)),
+        );
+      } catch {
+        setRestOverride(null);
+      }
+    };
+    read();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === restStorageKey) read();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [restStorageKey]);
+  const prescribedRest = suggestedRest(workout);
+  const restDuration = restOverride ?? prescribedRest;
+  const restOptions = restChoices(workout, restOverride);
+  function clearRestOverride() {
+    setRestOverride(null);
+    try {
+      window.localStorage.removeItem(restStorageKey);
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }
   function setRest(restUntil: number | null, source?: string) {
     setNow(Date.now());
     const saved = inputs.commit({
@@ -128,6 +156,14 @@ export function WorkoutEditor({
     // A person sees why on the page; an agent's press fails.
     if (!saved && source === "agent")
       throw new Error(`The rest timer didn't change. ${inputs.failure()}`);
+  }
+  function setRestLength(seconds: number) {
+    setRestOverride(seconds);
+    try {
+      window.localStorage.setItem(restStorageKey, String(seconds));
+    } catch {
+      // Keep the override for this session when device storage is unavailable.
+    }
   }
   const history = sync.records.filter((record) => record.id !== entry.id);
   return (
@@ -188,18 +224,28 @@ export function WorkoutEditor({
       <Disclosure className="rest-controls" summary="Rest controls">
         <div className="timer-actions">
           <SelectField
-            label="New rest length"
+            label="Rest length"
             required
-            items={restChoices.map((seconds) => ({
-              value: String(seconds),
-              label: formatDuration(seconds),
-            }))}
-            value={String(restDuration)}
+            items={[
+              {
+                value: "prescribed",
+                label: prescribedRestLabel(prescribedRest),
+              },
+              ...restOptions.map((seconds) => ({
+                value: String(seconds),
+                label: formatDuration(seconds),
+              })),
+            ]}
+            value={restOverride === null ? "prescribed" : String(restOverride)}
             onValueChange={(value) => {
+              if (value === "prescribed") {
+                clearRestOverride();
+                return;
+              }
               const seconds = Number(value);
               // Only an offered length; a blank one would make a 0:00 rest.
-              if (value && restChoices.includes(seconds))
-                setRestDuration(seconds);
+              if (value && restOptions.includes(seconds))
+                setRestLength(seconds);
             }}
           />
           <Button
@@ -212,8 +258,8 @@ export function WorkoutEditor({
           </Button>
         </div>
         <p>
-          Rest starts when you mark a set Done. Your elapsed timer runs from the
-          session start.
+          Applies to sets marked Done in this workout on this device. Rest
+          starts when you mark a set Done.
         </p>
       </Disclosure>
       <p className="session-guidance">
@@ -232,6 +278,7 @@ export function WorkoutEditor({
         inputs={inputs}
         history={history}
         startRest
+        restOverride={restOverride}
       />
       <NotesField inputs={inputs} />
       <div className="finish-bar">
@@ -482,6 +529,7 @@ export function ExerciseList({
   inputs,
   history,
   startRest,
+  restOverride,
 }: {
   workout: Workout;
   settings: Settings;
@@ -490,6 +538,8 @@ export function ExerciseList({
   history?: RecordEntry[];
   /** Start the rest timer when a set is marked Done. */
   startRest?: boolean;
+  /** Custom rest length in seconds chosen for this workout on this device. */
+  restOverride?: number | null;
 }) {
   const current = startRest
     ? workout.exercises.findIndex((exercise) =>
@@ -522,7 +572,7 @@ export function ExerciseList({
           ...current,
           restUntil:
             startRest && change.done && !set.done
-              ? Date.now() + p.rest * 1000
+              ? Date.now() + restDurationForSet(p.rest, restOverride) * 1000
               : current.restUntil,
           exercises: current.exercises.map((item, i) =>
             i !== ei

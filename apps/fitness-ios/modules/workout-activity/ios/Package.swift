@@ -8,8 +8,15 @@ let package = Package(
     .target(
       name: "FitnessRunProgress",
       path: "Watch",
-      exclude: ["FitnessWatchApp.swift", "RunRoute.swift", "RunWorkout.swift", "WatchConnection.swift", "WorkoutSnapshot.swift"],
-      sources: ["RunProgress.swift"]
+      exclude: [
+        "FitnessWatchApp.swift",
+        "RunRoute.swift",
+        "RunWorkout.swift",
+        "StrengthWorkout.swift",
+        "WatchConnection.swift",
+        "WorkoutSnapshot.swift",
+      ],
+      sources: ["RunProgress.swift", "StrengthSessionState.swift"]
     ),
     .testTarget(
       name: "FitnessRunProgressTests",

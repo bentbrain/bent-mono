@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { pendingPrefix } from "./storage-keys";
+import {
+  pendingPrefix,
+  pruneRestOverrides,
+  readRestOverrides,
+  workoutRestKey,
+  workoutRestPrefix,
+} from "./storage-keys";
 import {
   acknowledgedRecords,
   mutationSchema,
@@ -108,6 +114,7 @@ export function useSync(owner: string, transport: Transport) {
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
     needsRefresh = useRef(false),
+    crossTabActivity = useRef(0),
     // Whether the error shown came from losing the connection, which
     // coming back online clears.
     connectionError = useRef(false),
@@ -220,6 +227,13 @@ export function useSync(owner: string, transport: Transport) {
     () =>
       serial(async (signal) => {
         const started = Date.now();
+        const activityBefore = crossTabActivity.current;
+        let overridesBefore: Map<string, string> | null = null;
+        try {
+          overridesBefore = readRestOverrides(localStorage, owner);
+        } catch {
+          overridesBefore = null;
+        }
         const result = await transport.load(signal);
         stopIfAborted(signal);
         if (!result) throw new LaneClosed();
@@ -236,12 +250,33 @@ export function useSync(owner: string, transport: Transport) {
         const settled = queue.current.filter(
           (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
         );
-        if (!settled.length) return "";
-        for (const p of settled) forget(p.request.operationId);
-        const problem = restoreQueue();
-        if (problem) {
-          queue.current = queue.current.filter((p) => !settled.includes(p));
-          setPending(queue.current);
+        let problem = "";
+        if (settled.length) {
+          for (const p of settled) forget(p.request.operationId);
+          problem = restoreQueue();
+          if (problem) {
+            queue.current = queue.current.filter((p) => !settled.includes(p));
+            setPending(queue.current);
+          }
+        }
+        if (
+          overridesBefore &&
+          overridesBefore.size > 0 &&
+          queue.current.length === 0 &&
+          !queueUnreadable.current &&
+          !needsRefresh.current &&
+          crossTabActivity.current === activityBefore
+        ) {
+          try {
+            pruneRestOverrides(
+              localStorage,
+              owner,
+              cloud.current,
+              overridesBefore,
+            );
+          } catch {
+            // Ignore unavailable device storage.
+          }
         }
         return problem;
       }),
@@ -318,13 +353,17 @@ export function useSync(owner: string, transport: Transport) {
         else void retry();
       }
     };
+    const restPrefix = workoutRestPrefix(owner);
     const storage = (event: StorageEvent) => {
       if (
         event.key?.startsWith(prefix) ||
         event.key?.startsWith(legacyPrefix)
       ) {
+        crossTabActivity.current += 1;
         restore();
         needsRefresh.current = true;
+      } else if (event.key === null || event.key.startsWith(restPrefix)) {
+        crossTabActivity.current += 1;
       }
     };
     network();
@@ -344,7 +383,7 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("storage", storage);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [legacyPrefix, prefix, reload, restoreQueue, setError]);
+  }, [legacyPrefix, owner, prefix, reload, restoreQueue, setError]);
   /**
    * Marks a queued change Fitness answered without saying whether it was a
    * first save, under its key. If the browser can't store it, the mark
@@ -455,6 +494,17 @@ export function useSync(owner: string, transport: Transport) {
             if (result.contract !== undefined)
               setStoredContract(result.contract);
             forget(item.request.operationId);
+            if (
+              item.request.data === null ||
+              (item.request.data.kind === "workout" &&
+                item.request.data.finishedAt)
+            ) {
+              try {
+                localStorage.removeItem(workoutRestKey(owner, item.request.id));
+              } catch {
+                // Ignore unavailable device storage.
+              }
+            }
             const remainingProblem = restoreQueue();
             if (remainingProblem) {
               queue.current = queue.current.filter(

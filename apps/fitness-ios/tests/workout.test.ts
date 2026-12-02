@@ -16,13 +16,16 @@ import {
   holdInBackground,
   migrateLegacy,
   planCommit,
+  pruneRestOverrides,
   savedBase,
   savedText,
   setInputs,
   setKeys,
   shownText,
   unconfirmedKeys,
+  unsavedDrafts,
   workoutInputKeys,
+  workoutRestKey,
 } from "../src/screens/week/workout/inputs";
 import type { DraftBackend } from "../src/screens/week/workout/inputs";
 import {
@@ -438,6 +441,56 @@ describe("session and rest timers", () => {
     expect(controlled.restUntil).toBe(workout.restUntil);
     const corrections = applySetChange(workout, 0, 0, { done: true }, { startRest: false, now: 1000 });
     expect(corrections.restUntil).toBe(workout.restUntil);
+  });
+  test("a custom rest override applies when sets are marked Done without changing the prescription", () => {
+    const workout = fresh();
+    const original = workout.exercises[0]?.prescription.rest ?? 0;
+    const done = applySetChange(
+      workout,
+      0,
+      0,
+      { done: true, skipped: false },
+      { startRest: true, now: 1000, restSeconds: 90 },
+    );
+    expect(done.restUntil).toBe(1000 + 90 * 1000);
+    expect(done.exercises[0]?.prescription.rest).toBe(original);
+    const nextExercise = applySetChange(
+      done,
+      1,
+      0,
+      { done: true, skipped: false },
+      { startRest: true, now: 5000, restSeconds: 90 },
+    );
+    expect(nextExercise.restUntil).toBe(5000 + 90 * 1000);
+    expect(restChoices(nextExercise, 90)).toContain(original);
+  });
+  test("pruneRestOverrides removes overrides for finished or discarded workouts and keeps active ones", () => {
+    const active = fresh();
+    const finished = finishChange(new Date("2026-01-05T09:00:00.000Z"))(handleEverySet(fresh()));
+    const records: RecordEntry[] = [
+      { id: "w-active", revision: 1, updatedAt: "2026-01-05T08:00:00.000Z", data: active },
+      { id: "w-finished", revision: 2, updatedAt: "2026-01-05T09:00:00.000Z", data: finished },
+    ];
+    const removed: string[] = [];
+    pruneRestOverrides(
+      [
+        workoutRestKey("w-active"),
+        workoutRestKey("w-finished"),
+        workoutRestKey("w-discarded"),
+        workoutInputKeys("w-finished").current,
+      ],
+      records,
+      (key) => removed.push(key),
+    );
+    expect(removed).toEqual([workoutRestKey("w-finished"), workoutRestKey("w-discarded")]);
+    expect(
+      unsavedDrafts({
+        [workoutRestKey("w-active")]: "90",
+        [workoutInputKeys("w-active").current]: '{"notes":{"text":"hi","base":"","units":null}}',
+      }),
+    ).toEqual({
+      [workoutInputKeys("w-active").current]: '{"notes":{"text":"hi","base":"","units":null}}',
+    });
   });
   test("rest choices include common lengths and every prescribed rest", () => {
     const workout = fresh();

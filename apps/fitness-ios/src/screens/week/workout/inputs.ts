@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { displayLoad, loadWording, toKg, workoutSchema } from "@bent/fitness-contracts/domain";
-import type { Exercise, Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { Exercise, RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
 
 /*
  * Typed workout values. Text typed into a set field stays on this iPhone
@@ -165,6 +165,34 @@ export function workoutInputKeys(workoutId: string) {
   return { current: `workout-inputs:v2:${workoutId}`, legacy: `workout-inputs:v1:${workoutId}` };
 }
 
+const workoutRestPrefix = "workout-rest:v1:";
+
+/** The draft key for a custom rest length chosen for one workout on this device. */
+export function workoutRestKey(workoutId: string) {
+  return `${workoutRestPrefix}${workoutId}`;
+}
+
+/** Draft entries that hold unsaved typed values, excluding local rest preferences. */
+export function unsavedDrafts(all: Record<string, string>) {
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(workoutRestPrefix)));
+}
+
+/** Removes stored rest overrides for workouts that are no longer active. */
+export function pruneRestOverrides(
+  keys: readonly string[],
+  records: readonly RecordEntry[],
+  remove: (key: string) => void,
+) {
+  const active = new Set(
+    records.flatMap((record) => (record.data.kind === "workout" && !record.data.finishedAt ? [record.id] : [])),
+  );
+  for (const key of keys) {
+    if (!key.startsWith(workoutRestPrefix)) continue;
+    const id = key.slice(workoutRestPrefix.length);
+    if (!active.has(id)) remove(key);
+  }
+}
+
 function parse<T>(raw: string | null, schema: z.ZodType<T>) {
   if (raw === null) return undefined;
   try {
@@ -212,11 +240,12 @@ export class WorkoutInputStore {
   }
 }
 
-/** Removes a workout's typed values, for example once it is finished. */
+/** Removes a workout's typed values and rest override, for example once it is finished. */
 export function forgetWorkoutInputs(backend: DraftBackend, workoutId: string) {
   const keys = workoutInputKeys(workoutId);
   backend.remove(keys.current);
   backend.remove(keys.legacy);
+  backend.remove(workoutRestKey(workoutId));
 }
 
 export type CommitOptions = {

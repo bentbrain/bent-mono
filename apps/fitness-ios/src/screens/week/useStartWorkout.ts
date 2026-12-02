@@ -3,6 +3,7 @@ import { Alert } from "react-native";
 import { createWorkout, scheduled } from "@bent/fitness-contracts/domain";
 import type { Routine } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
+import { WorkoutWatch } from "../../../modules/workout-activity";
 import { haptic } from "../../ui/haptics";
 import { activeWorkout } from "./logic";
 import { useWeekNavigation } from "./navigation";
@@ -28,6 +29,7 @@ export function useStartWorkout() {
       );
       if (queued) {
         haptic("success");
+        void WorkoutWatch?.startStrength(id).catch(() => undefined);
         navigation.navigate("Workout", { workoutId: id });
       } else {
         haptic("error");

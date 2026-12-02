@@ -1044,8 +1044,15 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
     NSHealthUpdateUsageDescription: "Save recorded runs.",
     NSLocationWhenInUseUsageDescription: "Record an outdoor run route.",
     WKCompanionAppBundleIdentifier: companion.CFBundleIdentifier,
+    WKSupportsLiveActivityLaunchAttributeTypes: [],
   };
   expect(() => checkWatchInfoPlist(watch, companion, "production")).not.toThrow();
+  expect(() =>
+    checkWatchInfoPlist({ ...watch, WKSupportsLiveActivityLaunchAttributeTypes: undefined }, companion, "production"),
+  ).toThrow("Live Activities");
+  expect(() =>
+    checkWatchInfoPlist({ ...watch, WKSupportsLiveActivityLaunchAttributeTypes: ["Other"] }, companion, "production"),
+  ).toThrow("Live Activities");
   expect(() => checkWatchInfoPlist({ ...watch, UIBackgroundModes: [] }, companion, "production")).toThrow(
     "Audio background mode",
   );

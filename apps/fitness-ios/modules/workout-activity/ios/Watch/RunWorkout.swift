@@ -7,6 +7,7 @@ import WatchKit
 final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
   @Published private(set) var plan: RunPlan?
   @Published private(set) var starting = false
+  @Published private(set) var waitingToStart = false
   @Published private(set) var paused = false
   @Published private(set) var saving = false
   @Published private(set) var message: String?
@@ -24,6 +25,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   private let health = HKHealthStore()
+  private let coordinator: WatchSessionCoordinator
   private let distance = HKQuantityType(.distanceWalkingRunning)
   private let routeType = HKSeriesType.workoutRoute()
   private var session: HKWorkoutSession?
@@ -32,6 +34,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var pendingRoutes: [String: RunRoute] = [:]
   private var pendingRouteTask: Task<Void, Never>?
   private var pendingStart: (plan: RunPlan, expiresAt: Date)?
+  private var pendingStartTimer: Task<Void, Never>?
   private var watchForeground = false
   private var startedAt: Date?
   private let halfwayLegKey = "build.bent.fitness.halfwayLeg"
@@ -79,6 +82,14 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if let checkpointURL { try? FileManager.default.removeItem(at: checkpointURL) }
   }
 
+  init(coordinator: WatchSessionCoordinator) {
+    self.coordinator = coordinator
+    super.init()
+    coordinator.onIdle { [weak self] in
+      self?.startPendingRun()
+    }
+  }
+
   var step: RunPlan.Step? {
     guard let steps = plan?.run.steps, steps.indices.contains(progress.index) else { return nil }
     return steps[progress.index]
@@ -87,9 +98,16 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   func start(_ run: RunPlan) async {
     guard !starting, session == nil, !saving, run.isCurrent else { return }
     guard readyToStart(run) else { return }
+    guard coordinator.begin(.run) else {
+      queuePendingStart(run, waitingForSession: true)
+      return
+    }
     starting = true
     message = nil
-    defer { starting = false }
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.run) }
+    }
     guard HKHealthStore.isHealthDataAvailable() else {
       message = "Apple Health is unavailable on this Watch."
       return
@@ -191,49 +209,48 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
   }
 
-  func recover() async {
-    guard !starting, session == nil else { return }
+  func recover(_ workout: HKWorkoutSession) async {
+    guard !starting, session == nil else {
+      coordinator.end(.run)
+      return
+    }
     starting = true
-    defer { starting = false }
-    do {
-      guard let workout = try await health.recoverActiveWorkoutSession() else {
-        clearCheckpoint()
-        return
-      }
-      let live = attach(workout)
-      let start = live.startDate ?? workout.startDate ?? Date()
-      startedAt = start
-      let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
-      plan = saved?.plan ?? RunPlan(
-        scope: "", voiceScope: nil, day: "", expiresAt: 0, distanceGoalMetres: nil,
-        run: RunPlan.Workout(name: "Recovered run", steps: []), planSessionId: nil, label: nil
-      )
-      progress = saved?.progress ?? RunProgress()
-      halfway = saved?.halfway
-      paused = workout.state == .paused
-      let recoveredAt = Date()
-      seconds = live.elapsedTime(at: recoveredAt)
-      metres = recordedDistance(live)
-      if step != nil {
-        if progress.index == 0 {
-          progress.beginRecording(at: start)
-        } else {
-          progress.beginRecording(at: recoveredAt, seconds: seconds, metres: metres)
-        }
-      }
-      lastInstructionSeconds = seconds
-      collecting = true
-      prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
-      connectRoute(to: live)
-      saveCheckpoint()
-      if workout.state == .ended || workout.state == .stopped {
-        await saveWorkout(live, at: workout.endDate ?? Date())
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.run) }
+    }
+    let live = attach(workout)
+    clearPendingStart()
+    let start = live.startDate ?? workout.startDate ?? Date()
+    startedAt = start
+    let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
+    plan = saved?.plan ?? RunPlan(
+      scope: "", voiceScope: nil, day: "", expiresAt: 0, distanceGoalMetres: nil,
+      run: RunPlan.Workout(name: "Recovered run", steps: []), planSessionId: nil, label: nil
+    )
+    progress = saved?.progress ?? RunProgress()
+    halfway = saved?.halfway
+    paused = workout.state == .paused
+    let recoveredAt = Date()
+    seconds = live.elapsedTime(at: recoveredAt)
+    metres = recordedDistance(live)
+    if step != nil {
+      if progress.index == 0 {
+        progress.beginRecording(at: start)
       } else {
-        if !paused { route?.resume(at: .now) }
-        startClock()
+        progress.beginRecording(at: recoveredAt, seconds: seconds, metres: metres)
       }
-    } catch {
-      message = "The run could not be recovered."
+    }
+    lastInstructionSeconds = seconds
+    collecting = true
+    prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
+    connectRoute(to: live)
+    saveCheckpoint()
+    if workout.state == .ended || workout.state == .stopped {
+      await saveWorkout(live, at: workout.endDate ?? Date())
+    } else {
+      if !paused { route?.resume(at: .now) }
+      startClock()
     }
   }
 
@@ -470,6 +487,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     paused = false
     saving = false
     collecting = false
+    coordinator.end(.run)
   }
 
   nonisolated func workoutSession(
@@ -523,28 +541,69 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 }
 
 private extension RunWorkout {
+  func queuePendingStart(_ run: RunPlan, waitingForSession: Bool, expiresAt: Date? = nil) {
+    pendingStartTimer?.cancel()
+    let deadline = expiresAt ?? .now.addingTimeInterval(45)
+    pendingStart = (run, deadline)
+    waitingToStart = waitingForSession
+    if waitingForSession {
+      message = nil
+      let remaining = max(0, deadline.timeIntervalSinceNow)
+      pendingStartTimer = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(remaining))
+        guard let self, !Task.isCancelled, self.pendingStart != nil else { return }
+        self.clearPendingStart()
+        self.message = "Finish or discard the previous workout, then try starting the run again."
+      }
+    } else {
+      pendingStartTimer = nil
+    }
+  }
+
+  func clearPendingStart() {
+    pendingStartTimer?.cancel()
+    pendingStartTimer = nil
+    pendingStart = nil
+    waitingToStart = false
+  }
+
   func readyToStart(_ run: RunPlan) -> Bool {
     if let snapshot = WatchConnection.shared.snapshot, snapshot.scope != run.scope {
       message = "Open Fitness on iPhone to load today's run."
       return false
     }
     guard watchForeground else {
-      pendingStart = (run, .now.addingTimeInterval(45))
+      queuePendingStart(run, waitingForSession: false)
       return false
     }
-    pendingStart = nil
+    clearPendingStart()
     return true
   }
 
   func startPendingRun() {
     guard let pendingStart else { return }
-    self.pendingStart = nil
-    guard session == nil else { return }
-    guard pendingStart.expiresAt > .now else {
-      message = "Start the run on Apple Watch or try again on iPhone."
+    guard session == nil else {
+      clearPendingStart()
       return
     }
-    Task { await start(pendingStart.plan) }
+    guard pendingStart.expiresAt > .now else {
+      let wasWaitingForSession = waitingToStart
+      clearPendingStart()
+      message = wasWaitingForSession
+        ? "Finish or discard the previous workout, then try starting the run again."
+        : "Start the run on Apple Watch or try again on iPhone."
+      return
+    }
+    guard watchForeground else { return }
+    if coordinator.isBusy {
+      if !waitingToStart {
+        queuePendingStart(pendingStart.plan, waitingForSession: true, expiresAt: pendingStart.expiresAt)
+      }
+      return
+    }
+    let run = pendingStart.plan
+    clearPendingStart()
+    Task { await start(run) }
   }
 
   func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {

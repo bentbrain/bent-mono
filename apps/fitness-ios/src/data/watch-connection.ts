@@ -1,11 +1,12 @@
+import { parseRestOverride } from "@bent/fitness-contracts/timing";
 import { AppState } from "react-native";
 import { WorkoutWatch } from "../../modules/workout-activity";
 import { activeWorkout } from "../screens/week/logic";
 import { subscribeToHolds, workoutHold } from "../screens/week/workout/HoldTimer";
-import { workoutInputKeys } from "../screens/week/workout/inputs";
+import { workoutInputKeys, workoutRestKey } from "../screens/week/workout/inputs";
 import { drafts } from "./storage";
 import type { SyncEngine } from "./sync-engine";
-import { applyWatchCommand, createWatchSnapshot } from "./watch-workout";
+import { applyWatchCommand, createWatchSnapshot, runWatchRefresh } from "./watch-workout";
 
 const signedOut = JSON.stringify({ version: 1, title: "Open Fitness on iPhone" });
 
@@ -21,22 +22,32 @@ export function setWatchVoiceScope(scope: string | null) {
 export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => boolean, voiceScope: string | null) {
   const native = WorkoutWatch;
   if (!native) return () => {};
+  let active = true;
   const scope = crypto.randomUUID();
   const snapshotFor = createWatchSnapshot(scope, undefined, voiceScope);
   const recent: string[] = [];
   const holdFor = () => {
-    const active = activeWorkout(engine.getState().records);
-    return active ? workoutHold(active.id) : null;
+    const activeRecord = activeWorkout(engine.getState().records);
+    return activeRecord ? workoutHold(activeRecord.id) : null;
   };
   const publish = () => {
+    if (!active) return;
     if (!signedIn()) clearWatch();
     else native.publish(JSON.stringify(snapshotFor(engine.getState(), holdFor(), Date.now())));
   };
 
   const commands = native.addListener("onCommand", ({ token, request }) => {
+    if (!active) return;
     if (request == null) {
-      publish();
-      native.reply(token, null);
+      void runWatchRefresh({
+        token,
+        active: () => active,
+        signedIn,
+        refresh: () => engine.refresh(),
+        publish,
+        isPending: (id) => native.isPending(id),
+        reply: (id, message, fresh) => native.reply(id, message, fresh),
+      });
       return;
     }
     if (!native.isPending(token)) return;
@@ -56,6 +67,13 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
               now,
               identity,
               hasDraft: (id) => Object.values(workoutInputKeys(id)).some((key) => drafts.get(owner, key) !== null),
+              restOverride: (id) => {
+                try {
+                  return parseRestOverride(drafts.get(owner, workoutRestKey(id)));
+                } catch {
+                  return null;
+                }
+              },
               put: (data, id, revision) => engine.put(data, id, revision),
               latest: (id) => engine.latest(id),
             });
@@ -64,13 +82,13 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
           if (recent.length > 24) recent.shift();
         }
         publish();
-        native.reply(token, result);
+        native.reply(token, result, false);
         return;
       } catch {
         message = "Open Fitness on iPhone to check the save status.";
       }
     }
-    native.reply(token, message);
+    native.reply(token, message, false);
   });
   const unsubscribe = engine.subscribe(publish);
   const unsubscribeHolds = subscribeToHolds(publish);
@@ -80,6 +98,7 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
   const timer = setInterval(publish, 30_000);
   publish();
   return () => {
+    active = false;
     clearInterval(timer);
     unsubscribe();
     unsubscribeHolds();

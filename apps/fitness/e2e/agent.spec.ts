@@ -1513,7 +1513,7 @@ test("an agent records a set and notes on the workout screen", async ({
   ]);
   expect(opened.ok, opened.error?.message).toBe(true);
   const rest = (await snapshot(page)).find(
-    (entry) => entry.label === "New rest length",
+    (entry) => entry.label === "Rest length",
   )?.ref;
   // Choosing opens the list, which moves focus out of the set the person is
   // typing in. That isn't the person leaving it, so their reps stay unsaved.

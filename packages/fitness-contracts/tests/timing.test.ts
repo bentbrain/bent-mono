@@ -1,0 +1,71 @@
+import { describe, expect, test } from "bun:test";
+import { createWorkout, defaultSettings } from "../src/domain";
+import {
+  elapsedSeconds,
+  formatDuration,
+  parseRestOverride,
+  prescribedRestLabel,
+  remainingRest,
+  restChoices,
+  restDurationForSet,
+  suggestedRest,
+} from "../src/timing";
+
+const settings = defaultSettings("2026-01-05", "UTC");
+
+describe("workout timing and rest rules", () => {
+  test("formats durations and calculates elapsed and remaining rest", () => {
+    const start = "2026-01-05T08:00:00.000Z";
+    const now = Date.parse(start);
+    expect(elapsedSeconds(start, now + 7200500)).toBe(7200);
+    expect(elapsedSeconds(start, now - 1000)).toBe(0);
+    expect(remainingRest(now + 120000, now + 1001)).toBe(119);
+    expect(remainingRest(now + 120000, now + 121000)).toBe(0);
+    expect(remainingRest(null, now)).toBe(0);
+    expect(formatDuration(75)).toBe("1:15");
+    expect(formatDuration(3661)).toBe("1:01:01");
+  });
+
+  test("parseRestOverride validates persisted override values and restDurationForSet applies them", () => {
+    expect(parseRestOverride("90")).toBe(90);
+    expect(parseRestOverride("15")).toBe(15);
+    expect(parseRestOverride("600")).toBe(600);
+    expect(parseRestOverride("14")).toBeNull();
+    expect(parseRestOverride("601")).toBeNull();
+    expect(parseRestOverride("90.5")).toBeNull();
+    expect(parseRestOverride("")).toBeNull();
+    expect(parseRestOverride(null)).toBeNull();
+
+    expect(restDurationForSet(75, null)).toBe(75);
+    expect(restDurationForSet(75, undefined)).toBe(75);
+    expect(restDurationForSet(75, 90)).toBe(90);
+    expect(restDurationForSet(75, 5)).toBe(15);
+    expect(restDurationForSet(75, 999)).toBe(600);
+  });
+
+  test("restChoices preserves the workout's original prescribed rests without mutating them", () => {
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Missing routine");
+    const customRoutine = {
+      ...routine,
+      exercises: routine.exercises.map((exercise, index) =>
+        index === 0 ? { ...exercise, rest: 75 } : exercise,
+      ),
+    };
+    const base = createWorkout(
+      settings,
+      customRoutine,
+      "2026-01-05",
+      false,
+      [],
+    );
+    expect(suggestedRest(base)).toBe(75);
+    expect(prescribedRestLabel(75)).toBe("Prescribed (1:15)");
+    const choices = restChoices(base, 90);
+    expect(choices).toEqual([...choices].sort((a, b) => a - b));
+    for (const value of [30, 60, 75, 90, 120, 180])
+      expect(choices).toContain(value);
+    expect(choices).not.toContain(105);
+    expect(base.exercises[0]?.prescription.rest).toBe(75);
+  });
+});

@@ -84,6 +84,41 @@ function holdPhases(hold: Hold) {
   return phases;
 }
 
+const maxFinishedWorkoutIds = 50;
+
+function finishedWorkouts(records: SyncState["records"]) {
+  const sorted = records
+    .flatMap((record) =>
+      record.data.kind === "workout" && record.data.finishedAt
+        ? [{ id: record.id, finishedAt: record.data.finishedAt }]
+        : [],
+    )
+    .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+  const recent = sorted.slice(0, maxFinishedWorkoutIds);
+  const ids = recent.map((entry) => entry.id);
+  const timesFor = (entries: { id: string; finishedAt: string }[]) =>
+    Object.fromEntries(
+      entries.flatMap((entry) => {
+        const ms = Date.parse(entry.finishedAt);
+        return Number.isFinite(ms) ? [[entry.id, ms]] : [];
+      }),
+    );
+  const finishedWorkoutTimes = timesFor(recent);
+  const truncated = sorted.length > maxFinishedWorkoutIds;
+  const allFinishedWorkoutTimes = truncated ? timesFor(sorted) : {};
+  return {
+    finishedWorkoutIds: ids,
+    ...(Object.keys(finishedWorkoutTimes).length ? { finishedWorkoutTimes } : {}),
+    ...(truncated
+      ? {
+          finishedWorkoutsTruncated: true,
+          allFinishedWorkoutIds: sorted.map((entry) => entry.id),
+          ...(Object.keys(allFinishedWorkoutTimes).length ? { allFinishedWorkoutTimes } : {}),
+        }
+      : {}),
+  };
+}
+
 export function watchSnapshot(
   state: SyncState,
   scope: string,
@@ -91,13 +126,24 @@ export function watchSnapshot(
   now: number,
   voiceScope: string | null = null,
 ) {
-  const base = { version: 1, scope, ...(voiceScope ? { voiceScope } : {}) };
   const settings = state.settings;
+  const base = {
+    version: 1,
+    scope,
+    ...(voiceScope ? { voiceScope } : {}),
+  };
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
+  const pendingWorkoutIds = state.pendingRecordIds ?? [];
+  const readyBase = {
+    ...base,
+    cloudLoaded: state.loaded,
+    ...finishedWorkouts(state.records),
+    ...(pendingWorkoutIds.length ? { pendingWorkoutIds } : {}),
+  };
   const record = activeWorkout(state.records);
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);
-    if (!plan) return { ...base, title: "Open Fitness on iPhone" };
+    if (!plan) return { ...readyBase, title: "Open Fitness on iPhone" };
     const runs = plan.info.sessions.flatMap(({ name, plan: session, state: sessionState }) =>
       session.run && sessionState !== "done"
         ? [
@@ -118,7 +164,7 @@ export function watchSnapshot(
     );
     const [running] = runs;
     return {
-      ...base,
+      ...readyBase,
       title: plan.info.name,
       ...(running ? { running, ...(runs.length > 1 ? { runningOptions: runs } : {}) } : {}),
       ket: dayKet(plan.info.state),
@@ -138,7 +184,7 @@ export function watchSnapshot(
   const units = settings.units;
   const wording = next ? loadWording(next.exercise.prescription, units) : null;
   return {
-    ...base,
+    ...readyBase,
     title: workout.name,
     workout: {
       workoutId: record.id,
@@ -186,7 +232,22 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
   let identity = "";
   return (state: SyncState, hold: Hold | null, now: number) => {
     const snapshot = watchSnapshot(state, scope, hold, now, voiceScope);
-    const { plan: shownPlan, ...visible } = "plan" in snapshot ? snapshot : { ...snapshot, plan: undefined };
+    const shownPlan = "plan" in snapshot ? snapshot.plan : undefined;
+    const visible = Object.fromEntries(
+      Object.entries(snapshot).filter(
+        ([key]) =>
+          ![
+            "plan",
+            "cloudLoaded",
+            "finishedWorkoutIds",
+            "finishedWorkoutTimes",
+            "finishedWorkoutsTruncated",
+            "allFinishedWorkoutIds",
+            "allFinishedWorkoutTimes",
+            "pendingWorkoutIds",
+          ].includes(key),
+      ),
+    );
     const { settings } = state;
     const plan =
       shownPlan && settings
@@ -217,6 +278,43 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
   };
 }
 
+/**
+ * Runs a Watch refresh request and notifies the native bridge when cloud
+ * reconciliation succeeds even after the initial WatchConnectivity reply timed
+ * out, so the bridge can push confirmation to the current Watch session.
+ */
+export function runWatchRefresh(options: {
+  token: string;
+  active: () => boolean;
+  signedIn: () => boolean;
+  refresh: () => Promise<boolean>;
+  publish: () => void;
+  isPending: (token: string) => boolean;
+  reply: (token: string, message: string | null, fresh: boolean) => void;
+}) {
+  if (!options.signedIn()) {
+    options.publish();
+    options.reply(options.token, null, true);
+    return Promise.resolve();
+  }
+  return options.refresh().then(
+    (reconciled) => {
+      if (!options.active() || !options.signedIn()) return;
+      options.publish();
+      if (options.isPending(options.token) || reconciled) {
+        options.reply(options.token, null, reconciled);
+      }
+    },
+    () => {
+      if (!options.active() || !options.signedIn()) return;
+      options.publish();
+      if (options.isPending(options.token)) {
+        options.reply(options.token, null, false);
+      }
+    },
+  );
+}
+
 const changed = "Workout changed. Check the current set and try again.";
 
 /** Applies one wrist action to the same record and queue the iPhone logger uses. */
@@ -229,6 +327,7 @@ export function applyWatchCommand(
     now,
     hold,
     hasDraft,
+    restOverride,
     put,
     latest,
   }: {
@@ -238,6 +337,7 @@ export function applyWatchCommand(
     now: number;
     hold: Hold | null;
     hasDraft: (id: string) => boolean;
+    restOverride?: (id: string) => number | null;
     put: SyncEngine["put"];
     latest: SyncEngine["latest"];
   },
@@ -290,7 +390,11 @@ export function applyWatchCommand(
     (workout.restUntil !== null && workout.restUntil > now)
   )
     return changed;
-  const options = { startRest: command.action === "done", now };
+  const options = {
+    startRest: command.action === "done",
+    now,
+    restSeconds: restOverride?.(record.id) ?? null,
+  };
   if (command.action === "skip")
     return save(applySetChange(workout, next.exerciseIndex, next.setIndex, { skipped: true }, options));
 

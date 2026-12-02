@@ -1,4 +1,6 @@
 import type { Workout } from "@bent/fitness-contracts/domain";
+import { restDurationForSet } from "@bent/fitness-contracts/timing";
+export { parseRestOverride, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
 
 /*
  * Session rules for the workout logger: set progress, the next set, rest
@@ -38,22 +40,6 @@ export function currentExercise(workout: Workout) {
   return workout.exercises.findIndex((exercise) => exercise.sets.some((set) => !set.done && !set.skipped));
 }
 
-/** The rest of the current exercise, else the last exercise's rest, else 2 minutes. */
-export function suggestedRest(workout: Workout) {
-  return (
-    workout.exercises.find((exercise) => exercise.sets.some((set) => !set.done && !set.skipped))?.prescription.rest ??
-    workout.exercises.at(-1)?.prescription.rest ??
-    120
-  );
-}
-
-/** Rest lengths to choose from: common lengths and every prescribed rest, shortest first. */
-export function restChoices(workout: Workout) {
-  return [...new Set([30, 60, 90, 120, 180, ...workout.exercises.map((exercise) => exercise.prescription.rest)])].sort(
-    (a, b) => a - b,
-  );
-}
-
 /** Whether the "Rest done" state shows for the rest that ended at `endedDeadline`. */
 export function restDoneShowing(endedDeadline: number | null, restUntil: number | null, now: number) {
   return endedDeadline !== null && endedDeadline === restUntil && now - endedDeadline < restNoticeSeconds * 1000;
@@ -73,14 +59,17 @@ export function applySetChange(
   exerciseIndex: number,
   setIndex: number,
   change: Partial<SetEntry>,
-  options: { startRest: boolean; now: number },
+  options: { startRest: boolean; now: number; restSeconds?: number | null },
 ): Workout {
   const exercise = workout.exercises[exerciseIndex];
   const set = exercise?.sets[setIndex];
   const startsRest = options.startRest && change.done === true && set !== undefined && !set.done;
   return {
     ...workout,
-    restUntil: startsRest && exercise ? options.now + exercise.prescription.rest * 1000 : workout.restUntil,
+    restUntil:
+      startsRest && exercise
+        ? options.now + restDurationForSet(exercise.prescription.rest, options.restSeconds) * 1000
+        : workout.restUntil,
     exercises: workout.exercises.map((item, i) =>
       i !== exerciseIndex
         ? item

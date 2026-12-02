@@ -168,6 +168,13 @@ export function checkWatchInfoPlist(plist, companion, variant) {
   if (!plist.UIBackgroundModes.includes("location") || !plist.NSLocationWhenInUseUsageDescription)
     throw new Error("The Watch app requires background location and a location purpose string for workout routes.");
   if (
+    !Array.isArray(plist.WKSupportsLiveActivityLaunchAttributeTypes) ||
+    plist.WKSupportsLiveActivityLaunchAttributeTypes.length !== 0
+  )
+    throw new Error(
+      "The Watch app requires an empty WKSupportsLiveActivityLaunchAttributeTypes array to open from Live Activities.",
+    );
+  if (
     plist.CFBundleShortVersionString !== companion.CFBundleShortVersionString ||
     plist.CFBundleVersion !== companion.CFBundleVersion
   )

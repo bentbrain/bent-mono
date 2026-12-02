@@ -8,7 +8,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { startHold } from "../src/screens/week/workout/hold";
-import { applyWatchCommand, createWatchSnapshot, watchSnapshot } from "../src/data/watch-workout";
+import { applyWatchCommand, createWatchSnapshot, runWatchRefresh, watchSnapshot } from "../src/data/watch-workout";
 import type { SyncState } from "../src/data/sync-engine";
 
 const scope = "015b773b-464e-440f-8337-af9c40020001";
@@ -392,4 +392,160 @@ test("the Watch receives today's structured run with a sign-in scope and an expi
       now,
     ),
   ).not.toHaveProperty("running");
+});
+
+test("finished strength workout IDs are shared with the Watch so it saves finished sessions and discards deleted drafts", () => {
+  const { context, workout, replaceWorkout, removeWorkout } = setup();
+  expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
+  const finished = structuredClone(workout);
+  for (const exercise of finished.exercises)
+    for (const set of exercise.sets) {
+      set.done = true;
+      set.value = exercise.prescription.max;
+      set.right = exercise.prescription.side ? exercise.prescription.max : null;
+    }
+  finished.finishedAt = new Date(now).toISOString();
+  finished.restUntil = null;
+  replaceWorkout(finished);
+  expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({
+    finishedWorkoutIds: [workoutId],
+    finishedWorkoutTimes: { [workoutId]: now },
+  });
+  removeWorkout();
+  expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
+  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("finishedWorkoutsTruncated");
+  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("pendingWorkoutIds");
+  expect(
+    watchSnapshot({ ...context.state, pending: 1, pendingRecordIds: [workoutId] }, scope, null, now),
+  ).toMatchObject({ pendingWorkoutIds: [workoutId] });
+  expect(watchSnapshot({ ...context.state, ready: false }, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
+
+  const manyFinished: RecordEntry[] = [
+    ...context.state.records,
+    ...Array.from({ length: 55 }, (_, index) => {
+      const copy = structuredClone(finished);
+      copy.finishedAt = new Date(now - index * 60_000).toISOString();
+      return {
+        id: `015b773b-464e-440f-8337-af9c4003${String(index).padStart(4, "0")}`,
+        revision: 1,
+        updatedAt: copy.finishedAt,
+        data: copy,
+      };
+    }),
+  ];
+  const truncated = watchSnapshot({ ...context.state, records: manyFinished }, scope, null, now);
+  expect(truncated).toMatchObject({ finishedWorkoutsTruncated: true });
+  expect("finishedWorkoutIds" in truncated ? truncated.finishedWorkoutIds : []).toHaveLength(50);
+  expect("allFinishedWorkoutIds" in truncated ? truncated.allFinishedWorkoutIds : []).toHaveLength(55);
+  const oldestId = "015b773b-464e-440f-8337-af9c40030054";
+  expect("allFinishedWorkoutTimes" in truncated ? truncated.allFinishedWorkoutTimes?.[oldestId] : undefined).toBe(
+    now - 54 * 60_000,
+  );
+});
+
+test("a wrist set uses the iPhone rest override without changing the workout prescription", () => {
+  const { context, workout, writes } = setup();
+  const originalRest = workout.exercises[0]?.prescription.rest ?? 0;
+  const done = request({
+    action: "done",
+    workoutId,
+    revision: 3,
+    exerciseIndex: 0,
+    setIndex: 0,
+    units: "lb",
+    weight: 30,
+    value: 10,
+  });
+  expect(applyWatchCommand(done, { ...context, restOverride: () => 90 })).toBeNull();
+  const saved = writes[0];
+  if (saved?.kind !== "workout") throw new Error("Expected workout");
+  expect(saved.restUntil).toBe(now + 90 * 1000);
+  expect(saved.exercises[0]?.prescription.rest).toBe(originalRest);
+});
+
+test("unrelated queued saves do not rotate the Watch command identity", () => {
+  const { context, removeWorkout } = setup();
+  removeWorkout();
+  const snapshotFor = createWatchSnapshot(scope);
+  const first = snapshotFor(context.state, null, now);
+  const withPendingMeal = snapshotFor(
+    { ...context.state, pending: 1, pendingRecordIds: ["015b773b-464e-440f-8337-af9c40099999"] },
+    null,
+    now,
+  );
+  expect(withPendingMeal.identity).toBe(first.identity);
+});
+
+test("a delayed watch refresh that reconciles after the native reply deadline still delivers confirmation", async () => {
+  let resolveRefresh!: (value: boolean) => void;
+  let pending = true;
+  let published = 0;
+  const replies: Array<{ token: string; message: string | null; fresh: boolean }> = [];
+
+  const task = runWatchRefresh({
+    token: "tok-1",
+    active: () => true,
+    signedIn: () => true,
+    refresh: () =>
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => pending,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+
+  // Simulate the native 3.5s reply deadline expiring before cloud reconciliation completes.
+  pending = false;
+  resolveRefresh(true);
+  await task;
+
+  expect(published).toBe(1);
+  expect(replies).toEqual([{ token: "tok-1", message: null, fresh: true }]);
+
+  // A failed delayed reconciliation publishes locally without confirming the expired token.
+  replies.length = 0;
+  await runWatchRefresh({
+    token: "tok-2",
+    active: () => true,
+    signedIn: () => true,
+    refresh: async () => false,
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => false,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+  expect(published).toBe(2);
+  expect(replies).toEqual([]);
+
+  // A disposed connection never publishes or confirms a late refresh.
+  let active = true;
+  const disposed = runWatchRefresh({
+    token: "tok-3",
+    active: () => active,
+    signedIn: () => true,
+    refresh: () =>
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    publish: () => {
+      published += 1;
+    },
+    isPending: () => false,
+    reply: (token, message, fresh) => {
+      replies.push({ token, message, fresh });
+    },
+  });
+  active = false;
+  resolveRefresh(true);
+  await disposed;
+  expect(published).toBe(2);
+  expect(replies).toEqual([]);
 });
