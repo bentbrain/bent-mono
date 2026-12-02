@@ -43,6 +43,7 @@ private struct PendingStrengthRecovery {
   let builder: HKLiveWorkoutBuilder
   let endDate: Date
   let decision: StrengthTerminalDecision?
+  let fromPendingFinish: Bool
 }
 
 private struct StrengthCheckpoint: Codable {
@@ -50,6 +51,7 @@ private struct StrengthCheckpoint: Codable {
   let workoutId: String
   let scope: String
   let terminalDecision: StrengthTerminalDecision?
+  let fromPendingFinish: Bool?
 }
 
 /// Records a strength workout in Apple Health on Apple Watch so heart rate and
@@ -59,6 +61,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   @Published private(set) var recording = false
   @Published private(set) var starting = false
   @Published private(set) var saving = false
+  @Published private(set) var awaitingConfirmation = false
   @Published private(set) var heartRate: Int?
   @Published private(set) var activeCalories: Int?
   @Published private(set) var message: String?
@@ -133,6 +136,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         scope: snap.scope,
         workoutId: snap.workout?.workoutId,
         finishedWorkoutIds: snap.finishedWorkoutIds.map(Set.init),
+        finishedWorkoutEndMs: snap.finishedWorkoutTimes ?? [:],
         finishedWorkoutsTruncated: snap.finishedWorkoutsTruncated ?? false,
         pendingWorkoutIds: Set(snap.pendingWorkoutIds ?? []),
         checkedDisposition: delivery.checkedDisposition,
@@ -187,6 +191,23 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     message = nil
   }
 
+  func resolvePendingNow(save: Bool) {
+    guard let pending = pendingRecovery, !ending else { return }
+    pendingRecovery = nil
+    pendingRecoveryTask?.cancel()
+    pendingRecoveryTask = nil
+    awaitingConfirmation = false
+    ending = true
+    let endDate = save
+      ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
+      : pending.endDate
+    Task {
+      await finalizeStoppedRecovery(
+        pending.builder, at: endDate, save: save, suppressRestart: !pending.fromPendingFinish
+      )
+    }
+  }
+
   func recover(_ workout: HKWorkoutSession) async {
     guard !starting, session == nil else {
       coordinator.end(.strength)
@@ -213,15 +234,22 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 
     if workout.state == .ended || workout.state == .stopped {
       collecting = false
-      let endDate = workout.endDate ?? Date()
-      if let save = state.recoveredStoppedDecision(
+      let fromFinish = saved?.fromPendingFinish == true
+      let endDate = state.resolvedEndDate(
+        startedAt: startedAt, fallback: workout.endDate ?? Date(), observation: observation
+      )
+      if let outcome = state.recoveredStoppedDecision(
         for: observation,
-        checkpointDecision: saved?.terminalDecision
+        checkpointDecision: saved?.terminalDecision,
+        fromPendingFinish: fromFinish
       ) {
-        await finalizeStoppedRecovery(live, at: endDate, save: save)
+        await finalizeStoppedRecovery(live, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart)
       } else {
         saving = true
-        pendingRecovery = PendingStrengthRecovery(builder: live, endDate: endDate, decision: saved?.terminalDecision)
+        awaitingConfirmation = true
+        pendingRecovery = PendingStrengthRecovery(
+          builder: live, endDate: endDate, decision: saved?.terminalDecision, fromPendingFinish: fromFinish
+        )
         schedulePendingRecoveryRefresh()
       }
       return
@@ -264,10 +292,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private func stopAndAwaitConfirmation() {
     guard let session, !ending, !awaitingFinishConfirmation else { return }
     awaitingFinishConfirmation = true
+    if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
+      saveCheckpoint(workoutId: workoutId, scope: scope, fromPendingFinish: true)
+    }
     if collecting {
       saving = true
       recording = false
-      session.stopActivity(with: .now)
+      let stopAt = state.resolvedEndDate(startedAt: startedAt, fallback: .now, observation: observation)
+      session.stopActivity(with: stopAt)
     } else {
       builder?.discardWorkout()
       session.end()
@@ -389,7 +421,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     }
     if collecting {
       saving = save
-      session.stopActivity(with: .now)
+      let stopAt = save
+        ? state.resolvedEndDate(startedAt: startedAt, fallback: .now, observation: observation)
+        : .now
+      session.stopActivity(with: stopAt)
     } else {
       builder?.discardWorkout()
       session.end()
@@ -440,6 +475,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     collecting = false
     ending = false
     awaitingFinishConfirmation = false
+    awaitingConfirmation = false
     saving = false
     shouldSaveOnEnd = true
     suppressOnEnd = false
@@ -472,16 +508,27 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         recording = false
         if ending {
           let save = shouldSaveOnEnd
-          await finalizeWorkout(builder, at: date, save: save)
+          let endDate = save
+            ? state.resolvedEndDate(startedAt: startedAt, fallback: date, observation: observation)
+            : date
+          await finalizeWorkout(builder, at: endDate, save: save)
         } else {
-          if !awaitingFinishConfirmation { suppressOnEnd = true }
+          let fromFinish = awaitingFinishConfirmation
           awaitingFinishConfirmation = false
-          if let save = state.recoveredStoppedDecision(for: observation, checkpointDecision: nil) {
+          let endDate = state.resolvedEndDate(startedAt: startedAt, fallback: date, observation: observation)
+          if let outcome = state.recoveredStoppedDecision(
+            for: observation, checkpointDecision: nil, fromPendingFinish: fromFinish
+          ) {
             ending = true
-            await finalizeStoppedRecovery(builder, at: date, save: save)
+            await finalizeStoppedRecovery(
+              builder, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart
+            )
           } else {
             saving = true
-            pendingRecovery = PendingStrengthRecovery(builder: builder, endDate: date, decision: nil)
+            awaitingConfirmation = true
+            pendingRecovery = PendingStrengthRecovery(
+              builder: builder, endDate: endDate, decision: nil, fromPendingFinish: fromFinish
+            )
             schedulePendingRecoveryRefresh()
           }
         }
@@ -540,21 +587,36 @@ private extension StrengthWorkout {
 
   func tryResolvePendingRecovery() {
     guard let pending = pendingRecovery, !ending else { return }
-    guard let save = state.recoveredStoppedDecision(
+    guard let outcome = state.recoveredStoppedDecision(
       for: observation,
-      checkpointDecision: pending.decision
+      checkpointDecision: pending.decision,
+      fromPendingFinish: pending.fromPendingFinish
     ) else { return }
     pendingRecovery = nil
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
+    awaitingConfirmation = false
     ending = true
-    Task { await finalizeStoppedRecovery(pending.builder, at: pending.endDate, save: save) }
+    let endDate = outcome.save
+      ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
+      : pending.endDate
+    Task {
+      await finalizeStoppedRecovery(
+        pending.builder, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart
+      )
+    }
   }
 
-  func finalizeStoppedRecovery(_ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool) async {
-    if save, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
+  func finalizeStoppedRecovery(
+    _ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool, suppressRestart: Bool
+  ) async {
+    if suppressRestart, let activeWorkoutId = state.activeWorkoutId {
       suppressOnEnd = true
       state.suppress(workoutId: activeWorkoutId)
+      persistSuppression()
+    } else if !suppressRestart, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
+      suppressOnEnd = false
+      state.allowRestart(for: activeWorkoutId)
       persistSuppression()
     }
     await finalizeWorkout(builder, at: endDate, save: save)
@@ -599,9 +661,20 @@ private extension StrengthWorkout {
     return try? JSONDecoder().decode(StrengthCheckpoint.self, from: data)
   }
 
-  func saveCheckpoint(workoutId: String, scope: String, decision: StrengthTerminalDecision? = nil) {
+  func saveCheckpoint(
+    workoutId: String,
+    scope: String,
+    decision: StrengthTerminalDecision? = nil,
+    fromPendingFinish: Bool = false
+  ) {
     guard let startedAt, var url = checkpointURL else { return }
-    let value = StrengthCheckpoint(startedAt: startedAt, workoutId: workoutId, scope: scope, terminalDecision: decision)
+    let value = StrengthCheckpoint(
+      startedAt: startedAt,
+      workoutId: workoutId,
+      scope: scope,
+      terminalDecision: decision,
+      fromPendingFinish: fromPendingFinish ? true : nil
+    )
     guard let data = try? JSONEncoder().encode(value) else { return }
     do {
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

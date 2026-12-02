@@ -409,6 +409,7 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   replaceWorkout(finished);
   expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({
     finishedWorkoutIds: [workoutId],
+    finishedWorkoutTimes: { [workoutId]: now },
   });
   removeWorkout();
   expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });

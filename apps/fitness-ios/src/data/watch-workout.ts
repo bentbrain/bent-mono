@@ -94,10 +94,18 @@ function finishedWorkouts(records: SyncState["records"]) {
         : [],
     )
     .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
-  const ids = sorted.slice(0, maxFinishedWorkoutIds).map((entry) => entry.id);
+  const recent = sorted.slice(0, maxFinishedWorkoutIds);
+  const ids = recent.map((entry) => entry.id);
+  const finishedWorkoutTimes = Object.fromEntries(
+    recent.flatMap((entry) => {
+      const ms = Date.parse(entry.finishedAt);
+      return Number.isFinite(ms) ? [[entry.id, ms]] : [];
+    }),
+  );
   const truncated = sorted.length > maxFinishedWorkoutIds;
   return {
     finishedWorkoutIds: ids,
+    ...(Object.keys(finishedWorkoutTimes).length ? { finishedWorkoutTimes } : {}),
     ...(truncated
       ? {
           finishedWorkoutsTruncated: true,
@@ -228,6 +236,7 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
             "plan",
             "cloudLoaded",
             "finishedWorkoutIds",
+            "finishedWorkoutTimes",
             "finishedWorkoutsTruncated",
             "allFinishedWorkoutIds",
             "pendingWorkoutIds",

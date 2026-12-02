@@ -59,6 +59,8 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
   /// Present (possibly empty) from current iPhone builds; nil from older builds
   /// or unready startup snapshots.
   let finishedWorkoutIds: Set<String>?
+  /// Finish timestamps (epoch ms) for recent finished workouts.
+  let finishedWorkoutEndMs: [String: Double]
   /// True when the iPhone omitted older finished workout IDs from the Watch snapshot.
   let finishedWorkoutsTruncated: Bool
   /// Workout IDs with unconfirmed queued changes or conflicts on iPhone.
@@ -76,6 +78,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     scope: String?,
     workoutId: String?,
     finishedWorkoutIds: Set<String>?,
+    finishedWorkoutEndMs: [String: Double] = [:],
     finishedWorkoutsTruncated: Bool = false,
     pendingWorkoutIds: Set<String> = [],
     checkedDisposition: WorkoutDisposition? = nil,
@@ -86,6 +89,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     self.scope = scope
     self.workoutId = workoutId
     self.finishedWorkoutIds = finishedWorkoutIds
+    self.finishedWorkoutEndMs = finishedWorkoutEndMs
     self.finishedWorkoutsTruncated = finishedWorkoutsTruncated
     self.pendingWorkoutIds = pendingWorkoutIds
     self.checkedDisposition = checkedDisposition
@@ -93,6 +97,11 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     self.isCloudLoaded = isCloudLoaded
     self.freshness = freshness
   }
+}
+
+struct StoppedRecoveryDecision: Equatable, Sendable {
+  let save: Bool
+  let suppressRestart: Bool
 }
 
 enum StrengthSessionAction: Equatable, Sendable {
@@ -239,18 +248,35 @@ struct StrengthSessionState: Equatable, Sendable {
     return .start(workoutId: workoutId, scope: scope)
   }
 
-  /// Decides whether a recovered session that is already stopped or ended should
-  /// be saved (`true`), discarded (`false`), or wait for a live ready phone state (`nil`).
+  /// Resolves the HealthKit end timestamp using the workout's recorded `finishedAt`
+  /// when available, clamped to `[startedAt, fallback]`.
+  func resolvedEndDate(
+    startedAt: Date?,
+    fallback: Date,
+    observation: StrengthSnapshotObservation?
+  ) -> Date {
+    guard let activeWorkoutId,
+      let finishedMs = observation?.finishedWorkoutEndMs[activeWorkoutId],
+      finishedMs.isFinite
+    else { return fallback }
+    let finished = Date(timeIntervalSince1970: finishedMs / 1000)
+    let clampedLow = startedAt.map { max($0, finished) } ?? finished
+    return min(fallback, clampedLow)
+  }
+
+  /// Decides whether a recovered or stopped session should be saved, discarded,
+  /// or wait for confirmed phone state (`nil`).
   func recoveredStoppedDecision(
     for observation: StrengthSnapshotObservation?,
-    checkpointDecision: StrengthTerminalDecision?
-  ) -> Bool? {
+    checkpointDecision: StrengthTerminalDecision?,
+    fromPendingFinish: Bool = false
+  ) -> StoppedRecoveryDecision? {
     if let checkpointDecision {
-      return checkpointDecision == .save
+      return StoppedRecoveryDecision(save: checkpointDecision == .save, suppressRestart: false)
     }
     guard let observation, observation.freshness != .cached else { return nil }
     if observation.scope == nil {
-      return false
+      return StoppedRecoveryDecision(save: false, suppressRestart: false)
     }
     guard observation.isReady, observation.isCloudLoaded else { return nil }
     if let activeWorkoutId {
@@ -258,9 +284,13 @@ struct StrengthSessionState: Equatable, Sendable {
         return nil
       }
       if observation.workoutId != activeWorkoutId {
-        return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
+        guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
+          return nil
+        }
+        return StoppedRecoveryDecision(save: save, suppressRestart: false)
       }
+      return StoppedRecoveryDecision(save: true, suppressRestart: !fromPendingFinish)
     }
-    return true
+    return StoppedRecoveryDecision(save: true, suppressRestart: false)
   }
 }

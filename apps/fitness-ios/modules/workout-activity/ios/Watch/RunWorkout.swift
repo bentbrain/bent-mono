@@ -7,6 +7,7 @@ import WatchKit
 final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
   @Published private(set) var plan: RunPlan?
   @Published private(set) var starting = false
+  @Published private(set) var waitingToStart = false
   @Published private(set) var paused = false
   @Published private(set) var saving = false
   @Published private(set) var message: String?
@@ -33,6 +34,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var pendingRoutes: [String: RunRoute] = [:]
   private var pendingRouteTask: Task<Void, Never>?
   private var pendingStart: (plan: RunPlan, expiresAt: Date)?
+  private var pendingStartTimer: Task<Void, Never>?
   private var watchForeground = false
   private var startedAt: Date?
   private let halfwayLegKey = "build.bent.fitness.halfwayLeg"
@@ -97,7 +99,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     guard !starting, session == nil, !saving, run.isCurrent else { return }
     guard readyToStart(run) else { return }
     guard coordinator.begin(.run) else {
-      pendingStart = (run, .now.addingTimeInterval(45))
+      queuePendingStart(run, waitingForSession: true)
       return
     }
     starting = true
@@ -218,6 +220,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       if session == nil { coordinator.end(.run) }
     }
     let live = attach(workout)
+    clearPendingStart()
     let start = live.startDate ?? workout.startDate ?? Date()
     startedAt = start
     let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
@@ -538,28 +541,61 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 }
 
 private extension RunWorkout {
+  func queuePendingStart(_ run: RunPlan, waitingForSession: Bool) {
+    pendingStartTimer?.cancel()
+    pendingStart = (run, .now.addingTimeInterval(45))
+    waitingToStart = waitingForSession
+    if waitingForSession {
+      message = nil
+      pendingStartTimer = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(45))
+        guard let self, !Task.isCancelled, self.pendingStart != nil else { return }
+        self.clearPendingStart()
+        self.message = "Finish or discard the previous workout, then try starting the run again."
+      }
+    } else {
+      pendingStartTimer = nil
+    }
+  }
+
+  func clearPendingStart() {
+    pendingStartTimer?.cancel()
+    pendingStartTimer = nil
+    pendingStart = nil
+    waitingToStart = false
+  }
+
   func readyToStart(_ run: RunPlan) -> Bool {
     if let snapshot = WatchConnection.shared.snapshot, snapshot.scope != run.scope {
       message = "Open Fitness on iPhone to load today's run."
       return false
     }
     guard watchForeground else {
-      pendingStart = (run, .now.addingTimeInterval(45))
+      queuePendingStart(run, waitingForSession: false)
       return false
     }
-    pendingStart = nil
+    clearPendingStart()
     return true
   }
 
   func startPendingRun() {
     guard let pendingStart else { return }
-    self.pendingStart = nil
-    guard session == nil else { return }
-    guard pendingStart.expiresAt > .now else {
-      message = "Start the run on Apple Watch or try again on iPhone."
+    guard session == nil else {
+      clearPendingStart()
       return
     }
-    Task { await start(pendingStart.plan) }
+    guard pendingStart.expiresAt > .now else {
+      let wasWaitingForSession = waitingToStart
+      clearPendingStart()
+      message = wasWaitingForSession
+        ? "Finish or discard the previous workout, then try starting the run again."
+        : "Start the run on Apple Watch or try again on iPhone."
+      return
+    }
+    guard watchForeground, !coordinator.isBusy else { return }
+    let run = pendingStart.plan
+    clearPendingStart()
+    Task { await start(run) }
   }
 
   func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {

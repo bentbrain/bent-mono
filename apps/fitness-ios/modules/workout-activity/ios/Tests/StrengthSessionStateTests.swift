@@ -108,6 +108,21 @@ final class StrengthSessionStateTests: XCTestCase {
     )
     XCTAssertEqual(state.action(for: discarded, isForeground: false, sessionBusy: true), .end(save: false))
 
+    let signedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
+
+    let switchedAccount = StrengthSnapshotObservation(
+      scope: scopeB, workoutId: workout2, finishedWorkoutIds: [], isReady: true
+    )
+    XCTAssertEqual(state.action(for: switchedAccount, isForeground: false, sessionBusy: true), .end(save: false))
+  }
+
+  func testPendingAndOfflineFinishAndTruncatedHistoryDisposition() {
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: workout1, scope: scopeA)
+
     let unconfirmedDiscard = StrengthSnapshotObservation(
       scope: scopeA, workoutId: nil, finishedWorkoutIds: [], pendingWorkoutIds: [workout1], isReady: true
     )
@@ -120,13 +135,26 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertNil(state.recoveredStoppedDecision(for: pendingActiveEdit, checkpointDecision: nil))
 
     let offlinePendingFinish = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], pendingWorkoutIds: [workout1], isReady: true
+      scope: scopeA,
+      workoutId: nil,
+      finishedWorkoutIds: [workout1],
+      finishedWorkoutEndMs: [workout1: 100_000],
+      pendingWorkoutIds: [workout1],
+      isReady: true
     )
     XCTAssertEqual(
       state.action(for: offlinePendingFinish, isForeground: false, sessionBusy: true),
       .stopAndAwaitConfirmation
     )
     XCTAssertNil(state.recoveredStoppedDecision(for: offlinePendingFinish, checkpointDecision: nil))
+    XCTAssertEqual(
+      state.resolvedEndDate(
+        startedAt: Date(timeIntervalSince1970: 50),
+        fallback: Date(timeIntervalSince1970: 400),
+        observation: offlinePendingFinish
+      ),
+      Date(timeIntervalSince1970: 100)
+    )
 
     let cachedOfflineFinish = StrengthSnapshotObservation(
       scope: scopeA,
@@ -142,6 +170,23 @@ final class StrengthSessionStateTests: XCTestCase {
       .stopAndAwaitConfirmation
     )
     XCTAssertNil(state.recoveredStoppedDecision(for: cachedOfflineFinish, checkpointDecision: nil))
+
+    let rolledBackActive = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: rolledBackActive, checkpointDecision: nil, fromPendingFinish: true),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: rolledBackActive, checkpointDecision: nil, fromPendingFinish: false),
+      StoppedRecoveryDecision(save: true, suppressRestart: true)
+    )
+  }
+
+  func testTruncatedHistoryRequiresExactDisposition() {
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: workout1, scope: scopeA)
 
     let truncatedUnchecked = StrengthSnapshotObservation(
       scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true, isReady: true
@@ -175,7 +220,10 @@ final class StrengthSessionStateTests: XCTestCase {
       isReady: true
     )
     XCTAssertEqual(state.action(for: truncatedDeleted, isForeground: false, sessionBusy: true), .end(save: false))
-    XCTAssertEqual(state.recoveredStoppedDecision(for: truncatedDeleted, checkpointDecision: nil), false)
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: truncatedDeleted, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
 
     let truncatedFinished = StrengthSnapshotObservation(
       scope: scopeA,
@@ -186,17 +234,10 @@ final class StrengthSessionStateTests: XCTestCase {
       isReady: true
     )
     XCTAssertEqual(state.action(for: truncatedFinished, isForeground: false, sessionBusy: true), .end(save: true))
-    XCTAssertEqual(state.recoveredStoppedDecision(for: truncatedFinished, checkpointDecision: nil), true)
-
-    let signedOut = StrengthSnapshotObservation(
-      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: truncatedFinished, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
     )
-    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
-
-    let switchedAccount = StrengthSnapshotObservation(
-      scope: scopeB, workoutId: workout2, finishedWorkoutIds: [], isReady: true
-    )
-    XCTAssertEqual(state.action(for: switchedAccount, isForeground: false, sessionBusy: true), .end(save: false))
   }
 
   func testOlderPhoneBuildLegacyReplyResolvesRecoveryWithoutAutoStarting() {
@@ -211,13 +252,19 @@ final class StrengthSessionStateTests: XCTestCase {
       scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: true, freshness: .legacyReply
     )
     XCTAssertEqual(state.action(for: olderPhoneFinished, isForeground: false, sessionBusy: true), .end(save: true))
-    XCTAssertEqual(state.recoveredStoppedDecision(for: olderPhoneFinished, checkpointDecision: nil), true)
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: olderPhoneFinished, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
 
     let olderPhoneSignedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, freshness: .legacyReply
     )
     XCTAssertEqual(state.action(for: olderPhoneSignedOut, isForeground: false, sessionBusy: true), .end(save: false))
-    XCTAssertEqual(state.recoveredStoppedDecision(for: olderPhoneSignedOut, checkpointDecision: nil), false)
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: olderPhoneSignedOut, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
   }
 
   func testPersistedSuppressionSurvivesCachedAndLegacySnapshotsUntilConfirmedTransition() {
@@ -347,16 +394,34 @@ final class StrengthSessionStateTests: XCTestCase {
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, freshness: .confirmed
     )
 
-    XCTAssertEqual(state.recoveredStoppedDecision(for: finished, checkpointDecision: .discard), false)
-    XCTAssertEqual(state.recoveredStoppedDecision(for: nil, checkpointDecision: .save), true)
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: finished, checkpointDecision: .discard),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: nil, checkpointDecision: .save),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
 
     XCTAssertNil(state.recoveredStoppedDecision(for: nil, checkpointDecision: nil))
     XCTAssertNil(state.recoveredStoppedDecision(for: cachedActive, checkpointDecision: nil))
     XCTAssertNil(state.recoveredStoppedDecision(for: loading, checkpointDecision: nil))
 
-    XCTAssertEqual(state.recoveredStoppedDecision(for: liveActive, checkpointDecision: nil), true)
-    XCTAssertEqual(state.recoveredStoppedDecision(for: finished, checkpointDecision: nil), true)
-    XCTAssertEqual(state.recoveredStoppedDecision(for: discarded, checkpointDecision: nil), false)
-    XCTAssertEqual(state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil), false)
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: liveActive, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: true, suppressRestart: true)
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: finished, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: discarded, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
   }
 }

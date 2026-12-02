@@ -124,7 +124,7 @@ private struct WorkoutView: View {
         } else if let snapshot = phone.snapshot, let workout = snapshot.workout {
           activeWorkout(workout, snapshot: snapshot)
         } else {
-          if strength.recording || strength.saving {
+          if strength.recording || strength.saving || strength.awaitingConfirmation {
             VStack(alignment: .leading, spacing: 6) {
               healthStatusBar
               if strength.recording {
@@ -180,11 +180,12 @@ private struct WorkoutView: View {
       action("Start workout", .start(plan), from: snapshot)
     }
     if let plan = snapshot.running, plan.isCurrent {
-      Button("Start \(plan.label ?? plan.run.name)") {
+      Button(run.waitingToStart ? "Waiting for previous workout…" : "Start \(plan.label ?? plan.run.name)") {
         strength.dismissMessage()
         Task { await run.start(plan) }
       }
       .buttonStyle(.borderedProminent)
+      .disabled(run.waitingToStart)
     }
     if let food = snapshot.food {
       FoodToday(food: food)
@@ -253,6 +254,18 @@ private struct WorkoutView: View {
       }
       .font(.caption2)
       .accessibilityElement(children: .combine)
+    } else if strength.awaitingConfirmation {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Waiting for iPhone to confirm workout…")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        Button("Save to Apple Health") { strength.resolvePendingNow(save: true) }
+          .buttonStyle(.bordered)
+          .frame(maxWidth: .infinity)
+        Button("Discard recording", role: .destructive) { strength.resolvePendingNow(save: false) }
+          .buttonStyle(.bordered)
+          .frame(maxWidth: .infinity)
+      }
     } else if strength.saving {
       Text("Saving to Apple Health…").font(.caption2).foregroundStyle(.secondary)
     }
@@ -266,7 +279,7 @@ private struct WorkoutView: View {
         .font(.caption2)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, minHeight: 44)
-    } else if !strength.starting && !strength.saving {
+    } else if !strength.starting && !strength.saving && !strength.awaitingConfirmation {
       Button("Record to Apple Health") { strength.startManually() }
         .buttonStyle(.plain)
         .font(.caption2)
