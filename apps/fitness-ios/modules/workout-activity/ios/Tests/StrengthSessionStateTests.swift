@@ -170,4 +170,25 @@ final class StrengthSessionStateTests: XCTestCase {
     lock.end(.run)
     XCTAssertTrue(lock.begin(.strength))
   }
+
+  func testRecoveredStoppedSessionHonorsDiscardAndSignOut() {
+    var state = StrengthSessionState()
+    state.markRecovered(workoutId: workout1, scope: scopeA)
+
+    let finished = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
+    )
+    let discarded = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    )
+    let signedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+
+    XCTAssertFalse(state.shouldSaveRecoveredStoppedSession(for: finished, checkpointDiscarded: true))
+    XCTAssertFalse(state.shouldSaveRecoveredStoppedSession(for: discarded, checkpointDiscarded: false))
+    XCTAssertFalse(state.shouldSaveRecoveredStoppedSession(for: signedOut, checkpointDiscarded: false))
+    XCTAssertTrue(state.shouldSaveRecoveredStoppedSession(for: finished, checkpointDiscarded: false))
+    XCTAssertTrue(state.shouldSaveRecoveredStoppedSession(for: nil, checkpointDiscarded: false))
+  }
 }

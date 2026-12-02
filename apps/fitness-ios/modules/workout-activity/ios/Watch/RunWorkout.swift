@@ -80,9 +80,12 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if let checkpointURL { try? FileManager.default.removeItem(at: checkpointURL) }
   }
 
-  init(coordinator: WatchSessionCoordinator = WatchSessionCoordinator()) {
+  init(coordinator: WatchSessionCoordinator) {
     self.coordinator = coordinator
     super.init()
+    coordinator.onIdle { [weak self] in
+      self?.startPendingRun()
+    }
   }
 
   var step: RunPlan.Step? {
@@ -93,7 +96,10 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   func start(_ run: RunPlan) async {
     guard !starting, session == nil, !saving, run.isCurrent else { return }
     guard readyToStart(run) else { return }
-    guard coordinator.begin(.run) else { return }
+    guard coordinator.begin(.run) else {
+      pendingStart = (run, .now.addingTimeInterval(45))
+      return
+    }
     starting = true
     message = nil
     defer {
@@ -198,25 +204,6 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       route?.refreshRecording()
       finishPendingRoutes()
       startPendingRun()
-    }
-  }
-
-  func recover() async {
-    guard !starting, session == nil, coordinator.begin(.recovering) else { return }
-    do {
-      guard let workout = try await health.recoverActiveWorkoutSession() else {
-        clearCheckpoint()
-        coordinator.end(.recovering)
-        return
-      }
-      guard coordinator.handoffRecovery(to: .run) else {
-        coordinator.end(.recovering)
-        return
-      }
-      await recover(workout)
-    } catch {
-      coordinator.end(.recovering)
-      message = "The run could not be recovered."
     }
   }
 

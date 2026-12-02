@@ -92,7 +92,7 @@ function finishedWorkoutIds(records: SyncState["records"]) {
         : [],
     )
     .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
-    .slice(0, 10)
+    .slice(0, 50)
     .map((entry) => entry.id);
 }
 

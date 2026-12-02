@@ -137,4 +137,22 @@ struct StrengthSessionState: Equatable, Sendable {
     else { return .none }
     return .start(workoutId: workoutId, scope: scope)
   }
+
+  /// Decides whether a recovered session that is already stopped or ended should
+  /// be saved to Apple Health or discarded based on the persisted decision and
+  /// the latest known snapshot.
+  func shouldSaveRecoveredStoppedSession(
+    for observation: StrengthSnapshotObservation?,
+    checkpointDiscarded: Bool
+  ) -> Bool {
+    if checkpointDiscarded { return false }
+    guard let observation else { return true }
+    guard observation.scope != nil else { return false }
+    guard observation.isReady,
+      let activeWorkoutId,
+      let finishedIds = observation.finishedWorkoutIds,
+      observation.workoutId != activeWorkoutId
+    else { return true }
+    return finishedIds.contains(activeWorkoutId)
+  }
 }

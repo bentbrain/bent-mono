@@ -66,12 +66,13 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     let startedAt: Date
     let workoutId: String
     let scope: String
+    let discardOnRecovery: Bool?
   }
 
   private let checkpointURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
     .first?.appendingPathComponent("active-strength.json")
 
-  init(coordinator: WatchSessionCoordinator = WatchSessionCoordinator()) {
+  init(coordinator: WatchSessionCoordinator) {
     self.coordinator = coordinator
     super.init()
     coordinator.onIdle { [weak self] in
@@ -105,7 +106,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       )
     }
     state.syncIdentity(from: observation)
-    if let workoutId = state.activeWorkoutId, let scope = state.activeScope, session != nil {
+    if !ending, let workoutId = state.activeWorkoutId, let scope = state.activeScope, session != nil {
       saveCheckpoint(workoutId: workoutId, scope: scope)
     }
     reconcile()
@@ -153,6 +154,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     let start = live.startDate ?? workout.startDate ?? Date()
     startedAt = start
     let saved = loadCheckpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
+    let checkpointDiscarded = saved?.discardOnRecovery == true
     state.markRecovered(workoutId: saved?.workoutId, scope: saved?.scope)
     state.syncIdentity(from: observation)
     collecting = true
@@ -160,7 +162,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     refreshMetrics(from: live)
     if workout.state == .ended || workout.state == .stopped {
       collecting = false
-      await finalizeWorkout(live, at: workout.endDate ?? Date(), save: true)
+      let save = state.shouldSaveRecoveredStoppedSession(for: observation, checkpointDiscarded: checkpointDiscarded)
+      await finalizeWorkout(live, at: workout.endDate ?? Date(), save: save)
+    } else if checkpointDiscarded {
+      endSession(save: false)
     }
   }
 
@@ -252,6 +257,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     guard let session, !ending else { return }
     ending = true
     shouldSaveOnEnd = save
+    if !save, let workoutId = state.activeWorkoutId, let scope = state.activeScope {
+      saveCheckpoint(workoutId: workoutId, scope: scope, discardOnRecovery: true)
+    }
     if collecting {
       saving = save
       session.stopActivity(with: .now)
@@ -317,9 +325,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     return try? JSONDecoder().decode(Checkpoint.self, from: data)
   }
 
-  private func saveCheckpoint(workoutId: String, scope: String) {
+  private func saveCheckpoint(workoutId: String, scope: String, discardOnRecovery: Bool = false) {
     guard let startedAt, var url = checkpointURL else { return }
-    let value = Checkpoint(startedAt: startedAt, workoutId: workoutId, scope: scope)
+    let value = Checkpoint(
+      startedAt: startedAt,
+      workoutId: workoutId,
+      scope: scope,
+      discardOnRecovery: discardOnRecovery ? true : nil
+    )
     guard let data = try? JSONEncoder().encode(value) else { return }
     do {
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
