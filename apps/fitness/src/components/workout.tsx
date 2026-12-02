@@ -119,13 +119,21 @@ export function WorkoutEditor({
     }
   });
   useEffect(() => {
-    try {
-      setRestOverride(
-        parseRestOverride(window.localStorage.getItem(restStorageKey)),
-      );
-    } catch {
-      setRestOverride(null);
-    }
+    const read = () => {
+      try {
+        setRestOverride(
+          parseRestOverride(window.localStorage.getItem(restStorageKey)),
+        );
+      } catch {
+        setRestOverride(null);
+      }
+    };
+    read();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === restStorageKey) read();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [restStorageKey]);
   const prescribedRest = suggestedRest(workout);
   const restDuration = restOverride ?? prescribedRest;

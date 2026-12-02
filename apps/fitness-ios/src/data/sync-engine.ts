@@ -435,7 +435,7 @@ export class SyncEngine {
       this.storage.removePending(this.owner, item.request.operationId);
     this.readQueue();
     this.conflictId = null;
-    this.emit({ conflict: null, error: "" });
+    this.emit({ conflict: null, error: "", loaded: false });
     if (await this.refresh()) this.emit({ editorReset: this.base.editorReset + 1 });
   }
 

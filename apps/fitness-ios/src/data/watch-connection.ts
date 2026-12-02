@@ -90,13 +90,13 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
           if (recent.length > 24) recent.shift();
         }
         publish();
-        native.reply(token, result);
+        native.reply(token, result, false);
         return;
       } catch {
         message = "Open Fitness on iPhone to check the save status.";
       }
     }
-    native.reply(token, message);
+    native.reply(token, message, false);
   });
   const unsubscribe = engine.subscribe(publish);
   const unsubscribeHolds = subscribeToHolds(publish);

@@ -78,11 +78,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func replyFreshness(for packet: PhonePacket, explicitFresh: Bool?) -> SnapshotFreshness {
-    guard packet.snapshot != nil else { return .cached }
+    guard packet.snapshot != nil, packet.error == nil else { return .cached }
     if let explicitFresh {
       return explicitFresh ? .confirmed : .cached
     }
-    return packet.error == nil ? .legacyReply : .cached
+    return .legacyReply
   }
 
   func runCue(_ text: String, scope: String, halfway: Bool = false) {
@@ -242,13 +242,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       ["request": json],
       replyHandler: { [weak self] fields in
         let packet = PhonePacket(fields)
-        let explicitFresh = fields["fresh"] as? Bool
         Task { @MainActor in
           guard let self else { return }
           let freshness: SnapshotFreshness =
-            epoch == self.freshnessEpoch
-            ? self.replyFreshness(for: packet, explicitFresh: explicitFresh)
-            : .cached
+            epoch == self.freshnessEpoch && self.confirmedFresh ? .confirmed : .cached
           self.apply(packet, freshness: freshness)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }

@@ -32,7 +32,7 @@ public final class WorkoutWatchModule: Module {
       WorkoutWatchBridge.shared.isPending(token)
     }
     Function("reply") { (token: String, message: String?, fresh: Bool?) in
-      WorkoutWatchBridge.shared.reply(token, message: message, fresh: fresh ?? true)
+      WorkoutWatchBridge.shared.reply(token, message: message, fresh: fresh ?? false)
     }
   }
 }
@@ -217,7 +217,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.sync { pending[token] != nil }
   }
 
-  func reply(_ token: String, message: String?, fresh: Bool = true) {
+  func reply(_ token: String, message: String?, fresh: Bool = false) {
     queue.async { self.complete(token, message: message, fresh: fresh) }
   }
 
