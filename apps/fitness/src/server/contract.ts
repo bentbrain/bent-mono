@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { TransactionSql } from "postgres";
 import { appContract } from "@bent/fitness-contracts";
 import { mutationSchema } from "@bent/fitness-contracts/domain";
+import { proposalPageVersion } from "@bent/fitness-contracts/proposal";
 import {
   databaseSchema,
   relation,
@@ -131,6 +132,11 @@ export function requireReader(reader: number | undefined, minimum: number) {
 const contract = z.number().int().positive();
 /** Pages from releases before the records contract was sent call with nothing. */
 export const pageLoad = z.object({ contract }).strict().optional();
+const proposalVersion = z.literal(proposalPageVersion).optional();
+export const proposalPageLoad = pageLoad
+  .unwrap()
+  .extend({ proposalVersion })
+  .optional();
 /**
  * A page's save: the change, the contract the page reads and the account
  * the change was queued for. Pages from earlier releases sent the change
@@ -197,6 +203,7 @@ export const pageDecision = z.discriminatedUnion("decision", [
       decision: z.literal("accepted"),
       reviewedRevision: z.number().int().nonnegative(),
       contract: contract.optional(),
+      proposalVersion,
     })
     .strict(),
   z
@@ -204,6 +211,7 @@ export const pageDecision = z.discriminatedUnion("decision", [
       id: z.uuid(),
       decision: z.literal("dismissed"),
       contract: contract.optional(),
+      proposalVersion,
     })
     .strict(),
 ]);
@@ -270,7 +278,7 @@ async function schemaReady(sql: TransactionSql) {
       WHERE tgrelid = pg_catalog.to_regclass(${demand})
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
-    ) AND ${healthSessionTagColumn(sql)} AS ready`;
+    ) AND ${healthSessionTagColumn(sql)} AND ${proposalDetailsColumn(sql)} AS ready`;
   return row?.ready === true;
 }
 
@@ -282,6 +290,17 @@ export function healthSessionTagColumn(sql: TransactionSql) {
       WHERE attrelid = pg_catalog.to_regclass(${samples})
         AND attname = 'plan_session_id'
         AND atttypid = 'uuid'::regtype AND NOT attisdropped AND NOT attnotnull
+    )`;
+}
+
+/** Stores a full additive plan alongside the summary earlier deployments read. */
+export function proposalDetailsColumn(sql: TransactionSql) {
+  const proposals = relationName(sql, "fitness_plan_proposals");
+  return sql`EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${proposals})
+        AND attname = 'plan_details'
+        AND atttypid = 'jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
     )`;
 }
 /** The Vercel deployment serving this request, when Vercel says. */

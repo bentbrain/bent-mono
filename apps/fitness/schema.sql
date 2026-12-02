@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
   id uuid NOT NULL,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','replaced')),
   plan jsonb NOT NULL,
+  plan_details jsonb,
   custom_exercise_movements jsonb NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),
   decided_at timestamptz,
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
   CHECK ((status = 'pending') = (decided_at IS NULL))
 );
 ALTER TABLE {{schema}}.fitness_plan_proposals ADD COLUMN IF NOT EXISTS custom_exercise_movements jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE {{schema}}.fitness_plan_proposals ADD COLUMN IF NOT EXISTS plan_details jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_plan_proposal_pending ON {{schema}}.fitness_plan_proposals(owner_id) WHERE status = 'pending';
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),

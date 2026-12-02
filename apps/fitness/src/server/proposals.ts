@@ -7,7 +7,7 @@ import {
   forPage,
   pageContract,
   pageDecision,
-  pageLoad,
+  proposalPageLoad,
 } from "./contract";
 import {
   ProposalReviewStale,
@@ -26,12 +26,16 @@ import {
  * the owner reviewed.
  */
 export const planProposal = createServerFn({ method: "GET" })
-  .validator(pageLoad)
+  .validator(proposalPageLoad)
   .handler(async ({ data }) => {
     const owner = await requireOwner();
     // An older page could leave out exercises it doesn't know.
     const { proposal, records } = await forPage(() =>
-      proposalServed(owner, pageContract(data?.contract)),
+      proposalServed(
+        owner,
+        pageContract(data?.contract),
+        data?.proposalVersion,
+      ),
     );
     if (!proposal) return { proposal: null, review: null };
     const record = records.find((r) => r.id === settingsId);
@@ -78,6 +82,7 @@ export const decidePlanProposal = createServerFn({ method: "POST" })
             ? { status: "accepted", reviewedRevision: data.reviewedRevision }
             : { status: "dismissed" },
           pageContract(data.contract),
+          data.proposalVersion,
         ),
       );
       return { status: decided.status, error: null, stale: false };

@@ -237,6 +237,7 @@ export const planProposalRecordSchema = z
   })
   .strict();
 export type PlanProposalRecord = z.infer<typeof planProposalRecordSchema>;
+export const proposalPageVersion = 2;
 
 /** Gives each proposed routine a new id. */
 export function storePlan(
@@ -984,7 +985,13 @@ export function proposalAdditions(settings: Settings, plan: StoredPlan) {
       const alongsideLabels = scheduledSessions(settings, date)
         .filter(({ id }) => id === undefined || !added.has(id))
         .map(sessionName);
-      return sessions.map((session) => ({ date, session, alongsideLabels }));
+      const { intro } = scheduled(settings, date);
+      return sessions.map((session) => ({
+        date,
+        session,
+        alongsideLabels,
+        intro,
+      }));
     });
 }
 

@@ -13,9 +13,11 @@ import {
   decideProposal,
   loadRecords,
   pendingProposal,
+  proposalServed,
   saveRecord,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
+import { ReaderOutdated } from "../src/server/contract-errors";
 import { storeContractForTests } from "./stored-contract";
 import { exportResponse } from "../src/server/export";
 import {
@@ -31,6 +33,8 @@ import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { storedExercises } from "@bent/fitness-contracts";
 import {
   proposalAdditions,
+  planProposalRecordSchema,
+  proposalPageVersion,
   proposalRunSchedule,
   reviewPlan,
 } from "@bent/fitness-contracts/proposal";
@@ -951,6 +955,25 @@ test.skipIf(!configured)(
       const pending = await pendingProposal(additive);
       if (!pending || before?.data.kind !== "settings")
         throw new Error("Expected a proposal and settings.");
+      const [legacyRow] =
+        await database()`SELECT plan FROM fitness_plan_proposals WHERE owner_id=${additive} AND id=${result.proposal.id}`;
+      expect(legacyRow?.plan).toEqual({ summary: input.summary });
+      expect(
+        reviewPlan(before.data, { summary: input.summary }, today).ok,
+      ).toBe(false);
+      await expect(proposalServed(additive, 7)).rejects.toThrow(ReaderOutdated);
+      await expect(
+        decideProposal(
+          additive,
+          result.proposal.id,
+          { status: "accepted", reviewedRevision: before.revision },
+          7,
+        ),
+      ).rejects.toThrow(ReaderOutdated);
+      expect(await settingsOf(additive)).toEqual(before);
+      expect(
+        (await proposalServed(additive, 7, proposalPageVersion)).proposal,
+      ).toEqual(pending);
       const review = reviewPlan(before.data, pending.plan, today);
       if (!review.ok) throw new Error(JSON.stringify(review.errors));
       const added = proposalAdditions(review.settings, pending.plan);
@@ -969,7 +992,13 @@ test.skipIf(!configured)(
         runs.every((run) => run.alongsideLabels?.length && !run.replacesLabel),
       ).toBe(true);
 
-      await accept(additive, result.proposal.id);
+      await decideProposal(
+        additive,
+        result.proposal.id,
+        { status: "accepted", reviewedRevision: before.revision },
+        7,
+        proposalPageVersion,
+      );
       const after = await settingsOf(additive);
       expect(after?.data).toEqual(review.settings);
       if (after?.data.kind !== "settings")
@@ -993,6 +1022,12 @@ test.skipIf(!configured)(
           exercises: [{ id: "row", name: "Supported one-arm row", sets: 2 }],
         },
       });
+      const exported = z
+        .object({ planProposals: z.array(planProposalRecordSchema) })
+        .parse(await (await exportResponse(additive)).json());
+      expect(exported.planProposals).toEqual([
+        expect.objectContaining({ status: "accepted", plan: pending.plan }),
+      ]);
     } finally {
       await storeContractForTests(4);
     }

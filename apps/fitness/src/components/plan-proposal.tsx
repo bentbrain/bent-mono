@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
 import { appContract } from "@bent/fitness-contracts";
 import {
+  effectivePrescription,
   formatDate,
   formatShortDate,
   localDate,
@@ -18,6 +19,7 @@ import {
   proposalCustomExercises,
   proposalAdditions,
   proposalRunSchedule,
+  proposalPageVersion,
   proposedPrescription,
 } from "@bent/fitness-contracts/proposal";
 import type {
@@ -56,7 +58,9 @@ function usePendingProposal() {
   const [loads, setLoads] = useState(0);
   useEffect(() => {
     let active = true;
-    planProposal({ data: { contract: appContract } })
+    planProposal({
+      data: { contract: appContract, proposalVersion: proposalPageVersion },
+    })
       .then((value) => {
         if (active) setReview(value);
       })
@@ -930,7 +934,11 @@ export function ProposalScreen() {
   ) {
     try {
       const result = await decidePlanProposal({
-        data: { ...request, contract: appContract },
+        data: {
+          ...request,
+          contract: appContract,
+          proposalVersion: proposalPageVersion,
+        },
       });
       if (result.error) {
         setError(result.error);
@@ -981,14 +989,19 @@ export function ProposalScreen() {
   const library = proposalCustomExercises(settings, plan);
   const written = plan.customExercises ?? [];
   const routines = [
-    ...(plan.routines ?? []).map((routine) => ({ routine, note: undefined })),
+    ...(plan.routines ?? []).map((routine) => ({
+      routine,
+      note: undefined,
+      intro: false,
+    })),
     ...proposalAdditions(check?.accepted ?? settings, plan).flatMap(
-      ({ date, session, alongsideLabels }) =>
+      ({ date, session, alongsideLabels, intro }) =>
         session.type === "strength"
           ? [
               {
                 routine: { ...session.routine, id: session.id },
                 note: `${formatDate(date)} · ${addedSessionNote(alongsideLabels)}`,
+                intro,
               },
             ]
           : [],
@@ -1046,7 +1059,7 @@ export function ProposalScreen() {
         accepted={check?.accepted}
         records={sync.records}
       />
-      {routines.map(({ routine, note }) => {
+      {routines.map(({ routine, note, intro }) => {
         const exercises = routineExercises(routine, library);
         return (
           <section className="proposal-routine" key={routine.id}>
@@ -1056,10 +1069,11 @@ export function ProposalScreen() {
               About{" "}
               {sessionMinutes(
                 { id: routine.id, name: routine.name, exercises },
-                false,
+                intro,
               )}{" "}
               min · {exercises.length}{" "}
               {exercises.length === 1 ? "exercise" : "exercises"}
+              {intro && " · Introduction · up to 2 sets"}
             </p>
             <div className="plan-list">
               {exercises.map((exercise, index) => (
@@ -1070,7 +1084,9 @@ export function ProposalScreen() {
                   <ExerciseThumb id={exercise.id} />
                   <div>
                     <h3>{exercise.name}</h3>
-                    <p className="prescription">{prescriptionText(exercise)}</p>
+                    <p className="prescription">
+                      {prescriptionText(effectivePrescription(exercise, intro))}
+                    </p>
                     {library.has(exercise.id) && (
                       <p className="written-by">{writtenLabel}</p>
                     )}
