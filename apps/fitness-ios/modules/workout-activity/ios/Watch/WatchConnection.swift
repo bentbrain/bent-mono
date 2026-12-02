@@ -24,7 +24,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = WatchConnection()
 
   @Published private(set) var snapshot: WorkoutSnapshot?
-  private(set) var snapshotIsLive = false
+  private(set) var snapshotFreshness: SnapshotFreshness = .cached
   @Published private(set) var reachable = false
   @Published private(set) var sending = false
   @Published private(set) var message: String?
@@ -45,13 +45,21 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     session.activate()
   }
 
-  private func apply(_ packet: PhonePacket, live: Bool) {
+  private func apply(_ packet: PhonePacket, freshness: SnapshotFreshness) {
     guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
-    if live { confirmedFresh = true }
-    snapshotIsLive = live
+    if freshness == .confirmed { confirmedFresh = true }
+    snapshotFreshness = freshness
     snapshot = next
+  }
+
+  private func replyFreshness(for packet: PhonePacket, explicitFresh: Bool?) -> SnapshotFreshness {
+    guard packet.snapshot != nil else { return .cached }
+    if let explicitFresh {
+      return explicitFresh ? .confirmed : .cached
+    }
+    return packet.error == nil ? .legacyReply : .cached
   }
 
   func runCue(_ text: String, scope: String, halfway: Bool = false) {
@@ -98,7 +106,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
               let scope = fields["scope"] as? String
               let matched = workoutId != nil && scope != nil
               Task { @MainActor in
-                self?.apply(packet, live: matched)
+                self?.apply(packet, freshness: matched ? .confirmed : .cached)
                 if let workoutId, let scope {
                   continuation.resume(returning: (workoutId, scope))
                 } else {
@@ -139,11 +147,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
-            let received = packet.snapshot != nil && (explicitFresh ?? (packet.error == nil))
-            self.apply(packet, live: received)
+            let freshness = self.replyFreshness(for: packet, explicitFresh: explicitFresh)
+            self.apply(packet, freshness: freshness)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
-            for waiter in waiters { waiter(received) }
+            for waiter in waiters { waiter(freshness != .cached) }
           }
         },
         errorHandler: { [weak self] _ in
@@ -192,8 +200,8 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         let explicitFresh = fields["fresh"] as? Bool
         Task { @MainActor in
           guard let self else { return }
-          let fresh = packet.snapshot != nil && (explicitFresh ?? (packet.error == nil))
-          self.apply(packet, live: fresh)
+          let freshness = self.replyFreshness(for: packet, explicitFresh: explicitFresh)
+          self.apply(packet, freshness: freshness)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }
           if packet.error == nil {
@@ -219,7 +227,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     let packet = PhonePacket(session.receivedApplicationContext)
     let reachable = session.isReachable
     Task { @MainActor in
-      apply(packet, live: false)
+      apply(packet, freshness: .cached)
       self.reachable = reachable
       refresh()
     }
@@ -236,9 +244,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
     let packet = PhonePacket(applicationContext)
     Task { @MainActor in
-      let live = confirmedFresh
-      apply(packet, live: live)
-      if !live { refresh() }
+      let freshness: SnapshotFreshness = confirmedFresh ? .confirmed : .cached
+      apply(packet, freshness: freshness)
+      if freshness == .cached { refresh() }
     }
   }
 }

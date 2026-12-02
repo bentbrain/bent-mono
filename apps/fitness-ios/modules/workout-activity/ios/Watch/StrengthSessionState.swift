@@ -39,6 +39,15 @@ enum StrengthTerminalDecision: String, Codable, Equatable, Sendable {
   case discard
 }
 
+enum SnapshotFreshness: Equatable, Sendable {
+  /// Cached launch context or an explicitly unconfirmed fallback (`fresh == false`).
+  case cached
+  /// Non-error reply from an older iPhone build that omits the `fresh` key.
+  case legacyReply
+  /// Explicitly confirmed fresh reply (`fresh == true`) or post-confirmation live push.
+  case confirmed
+}
+
 struct StrengthSnapshotObservation: Equatable, Sendable {
   let scope: String?
   let workoutId: String?
@@ -49,9 +58,8 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
   let finishedWorkoutCutoffMs: Double?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
   let isReady: Bool
-  /// True only when received live from the iPhone in this Watch process (not a
-  /// cached applicationContext read at activation).
-  let isLive: Bool
+  /// Freshness of this snapshot from WatchConnectivity.
+  let freshness: SnapshotFreshness
 
   init(
     scope: String?,
@@ -59,14 +67,14 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     finishedWorkoutIds: Set<String>?,
     finishedWorkoutCutoffMs: Double? = nil,
     isReady: Bool,
-    isLive: Bool = true
+    freshness: SnapshotFreshness = .confirmed
   ) {
     self.scope = scope
     self.workoutId = workoutId
     self.finishedWorkoutIds = finishedWorkoutIds
     self.finishedWorkoutCutoffMs = finishedWorkoutCutoffMs
     self.isReady = isReady
-    self.isLive = isLive
+    self.freshness = freshness
   }
 }
 
@@ -127,9 +135,9 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   /// Refreshes the active scope after an iPhone restart for the same workout,
-  /// and clears manual-stop suppression only on live transitions from the phone.
+  /// and clears manual-stop suppression only on confirmed live transitions.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
-    if let suppressed = suppressedWorkoutId, let observation, observation.isLive {
+    if let suppressed = suppressedWorkoutId, let observation, observation.freshness == .confirmed {
       let signedOut = observation.scope == nil
       let startedOther = observation.workoutId != nil && observation.workoutId != suppressed
       let confirmedFinished = observation.finishedWorkoutIds?.contains(suppressed) == true
@@ -137,7 +145,7 @@ struct StrengthSessionState: Equatable, Sendable {
         suppressedWorkoutId = nil
       }
     }
-    guard hasSession, observation?.isLive == true,
+    guard hasSession, observation?.freshness == .confirmed,
       let activeWorkoutId,
       let scope = observation?.scope,
       observation?.workoutId == activeWorkoutId
@@ -168,7 +176,7 @@ struct StrengthSessionState: Equatable, Sendable {
   ) -> StrengthSessionAction {
     if hasSession {
       // Never end or discard an active or recovered session from a cached launch context.
-      guard let observation, observation.isLive else { return .none }
+      guard let observation, observation.freshness != .cached else { return .none }
       guard observation.scope != nil else { return .end(save: false) }
       if let activeWorkoutId {
         if observation.workoutId == activeWorkoutId {
@@ -184,7 +192,7 @@ struct StrengthSessionState: Equatable, Sendable {
     }
 
     guard !sessionBusy, isForeground,
-      let observation, observation.isLive,
+      let observation, observation.freshness == .confirmed,
       let scope = observation.scope,
       let workoutId = observation.workoutId,
       workoutId != suppressedWorkoutId
@@ -201,7 +209,7 @@ struct StrengthSessionState: Equatable, Sendable {
     if let checkpointDecision {
       return checkpointDecision == .save
     }
-    guard let observation, observation.isLive else { return nil }
+    guard let observation, observation.freshness != .cached else { return nil }
     if observation.scope == nil {
       return false
     }

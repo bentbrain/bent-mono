@@ -94,13 +94,13 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   func bind(to connection: WatchConnection) {
     guard snapshotSubscription == nil else { return }
     snapshotSubscription = connection.$snapshot.sink { [weak self, weak connection] snapshot in
-      self?.updateSnapshot(snapshot, isLive: connection?.snapshotIsLive == true)
+      self?.updateSnapshot(snapshot, freshness: connection?.snapshotFreshness ?? .cached)
     }
     reachableSubscription = connection.$reachable.sink { [weak self] reachable in
       guard let self, reachable, self.pendingRecovery != nil else { return }
       self.schedulePendingRecoveryRefresh()
     }
-    updateSnapshot(connection.snapshot, isLive: connection.snapshotIsLive)
+    updateSnapshot(connection.snapshot, freshness: connection.snapshotFreshness)
   }
 
   func setWatchForeground(_ foreground: Bool) {
@@ -111,7 +111,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     reconcile()
   }
 
-  func updateSnapshot(_ snapshot: WorkoutSnapshot?, isLive: Bool) {
+  func updateSnapshot(_ snapshot: WorkoutSnapshot?, freshness: SnapshotFreshness) {
     observation = snapshot.map { snap in
       let isReady =
         snap.workout != nil || snap.finishedWorkoutIds != nil || snap.ket != nil ||
@@ -122,7 +122,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         finishedWorkoutIds: snap.finishedWorkoutIds.map(Set.init),
         finishedWorkoutCutoffMs: snap.finishedWorkoutCutoff,
         isReady: isReady,
-        isLive: isLive
+        freshness: freshness
       )
     }
     state.syncIdentity(from: observation)
@@ -325,9 +325,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       workout.startActivity(with: start)
       try await live.beginCollection(at: start)
       guard session === workout, !ending else { return }
-      try? await live.addMetadata(["build.bent.fitness.workoutId": workoutId])
       collecting = true
       recording = true
+      try? await live.addMetadata(["build.bent.fitness.workoutId": workoutId])
     } catch {
       session?.end()
       builder?.discardWorkout()
