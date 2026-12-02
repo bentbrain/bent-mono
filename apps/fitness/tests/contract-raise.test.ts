@@ -233,6 +233,62 @@ test("the workflow token stays on GitHub when the TestFlight log redirects to st
   }
 });
 
+test("Bun fetch tracing omits the workflow token and signed TestFlight log URL", async () => {
+  const token = "synthetic-trace-token";
+  const signature = "synthetic-trace-signature";
+  const fixture = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (request.headers.get("Authorization") === `Bearer ${token}`)
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `https://productionresultssa13.blob.core.windows.net/log?sig=${signature}`,
+          },
+        });
+      return new Response(releaseLog("15"));
+    },
+  });
+  const script = new URL("../scripts/contract-raise.ts", import.meta.url)
+    .pathname;
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { githubApi, loggedBuild } from ${JSON.stringify(script)};
+         const log = await githubApi("repos/bentbrain/bent-mono/actions/jobs/20/logs", true, undefined, (url, init) => {
+           const { pathname, search } = new URL(url);
+           return fetch(new URL(pathname + search, process.env.FIXTURE_ORIGIN), init);
+         });
+         console.log(loggedBuild(log));`,
+      ],
+      {
+        env: {
+          ...process.env,
+          GH_TOKEN: token,
+          BUN_CONFIG_VERBOSE_FETCH: "curl",
+          FIXTURE_ORIGIN: fixture.url.href,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(code).toBe(0);
+    expect(out.trim()).toBe("15");
+    expect((out + err).includes(token)).toBe(false);
+    expect((out + err).includes(signature)).toBe(false);
+  } finally {
+    await fixture.stop(true);
+  }
+});
+
 test("GitHub's replies reach the output only as a checked build number and a link built from the run's number", async () => {
   const signed =
     "https://pipelines.actions.githubusercontent.com/x?sig=synthetic-sig-3q";

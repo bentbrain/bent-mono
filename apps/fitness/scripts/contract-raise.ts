@@ -236,7 +236,7 @@ async function testFlightLog(
   path: string,
   token: string,
   timeout: number,
-  fetcher: Fetch,
+  fetcher: (url: string, init: BunFetchRequestInit) => Promise<Response>,
 ) {
   const signal = AbortSignal.timeout(timeout);
   try {
@@ -248,6 +248,7 @@ async function testFlightLog(
       },
       redirect: "manual",
       signal,
+      verbose: false,
     });
     if (request.status !== 302)
       throw new RaiseRefused(
@@ -264,7 +265,11 @@ async function testFlightLog(
       throw new RaiseRefused(
         "GitHub returned an invalid TestFlight job log link.",
       );
-    const log = await fetcher(location.href, { redirect: "error", signal });
+    const log = await fetcher(location.href, {
+      redirect: "error",
+      signal,
+      verbose: false,
+    });
     if (!log.ok)
       throw new RaiseRefused(
         `TestFlight job log storage returned HTTP ${log.status}.`,
