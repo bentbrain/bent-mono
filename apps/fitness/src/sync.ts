@@ -27,6 +27,12 @@ const pendingSchema = z.object({
   acknowledgedAt: z.number().optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
+const draftReadWarning =
+  "A saved draft could not be read. Export the browser drafts before clearing them.";
+function readDraft(key: string) {
+  const raw = localStorage.getItem(key);
+  return raw === null ? undefined : pendingSchema.parse(JSON.parse(raw));
+}
 export type Transport = {
   /**
    * The owner's records and the records contract Fitness stores, which
@@ -97,6 +103,7 @@ export function useSync(owner: string, transport: Transport) {
   // Counts passes run again after a failure that came back online.
   const [sendAgain, setSendAgain] = useState(0);
   const queue = useRef<Pending[]>([]),
+    queueUnreadable = useRef(false),
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
@@ -129,32 +136,46 @@ export function useSync(owner: string, transport: Transport) {
     },
     [legacyPrefix, prefix],
   );
-  const readPending = useCallback(() => {
-    const items = new Map<string, Pending>();
+  const pendingKeys = useCallback(() => {
+    const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const item = pendingSchema.parse(JSON.parse(raw));
-          items.set(item.request.operationId, item);
-        }
-      }
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
+        keys.push(key);
+    }
+    return keys;
+  }, [legacyPrefix, prefix]);
+  const readPending = useCallback(() => {
+    const items = new Map<string, Pending>();
+    for (const key of pendingKeys()) {
+      const item = readDraft(key);
+      if (item) items.set(item.request.operationId, item);
+    }
+    // A save acknowledgement can survive in memory when the browser
+    // refused to write it. Keep the mark only while its draft still exists.
+    for (const previous of queue.current) {
+      if (previous.acknowledgedAt === undefined) continue;
+      const id = previous.request.operationId;
+      const item = items.get(id);
+      if (item && item.acknowledgedAt === undefined)
+        items.set(id, { ...item, acknowledgedAt: previous.acknowledgedAt });
     }
     return [...items.values()].sort(
       (a, b) =>
         a.at - b.at ||
         a.request.operationId.localeCompare(b.request.operationId),
     );
-  }, [legacyPrefix, prefix]);
+  }, [pendingKeys]);
   /** Reads both queues; a message when an entry can't be read. */
   const restoreQueue = useCallback(() => {
     try {
       queue.current = readPending();
+      queueUnreadable.current = false;
       setPending(queue.current);
       return "";
     } catch {
-      return "A saved draft could not be read. Export the browser drafts before clearing them.";
+      queueUnreadable.current = true;
+      return draftReadWarning;
     }
   }, [readPending]);
   // Loads and saves run one at a time, in the order requested, and each
@@ -215,13 +236,16 @@ export function useSync(owner: string, transport: Transport) {
         const settled = queue.current.filter(
           (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
         );
-        if (settled.length) {
-          for (const p of settled) forget(p.request.operationId);
-          queue.current = readPending();
+        if (!settled.length) return "";
+        for (const p of settled) forget(p.request.operationId);
+        const problem = restoreQueue();
+        if (problem) {
+          queue.current = queue.current.filter((p) => !settled.includes(p));
           setPending(queue.current);
         }
+        return problem;
       }),
-    [forget, owner, readPending, serial, transport],
+    [forget, owner, restoreQueue, serial, transport],
   );
   /**
    * The message for a save Fitness refused with an error. A deployment from
@@ -262,11 +286,12 @@ export function useSync(owner: string, transport: Transport) {
     // A load this view no longer shows leaves everything to the one that
     // replaced it.
     void reload()
-      .then(() => {
+      .then((problem) => {
         if (!active) return;
         opening.current = false;
         loaded.current = true;
         setReady(true);
+        if (problem) setError(problem);
       })
       .catch((e) => {
         if (!active || e instanceof LaneClosed) return;
@@ -289,7 +314,7 @@ export function useSync(owner: string, transport: Transport) {
       if (navigator.onLine && connectionError.current) {
         connectionError.current = false;
         // A first load that failed runs again, then the queue flushes.
-        if (loaded.current) setError("");
+        if (loaded.current) setError(restoreQueue());
         else void retry();
       }
     };
@@ -345,13 +370,22 @@ export function useSync(owner: string, transport: Transport) {
     [legacyPrefix, prefix],
   );
   const flush = useCallback(async () => {
-    if (busy.current || !ready || !online || conflict) return;
+    if (
+      busy.current ||
+      queueUnreadable.current ||
+      !ready ||
+      !online ||
+      conflict
+    )
+      return;
     // A refresh asked for during this load asks again; a load that fails
     // stays due, so the next pass, such as one back online, runs it.
     const refresh = async () => {
       needsRefresh.current = false;
       try {
-        await reload();
+        const problem = await reload();
+        if (problem) setError(problem);
+        return !problem;
       } catch (error) {
         needsRefresh.current = true;
         throw error;
@@ -372,12 +406,24 @@ export function useSync(owner: string, transport: Transport) {
       // again, so changes other devices made while it was sending show.
       for (;;) {
         for (;;) {
+          if (queueUnreadable.current) return;
           // Changes Fitness answered already wait for a load, not a resend.
-          const item = queue.current.find(
-            (p) => p.acknowledgedAt === undefined,
-          );
-          if (!item) break;
+          if (!queue.current.some((p) => p.acknowledgedAt === undefined)) break;
           const sent = await serial(async (signal) => {
+            // Read in the lane so queued saves never use a draft another
+            // tab removed, or send while another draft is unreadable.
+            if (queueUnreadable.current) return "unreadable";
+            const problem = restoreQueue();
+            if (problem) {
+              setError(problem);
+              return "unreadable";
+            }
+            if (queue.current.some((p) => p.acknowledgedAt !== undefined))
+              needsRefresh.current = true;
+            const item = queue.current.find(
+              (p) => p.acknowledgedAt === undefined,
+            );
+            if (!item) return "empty";
             const result = await transport.save(item.request, owner, signal);
             stopIfAborted(signal);
             if (!result) throw new LaneClosed();
@@ -400,7 +446,6 @@ export function useSync(owner: string, transport: Transport) {
               result,
             );
             needsRefresh.current = true;
-            setError("");
             if (!acknowledged.settled) {
               holdForLoad(item);
               return "held";
@@ -410,10 +455,18 @@ export function useSync(owner: string, transport: Transport) {
             if (result.contract !== undefined)
               setStoredContract(result.contract);
             forget(item.request.operationId);
-            queue.current = readPending();
-            setPending(queue.current);
+            const remainingProblem = restoreQueue();
+            if (remainingProblem) {
+              queue.current = queue.current.filter(
+                (p) => p.request.operationId !== item.request.operationId,
+              );
+              setPending(queue.current);
+            }
+            setError(remainingProblem);
             return "saved";
           });
+          if (sent === "unreadable") return;
+          if (sent === "empty") break;
           if (sent === "conflict") {
             conflicted = true;
             break;
@@ -423,7 +476,7 @@ export function useSync(owner: string, transport: Transport) {
           if (needsRefresh.current) await refresh();
           break;
         }
-        await refresh();
+        if (!(await refresh())) break;
       }
     } catch (e) {
       // The account's view has gone: nothing more to show or store.
@@ -453,9 +506,9 @@ export function useSync(owner: string, transport: Transport) {
     holdForLoad,
     online,
     owner,
-    readPending,
     ready,
     reload,
+    restoreQueue,
     saveFailure,
     serial,
     setError,
@@ -478,14 +531,8 @@ export function useSync(owner: string, transport: Transport) {
       });
     return next;
   }, records);
-  /**
-   * The newest version of a record on this device, including changes another
-   * tab queued. A removed or unknown record has no data.
-   */
-  function latest(id: string): { revision: number; data: Entity | null } {
-    const previous = readPending()
-      .filter((p) => p.request.id === id)
-      .at(-1);
+  function latestIn(drafts: Pending[], id: string) {
+    const previous = drafts.filter((p) => p.request.id === id).at(-1);
     if (previous)
       return {
         revision: previous.request.revision + 1,
@@ -493,6 +540,17 @@ export function useSync(owner: string, transport: Transport) {
       };
     const record = cloud.current.find((r) => r.id === id);
     return { revision: record?.revision ?? 0, data: record?.data ?? null };
+  }
+  /**
+   * The newest readable version of a record on this device. A removed or
+   * unknown record has no data. Saving requires a fresh queue read.
+   */
+  function latest(id: string): { revision: number; data: Entity | null } {
+    try {
+      return latestIn(readPending(), id);
+    } catch {
+      return latestIn(queue.current, id);
+    }
   }
   function put(
     data: Entity | null,
@@ -505,7 +563,15 @@ export function useSync(owner: string, transport: Transport) {
       );
       return false;
     }
-    const { revision } = latest(id);
+    let drafts: Pending[];
+    try {
+      drafts = readPending();
+    } catch {
+      queueUnreadable.current = true;
+      setError(draftReadWarning);
+      return false;
+    }
+    const { revision } = latestIn(drafts, id);
     if (expectedRevision !== undefined && revision !== expectedRevision) {
       setError(
         "This record changed since you opened it. Reopen it to load the current version before saving.",
@@ -527,20 +593,23 @@ export function useSync(owner: string, transport: Transport) {
     const request = parsed.data;
     const item = {
       request,
-      at: Math.max(Date.now(), (queue.current.at(-1)?.at ?? 0) + 1),
+      at: Math.max(Date.now(), (drafts.at(-1)?.at ?? 0) + 1),
     };
     try {
       localStorage.setItem(prefix + request.operationId, JSON.stringify(item));
-      queue.current = readPending();
-      setPending(queue.current);
-      setError("");
-      return true;
     } catch {
       setError(
         "Device storage is full or unavailable. This change was not saved. Free space and retry.",
       );
       return false;
     }
+    const problem = restoreQueue();
+    if (problem) {
+      queue.current = [...drafts, item];
+      setPending(queue.current);
+    }
+    setError(problem);
+    return true;
   }
   /**
    * After a first load fails for want of a connection: runs it again at
@@ -568,12 +637,13 @@ export function useSync(owner: string, transport: Transport) {
     const due = needsRefresh.current;
     needsRefresh.current = false;
     try {
-      await reload();
+      const problem = await reload();
       opening.current = false;
       loaded.current = true;
+      connectionError.current = false;
       setReady(true);
       // Reading the queue again picks up drafts a failed read left out.
-      setError(restoreQueue());
+      setError(problem || restoreQueue());
       return true;
     } catch (e) {
       opening.current = false;
@@ -589,9 +659,36 @@ export function useSync(owner: string, transport: Transport) {
   async function useCloud() {
     const id = conflictId.current;
     if (!id) return;
-    for (const item of queue.current.filter((p) => p.request.id === id))
-      forget(item.request.operationId);
-    queue.current = readPending();
+    // Include drafts another tab queued since the last complete read.
+    const cached = new Map(
+      queue.current.map((item) => [item.request.operationId, item.request.id]),
+    );
+    let discarded: string[];
+    try {
+      discarded = pendingKeys().filter((key) => {
+        try {
+          return readDraft(key)?.request.id === id;
+        } catch (error) {
+          const start = key.startsWith(prefix) ? prefix : legacyPrefix;
+          const recordId = cached.get(key.slice(start.length));
+          if (!recordId) throw error;
+          return recordId === id;
+        }
+      });
+    } catch {
+      queueUnreadable.current = true;
+      setError(draftReadWarning);
+      return;
+    }
+    try {
+      for (const key of discarded) localStorage.removeItem(key);
+    } catch {
+      setError(
+        "The browser could not discard the draft. Try again when device storage is available.",
+      );
+      return;
+    }
+    queue.current = queue.current.filter((p) => p.request.id !== id);
     setPending(queue.current);
     if (await retry()) {
       setEditorReset((value) => value + 1);
@@ -600,14 +697,32 @@ export function useSync(owner: string, transport: Transport) {
     }
   }
   function draftExport() {
-    const browserDrafts: { key: string; raw: string | null }[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
+    const browserDrafts: {
+      key: string;
+      raw: string | null;
+      unreadable?: true;
+    }[] = [];
+    let keys: string[] = [];
+    let unreadable = false;
+    try {
+      keys = pendingKeys();
+    } catch {
+      unreadable = true;
+    }
+    for (const key of keys) {
+      try {
         browserDrafts.push({ key, raw: localStorage.getItem(key) });
+      } catch {
+        browserDrafts.push({ key, raw: null, unreadable: true });
+      }
     }
     return JSON.stringify(
-      { format: "fitness-pending-v1", pending: queue.current, browserDrafts },
+      {
+        format: "fitness-pending-v1",
+        pending: queue.current,
+        browserDrafts,
+        ...(unreadable ? { unreadable } : {}),
+      },
       null,
       2,
     );

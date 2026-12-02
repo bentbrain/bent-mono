@@ -31,6 +31,7 @@ import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { storePlan } from "@bent/fitness-contracts/proposal";
 import { settleWrites, trackWrites } from "./quiescence";
 import { guideImagePath, guides } from "@bent/fitness-contracts/guides";
+import { pendingPrefix } from "../src/storage-keys";
 
 /** Answers the app's own confirmation question in the page. */
 async function answer(page: Page, choice: string) {
@@ -1482,7 +1483,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
   await other.close();
 });
 
-test("loading the cloud version after a conflict keeps an open food edit from overwriting it", async ({
+test("loading the cloud version preserves an open food edit and an unreadable draft", async ({
   page,
 }) => {
   const status = page.locator(".sync-state");
@@ -1494,6 +1495,7 @@ test("loading the cloud version after a conflict keeps an open food edit from ov
   await expect(status).toHaveText("Saved");
   const meal = (await records(page)).find((r) => r.data.kind === "meal");
   if (!meal) throw Error("Missing synthetic meal");
+  const owner = await ownerId(page);
   // A change queued offline, then the entry is opened again.
   await page.context().setOffline(true);
   await expect(status).toHaveText("Offline · pending on device");
@@ -1505,35 +1507,143 @@ test("loading the cloud version after a conflict keeps an open food edit from ov
   await page.getByLabel("Calories · kcal").fill("510");
   await page.getByRole("button", { name: "Save food changes" }).click();
   await expect(page.locator(".list-row")).toContainText("510 kcal");
+  await page.getByLabel("Meal or snack").fill("Pending snack");
+  await page.getByLabel("Calories · kcal").fill("200");
+  await page.getByLabel("Protein · g", { exact: true }).fill("10");
+  await page.getByRole("button", { name: "Add food", exact: true }).click();
+  await expect(page.getByText("Pending snack", { exact: true })).toBeVisible();
   await edit.click();
   await page.getByLabel("Meal or snack").fill("Offline lunch");
   // Another device saves the same entry first.
   await withDatabase(
     (sql, t) =>
-      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE id=${meal.id}`,
+      sql`UPDATE ${t.records} SET revision=revision+1, data=jsonb_set(data, '{calories}', '999'), updated_at=now() WHERE owner_id=${owner} AND id=${meal.id}`,
   );
   await page.context().setOffline(false);
   await expect(
     page.getByRole("heading", { name: "Review the conflict" }),
   ).toBeVisible();
+  await page.evaluate(
+    (prefix) => {
+      const key = Object.keys(localStorage).find(
+        (key) =>
+          key.startsWith(prefix) &&
+          localStorage.getItem(key)?.includes('"name":"Pending snack"'),
+      );
+      if (!key) throw Error("Missing synthetic snack draft.");
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (this: Storage, requested) {
+        if (this === localStorage && requested === key)
+          throw new DOMException(
+            "Synthetic draft read failure",
+            "InvalidStateError",
+          );
+        return getItem.call(this, requested);
+      };
+      window.addEventListener(
+        "restore-draft-reads",
+        () => {
+          Storage.prototype.getItem = getItem;
+        },
+        { once: true },
+      );
+    },
+    pendingPrefix(owner, 2),
+  );
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/privacy");
+  const hiddenDraftKey = await otherTab.evaluate(
+    ({ prefix, meal }) => {
+      const operationId = crypto.randomUUID();
+      const key = prefix + operationId;
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          request: {
+            operationId,
+            id: meal.id,
+            revision: meal.revision + 1,
+            data: { ...meal.data, name: "Change in another tab" },
+          },
+          at: Date.now(),
+        }),
+      );
+      return key;
+    },
+    { prefix: pendingPrefix(owner, 2), meal },
+  );
+  await otherTab.close();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "A saved draft could not be read." }),
+  ).toBeVisible();
+  const emptyDraftKey = await page.evaluate(
+    (prefix) => {
+      const key = prefix + crypto.randomUUID();
+      localStorage.setItem(key, "");
+      return key;
+    },
+    pendingPrefix(owner, 1),
+  );
+  await page
+    .getByRole("button", { name: "Use cloud version for this record" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Review the conflict" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), hiddenDraftKey),
+  ).toContain("Change in another tab");
+  await page.evaluate((key) => localStorage.removeItem(key), emptyDraftKey);
   await page
     .getByRole("button", { name: "Use cloud version for this record" })
     .click();
   await expect(
     page.getByRole("heading", { name: "Review the conflict" }),
   ).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "A saved draft could not be read." }),
+  ).toBeVisible();
+  await expect(page.getByText("Pending snack", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), hiddenDraftKey),
+  ).toBeNull();
+  expect(
+    (await records(page)).filter((r) => r.data.kind === "meal"),
+  ).toHaveLength(1);
   const conflict = page.locator(".edit-conflict");
   await expect(conflict).toContainText("Synthetic lunch · 999 kcal");
   await expect(page.getByLabel("Meal or snack")).toHaveValue("Offline lunch");
   await expect(
     page.getByRole("button", { name: "Save food changes" }),
   ).toBeDisabled();
+  await conflict.getByRole("button", { name: "Load saved version" }).click();
+  await expect(page.getByLabel("Calories · kcal")).toHaveValue("999");
+  await page
+    .getByLabel("Meal or snack")
+    .fill("Edit while storage is unreadable");
+  await page.getByRole("button", { name: "Save food changes" }).click();
+  await expect(page.getByLabel("Meal or snack")).toHaveValue(
+    "Edit while storage is unreadable",
+  );
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("restore-draft-reads")),
+  );
+  await page.getByRole("button", { name: "Retry connection" }).click();
   await expect(status).toHaveText("Saved");
-  const stored = (await records(page)).find((r) => r.id === meal.id);
+  const saved = await records(page);
+  const stored = saved.find((r) => r.id === meal.id);
   expect(stored?.data).toMatchObject({
     name: "Synthetic lunch",
     calories: 999,
   });
+  expect(saved.filter((r) => r.data.kind === "meal")).toHaveLength(2);
+  expect(saved.map((r) => r.data)).toContainEqual(
+    expect.objectContaining({ kind: "meal", name: "Pending snack" }),
+  );
 });
 
 test("run edits keep typed changes when another tab changes or removes the run", async ({
