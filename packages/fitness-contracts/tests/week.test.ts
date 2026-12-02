@@ -259,10 +259,11 @@ describe("additional sessions on a date", () => {
       ),
     ).toContain(regularSessionId);
 
-    const completedRepeat = record({
+    const completedRepeatData = {
       ...finishedWorkout(monday),
       planSessionId: unplannedWorkoutSessionId,
-    });
+    };
+    const completedRepeat = record(completedRepeatData);
     const after = dayInfo(
       multiple,
       completedActivity([completedRepeat, original]),
@@ -282,6 +283,36 @@ describe("additional sessions on a date", () => {
         regularResult,
       ]),
     ).toBe(regularResult.id);
+    expect(
+      workoutPlanResultId(settings, monday, routineA.id, undefined, [
+        completedRepeat,
+        regularResult,
+      ]),
+    ).toBe(regularResult.id);
+    expect(
+      workoutPlanResultId(settings, monday, routineA.id, undefined, [
+        completedRepeat,
+      ]),
+    ).toBeUndefined();
+
+    const correctedDate = "2026-11-30";
+    const correction = record({
+      kind: "workoutCorrection",
+      workoutId: completedRepeat.id,
+      replacement: { ...completedRepeatData, date: correctedDate },
+      reason: "Corrected date",
+    });
+    const corrected = completedActivity([completedRepeat, correction]);
+    expect(
+      dayInfo(settings, corrected, correctedDate, correctedDate).sessions[0]
+        ?.state,
+    ).toBe("planned");
+    expect(
+      workoutPlanResultId(settings, correctedDate, routineA.id, undefined, [
+        completedRepeat,
+        correction,
+      ]),
+    ).toBeUndefined();
   });
 
   test("counts duplicate types, linking each result to just the selected session", () => {

@@ -12,6 +12,7 @@ import {
   scheduledSessions,
   sessionResults,
   trainingRecords,
+  unplannedWorkoutSessionId,
 } from "./domain";
 import { runCopy, runWeekday, weekdays } from "./running";
 import type { StructuredRun } from "./running";
@@ -130,6 +131,7 @@ export function recordedWorkout(
     ({ data }) =>
       data.kind === "workout" &&
       Boolean(data.finishedAt) &&
+      data.planSessionId !== unplannedWorkoutSessionId &&
       data.date === date &&
       data.routineId === routineId,
   );

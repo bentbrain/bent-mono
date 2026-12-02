@@ -86,16 +86,19 @@ export function PlanScreen({
     sessionId,
     sync.records,
   );
-  const startSessionId = recordedId
-    ? sync.storedContract >= multipleSessionsContract
+  const independentWorkoutId =
+    sync.storedContract >= multipleSessionsContract
       ? unplannedWorkoutSessionId
-      : undefined
-    : (sessionId ??
-      (sync.storedContract >= multipleSessionsContract &&
-      planned?.type === "strength" &&
-      planned.routine?.id === routine.id
-        ? regularSessionId
-        : undefined));
+      : undefined;
+  const startSessionId =
+    recordedId || workoutDate !== date
+      ? independentWorkoutId
+      : (sessionId ??
+        (sync.storedContract >= multipleSessionsContract &&
+        planned?.type === "strength" &&
+        planned.routine?.id === routine.id
+          ? regularSessionId
+          : undefined));
   const label =
     date > today
       ? "Do this workout today"
@@ -210,13 +213,7 @@ export function PlanScreen({
             <Button
               appearance="primary"
               disabled={starting}
-              onClick={() =>
-                start(
-                  routine,
-                  workoutDate,
-                  workoutDate === date ? startSessionId : undefined,
-                )
-              }
+              onClick={() => start(routine, workoutDate, startSessionId)}
             >
               {starting ? "Opening workout…" : label}
             </Button>
@@ -224,7 +221,7 @@ export function PlanScreen({
               <Button
                 appearance="outline"
                 disabled={starting}
-                onClick={() => start(routine, today)}
+                onClick={() => start(routine, today, independentWorkoutId)}
               >
                 Do this workout today
               </Button>
