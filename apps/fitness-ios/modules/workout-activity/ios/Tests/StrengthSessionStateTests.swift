@@ -506,4 +506,28 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertEqual(tracker.epoch, 1)
     XCTAssertFalse(tracker.acceptLatePush(token: "tok-3"))
   }
+
+  func testNeedsPendingLookupRestartsExactCheckWhenPendingDiscardClearsUnderTruncatedHistory() {
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: workout1, scope: scopeA)
+
+    let stillPending = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true,
+      pendingWorkoutIds: [workout1], isReady: true, isCloudLoaded: true, freshness: .confirmed
+    )
+    XCTAssertFalse(state.needsPendingLookup(for: stillPending))
+
+    let syncedWithoutDisposition = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true,
+      pendingWorkoutIds: [], isReady: true, isCloudLoaded: true, freshness: .confirmed
+    )
+    XCTAssertTrue(state.needsPendingLookup(for: syncedWithoutDisposition))
+
+    let syncedWithDisposition = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true,
+      pendingWorkoutIds: [], checkedDisposition: WorkoutDisposition(workoutId: workout1, finished: false),
+      isReady: true, isCloudLoaded: true, freshness: .confirmed
+    )
+    XCTAssertFalse(state.needsPendingLookup(for: syncedWithDisposition))
+  }
 }

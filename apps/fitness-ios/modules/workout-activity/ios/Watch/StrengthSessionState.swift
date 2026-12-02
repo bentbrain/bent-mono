@@ -371,4 +371,21 @@ struct StrengthSessionState: Equatable, Sendable {
     }
     return StoppedRecoveryDecision(save: true, suppressRestart: false)
   }
+
+  /// Returns true when a stopped pending session still needs an exact phone lookup
+  /// because history is truncated and the workout is no longer active or pending.
+  func needsPendingLookup(for observation: StrengthSnapshotObservation?) -> Bool {
+    guard let activeWorkoutId,
+      let observation,
+      observation.isReady,
+      observation.isCloudLoaded,
+      observation.scope != nil,
+      observation.workoutId != activeWorkoutId,
+      !observation.pendingWorkoutIds.contains(activeWorkoutId),
+      observation.finishedWorkoutsTruncated,
+      observation.finishedWorkoutIds?.contains(activeWorkoutId) != true,
+      observation.checkedDisposition?.workoutId != activeWorkoutId
+    else { return false }
+    return true
+  }
 }

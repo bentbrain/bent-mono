@@ -125,7 +125,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       saveCheckpoint(workoutId: workoutId, scope: scope, fromPendingFinish: awaitingFinishConfirmation)
     }
     if pendingRecovery != nil {
-      tryResolvePendingRecovery()
+      handlePendingRecoveryDelivery()
       return
     }
     reconcile()
@@ -178,9 +178,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       save: save, fromPendingFinish: pending.fromPendingFinish, suppressRestart: true, endDate: endDate
     )
     Task {
-      await finalizeStoppedRecovery(
-        pending.builder, at: endDate, save: save, suppressRestart: true
-      )
+      await finalizeStoppedRecovery(pending.builder, at: endDate, save: save, suppressRestart: true)
     }
   }
 
@@ -509,10 +507,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
           ) {
             ending = true
             persistTerminalCheckpoint(
-              save: outcome.save,
-              fromPendingFinish: fromFinish,
-              suppressRestart: outcome.suppressRestart,
-              endDate: endDate
+              save: outcome.save, fromPendingFinish: fromFinish,
+              suppressRestart: outcome.suppressRestart, endDate: endDate
             )
             await finalizeStoppedRecovery(
               builder, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart
@@ -556,6 +552,13 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 }
 
 private extension StrengthWorkout {
+  func handlePendingRecoveryDelivery() {
+    tryResolvePendingRecovery()
+    if pendingRecovery != nil, WatchConnection.shared.reachable, state.needsPendingLookup(for: observation) {
+      schedulePendingRecoveryRefresh()
+    }
+  }
+
   func schedulePendingRecoveryRefresh() {
     guard pendingRecovery != nil, pendingRecoveryTask == nil else { return }
     pendingRecoveryTask = Task { [weak self] in
@@ -637,15 +640,11 @@ private extension StrengthWorkout {
           guard !Task.isCancelled, self.session != nil, !self.ending else { return }
         }
         _ = await WatchConnection.shared.fetchFreshSnapshot(workoutId: workoutId)
-        let stillNeedsLookup =
-          self.state.activeWorkoutId == workoutId && (
-            self.observation?.freshness == .cached ||
-            self.state.action(
-              for: self.observation,
-              isForeground: self.watchForeground,
-              sessionBusy: self.coordinator.isBusy
-            ) == .resolveDisposition(workoutId: workoutId)
-          )
+        let stillNeedsLookup = self.state.activeWorkoutId == workoutId && (
+          self.observation?.freshness == .cached || self.state.action(
+            for: self.observation, isForeground: self.watchForeground, sessionBusy: self.coordinator.isBusy
+          ) == .resolveDisposition(workoutId: workoutId)
+        )
         guard stillNeedsLookup, WatchConnection.shared.reachable else { return }
       }
     }
