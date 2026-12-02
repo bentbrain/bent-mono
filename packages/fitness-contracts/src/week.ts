@@ -304,15 +304,13 @@ function sameSessions(a: ScheduledSession[], b: ScheduledSession[]) {
   );
 }
 
-/** Added sessions that are absent from the same dates in the other plan. */
-function absentExtras(
+/** Dates whose ordered list of added sessions differs between the plans. */
+function changedExtras(
   extras: Settings["extraSessions"],
   other: Settings["extraSessions"],
 ) {
-  return Object.entries(extras ?? {}).flatMap(([day, sessions]) =>
-    sessions.flatMap(({ id }) =>
-      other?.[day]?.some((session) => session.id === id) ? [] : [{ day, id }],
-    ),
+  return Object.entries(extras ?? {}).filter(
+    ([day, sessions]) => !sameData(sessions, other?.[day]),
   );
 }
 
@@ -336,25 +334,37 @@ export function movedWeekDays(before: Settings, after: Settings) {
       ? [day]
       : [],
   );
-  // Added sessions can move between days without changing either base plan.
-  const removed = absentExtras(beforeExtras, afterExtras);
-  const added = absentExtras(afterExtras, beforeExtras);
-  const removedIds = new Set(removed.map(({ id }) => id));
-  const addedIds = new Set(added.map(({ id }) => id));
-  return [
-    ...new Set([
-      ...changed,
-      ...removed.filter(({ id }) => addedIds.has(id)).map(({ day }) => day),
-      ...added.filter(({ id }) => removedIds.has(id)).map(({ day }) => day),
-    ]),
-  ];
+  // A reorganisation moves each day's whole list in order. IDs can
+  // appear on multiple dates, so match the full session data.
+  const removed = changedExtras(beforeExtras, afterExtras);
+  const added = changedExtras(afterExtras, beforeExtras);
+  const changes = new Set(changed);
+  const additionsById = new Map<string, typeof added>();
+  for (const [day, sessions] of added) {
+    const first = sessions[0];
+    if (!first) continue;
+    const matches = additionsById.get(first.id) ?? [];
+    matches.push([day, sessions]);
+    additionsById.set(first.id, matches);
+  }
+  for (const [source, sessions] of removed) {
+    const first = sessions[0];
+    if (!first) continue;
+    for (const [target, next] of additionsById.get(first.id) ?? []) {
+      if (source !== target && sameData(sessions, next)) {
+        changes.add(source);
+        changes.add(target);
+      }
+    }
+  }
+  return [...changes];
 }
 
 const dayActivityChanged =
   "A session was recorded or started on one of these days.";
 export const weekActivityConflict = {
   reason: "week_activity",
-  message: `${dayActivityChanged} Use the cloud version, then reopen Reorganise week.`,
+  message: `${dayActivityChanged} Use the cloud version, then reopen the editor to see the updated plan.`,
 };
 
 /**

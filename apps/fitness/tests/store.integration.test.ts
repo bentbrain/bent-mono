@@ -196,9 +196,13 @@ test.skipIf(!configured)(
     expect((await write(ownerE, settingsId, 2, reset)).status).toBe("saved");
   },
 );
-test.skipIf(!configured)(
-  "week reordering refuses moving an added session off a day that gained activity",
-  async () => {
+test.skipIf(!configured).each([
+  ["with an empty destination", "empty"],
+  ["with the same session ID on both dates", "reused"],
+  ["with the same sessions in different orders", "order"],
+] as const)(
+  "week reordering refuses moving an added session off a day that gained activity %s",
+  async (_case, variant) => {
     const normal = database();
     const isolated = isolatedSchema("fitness_week_activity", {
       database: true,
@@ -210,13 +214,31 @@ test.skipIf(!configured)(
       const first = mondayOf(localDate("UTC"));
       const second = addDays(first, 1);
       const extra = { id: crypto.randomUUID(), type: "run" as const };
+      const defaults = defaultSettings(addDays(first, -28), "UTC");
+      const routine = defaults.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const strength = {
+        id: crypto.randomUUID(),
+        type: "strength" as const,
+        routine,
+      };
+      const firstSessions = variant === "order" ? [extra, strength] : [extra];
+      const secondSessions =
+        variant === "order"
+          ? [strength, extra]
+          : variant === "reused"
+            ? [{ ...strength, id: extra.id }]
+            : undefined;
       const settings: Settings = {
-        ...defaultSettings(addDays(first, -28), "UTC"),
+        ...defaults,
         dayPlans: {
           [first]: { type: "rest", routine: null },
           [second]: { type: "rest", routine: null },
         },
-        extraSessions: { [first]: [extra] },
+        extraSessions: {
+          [first]: firstSessions,
+          ...(secondSessions ? { [second]: secondSessions } : {}),
+        },
       };
       expect((await write(ownerE, settingsId, 0, settings)).status).toBe(
         "saved",
@@ -238,7 +260,8 @@ test.skipIf(!configured)(
       const addedOnSameDay = {
         ...settings,
         extraSessions: {
-          [first]: [extra, { ...extra, id: crypto.randomUUID() }],
+          ...settings.extraSessions,
+          [first]: [...firstSessions, { ...extra, id: crypto.randomUUID() }],
         },
       };
       expect((await write(ownerE, settingsId, 1, addedOnSameDay)).status).toBe(

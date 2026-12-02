@@ -277,7 +277,7 @@ describe("sync engine", () => {
     expect(engine.getState()).toMatchObject({
       conflict: { reason: "week_activity" },
       error:
-        "A session was recorded or started on one of these days. Use the cloud version, then reopen Reorganise week.",
+        "A session was recorded or started on one of these days. Use the cloud version, then reopen the editor to see the updated plan.",
       pending: 1,
     });
     await engine.useCloud();
