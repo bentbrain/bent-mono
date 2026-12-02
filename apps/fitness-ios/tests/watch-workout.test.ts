@@ -396,7 +396,7 @@ test("the Watch receives today's structured run with a sign-in scope and an expi
 
 test("finished strength workout IDs are shared with the Watch so it saves finished sessions and discards deleted drafts", () => {
   const { context, workout, replaceWorkout, removeWorkout } = setup();
-  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
+  expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
   const finished = structuredClone(workout);
   for (const exercise of finished.exercises)
     for (const set of exercise.sets) {
@@ -411,5 +411,6 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
     finishedWorkoutIds: [workoutId],
   });
   removeWorkout();
-  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
+  expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
+  expect(watchSnapshot({ ...context.state, ready: false }, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
 });

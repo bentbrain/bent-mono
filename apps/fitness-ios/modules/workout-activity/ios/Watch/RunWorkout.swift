@@ -24,6 +24,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   private let health = HKHealthStore()
+  private let coordinator: WatchSessionCoordinator
   private let distance = HKQuantityType(.distanceWalkingRunning)
   private let routeType = HKSeriesType.workoutRoute()
   private var session: HKWorkoutSession?
@@ -79,6 +80,11 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if let checkpointURL { try? FileManager.default.removeItem(at: checkpointURL) }
   }
 
+  init(coordinator: WatchSessionCoordinator = WatchSessionCoordinator()) {
+    self.coordinator = coordinator
+    super.init()
+  }
+
   var step: RunPlan.Step? {
     guard let steps = plan?.run.steps, steps.indices.contains(progress.index) else { return nil }
     return steps[progress.index]
@@ -87,9 +93,13 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   func start(_ run: RunPlan) async {
     guard !starting, session == nil, !saving, run.isCurrent else { return }
     guard readyToStart(run) else { return }
+    guard coordinator.begin(.run) else { return }
     starting = true
     message = nil
-    defer { starting = false }
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.run) }
+    }
     guard HKHealthStore.isHealthDataAvailable() else {
       message = "Apple Health is unavailable on this Watch."
       return
@@ -192,22 +202,34 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   }
 
   func recover() async {
-    guard !starting, session == nil else { return }
+    guard !starting, session == nil, coordinator.begin(.recovering) else { return }
     do {
       guard let workout = try await health.recoverActiveWorkoutSession() else {
         clearCheckpoint()
+        coordinator.end(.recovering)
+        return
+      }
+      guard coordinator.handoffRecovery(to: .run) else {
+        coordinator.end(.recovering)
         return
       }
       await recover(workout)
     } catch {
+      coordinator.end(.recovering)
       message = "The run could not be recovered."
     }
   }
 
   func recover(_ workout: HKWorkoutSession) async {
-    guard !starting, session == nil else { return }
+    guard !starting, session == nil else {
+      coordinator.end(.run)
+      return
+    }
     starting = true
-    defer { starting = false }
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.run) }
+    }
     let live = attach(workout)
     let start = live.startDate ?? workout.startDate ?? Date()
     startedAt = start
@@ -475,6 +497,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     paused = false
     saving = false
     collecting = false
+    coordinator.end(.run)
   }
 
   nonisolated func workoutSession(

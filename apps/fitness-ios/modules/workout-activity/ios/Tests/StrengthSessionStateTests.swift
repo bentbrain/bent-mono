@@ -9,71 +9,114 @@ final class StrengthSessionStateTests: XCTestCase {
 
   func testStartsInForegroundAndKeepsRecordingWhileWorkoutActive() {
     var state = StrengthSessionState()
-    let active = StrengthSnapshotObservation(scope: scopeA, workoutId: workout1, finishedWorkoutIds: [])
+    let active = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+    )
 
-    XCTAssertEqual(state.action(for: active, isForeground: false, hasActiveRun: false), .none)
-    XCTAssertEqual(state.action(for: active, isForeground: true, hasActiveRun: true), .none)
+    XCTAssertEqual(state.action(for: active, isForeground: false, sessionBusy: false), .none)
+    XCTAssertEqual(state.action(for: active, isForeground: true, sessionBusy: true), .none)
     XCTAssertEqual(
-      state.action(for: active, isForeground: true, hasActiveRun: false),
+      state.action(for: active, isForeground: true, sessionBusy: false),
       .start(workoutId: workout1, scope: scopeA)
     )
 
     state.markStarted(workoutId: workout1, scope: scopeA)
-    XCTAssertEqual(state.action(for: active, isForeground: false, hasActiveRun: false), .none)
-    XCTAssertEqual(state.action(for: nil, isForeground: false, hasActiveRun: false), .none)
+    XCTAssertEqual(state.action(for: active, isForeground: false, sessionBusy: true), .none)
+    XCTAssertEqual(state.action(for: nil, isForeground: false, sessionBusy: true), .none)
+  }
+
+  func testPhoneRestartWithNewScopeKeepsRecordingAndStillSavesOnFinish() {
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: workout1, scope: scopeA)
+
+    let booting = StrengthSnapshotObservation(
+      scope: scopeB, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    state.syncIdentity(from: booting)
+    XCTAssertEqual(state.action(for: booting, isForeground: false, sessionBusy: true), .none)
+
+    let restartedSameWorkout = StrengthSnapshotObservation(
+      scope: scopeB, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+    )
+    state.syncIdentity(from: restartedSameWorkout)
+    XCTAssertEqual(state.activeScope, scopeB)
+    XCTAssertEqual(state.action(for: restartedSameWorkout, isForeground: false, sessionBusy: true), .none)
+
+    let finishedAfterRestart = StrengthSnapshotObservation(
+      scope: "scope-c", workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
+    )
+    XCTAssertEqual(state.action(for: finishedAfterRestart, isForeground: false, sessionBusy: true), .end(save: true))
   }
 
   func testSavesWhenFinishedAndDiscardsWhenDeletedOrSignedOut() {
     var state = StrengthSessionState()
     state.markStarted(workoutId: workout1, scope: scopeA)
 
-    let finished = StrengthSnapshotObservation(scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1])
-    XCTAssertEqual(state.action(for: finished, isForeground: false, hasActiveRun: false), .end(save: true))
+    let finished = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
+    )
+    XCTAssertEqual(state.action(for: finished, isForeground: false, sessionBusy: true), .end(save: true))
 
     let startedAnotherAfterFinish = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1]
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1], isReady: true
     )
     XCTAssertEqual(
-      state.action(for: startedAnotherAfterFinish, isForeground: false, hasActiveRun: false),
+      state.action(for: startedAnotherAfterFinish, isForeground: false, sessionBusy: true),
       .end(save: true)
     )
 
-    let discarded = StrengthSnapshotObservation(scope: scopeA, workoutId: nil, finishedWorkoutIds: [])
-    XCTAssertEqual(state.action(for: discarded, isForeground: false, hasActiveRun: false), .end(save: false))
+    let discarded = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    )
+    XCTAssertEqual(state.action(for: discarded, isForeground: false, sessionBusy: true), .end(save: false))
 
-    let signedOut = StrengthSnapshotObservation(scope: nil, workoutId: nil, finishedWorkoutIds: [workout1])
-    XCTAssertEqual(state.action(for: signedOut, isForeground: false, hasActiveRun: false), .end(save: false))
+    let signedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
 
-    let switchedAccount = StrengthSnapshotObservation(scope: scopeB, workoutId: workout1, finishedWorkoutIds: [workout1])
-    XCTAssertEqual(state.action(for: switchedAccount, isForeground: false, hasActiveRun: false), .end(save: false))
+    let switchedAccount = StrengthSnapshotObservation(
+      scope: scopeB, workoutId: workout2, finishedWorkoutIds: [], isReady: true
+    )
+    XCTAssertEqual(state.action(for: switchedAccount, isForeground: false, sessionBusy: true), .end(save: false))
+  }
+
+  func testOlderPhoneBuildWithoutFinishedIdsSavesInsteadOfDiscarding() {
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: workout1, scope: scopeA)
+
+    let olderPhoneFinished = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: true
+    )
+    XCTAssertEqual(state.action(for: olderPhoneFinished, isForeground: false, sessionBusy: true), .end(save: true))
+
+    let olderPhoneSignedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    XCTAssertEqual(state.action(for: olderPhoneSignedOut, isForeground: false, sessionBusy: true), .end(save: false))
   }
 
   func testSuppressionPreventsAutoRestartUntilManualRetryOrNextWorkout() {
     var state = StrengthSessionState()
-    let active1 = StrengthSnapshotObservation(scope: scopeA, workoutId: workout1, finishedWorkoutIds: [])
-    let active2 = StrengthSnapshotObservation(scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1])
+    let active1 = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+    )
+    let active2 = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout2, finishedWorkoutIds: [workout1], isReady: true
+    )
 
     state.markStarted(workoutId: workout1, scope: scopeA)
     state.markEnded(suppressCurrent: true)
 
-    XCTAssertEqual(state.action(for: active1, isForeground: true, hasActiveRun: false), .none)
+    XCTAssertEqual(state.action(for: active1, isForeground: true, sessionBusy: false), .none)
     XCTAssertEqual(
-      state.action(for: active2, isForeground: true, hasActiveRun: false),
+      state.action(for: active2, isForeground: true, sessionBusy: false),
       .start(workoutId: workout2, scope: scopeA)
     )
 
     state.allowRestart(for: workout1)
     XCTAssertEqual(
-      state.action(for: active1, isForeground: true, hasActiveRun: false),
-      .start(workoutId: workout1, scope: scopeA)
-    )
-  }
-
-  func testPhoneLaunchAllowsBackgroundStart() {
-    let state = StrengthSessionState()
-    let active = StrengthSnapshotObservation(scope: scopeA, workoutId: workout1, finishedWorkoutIds: [])
-    XCTAssertEqual(
-      state.action(for: active, isForeground: false, hasActiveRun: false, allowBackgroundStart: true),
+      state.action(for: active1, isForeground: true, sessionBusy: false),
       .start(workoutId: workout1, scope: scopeA)
     )
   }
@@ -82,16 +125,49 @@ final class StrengthSessionStateTests: XCTestCase {
     var state = StrengthSessionState()
     state.markRecovered(workoutId: nil, scope: nil)
 
-    let active = StrengthSnapshotObservation(scope: scopeA, workoutId: workout1, finishedWorkoutIds: [])
-    state.adoptIfUnlinked(from: active)
+    let active = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true
+    )
+    state.syncIdentity(from: active)
     XCTAssertEqual(state.activeWorkoutId, workout1)
-    XCTAssertEqual(state.action(for: active, isForeground: true, hasActiveRun: false), .none)
+    XCTAssertEqual(state.action(for: active, isForeground: true, sessionBusy: true), .none)
 
     var unlinked = StrengthSessionState()
     unlinked.markRecovered(workoutId: nil, scope: nil)
-    let idle = StrengthSnapshotObservation(scope: scopeA, workoutId: nil, finishedWorkoutIds: [])
-    XCTAssertEqual(unlinked.action(for: idle, isForeground: false, hasActiveRun: false), .end(save: true))
-    let signedOut = StrengthSnapshotObservation(scope: nil, workoutId: nil, finishedWorkoutIds: [])
-    XCTAssertEqual(unlinked.action(for: signedOut, isForeground: false, hasActiveRun: false), .end(save: false))
+    let booting = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    XCTAssertEqual(unlinked.action(for: booting, isForeground: false, sessionBusy: true), .none)
+    let idle = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true
+    )
+    XCTAssertEqual(unlinked.action(for: idle, isForeground: false, sessionBusy: true), .end(save: true))
+    let signedOut = StrengthSnapshotObservation(
+      scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
+    )
+    XCTAssertEqual(unlinked.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
+  }
+
+  func testSessionLockBlocksConcurrentStartsAndHandsOffRecoveryAtomically() {
+    var lock = WatchSessionLock()
+    XCTAssertFalse(lock.isBusy)
+    XCTAssertTrue(lock.begin(.recovering))
+    XCTAssertTrue(lock.isBusy)
+    XCTAssertFalse(lock.begin(.run))
+    XCTAssertFalse(lock.begin(.strength))
+
+    XCTAssertTrue(lock.handoffRecovery(to: .strength))
+    XCTAssertEqual(lock.owner, .strength)
+    XCTAssertFalse(lock.begin(.run))
+
+    lock.end(.run)
+    XCTAssertEqual(lock.owner, .strength)
+    lock.end(.strength)
+    XCTAssertFalse(lock.isBusy)
+
+    XCTAssertTrue(lock.begin(.run))
+    XCTAssertFalse(lock.begin(.strength))
+    lock.end(.run)
+    XCTAssertTrue(lock.begin(.strength))
   }
 }

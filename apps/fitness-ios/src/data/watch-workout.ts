@@ -103,19 +103,18 @@ export function watchSnapshot(
   now: number,
   voiceScope: string | null = null,
 ) {
-  const finished = finishedWorkoutIds(state.records);
+  const settings = state.settings;
   const base = {
     version: 1,
     scope,
     ...(voiceScope ? { voiceScope } : {}),
-    ...(finished.length ? { finishedWorkoutIds: finished } : {}),
   };
-  const settings = state.settings;
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
+  const readyBase = { ...base, finishedWorkoutIds: finishedWorkoutIds(state.records) };
   const record = activeWorkout(state.records);
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);
-    if (!plan) return { ...base, title: "Open Fitness on iPhone" };
+    if (!plan) return { ...readyBase, title: "Open Fitness on iPhone" };
     const runs = plan.info.sessions.flatMap(({ name, plan: session, state: sessionState }) =>
       session.run && sessionState !== "done"
         ? [
@@ -136,7 +135,7 @@ export function watchSnapshot(
     );
     const [running] = runs;
     return {
-      ...base,
+      ...readyBase,
       title: plan.info.name,
       ...(running ? { running, ...(runs.length > 1 ? { runningOptions: runs } : {}) } : {}),
       ket: dayKet(plan.info.state),
@@ -156,7 +155,7 @@ export function watchSnapshot(
   const units = settings.units;
   const wording = next ? loadWording(next.exercise.prescription, units) : null;
   return {
-    ...base,
+    ...readyBase,
     title: workout.name,
     workout: {
       workoutId: record.id,

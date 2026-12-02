@@ -3,6 +3,36 @@ import Foundation
 import HealthKit
 import WatchKit
 
+/// Shared main-actor coordinator ensuring recovery, run sessions, and strength
+/// sessions never compete for watchOS's single active HKWorkoutSession.
+@MainActor
+final class WatchSessionCoordinator {
+  private var lock = WatchSessionLock()
+  private var idleHandlers: [() -> Void] = []
+
+  var isBusy: Bool { lock.isBusy }
+
+  func onIdle(_ handler: @escaping () -> Void) {
+    idleHandlers.append(handler)
+  }
+
+  func begin(_ owner: WatchSessionOwner) -> Bool {
+    lock.begin(owner)
+  }
+
+  func handoffRecovery(to next: WatchSessionOwner) -> Bool {
+    lock.handoffRecovery(to: next)
+  }
+
+  func end(_ owner: WatchSessionOwner) {
+    let wasBusy = lock.isBusy
+    lock.end(owner)
+    if wasBusy && !lock.isBusy {
+      for handler in idleHandlers { handler() }
+    }
+  }
+}
+
 /// Records a strength workout in Apple Health on Apple Watch so heart rate and
 /// active calories are captured and watchOS keeps Fitness frontmost between sets.
 @MainActor
@@ -15,6 +45,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   @Published private(set) var message: String?
 
   private let health = HKHealthStore()
+  private let coordinator: WatchSessionCoordinator
   private let heartRateType = HKQuantityType(.heartRate)
   private let activeEnergyType = HKQuantityType(.activeEnergyBurned)
   private let bpmUnit = HKUnit.count().unitDivided(by: .minute())
@@ -28,7 +59,6 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var shouldSaveOnEnd = true
   private var suppressOnEnd = false
   private var watchForeground = false
-  private var hasActiveRun = false
   private var observation: StrengthSnapshotObservation?
   private var snapshotSubscription: AnyCancellable?
 
@@ -41,6 +71,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private let checkpointURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
     .first?.appendingPathComponent("active-strength.json")
 
+  init(coordinator: WatchSessionCoordinator = WatchSessionCoordinator()) {
+    self.coordinator = coordinator
+    super.init()
+    coordinator.onIdle { [weak self] in
+      self?.reconcile()
+    }
+  }
+
   func bind(to connection: WatchConnection) {
     guard snapshotSubscription == nil else { return }
     snapshotSubscription = connection.$snapshot.sink { [weak self] snapshot in
@@ -49,21 +87,24 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     updateSnapshot(connection.snapshot)
   }
 
-  func setContext(foreground: Bool, hasActiveRun: Bool) {
+  func setWatchForeground(_ foreground: Bool) {
     watchForeground = foreground
-    self.hasActiveRun = hasActiveRun
     reconcile()
   }
 
   func updateSnapshot(_ snapshot: WorkoutSnapshot?) {
-    observation = snapshot.map {
-      StrengthSnapshotObservation(
-        scope: $0.scope,
-        workoutId: $0.workout?.workoutId,
-        finishedWorkoutIds: Set($0.finishedWorkoutIds ?? [])
+    observation = snapshot.map { snap in
+      let isReady =
+        snap.workout != nil || snap.finishedWorkoutIds != nil || snap.ket != nil ||
+        snap.plan != nil || snap.running != nil || snap.status != nil || snap.food != nil
+      return StrengthSnapshotObservation(
+        scope: snap.scope,
+        workoutId: snap.workout?.workoutId,
+        finishedWorkoutIds: snap.finishedWorkoutIds.map(Set.init),
+        isReady: isReady
       )
     }
-    state.adoptIfUnlinked(from: observation)
+    state.syncIdentity(from: observation)
     if let workoutId = state.activeWorkoutId, let scope = state.activeScope, session != nil {
       saveCheckpoint(workoutId: workoutId, scope: scope)
     }
@@ -71,14 +112,13 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   }
 
   func startFromPhoneLaunch() async {
-    guard !hasActiveRun, !starting, session == nil else { return }
-    if let start = await WatchConnection.shared.takeStrengthStart() {
-      state.allowRestart(for: start.workoutId)
-      await startSession(workoutId: start.workoutId, scope: start.scope)
+    guard !starting, session == nil, !coordinator.isBusy else { return }
+    guard let start = await WatchConnection.shared.takeStrengthStart() else {
+      WatchConnection.shared.refresh()
       return
     }
-    WatchConnection.shared.refresh()
-    reconcile(allowBackgroundStart: true)
+    state.allowRestart(for: start.workoutId)
+    await startSession(workoutId: start.workoutId, scope: start.scope)
   }
 
   func startManually() {
@@ -99,33 +139,37 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   }
 
   func recover(_ workout: HKWorkoutSession) async {
-    guard !starting, session == nil else { return }
+    guard !starting, session == nil else {
+      coordinator.end(.strength)
+      return
+    }
     starting = true
-    defer { starting = false }
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.strength) }
+      reconcile()
+    }
     let live = attach(workout)
     let start = live.startDate ?? workout.startDate ?? Date()
     startedAt = start
     let saved = loadCheckpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
     state.markRecovered(workoutId: saved?.workoutId, scope: saved?.scope)
-    state.adoptIfUnlinked(from: observation)
+    state.syncIdentity(from: observation)
     collecting = true
     recording = workout.state == .running || workout.state == .paused
     refreshMetrics(from: live)
     if workout.state == .ended || workout.state == .stopped {
       collecting = false
       await finalizeWorkout(live, at: workout.endDate ?? Date(), save: true)
-    } else {
-      reconcile()
     }
   }
 
-  private func reconcile(allowBackgroundStart: Bool = false) {
+  private func reconcile() {
     guard !starting, !ending, !saving else { return }
     let action = state.action(
       for: observation,
       isForeground: watchForeground,
-      hasActiveRun: hasActiveRun,
-      allowBackgroundStart: allowBackgroundStart
+      sessionBusy: coordinator.isBusy
     )
     switch action {
     case .none:
@@ -139,10 +183,15 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   }
 
   private func startSession(workoutId: String, scope: String) async {
-    guard !starting, !ending, !saving, session == nil, !hasActiveRun else { return }
+    guard !starting, !ending, !saving, session == nil else { return }
+    guard coordinator.begin(.strength) else { return }
     starting = true
     message = nil
-    defer { starting = false }
+    defer {
+      starting = false
+      if session == nil { coordinator.end(.strength) }
+      reconcile()
+    }
 
     guard HKHealthStore.isHealthDataAvailable() else {
       state.suppress(workoutId: workoutId)
@@ -160,8 +209,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         message = "Allow Fitness to save workouts in Apple Health to record heart rate."
         return
       }
-      guard session == nil, !hasActiveRun else { return }
-      if let current = observation, current.scope != scope || current.workoutId != workoutId {
+      guard session == nil else { return }
+      if let current = observation, current.scope == nil || (current.isReady && current.workoutId != workoutId) {
         return
       }
       let configuration = HKWorkoutConfiguration()
@@ -180,7 +229,6 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       guard session === workout, !ending else { return }
       collecting = true
       recording = true
-      reconcile()
     } catch {
       session?.end()
       builder?.discardWorkout()
@@ -236,7 +284,6 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     }
     if session?.state == .stopped { session?.end() }
     reset(suppressCurrent: suppressOnEnd)
-    reconcile()
   }
 
   private func reset(suppressCurrent: Bool) {
@@ -253,6 +300,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     saving = false
     shouldSaveOnEnd = true
     suppressOnEnd = false
+    coordinator.end(.strength)
   }
 
   private func refreshMetrics(from builder: HKLiveWorkoutBuilder) {

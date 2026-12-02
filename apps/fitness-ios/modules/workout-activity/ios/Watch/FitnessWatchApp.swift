@@ -15,22 +15,39 @@ struct FitnessWatchApp: App {
 
 @MainActor
 final class FitnessWatchDelegate: NSObject, WKApplicationDelegate {
-  let run = RunWorkout()
-  let strength = StrengthWorkout()
+  let coordinator = WatchSessionCoordinator()
+  let run: RunWorkout
+  let strength: StrengthWorkout
   private let health = HKHealthStore()
 
   override init() {
+    run = RunWorkout(coordinator: coordinator)
+    strength = StrengthWorkout(coordinator: coordinator)
     super.init()
     strength.bind(to: .shared)
   }
 
   func handleActiveWorkoutRecovery() {
+    guard coordinator.begin(.recovering) else { return }
     Task {
-      guard let workout = try? await health.recoverActiveWorkoutSession() else { return }
+      guard let workout = try? await health.recoverActiveWorkoutSession() else {
+        coordinator.end(.recovering)
+        return
+      }
       if workout.workoutConfiguration.activityType == .running {
+        guard coordinator.handoffRecovery(to: .run) else {
+          coordinator.end(.recovering)
+          return
+        }
         await run.recover(workout)
-      } else {
+      } else if workout.workoutConfiguration.activityType == .traditionalStrengthTraining {
+        guard coordinator.handoffRecovery(to: .strength) else {
+          coordinator.end(.recovering)
+          return
+        }
         await strength.recover(workout)
+      } else {
+        coordinator.end(.recovering)
       }
     }
   }
@@ -69,8 +86,6 @@ private struct WorkoutView: View {
     guard run.plan == nil, phoneMessage == nil, runMessage == nil else { return nil }
     return strength.message
   }
-
-  private var hasActiveRun: Bool { run.plan != nil || run.starting }
 
   var body: some View {
     ScrollView {
@@ -127,11 +142,8 @@ private struct WorkoutView: View {
     .tint(Color(red: 0.16, green: 0.44, blue: 1))
     .onChange(of: scenePhase, initial: true) { previous, phase in
       run.setWatchForeground(phase == .active)
-      strength.setContext(foreground: phase == .active, hasActiveRun: hasActiveRun)
+      strength.setWatchForeground(phase == .active)
       if previous != phase, phase == .active { phone.refresh() }
-    }
-    .onChange(of: hasActiveRun) { _, activeRun in
-      strength.setContext(foreground: scenePhase == .active, hasActiveRun: activeRun)
     }
     .onChange(of: runMessage) { _, message in
       if let message { AccessibilityNotification.Announcement(message).post() }

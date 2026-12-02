@@ -182,15 +182,14 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
 
   private func strengthStartReply() -> [String: Any] {
     var reply = packet
-    if let pending = strengthStart, pending.expiresAt > Date(),
-      let active = currentStrength(workoutId: pending.workoutId), active.scope == pending.scope {
-      strengthStart = nil
-      reply["workoutId"] = active.workoutId
-      reply["scope"] = active.scope
-    } else if let active = currentStrength(workoutId: nil) {
-      reply["workoutId"] = active.workoutId
-      reply["scope"] = active.scope
-    }
+    guard let pending = strengthStart else { return reply }
+    strengthStart = nil
+    guard pending.expiresAt > Date(),
+      let active = currentStrength(workoutId: pending.workoutId),
+      active.scope == pending.scope
+    else { return reply }
+    reply["workoutId"] = active.workoutId
+    reply["scope"] = active.scope
     return reply
   }
 

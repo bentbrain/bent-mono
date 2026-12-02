@@ -1,9 +1,47 @@
 import Foundation
 
+enum WatchSessionOwner: Equatable, Sendable {
+  case recovering
+  case run
+  case strength
+}
+
+/// Exclusive ownership of watchOS's single HKWorkoutSession across startup
+/// recovery, run workouts, and strength workouts.
+struct WatchSessionLock: Equatable, Sendable {
+  private(set) var owner: WatchSessionOwner?
+
+  var isBusy: Bool { owner != nil }
+
+  mutating func begin(_ candidate: WatchSessionOwner) -> Bool {
+    guard owner == nil else { return false }
+    owner = candidate
+    return true
+  }
+
+  /// Atomically transfers ownership from recovery to a concrete workout owner
+  /// without leaving an unlocked window in between.
+  mutating func handoffRecovery(to next: WatchSessionOwner) -> Bool {
+    guard owner == .recovering, next != .recovering else { return false }
+    owner = next
+    return true
+  }
+
+  mutating func end(_ current: WatchSessionOwner) {
+    if owner == current {
+      owner = nil
+    }
+  }
+}
+
 struct StrengthSnapshotObservation: Equatable, Sendable {
   let scope: String?
   let workoutId: String?
-  let finishedWorkoutIds: Set<String>
+  /// Present (possibly empty) from current iPhone builds; nil from older builds
+  /// or unready startup snapshots.
+  let finishedWorkoutIds: Set<String>?
+  /// False for brief startup snapshots sent while the iPhone app is still loading.
+  let isReady: Bool
 }
 
 enum StrengthSessionAction: Equatable, Sendable {
@@ -54,37 +92,44 @@ struct StrengthSessionState: Equatable, Sendable {
     }
   }
 
-  /// Links a recovered session that lacked a checkpoint to the active workout.
-  mutating func adoptIfUnlinked(from observation: StrengthSnapshotObservation?) {
-    guard hasSession, activeWorkoutId == nil,
-      let scope = observation?.scope,
-      let workoutId = observation?.workoutId
-    else { return }
-    activeWorkoutId = workoutId
-    activeScope = scope
+  /// Links a recovered session that lacked a checkpoint to the active workout,
+  /// and refreshes the scope if the iPhone app restarted during the same workout.
+  mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
+    guard hasSession, let scope = observation?.scope, let workoutId = observation?.workoutId else { return }
+    if activeWorkoutId == nil {
+      activeWorkoutId = workoutId
+      activeScope = scope
+    } else if activeWorkoutId == workoutId {
+      activeScope = scope
+    }
   }
 
   func action(
     for observation: StrengthSnapshotObservation?,
     isForeground: Bool,
-    hasActiveRun: Bool,
-    allowBackgroundStart: Bool = false
+    sessionBusy: Bool
   ) -> StrengthSessionAction {
     if hasSession {
       guard let observation else { return .none }
+      guard observation.scope != nil else { return .end(save: false) }
       if let activeWorkoutId {
-        if observation.scope == activeScope, observation.workoutId == activeWorkoutId {
+        if observation.workoutId == activeWorkoutId {
           return .none
         }
-        let finished = observation.scope == activeScope && observation.finishedWorkoutIds.contains(activeWorkoutId)
-        return .end(save: finished)
+        guard observation.isReady else { return .none }
+        if let finishedIds = observation.finishedWorkoutIds {
+          return .end(save: finishedIds.contains(activeWorkoutId))
+        }
+        // Older iPhone builds omit finishedWorkoutIds; save rather than discarding completed work.
+        return .end(save: true)
       }
-      // A recovered session without a checkpoint stays open while a workout is active;
-      // otherwise it saves what was recorded before ending.
-      return observation.workoutId == nil ? .end(save: observation.scope != nil) : .none
+      // A recovered session without a checkpoint stays open while a workout is active
+      // or while the iPhone app is still starting up; otherwise it saves what was recorded.
+      guard observation.isReady else { return .none }
+      return observation.workoutId == nil ? .end(save: true) : .none
     }
 
-    guard !hasActiveRun, isForeground || allowBackgroundStart,
+    guard !sessionBusy, isForeground,
       let observation,
       let scope = observation.scope,
       let workoutId = observation.workoutId,

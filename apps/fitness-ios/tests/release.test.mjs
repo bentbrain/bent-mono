@@ -1047,9 +1047,12 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
     WKSupportsLiveActivityLaunchAttributeTypes: [],
   };
   expect(() => checkWatchInfoPlist(watch, companion, "production")).not.toThrow();
-  expect(() => checkWatchInfoPlist({ ...watch, WKSupportsLiveActivityLaunchAttributeTypes: undefined }, companion, "production")).toThrow(
-    "Live Activities",
-  );
+  expect(() =>
+    checkWatchInfoPlist({ ...watch, WKSupportsLiveActivityLaunchAttributeTypes: undefined }, companion, "production"),
+  ).toThrow("Live Activities");
+  expect(() =>
+    checkWatchInfoPlist({ ...watch, WKSupportsLiveActivityLaunchAttributeTypes: ["Other"] }, companion, "production"),
+  ).toThrow("Live Activities");
   expect(() => checkWatchInfoPlist({ ...watch, UIBackgroundModes: [] }, companion, "production")).toThrow(
     "Audio background mode",
   );
