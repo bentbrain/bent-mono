@@ -220,6 +220,7 @@ struct StrengthSessionState: Equatable, Sendable {
       let observation, observation.freshness == .confirmed, observation.isCloudLoaded,
       let scope = observation.scope,
       let workoutId = observation.workoutId,
+      !observation.pendingWorkoutIds.contains(workoutId),
       workoutId != suppressedWorkoutId
     else { return .none }
     return .start(workoutId: workoutId, scope: scope)

@@ -22,19 +22,22 @@ export function setWatchVoiceScope(scope: string | null) {
 export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => boolean, voiceScope: string | null) {
   const native = WorkoutWatch;
   if (!native) return () => {};
+  let active = true;
   const scope = crypto.randomUUID();
   const snapshotFor = createWatchSnapshot(scope, undefined, voiceScope);
   const recent: string[] = [];
   const holdFor = () => {
-    const active = activeWorkout(engine.getState().records);
-    return active ? workoutHold(active.id) : null;
+    const activeRecord = activeWorkout(engine.getState().records);
+    return activeRecord ? workoutHold(activeRecord.id) : null;
   };
   const publish = () => {
+    if (!active) return;
     if (!signedIn()) clearWatch();
     else native.publish(JSON.stringify(snapshotFor(engine.getState(), holdFor(), Date.now())));
   };
 
   const commands = native.addListener("onCommand", ({ token, request }) => {
+    if (!active) return;
     if (request == null) {
       if (!signedIn()) {
         publish();
@@ -43,10 +46,12 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
       }
       void engine.refresh().then(
         (reconciled) => {
+          if (!active || !signedIn()) return;
           publish();
           if (native.isPending(token)) native.reply(token, null, reconciled);
         },
         () => {
+          if (!active || !signedIn()) return;
           publish();
           if (native.isPending(token)) native.reply(token, null, false);
         },
@@ -101,6 +106,7 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
   const timer = setInterval(publish, 30_000);
   publish();
   return () => {
+    active = false;
     clearInterval(timer);
     unsubscribe();
     unsubscribeHolds();

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   pendingPrefix,
   pruneRestOverrides,
+  readRestOverrides,
   workoutRestKey,
   workoutRestPrefix,
 } from "./storage-keys";
@@ -227,6 +228,12 @@ export function useSync(owner: string, transport: Transport) {
       serial(async (signal) => {
         const started = Date.now();
         const activityBefore = crossTabActivity.current;
+        let overridesBefore: Map<string, string> | null = null;
+        try {
+          overridesBefore = readRestOverrides(localStorage, owner);
+        } catch {
+          overridesBefore = null;
+        }
         const result = await transport.load(signal);
         stopIfAborted(signal);
         if (!result) throw new LaneClosed();
@@ -253,13 +260,20 @@ export function useSync(owner: string, transport: Transport) {
           }
         }
         if (
+          overridesBefore &&
+          overridesBefore.size > 0 &&
           queue.current.length === 0 &&
           !queueUnreadable.current &&
           !needsRefresh.current &&
           crossTabActivity.current === activityBefore
         ) {
           try {
-            pruneRestOverrides(localStorage, owner, cloud.current);
+            pruneRestOverrides(
+              localStorage,
+              owner,
+              cloud.current,
+              overridesBefore,
+            );
           } catch {
             // Ignore unavailable device storage.
           }

@@ -40,11 +40,28 @@ export function clearAccountDrafts(storage: Storage, owner: string) {
   }
 }
 
-/** Removes stored rest overrides for workouts that are no longer active. */
+/** Reads all stored rest overrides for `owner`, keyed by full storage key. */
+export function readRestOverrides(
+  storage: Storage,
+  owner: string,
+): Map<string, string> {
+  const prefix = workoutRestPrefix(owner);
+  const found = new Map<string, string>();
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (!key?.startsWith(prefix)) continue;
+    const value = storage.getItem(key);
+    if (value !== null) found.set(key, value);
+  }
+  return found;
+}
+
+/** Removes stored rest overrides present in `seenBefore` whose value is unchanged and whose workout is no longer active. */
 export function pruneRestOverrides(
   storage: Storage,
   owner: string,
   records: readonly RecordEntry[],
+  seenBefore: ReadonlyMap<string, string>,
 ) {
   const prefix = workoutRestPrefix(owner);
   const active = new Set(
@@ -54,10 +71,10 @@ export function pruneRestOverrides(
         : [],
     ),
   );
-  for (let index = storage.length - 1; index >= 0; index--) {
-    const key = storage.key(index);
-    if (!key?.startsWith(prefix)) continue;
+  for (const [key, before] of seenBefore) {
+    if (!key.startsWith(prefix)) continue;
     const id = key.slice(prefix.length);
-    if (!active.has(id)) storage.removeItem(key);
+    if (active.has(id)) continue;
+    if (storage.getItem(key) === before) storage.removeItem(key);
   }
 }
