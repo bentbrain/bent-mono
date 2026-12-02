@@ -49,6 +49,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   private var startedAt: Date?
+  private var plannedEndDate: Date?
   private var startupStoppedAt: Date?
   private var collecting = false
   private var ending = false
@@ -210,8 +211,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     if workout.state == .ended || workout.state == .stopped {
       collecting = false
       let fromFinish = saved?.fromPendingFinish == true
-      let endDate = state.resolvedEndDate(
-        startedAt: startedAt, fallback: saved?.endDate ?? workout.endDate ?? Date(), observation: observation
+      let endDate = saved?.endDate ?? state.resolvedEndDate(
+        startedAt: startedAt, fallback: workout.endDate ?? Date(), observation: observation
       )
       if let outcome = state.recoveredStoppedDecision(
         for: observation,
@@ -240,7 +241,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     if let decision = saved?.terminalDecision {
       suppressOnEnd = saved?.suppressRestart == true ||
         (state.activeWorkoutId != nil && state.suppressedWorkoutId == state.activeWorkoutId)
-      endSession(save: decision == .save)
+      endSession(save: decision == .save, endDate: saved?.endDate)
     }
   }
 
@@ -394,20 +395,17 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     return live
   }
 
-  private func endSession(save: Bool) {
+  private func endSession(save: Bool, endDate: Date? = nil) {
     guard let session, !ending else { return }
     ending = true
     shouldSaveOnEnd = save
-    if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
-      saveCheckpoint(
-        workoutId: workoutId, scope: scope, decision: save ? .save : .discard, suppressRestart: suppressOnEnd
-      )
-    }
+    let stopAt = endDate ?? (save
+      ? state.resolvedEndDate(startedAt: startedAt, fallback: .now, observation: observation)
+      : .now)
+    plannedEndDate = save ? stopAt : nil
+    persistTerminalCheckpoint(save: save, fromPendingFinish: false, suppressRestart: suppressOnEnd, endDate: stopAt)
     if collecting {
       saving = save
-      let stopAt = save
-        ? state.resolvedEndDate(startedAt: startedAt, fallback: .now, observation: observation)
-        : .now
       session.stopActivity(with: stopAt)
     } else {
       builder?.discardWorkout()
@@ -450,6 +448,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     dispositionTask?.cancel()
     dispositionTask = nil
     startedAt = nil
+    plannedEndDate = nil
     startupStoppedAt = nil
     session = nil
     builder = nil
@@ -493,8 +492,11 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         if ending {
           let save = shouldSaveOnEnd
           let endDate = save
-            ? state.resolvedEndDate(startedAt: startedAt, fallback: date, observation: observation)
+            ? (plannedEndDate ?? state.resolvedEndDate(startedAt: startedAt, fallback: date, observation: observation))
             : date
+          persistTerminalCheckpoint(
+            save: save, fromPendingFinish: false, suppressRestart: suppressOnEnd, endDate: endDate
+          )
           await finalizeWorkout(builder, at: endDate, save: save)
         } else {
           let fromFinish = awaitingFinishConfirmation
