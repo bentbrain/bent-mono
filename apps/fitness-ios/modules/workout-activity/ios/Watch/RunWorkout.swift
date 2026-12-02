@@ -541,14 +541,16 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
 }
 
 private extension RunWorkout {
-  func queuePendingStart(_ run: RunPlan, waitingForSession: Bool) {
+  func queuePendingStart(_ run: RunPlan, waitingForSession: Bool, expiresAt: Date? = nil) {
     pendingStartTimer?.cancel()
-    pendingStart = (run, .now.addingTimeInterval(45))
+    let deadline = expiresAt ?? .now.addingTimeInterval(45)
+    pendingStart = (run, deadline)
     waitingToStart = waitingForSession
     if waitingForSession {
       message = nil
+      let remaining = max(0, deadline.timeIntervalSinceNow)
       pendingStartTimer = Task { [weak self] in
-        try? await Task.sleep(for: .seconds(45))
+        try? await Task.sleep(for: .seconds(remaining))
         guard let self, !Task.isCancelled, self.pendingStart != nil else { return }
         self.clearPendingStart()
         self.message = "Finish or discard the previous workout, then try starting the run again."
@@ -592,7 +594,13 @@ private extension RunWorkout {
         : "Start the run on Apple Watch or try again on iPhone."
       return
     }
-    guard watchForeground, !coordinator.isBusy else { return }
+    guard watchForeground else { return }
+    if coordinator.isBusy {
+      if !waitingToStart {
+        queuePendingStart(pendingStart.plan, waitingForSession: true, expiresAt: pendingStart.expiresAt)
+      }
+      return
+    }
     let run = pendingStart.plan
     clearPendingStart()
     Task { await start(run) }

@@ -185,7 +185,13 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           let explicitFresh = fields["fresh"] as? Bool
           let checked: WorkoutDisposition? =
             (fields["checkedWorkoutId"] as? String).flatMap { id in
-              (fields["checkedWorkoutFinished"] as? Bool).map { WorkoutDisposition(workoutId: id, finished: $0) }
+              (fields["checkedWorkoutFinished"] as? Bool).map {
+                WorkoutDisposition(
+                  workoutId: id,
+                  finished: $0,
+                  finishedAtMs: (fields["checkedWorkoutFinishedAt"] as? NSNumber)?.doubleValue
+                )
+              }
             }
           Task { @MainActor in
             guard let self else { return }

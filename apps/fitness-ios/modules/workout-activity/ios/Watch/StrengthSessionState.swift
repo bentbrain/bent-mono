@@ -34,6 +34,36 @@ struct WatchSessionLock: Equatable, Sendable {
   }
 }
 
+/// Shared main-actor coordinator ensuring recovery, run sessions, and strength
+/// sessions never compete for watchOS's single active HKWorkoutSession.
+@MainActor
+final class WatchSessionCoordinator {
+  private var lock = WatchSessionLock()
+  private var idleHandlers: [() -> Void] = []
+
+  var isBusy: Bool { lock.isBusy }
+
+  func onIdle(_ handler: @escaping () -> Void) {
+    idleHandlers.append(handler)
+  }
+
+  func begin(_ owner: WatchSessionOwner) -> Bool {
+    lock.begin(owner)
+  }
+
+  func handoffRecovery(to next: WatchSessionOwner) -> Bool {
+    lock.handoffRecovery(to: next)
+  }
+
+  func end(_ owner: WatchSessionOwner) {
+    let wasBusy = lock.isBusy
+    lock.end(owner)
+    if wasBusy && !lock.isBusy {
+      for handler in idleHandlers { handler() }
+    }
+  }
+}
+
 enum StrengthTerminalDecision: String, Codable, Equatable, Sendable {
   case save
   case discard
@@ -51,6 +81,13 @@ enum SnapshotFreshness: Equatable, Sendable {
 struct WorkoutDisposition: Equatable, Sendable {
   let workoutId: String
   let finished: Bool
+  let finishedAtMs: Double?
+
+  init(workoutId: String, finished: Bool, finishedAtMs: Double? = nil) {
+    self.workoutId = workoutId
+    self.finished = finished
+    self.finishedAtMs = finishedAtMs
+  }
 }
 
 struct StrengthSnapshotObservation: Equatable, Sendable {
@@ -255,8 +292,13 @@ struct StrengthSessionState: Equatable, Sendable {
     fallback: Date,
     observation: StrengthSnapshotObservation?
   ) -> Date {
-    guard let activeWorkoutId,
-      let finishedMs = observation?.finishedWorkoutEndMs[activeWorkoutId],
+    guard let activeWorkoutId else { return fallback }
+    let checkedMs: Double? =
+      observation?.checkedDisposition?.workoutId == activeWorkoutId &&
+      observation?.checkedDisposition?.finished == true
+      ? observation?.checkedDisposition?.finishedAtMs
+      : nil
+    guard let finishedMs = observation?.finishedWorkoutEndMs[activeWorkoutId] ?? checkedMs,
       finishedMs.isFinite
     else { return fallback }
     let finished = Date(timeIntervalSince1970: finishedMs / 1000)

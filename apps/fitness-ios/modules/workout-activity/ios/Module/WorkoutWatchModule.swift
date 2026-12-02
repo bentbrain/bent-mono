@@ -104,7 +104,8 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       if var fields = snapshotFields(json) {
         let strippedRun = fields.removeValue(forKey: "runningOptions") != nil
         let strippedHistory = fields.removeValue(forKey: "allFinishedWorkoutIds") != nil
-        if strippedRun || strippedHistory,
+        let strippedTimes = fields.removeValue(forKey: "allFinishedWorkoutTimes") != nil
+        if strippedRun || strippedHistory || strippedTimes,
           let data = try? JSONSerialization.data(withJSONObject: fields),
           let message = String(data: data, encoding: .utf8) {
           outgoing = message
@@ -221,27 +222,36 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.async { self.complete(token, message: message, fresh: fresh) }
   }
 
-  private func isFinishedWorkout(_ workoutId: String) -> Bool? {
+  private func checkedWorkoutDisposition(_ workoutId: String) -> (finished: Bool, finishedAtMs: Double?)? {
     guard let fields = snapshotFields(snapshot) else { return nil }
     if let pendingIds = fields["pendingWorkoutIds"] as? [String], pendingIds.contains(workoutId) {
       return nil
     }
+    let finished: Bool
     if let all = fields["allFinishedWorkoutIds"] as? [String] {
-      return all.contains(workoutId)
+      finished = all.contains(workoutId)
+    } else if let recent = fields["finishedWorkoutIds"] as? [String] {
+      finished = recent.contains(workoutId)
+    } else {
+      return nil
     }
-    if let recent = fields["finishedWorkoutIds"] as? [String] {
-      return recent.contains(workoutId)
-    }
-    return nil
+    guard finished else { return (false, nil) }
+    let allTimes = fields["allFinishedWorkoutTimes"] as? [String: Any]
+    let recentTimes = fields["finishedWorkoutTimes"] as? [String: Any]
+    let finishedAtMs = ((allTimes?[workoutId] ?? recentTimes?[workoutId]) as? NSNumber)?.doubleValue
+    return (true, finishedAtMs)
   }
 
   private func complete(_ token: String, message: String?, fresh: Bool = false) {
     guard let entry = pending.removeValue(forKey: token) else { return }
     var response = packet
     response["fresh"] = fresh
-    if fresh, let workoutId = entry.checkedWorkoutId, let finished = isFinishedWorkout(workoutId) {
+    if fresh, let workoutId = entry.checkedWorkoutId, let disposition = checkedWorkoutDisposition(workoutId) {
       response["checkedWorkoutId"] = workoutId
-      response["checkedWorkoutFinished"] = finished
+      response["checkedWorkoutFinished"] = disposition.finished
+      if let finishedAtMs = disposition.finishedAtMs, finishedAtMs.isFinite {
+        response["checkedWorkoutFinishedAt"] = finishedAtMs
+      }
     }
     if let message { response["error"] = message }
     entry.reply(response)

@@ -230,13 +230,21 @@ final class StrengthSessionStateTests: XCTestCase {
       workoutId: nil,
       finishedWorkoutIds: [],
       finishedWorkoutsTruncated: true,
-      checkedDisposition: WorkoutDisposition(workoutId: workout1, finished: true),
+      checkedDisposition: WorkoutDisposition(workoutId: workout1, finished: true, finishedAtMs: 1_700_000_600_000),
       isReady: true
     )
     XCTAssertEqual(state.action(for: truncatedFinished, isForeground: false, sessionBusy: true), .end(save: true))
     XCTAssertEqual(
       state.recoveredStoppedDecision(for: truncatedFinished, checkpointDecision: nil),
       StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
+    XCTAssertEqual(
+      state.resolvedEndDate(
+        startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        fallback: Date(timeIntervalSince1970: 1_700_001_000),
+        observation: truncatedFinished
+      ),
+      Date(timeIntervalSince1970: 1_700_000_600)
     )
   }
 

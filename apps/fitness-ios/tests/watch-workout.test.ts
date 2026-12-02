@@ -437,6 +437,10 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   expect(truncated).toMatchObject({ finishedWorkoutsTruncated: true });
   expect("finishedWorkoutIds" in truncated ? truncated.finishedWorkoutIds : []).toHaveLength(50);
   expect("allFinishedWorkoutIds" in truncated ? truncated.allFinishedWorkoutIds : []).toHaveLength(55);
+  const oldestId = "015b773b-464e-440f-8337-af9c40030054";
+  expect("allFinishedWorkoutTimes" in truncated ? truncated.allFinishedWorkoutTimes?.[oldestId] : undefined).toBe(
+    now - 54 * 60_000,
+  );
 });
 
 test("a wrist set uses the iPhone rest override without changing the workout prescription", () => {

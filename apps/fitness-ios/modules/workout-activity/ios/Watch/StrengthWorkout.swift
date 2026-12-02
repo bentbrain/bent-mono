@@ -3,36 +3,6 @@ import Foundation
 import HealthKit
 import WatchKit
 
-/// Shared main-actor coordinator ensuring recovery, run sessions, and strength
-/// sessions never compete for watchOS's single active HKWorkoutSession.
-@MainActor
-final class WatchSessionCoordinator {
-  private var lock = WatchSessionLock()
-  private var idleHandlers: [() -> Void] = []
-
-  var isBusy: Bool { lock.isBusy }
-
-  func onIdle(_ handler: @escaping () -> Void) {
-    idleHandlers.append(handler)
-  }
-
-  func begin(_ owner: WatchSessionOwner) -> Bool {
-    lock.begin(owner)
-  }
-
-  func handoffRecovery(to next: WatchSessionOwner) -> Bool {
-    lock.handoffRecovery(to: next)
-  }
-
-  func end(_ owner: WatchSessionOwner) {
-    let wasBusy = lock.isBusy
-    lock.end(owner)
-    if wasBusy && !lock.isBusy {
-      for handler in idleHandlers { handler() }
-    }
-  }
-}
-
 private enum StrengthStartMode {
   case automatic
   case phoneLaunch
@@ -149,7 +119,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     persistSuppression()
     if !ending, pendingRecovery == nil,
       let workoutId = state.activeWorkoutId, let scope = state.activeScope, session != nil {
-      saveCheckpoint(workoutId: workoutId, scope: scope)
+      saveCheckpoint(workoutId: workoutId, scope: scope, fromPendingFinish: awaitingFinishConfirmation)
     }
     if pendingRecovery != nil {
       tryResolvePendingRecovery()
@@ -198,12 +168,25 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecoveryTask = nil
     awaitingConfirmation = false
     ending = true
+    let suppressRestart = !pending.fromPendingFinish
+    if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
+      saveCheckpoint(
+        workoutId: workoutId,
+        scope: scope,
+        decision: save ? .save : .discard,
+        fromPendingFinish: pending.fromPendingFinish
+      )
+      if suppressRestart {
+        state.suppress(workoutId: workoutId)
+        persistSuppression()
+      }
+    }
     let endDate = save
       ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
       : pending.endDate
     Task {
       await finalizeStoppedRecovery(
-        pending.builder, at: endDate, save: save, suppressRestart: !pending.fromPendingFinish
+        pending.builder, at: endDate, save: save, suppressRestart: suppressRestart
       )
     }
   }

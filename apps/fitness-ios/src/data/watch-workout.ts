@@ -96,13 +96,16 @@ function finishedWorkouts(records: SyncState["records"]) {
     .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
   const recent = sorted.slice(0, maxFinishedWorkoutIds);
   const ids = recent.map((entry) => entry.id);
-  const finishedWorkoutTimes = Object.fromEntries(
-    recent.flatMap((entry) => {
-      const ms = Date.parse(entry.finishedAt);
-      return Number.isFinite(ms) ? [[entry.id, ms]] : [];
-    }),
-  );
+  const timesFor = (entries: { id: string; finishedAt: string }[]) =>
+    Object.fromEntries(
+      entries.flatMap((entry) => {
+        const ms = Date.parse(entry.finishedAt);
+        return Number.isFinite(ms) ? [[entry.id, ms]] : [];
+      }),
+    );
+  const finishedWorkoutTimes = timesFor(recent);
   const truncated = sorted.length > maxFinishedWorkoutIds;
+  const allFinishedWorkoutTimes = truncated ? timesFor(sorted) : {};
   return {
     finishedWorkoutIds: ids,
     ...(Object.keys(finishedWorkoutTimes).length ? { finishedWorkoutTimes } : {}),
@@ -110,6 +113,7 @@ function finishedWorkouts(records: SyncState["records"]) {
       ? {
           finishedWorkoutsTruncated: true,
           allFinishedWorkoutIds: sorted.map((entry) => entry.id),
+          ...(Object.keys(allFinishedWorkoutTimes).length ? { allFinishedWorkoutTimes } : {}),
         }
       : {}),
   };
@@ -239,6 +243,7 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
             "finishedWorkoutTimes",
             "finishedWorkoutsTruncated",
             "allFinishedWorkoutIds",
+            "allFinishedWorkoutTimes",
             "pendingWorkoutIds",
           ].includes(key),
       ),
