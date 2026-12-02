@@ -215,13 +215,16 @@ export function useSync(owner: string, transport: Transport) {
         const settled = queue.current.filter(
           (p) => p.acknowledgedAt !== undefined && p.acknowledgedAt <= started,
         );
-        if (settled.length) {
-          for (const p of settled) forget(p.request.operationId);
-          queue.current = readPending();
+        if (!settled.length) return "";
+        for (const p of settled) forget(p.request.operationId);
+        const problem = restoreQueue();
+        if (problem) {
+          queue.current = queue.current.filter((p) => !settled.includes(p));
           setPending(queue.current);
         }
+        return problem;
       }),
-    [forget, owner, readPending, serial, transport],
+    [forget, owner, restoreQueue, serial, transport],
   );
   /**
    * The message for a save Fitness refused with an error. A deployment from
@@ -262,11 +265,12 @@ export function useSync(owner: string, transport: Transport) {
     // A load this view no longer shows leaves everything to the one that
     // replaced it.
     void reload()
-      .then(() => {
+      .then((problem) => {
         if (!active) return;
         opening.current = false;
         loaded.current = true;
         setReady(true);
+        if (problem) setError(problem);
       })
       .catch((e) => {
         if (!active || e instanceof LaneClosed) return;
@@ -351,7 +355,9 @@ export function useSync(owner: string, transport: Transport) {
     const refresh = async () => {
       needsRefresh.current = false;
       try {
-        await reload();
+        const problem = await reload();
+        if (problem) setError(problem);
+        return !problem;
       } catch (error) {
         needsRefresh.current = true;
         throw error;
@@ -423,7 +429,7 @@ export function useSync(owner: string, transport: Transport) {
           if (needsRefresh.current) await refresh();
           break;
         }
-        await refresh();
+        if (!(await refresh())) break;
       }
     } catch (e) {
       // The account's view has gone: nothing more to show or store.
@@ -568,12 +574,12 @@ export function useSync(owner: string, transport: Transport) {
     const due = needsRefresh.current;
     needsRefresh.current = false;
     try {
-      await reload();
+      const problem = await reload();
       opening.current = false;
       loaded.current = true;
       setReady(true);
       // Reading the queue again picks up drafts a failed read left out.
-      setError(restoreQueue());
+      setError(problem || restoreQueue());
       return true;
     } catch (e) {
       opening.current = false;
@@ -591,7 +597,7 @@ export function useSync(owner: string, transport: Transport) {
     if (!id) return;
     for (const item of queue.current.filter((p) => p.request.id === id))
       forget(item.request.operationId);
-    queue.current = readPending();
+    queue.current = queue.current.filter((p) => p.request.id !== id);
     setPending(queue.current);
     if (await retry()) {
       setEditorReset((value) => value + 1);
@@ -600,11 +606,20 @@ export function useSync(owner: string, transport: Transport) {
     }
   }
   function draftExport() {
-    const browserDrafts: { key: string; raw: string | null }[] = [];
+    const browserDrafts: {
+      key: string;
+      raw: string | null;
+      unreadable?: true;
+    }[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
+      if (!key || (!key.startsWith(prefix) && !key.startsWith(legacyPrefix)))
+        continue;
+      try {
         browserDrafts.push({ key, raw: localStorage.getItem(key) });
+      } catch {
+        browserDrafts.push({ key, raw: null, unreadable: true });
+      }
     }
     return JSON.stringify(
       { format: "fitness-pending-v1", pending: queue.current, browserDrafts },
