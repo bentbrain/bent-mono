@@ -123,6 +123,7 @@ export const DeviceRun = z
   .object({
     ref: refFor("run"),
     name: z.string().refine(isRunningWorkout, "Send running workouts only."),
+    planSessionId: z.uuid().optional(),
     start: deviceTimestamp,
     end: deviceTimestamp.optional(),
     duration: z.number().finite().optional(),

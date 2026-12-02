@@ -39,10 +39,14 @@ import { z } from "zod";
 import type { TransactionSql } from "postgres";
 import { relation, relationName, type Pool } from "../src/server/db";
 import { contractGuardState, guardedTables } from "../src/server/tables";
-import { declaredContract, sampleContract } from "./records-contract";
+import {
+  declaredContract,
+  fitnessProduction,
+  sampleContract,
+} from "./records-contract";
 import type { ContractRange } from "./records-contract";
 
-const production = "https://fitness.bent.build";
+const production = fitnessProduction;
 const repository = "bentbrain/bent-mono";
 const workflow = "deploy-fitness-ios.yml";
 const contractSource = "packages/fitness-contracts/src/app.ts";
@@ -229,7 +233,7 @@ const debugVariable =
  * data: a failure reports the exit code and never what `gh` printed,
  * which can hold signed URLs or tokens.
  */
-export async function githubApi(path: string, raw = false) {
+export async function githubApi(path: string, raw = false, timeout?: number) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !debugVariable.test(name)),
   );
@@ -242,7 +246,7 @@ export async function githubApi(path: string, raw = false) {
       ...(raw ? ["-H", "Accept: application/vnd.github.raw+json"] : []),
       path,
     ],
-    { stdout: "pipe", stderr: "ignore", env },
+    { stdout: "pipe", stderr: "ignore", env, timeout },
   );
   const [out, code] = await Promise.all([
     new Response(child.stdout).text(),
@@ -253,6 +257,22 @@ export async function githubApi(path: string, raw = false) {
       `GitHub didn't answer a TestFlight run check (gh exited ${code}).`,
     );
   return out;
+}
+
+/** Rechecks the GitHub release SHA with the database transaction ready to commit. */
+export async function requireCurrentReleaseMain(
+  sha: string,
+  gh: Gh = (path) => githubApi(path, false, 5000),
+) {
+  if (!/^[a-f0-9]{40}$/.test(sha))
+    throw new RaiseRefused("Pass the verified full main commit SHA.");
+  const main = z
+    .object({ object: z.object({ sha: z.string() }) })
+    .safeParse(JSON.parse(await gh(`repos/${repository}/git/ref/heads/main`)));
+  if (!main.success || main.data.object.sha !== sha)
+    throw new RaiseRefused(
+      "The release source is no longer current main. The database operation was rolled back.",
+    );
 }
 
 const storedRow = z.object({
@@ -385,7 +405,11 @@ async function canRaise(pool: Pool, retry: RaiseRetry = {}) {
  * Stores `nonce` as this run's raise nonce, in a short transaction of its
  * own, so production's /api/contract can show it reads this very row.
  */
-async function storeNonce(pool: Pool, nonce: string, retry: RaiseRetry = {}) {
+export async function storeNonce(
+  pool: Pool,
+  nonce: string,
+  retry: RaiseRetry = {},
+) {
   await withLockRetry(
     pool,
     async (tx) => {
@@ -633,7 +657,12 @@ async function sampleFor(expected: Expected, get?: Fetch): Promise<Observed> {
   return { ok: facts.length === 1, facts, range };
 }
 
-type Checks = { get?: Fetch; gh?: Gh; retry?: RaiseRetry };
+type Checks = {
+  get?: Fetch;
+  gh?: Gh;
+  retry?: RaiseRetry;
+  beforeCommit?: () => Promise<void>;
+};
 
 /**
  * The raise itself: checks production and TestFlight, then raises the
@@ -691,6 +720,7 @@ async function raiseChecked(
         throw new RaiseRefused(
           "That sample was taken with the raise ready to commit. The stored contract is unchanged.",
         );
+      await checks.beforeCommit?.();
     },
   );
   say(
@@ -832,7 +862,15 @@ export async function raiseCommand(
     return 1;
   }
   try {
-    return await runRaise(pool, args, {}, say);
+    const sha = process.env.RELEASE_SHA;
+    return await runRaise(
+      pool,
+      args,
+      {
+        beforeCommit: sha ? () => requireCurrentReleaseMain(sha) : undefined,
+      },
+      say,
+    );
   } finally {
     await pool.end().catch(() => undefined);
   }

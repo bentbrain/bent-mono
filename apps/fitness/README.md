@@ -74,9 +74,13 @@ bun run test:browser
 
 Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. `test`, `test:integration` and `fixtures:wire` stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change, and needs the same database variable.
 
-When Fitness inputs change on `main`, the enabled `Deploy Vercel` workflow stages the website after `Quality` passes and promotes it after runtime checks pass. Those checks cover the home page, `/api/contract`, the OAuth issuer, the production iPhone OAuth client and an unlisted client, and access controls on `/api/export` and `/api/app/illustration-reports`. The production OAuth issuer and client must match the EAS values for `FITNESS_OAUTH_ISSUER` and `FITNESS_OAUTH_CLIENT_ID`. For workflow setup and manual releases, see the [root README](../../README.md#releases).
+When Fitness inputs change on `main`, the enabled **Deploy Vercel** workflow stages the website after **Quality** passes and promotes it after runtime checks pass. Those checks cover the home page, `/api/contract`, the OAuth issuer, the production iPhone OAuth client and an unlisted client, and access controls on `/api/export` and `/api/app/illustration-reports`. The production issuer and client must match `FITNESS_OAUTH_ISSUER` and `FITNESS_OAUTH_CLIENT_ID` in EAS. See the [repository release instructions](../../README.md#releases).
 
-Configure the production database and account access before runtime qualification. Apply `schema.sql` with `bun run db:migrate` through the reviewed release procedure. It is safe to run again. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner. A runtime role that doesn't own the tables needs these grants:
+For a schema change, run **Deploy Fitness Database** on `main` with `operation` set to `migrate` and the full qualified commit SHA. The workflow proves the live site reads the database and schema it will migrate, then applies `schema.sql` in one transaction. Run or resume **Deploy Vercel** for Fitness after the migration so it can qualify the staged website.
+
+Configure `fitness-database-production` with `main` as the allowed deployment branch and a required reviewer. Store the production database owner connection as the environment secret `FITNESS_DATABASE_OWNER_URL`. Set the environment variable `FITNESS_DATABASE_SCHEMA` to the schema production uses if it differs from `public`. The owner role needs ownership of Fitness's tables and contract objects, with `USAGE` and `CREATE` on the schema and the read, write, trigger and function execution privileges needed by the migration and raise.
+
+A runtime role that doesn't own the tables needs these grants for website qualification:
 
 - `USAGE` on the Fitness schema.
 - `SELECT` and `UPDATE` on `fitness_records_contract` so reads can lock the row with `FOR SHARE`.
@@ -84,7 +88,7 @@ Configure the production database and account access before runtime qualificatio
 - `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
 - `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`.
 
-`/api/contract` answers `503` until the role has these grants and the schema can store proposal movement codes and group demand from earlier writers. During manual qualification, send an illustration report and download an export from the staged website. Release a website that supports illustration reports before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
+`/api/contract` answers `503` until the runtime grants and schema are ready. During manual qualification, send an illustration report and download an export from the staged website. Release the website before a TestFlight build that uses its APIs.
 
 ### Account deletion database grants
 
@@ -106,7 +110,9 @@ Both record sync and deletion need `USAGE` on the Fitness schema. `/api/contract
 
 The database holds the records contract Fitness stores, in `fitness_records_contract`, and every deployment serves it as the oldest contract pages and iPhone builds must read. A deployment serves at least contract 4. It refuses record loads and saves while the stored contract is newer than `appContract` in `packages/fitness-contracts/src/app.ts`, asking pages to reload, iPhone builds to update and assistants to try again, and while the database holds no stored contract. `GET /api/contract` reports the highest contract the deployment understands, the minimum it serves now, the Vercel deployment that answered, the identity of the database it reads and the other fields [the app API reference](docs/app-api.md#contract-version) lists. It answers `503` while the role it connects as lacks a privilege loads and saves need, and until `schema.sql` adds every column it reads, `database_id` and `raise_nonce` included. A staged deployment uses the production database, so it serves the same records as production. While the stored contract is 4, a deployment that understands 5 serves contract 4 pages and builds, refuses saves that use the exercises contract 5 added, and leaves them out of the routine editor, the switch from a written exercise and the assistant tools, as the iPhone app does. A page answered by a deployment from before contract 5, whose loads leave out the contract and which refuses the page's saves, asks to be reloaded and keeps its changes in the browser.
 
-Structured runs use records contract 6. Release the website and the TestFlight build that declare 6, then use the guarded raise below with `bun run contract:raise 6 --testflight-build <number>`. Once Fitness stores 6, the run editor and assistant proposals can save named run steps.
+Structured runs use records contract 6. Release the website and the TestFlight build that declare 6, then raise the active contract to 6 in Deploy Fitness Database. Once Fitness stores 6, the run editor and assistant proposals can save named run steps.
+
+Additional sessions on a date use records contract 7. Release the website and confirm testers can install the TestFlight build that declares 7, then raise the active contract to 7 in Deploy Fitness Database. Once Fitness stores 7, open a date in Week and choose **Add session** to plan another strength workout, easy run or structured run.
 
 Fitness's tables live in one schema, `FITNESS_DATABASE_SCHEMA`, a lowercase identifier, or `public` when it's unset. Fitness works on the basis that only Fitness deployments and Fitness's own scripts connect to its database, each using that schema. Every database transaction the website, the iPhone API, assistants, Apple Health imports, scheduled jobs, account deletion, exports and the scripts in `scripts/` run starts by setting its search_path to that schema, then `pg_catalog`, then `pg_temp`, and by declaring the records contract its code understands in `fitness.contract`. Both settings last only until the transaction ends, and both are sent with its first query in one round trip. Every query names Fitness's tables qualified with the schema, so a missing table or an unusable schema makes the query fail rather than reach a temporary table or another schema. `bun run db:migrate` creates the tables in that schema and refuses when the database has no schema by that name.
 
@@ -127,12 +133,12 @@ Releases from main before this one name the records, receipts and plan proposals
 
 #### Raising the records contract
 
-To raise it to 5:
+To raise the active records contract:
 
-1. Apply `schema.sql` with `bun run db:migrate`, then release the website from this code. It serves contract 4 until the raise and supports 5, so it keeps serving after it. Its runtime qualification records `/api/contract` from the staged deployment, and `https://fitness.bent.build/api/contract` then reports `"highest": 5`, `"minimum": 4`, its `schema` and a `nonce`.
-2. Release the iPhone build that declares 5 to TestFlight with Deploy Fitness iOS. The release refuses to build or submit until production's `/api/contract` reports a `highest` of at least 5, so that build only meets a website that marks each save's reply as a first save or a repeat.
+1. Apply any schema change using **Deploy Fitness Database** and release the website. Its runtime qualification records `/api/contract` from the staged deployment. The production reply then reports a `highest` that covers the target contract and retains the current `minimum`.
+2. Send the iPhone build that declares the target contract to TestFlight with **Deploy Fitness iOS**.
 3. Confirm testers can install that TestFlight build.
-4. From `apps/fitness`, with `gh` signed in, `DATABASE_URL` set to the production database and `FITNESS_DATABASE_SCHEMA` set as production sets it, run `bun run contract:raise 5 --testflight-build <number>`. Use the database role that applies `schema.sql`. It needs ownership of the guarded tables, the stored contract and the contract views and functions, plus `USAGE` and `CREATE` on the Fitness schema. Keep the owner's read, write, trigger and function execution privileges in place. The command checks these before it stores its check value.
+4. Dispatch **Deploy Fitness Database** on the full qualified `main` SHA with `operation` set to `raise`, the target `contract`, the `testflight_build` number and `testflight_available` checked. Approve the `fitness-database-production` environment when the workflow requests review. The workflow verifies the successful iPhone submission and the production database before raising.
 5. Decide from its exit code and the facts it printed last: the stored contract, production's last sample, and the stored contract after that sample:
    - Exit 0: Fitness stores 5 before and after the sample, and production reads the same database in the same schema, reports this run's check value and minimum 5. The raise is done.
    - "Another raise holds the stored records contract.": wait until that run finishes, then run the command again. With the stored contract as the target it changes nothing and takes a fresh sample.

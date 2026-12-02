@@ -20,6 +20,7 @@ import {
   groupFor,
   finishedOriginals,
   groupByDate,
+  historyResultParams,
   historySessions,
   openCorrection,
   otherCorrection,
@@ -329,6 +330,15 @@ describe("chart popovers", () => {
 });
 
 describe("history", () => {
+  test("opening the same result again sends a fresh focus request", () => {
+    const first = historyResultParams(id(20));
+    const repeated = historyResultParams(id(20));
+    expect(first.recordId).toBe(repeated.recordId);
+    expect(first.focusRequest).toBeDefined();
+    expect(first.focusRequest).not.toBe(repeated.focusRequest);
+    expect(historyResultParams().focusRequest).toBeUndefined();
+  });
+
   const original = entry(20, workout("2026-11-02"), "2026-11-02T09:00:00.000Z");
   const second = entry(21, workout("2026-11-02"), "2026-11-02T18:00:00.000Z");
   const easy = entry(22, run("2026-11-03"));

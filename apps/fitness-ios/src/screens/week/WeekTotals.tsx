@@ -10,7 +10,7 @@ import { useWeekNavigation } from "./navigation";
 import { Meter } from "./parts";
 
 /** A check once the week's plan is met, otherwise a bar of the sessions done. */
-function PlanProgress({ value }: { value: { done: number; planned: number } }) {
+function PlanProgress({ value }: { value: { done: number; planned: number; plannedDone?: number } }) {
   const progress = planProgress(value);
   if (!progress) return null;
   return (
@@ -45,7 +45,7 @@ export function WeekTotals({ monday }: { monday: string }) {
           key={name}
           icon={icon}
           label={name}
-          description={`${value.done} of ${value.planned} planned`}
+          description={`${value.plannedDone ?? value.done} of ${value.planned} planned`}
           trailing={<PlanProgress value={value} />}
         />
       ))}

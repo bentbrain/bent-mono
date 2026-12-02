@@ -206,7 +206,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       let saved = checkpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
       plan = saved?.plan ?? RunPlan(
         scope: "", voiceScope: nil, day: "", expiresAt: 0, distanceGoalMetres: nil,
-        run: RunPlan.Workout(name: "Recovered run", steps: [])
+        run: RunPlan.Workout(name: "Recovered run", steps: []), planSessionId: nil, label: nil
       )
       progress = saved?.progress ?? RunProgress()
       halfway = saved?.halfway
@@ -423,6 +423,9 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       saveCheckpoint()
     }
     let segmentsSaved = await saveSegments(builder)
+    if let planSessionId = plan?.planSessionId {
+      try? await builder.addMetadata(["build.bent.fitness.planSessionId": planSessionId])
+    }
     let routeIdentifier = route?.hasLocations == true ? await routeWorkoutIdentifier(builder) : nil
     do {
       try await builder.endCollection(at: date)

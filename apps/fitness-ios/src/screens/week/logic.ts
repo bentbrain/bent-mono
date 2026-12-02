@@ -7,8 +7,8 @@ import {
   runSchema,
   sameData,
   scheduled,
+  scheduledSessions,
   sessionMinutes,
-  trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
 import { sessionName } from "@bent/fitness-contracts/week";
@@ -22,7 +22,7 @@ import { runText } from "../../logic/format";
  * `@bent/fitness-contracts/week`.
  */
 
-export { dayInfo, recordedText } from "@bent/fitness-contracts/week";
+export { dayInfo } from "@bent/fitness-contracts/week";
 export type { DayState } from "@bent/fitness-contracts/week";
 
 /** Whether a value is a calendar day such as 2026-11-27. */
@@ -37,6 +37,7 @@ export type DayInfo = ReturnType<typeof dayInfo>;
  * with "6 exercises · about 45 min", "Easy run", or "Rest day".
  */
 export function sessionText(info: DayInfo): { title: string; detail: string | null } {
+  if (info.sessions.length > 1) return { title: info.name, detail: info.sessions.map(({ name }) => name).join(" · ") };
   const { plan } = info;
   if (plan.type === "strength") {
     if (!plan.routine) return { title: info.name, detail: "Strength session" };
@@ -94,28 +95,23 @@ export function saveStatus(sync: { online: boolean; saving: boolean; error: stri
 // The workout plan page
 
 /** The routine a plan page shows: the requested one, or the day's planned routine. */
-export function planRoutine(settings: Settings, date: string, routineId?: string) {
+export function planRoutine(settings: Settings, date: string, routineId?: string, sessionId?: string) {
   if (!isDay(date)) return undefined;
-  const planned = scheduled(settings, date);
-  const routine: Routine | undefined = routineId
-    ? planned.type === "strength" && planned.routine?.id === routineId
+  const planned = sessionId
+    ? scheduledSessions(settings, date).find(({ id }) => id === sessionId)
+    : scheduled(settings, date);
+  const routine: Routine | undefined = sessionId
+    ? planned?.type === "strength"
       ? planned.routine
-      : settings.routines.find((item) => item.id === routineId)
-    : planned.type === "strength"
-      ? planned.routine
-      : undefined;
-  return routine ? { routine, intro: planned.intro } : undefined;
-}
-
-/** A finished workout of this routine recorded for the date. */
-export function recordedWorkout(records: RecordEntry[], date: string, routineId: string) {
-  return trainingRecords(records).find(
-    (record) =>
-      record.data.kind === "workout" &&
-      Boolean(record.data.finishedAt) &&
-      record.data.date === date &&
-      record.data.routineId === routineId,
-  );
+      : undefined
+    : routineId
+      ? planned?.type === "strength" && planned.routine?.id === routineId
+        ? planned.routine
+        : settings.routines.find((item) => item.id === routineId)
+      : planned?.type === "strength"
+        ? planned.routine
+        : undefined;
+  return routine ? { routine, intro: planned?.intro ?? false } : undefined;
 }
 
 /** The plan page's main action and the note under it. */

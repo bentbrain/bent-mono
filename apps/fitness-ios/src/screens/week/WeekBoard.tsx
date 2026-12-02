@@ -68,7 +68,8 @@ export function WeekBoard({ monday }: { monday: string }) {
       <View className="flex-row gap-1">
         {weekDays(monday).map((day) => {
           const info = dayInfo(settings, activity, day, today);
-          const [kind, detail] = boardLabel(info.plan.type, info.name);
+          const [kind, detail] =
+            info.sessions.length > 1 ? [`${info.sessions.length}×`, ""] : boardLabel(info.plan.type, info.name);
           const weekday = formatShortDate(day).split(" ")[0];
           const isToday = day === today;
           const selected = day === date;

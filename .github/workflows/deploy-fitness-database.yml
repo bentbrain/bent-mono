@@ -1,0 +1,120 @@
+name: Deploy Fitness Database
+run-name: Fitness database ${{ inputs.operation }} (${{ github.sha }})
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full 40-character main commit to release
+        required: true
+        type: string
+      operation:
+        description: Production database operation
+        required: true
+        type: choice
+        options:
+          - migrate
+          - raise
+      contract:
+        description: Target records contract for a raise
+        type: string
+      testflight_build:
+        description: TestFlight build number for a raise
+        type: string
+      testflight_available:
+        description: Testers can install the specified TestFlight build
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: read
+concurrency:
+  group: fitness-database-production
+  cancel-in-progress: false
+env:
+  RELEASE_SHA: ${{ github.sha }}
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'bentbrain/bent-mono' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate operation and exact main input
+        shell: bash
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          OPERATION: ${{ inputs.operation }}
+          CONTRACT: ${{ inputs.contract }}
+          TESTFLIGHT_BUILD: ${{ inputs.testflight_build }}
+          TESTFLIGHT_AVAILABLE: ${{ inputs.testflight_available }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_SHA" =~ ^[a-f0-9]{40}$ || "$INPUT_SHA" != "$RELEASE_SHA" ]]; then
+            echo "Pass the full SHA of the main commit this run started from." >&2
+            exit 1
+          fi
+          case "$OPERATION" in
+            migrate)
+              if [[ -n "$CONTRACT" || -n "$TESTFLIGHT_BUILD" || "$TESTFLIGHT_AVAILABLE" == true ]]; then
+                echo "Select migration with only the release SHA." >&2
+                exit 1
+              fi
+              ;;
+            raise)
+              if [[ ! "$CONTRACT" =~ ^[1-9][0-9]*$ || ! "$TESTFLIGHT_BUILD" =~ ^[1-9][0-9]*$ || "$TESTFLIGHT_AVAILABLE" != true ]]; then
+                echo "Enter the target contract and the verified installable TestFlight build." >&2
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.18.0
+      - name: Qualify exact main before production approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+  release:
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: fitness-database-production
+      url: https://fitness.bent.build
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Recheck exact main before the database operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+      - name: Apply and verify the production schema
+        if: inputs.operation == 'migrate'
+        working-directory: apps/fitness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.FITNESS_DATABASE_OWNER_URL }}
+          FITNESS_DATABASE_SCHEMA: ${{ vars.FITNESS_DATABASE_SCHEMA || 'public' }}
+        run: bun run db:migrate --production
+      - name: Raise the active records contract
+        if: inputs.operation == 'raise'
+        working-directory: apps/fitness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.FITNESS_DATABASE_OWNER_URL }}
+          FITNESS_DATABASE_SCHEMA: ${{ vars.FITNESS_DATABASE_SCHEMA || 'public' }}
+          CONTRACT: ${{ inputs.contract }}
+          TESTFLIGHT_BUILD: ${{ inputs.testflight_build }}
+        run: bun run contract:raise "$CONTRACT" --testflight-build "$TESTFLIGHT_BUILD"

@@ -7,7 +7,10 @@ import {
   lastExercise,
   loadNote,
   loadWording,
+  multipleSessionsContract,
+  regularSessionId,
   progression,
+  scheduledSessions,
   sessionMinutes,
   setResult,
 } from "@bent/fitness-contracts/domain";
@@ -16,23 +19,34 @@ import { Button } from "../../ui/Button";
 import { Card, Notice, Screen } from "../../ui/Layout";
 import { ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
+import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
-import { planAction, planRoutine, recordedWorkout } from "./logic";
+import { workoutPlanResultId } from "@bent/fitness-contracts/week";
+import { planAction, planRoutine } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, Unavailable } from "./parts";
 import { useStartWorkout } from "./useStartWorkout";
 
 /** A routine's plan for a day: each exercise with last time's results and the suggested load. */
-export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineId?: string }>) {
+export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineId?: string; sessionId?: string }>) {
   const { sync, settings, date: selectedDate, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
   const { start, starting, active } = useStartWorkout();
   const date = route.params.date || selectedDate;
-  const plan = planRoutine(settings, date, route.params.routineId);
+  const { routineId, sessionId } = route.params;
+  const plan = planRoutine(settings, date, routineId, sessionId);
   if (!plan) return <Unavailable title="Plan unavailable" />;
   const { routine, intro } = plan;
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
-  const recorded = recordedWorkout(sync.records, date, routine.id);
+  const sessions = scheduledSessions(settings, date);
+  const recordedId = workoutPlanResultId(settings, date, routine.id, sessionId, sync.records);
+  const linkedId =
+    sessionId ??
+    (!recordedId &&
+    sync.storedContract >= multipleSessionsContract &&
+    sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
+      ? regularSessionId
+      : undefined);
 
   return (
     <Screen testID="screen-plan">
@@ -54,7 +68,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
         Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
         {loadNote(routine.exercises, settings.units)}
       </Notice>
-      {recorded ? (
+      {recordedId ? (
         <Notice
           tone="success"
           action={
@@ -64,7 +78,11 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               size="compact"
               onPress={() => {
                 setDate(date);
-                navigation.navigate("ProgressTab", { screen: "History", initial: false });
+                navigation.navigate("ProgressTab", {
+                  screen: "History",
+                  params: historyResultParams(recordedId),
+                  initial: false,
+                });
               }}
               testID="plan-view-results"
             />
@@ -93,7 +111,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               label={starting ? "Opening workout…" : label}
               icon="play.fill"
               busy={starting}
-              onPress={() => start(routine, workoutDate)}
+              onPress={() => start(routine, workoutDate, workoutDate === date ? linkedId : undefined)}
               testID="plan-start-workout"
             />
             {date < today ? (

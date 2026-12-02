@@ -10,8 +10,11 @@ import {
   settingsSchema,
   localDate,
   correctionProblem,
+  plannedSession,
+  trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import type {
+  Entity,
   Mutation,
   RecordEntry,
   SaveResult,
@@ -317,7 +320,7 @@ async function recordCustomExerciseDemand(
 /**
  * An Apple Health sample and the record it became, or matched when one
  * already existed. `date` and `revision` are the record's when they were
- * linked. Run links keep the Health run's distance and duration.
+ * linked. Run links keep the sample's measurements and original session tag.
  */
 export type HealthLink = {
   sample: string;
@@ -327,6 +330,7 @@ export type HealthLink = {
   revision: number | null;
   distanceKm: number | null;
   minutes: number | null;
+  planSessionId: string | null;
 };
 export type HealthChange = AccountChange & {
   /** The links stored for these samples, by sample. */
@@ -334,7 +338,7 @@ export type HealthChange = AccountChange & {
   /** The links that point to any of these records. */
   linksTo(ids: string[]): Promise<HealthLink[]>;
   link(links: HealthLink[]): Promise<void>;
-  /** Points existing sample links at other records. */
+  /** Updates existing sample links, including tags received in a later sync. */
   relink(links: HealthLink[]): Promise<void>;
   /**
    * Holds this device key's enrollment row until the import commits, so a
@@ -364,6 +368,7 @@ const linkRow = z.object({
   record_revision: z.number().int().nullable(),
   distance_km: z.number().nullable(),
   minutes: z.number().nullable(),
+  plan_session_id: z.uuid().nullable(),
 });
 function linkOf(row: unknown): HealthLink {
   const r = linkRow.parse(row);
@@ -375,11 +380,12 @@ function linkOf(row: unknown): HealthLink {
     revision: r.record_revision,
     distanceKm: r.distance_km,
     minutes: r.minutes,
+    planSessionId: r.plan_session_id,
   };
 }
 /** Health import operations within an open transaction. Use `changeHealth` to run an import. */
 export function healthChange(sql: TransactionSql, owner: string): HealthChange {
-  const columns = sql`sample, record_id, to_char(record_date, 'YYYY-MM-DD') AS record_date, matched, record_revision, distance_km, minutes`;
+  const columns = sql`sample, record_id, to_char(record_date, 'YYYY-MM-DD') AS record_date, matched, record_revision, distance_km, minutes, plan_session_id`;
   return {
     ...accountChange(sql, owner),
     async links(samples) {
@@ -410,8 +416,9 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
         record_revision: l.revision,
         distance_km: l.distanceKm,
         minutes: l.minutes,
+        plan_session_id: l.planSessionId,
       }));
-      await sql`INSERT INTO ${relation(sql, "fitness_health_samples")} ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes")} ON CONFLICT DO NOTHING`;
+      await sql`INSERT INTO ${relation(sql, "fitness_health_samples")} ${sql(rows, "owner_id", "sample", "record_id", "record_date", "matched", "record_revision", "distance_km", "minutes", "plan_session_id")} ON CONFLICT DO NOTHING`;
     },
     async holdDeviceKey(key) {
       const rows =
@@ -420,7 +427,7 @@ export function healthChange(sql: TransactionSql, owner: string): HealthChange {
     },
     async relink(links) {
       for (const l of links)
-        await sql`UPDATE ${relation(sql, "fitness_health_samples")} SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision} WHERE owner_id=${owner} AND sample=${l.sample}`;
+        await sql`UPDATE ${relation(sql, "fitness_health_samples")} SET record_id=${l.recordId}, record_date=${l.date}, matched=${l.matched}, record_revision=${l.revision}, distance_km=${l.distanceKm}, minutes=${l.minutes}, plan_session_id=${l.planSessionId} WHERE owner_id=${owner} AND sample=${l.sample}`;
     },
   };
 }
@@ -1104,6 +1111,85 @@ async function lockAccount(sql: TransactionSql, owner: string) {
   // All account writes share this lock. Receipts and record updates commit together.
   await sql`SELECT owner_id FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
 }
+
+function requireUniquePlanResult(
+  records: RecordEntry[],
+  id: string,
+  next: Extract<Entity, { kind: "run" | "workout" }>,
+) {
+  if (
+    next.planSessionId &&
+    trainingRecords(records).some(
+      (record) =>
+        record.id !== id &&
+        record.data.kind === next.kind &&
+        record.data.date === next.date &&
+        record.data.planSessionId === next.planSessionId,
+    )
+  )
+    throw new StoreRuleError(
+      "This planned session already has a result. Reload your week and try again.",
+    );
+}
+
+async function requirePlanWrite(
+  sql: TransactionSql,
+  owner: string,
+  id: string,
+  next: Entity | null,
+  previous?: Entity,
+) {
+  if (next?.kind === "settings" && previous?.kind === "settings") {
+    const removed = new Map<string, Set<string>>(
+      Object.entries(previous.extraSessions ?? {}).flatMap(
+        ([date, sessions]) => {
+          const gone = sessions.filter(
+            (session) =>
+              !next.extraSessions?.[date]?.some(
+                ({ id, type }) => id === session.id && type === session.type,
+              ),
+          );
+          return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
+        },
+      ),
+    );
+    if (!removed.size) return;
+    const inUse = trainingRecords(await loadRecords(owner, sql)).some(
+      ({ data }) =>
+        (data.kind === "workout" || data.kind === "run") &&
+        data.planSessionId &&
+        removed.get(data.date)?.has(data.planSessionId),
+    );
+    if (inUse)
+      throw new StoreRuleError(
+        "A planned session has already been started or recorded. Reload your week and try again.",
+      );
+    return;
+  }
+  if ((next?.kind !== "run" && next?.kind !== "workout") || !next.planSessionId)
+    return;
+  if (
+    (previous?.kind === "run" || previous?.kind === "workout") &&
+    previous.date === next.date &&
+    previous.planSessionId === next.planSessionId
+  )
+    return;
+  const records = await loadRecords(owner, sql);
+  const settings = records.find((record) => record.id === settingsId)?.data;
+  const slot =
+    settings?.kind === "settings" &&
+    plannedSession(settings, next.date, next.planSessionId);
+  const type = next.kind === "workout" ? "strength" : "run";
+  if (
+    !slot ||
+    slot.type !== type ||
+    (next.kind === "workout" && slot.routine?.id !== next.routineId)
+  )
+    throw new StoreRuleError(
+      "This planned session is no longer available. Reload your week and try again.",
+    );
+  requireUniquePlanResult(records, id, next);
+}
 async function saveWithin(
   sql: TransactionSql,
   owner: string,
@@ -1163,6 +1249,7 @@ async function saveWithin(
     throw new StoreRuleError("Record type cannot change.");
   if (current?.data.kind === "workout" && current.data.finishedAt)
     throw new StoreRuleError("Completed workouts keep their original results.");
+  await requirePlanWrite(sql, owner, request.id, request.data, current?.data);
   let original: Workout | null = null;
   if (request.data?.kind === "workoutCorrection") {
     const correction = request.data;
@@ -1188,6 +1275,26 @@ async function saveWithin(
     const [other] =
       await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='workoutCorrection' AND data->>'workoutId'=${correction.workoutId} AND id<>${request.id}`;
     if (other) return { status: "conflict", current: entry(other) };
+    if (target.planSessionId && correction.replacement?.date === target.date)
+      requireUniquePlanResult(
+        await loadRecords(owner, sql),
+        correction.workoutId,
+        target,
+      );
+  } else if (
+    request.data === null &&
+    current?.data.kind === "workoutCorrection"
+  ) {
+    const originalId = current.data.workoutId;
+    const [row] =
+      await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND id=${originalId} AND deleted=false`;
+    const target = row ? entry(row).data : null;
+    if (target?.kind === "workout" && target.planSessionId)
+      requireUniquePlanResult(
+        await loadRecords(owner, sql),
+        originalId,
+        target,
+      );
   }
   // Completed activity cannot be dated after the owner's current day.
   // Records keep a date they already had, so existing drafts stay editable.

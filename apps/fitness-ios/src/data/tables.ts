@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { runningContract } from "@bent/fitness-contracts/running";
-import { recordSchema, settingsId } from "@bent/fitness-contracts/domain";
+import { multipleSessionsContract, recordSchema, settingsId } from "@bent/fitness-contracts/domain";
+import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
 
@@ -42,8 +43,18 @@ export function preparedDatabase<T>(open: () => T, prepare: (db: T) => void, clo
 }
 
 /** Replica tables that builds for earlier records contracts still open. */
-const legacyTables = ["snapshots", "pending", "snapshots_v2", "pending_v2", "contracts"] as const;
+const legacyTables = [
+  "snapshots",
+  "pending",
+  "snapshots_v2",
+  "pending_v2",
+  "contracts",
+  "snapshots_v3",
+  "pending_v3",
+  "contracts_v3",
+] as const;
 const previousMarker = "fitness:records:v2";
+const contractSixMarker = "fitness:records:v3";
 /**
  * Every build deletes an account's drafts when it signs out, so while this
  * build keeps an account's records it keeps this draft too. When an older
@@ -54,13 +65,13 @@ const previousMarker = "fitness:records:v2";
  * changes, kept current with every change to the queue: an older build's
  * export of pending changes includes the ones this build hadn't sent.
  */
-export const recordsMarker = "fitness:records:v3";
+export const recordsMarker = "fitness:records:v4";
 const markerNote = "Changes a newer bent Fitness build had not saved yet.";
 
 /** The marker's value for `owner`: a note and the account's queue. */
 function markerValue(db: Database, owner: string) {
   const pending = db
-    .getAllSync("SELECT item FROM pending_v3 WHERE owner = ? ORDER BY at, operation_id", owner)
+    .getAllSync("SELECT item FROM pending_v4 WHERE owner = ? ORDER BY at, operation_id", owner)
     .map((row): unknown => JSON.parse(rowSchema.parse(row).item));
   return JSON.stringify({ note: markerNote, pending });
 }
@@ -79,9 +90,9 @@ function mark(db: Database, owner: string) {
 }
 
 /** Delete a downgrade copy along with the current account marker. */
-function guardMirror(db: Database, table: "snapshots" | "snapshots_v2") {
+function guardMirror(db: Database, table: "snapshots" | "snapshots_v2" | "snapshots_v3") {
   db.runSync(`
-    CREATE TRIGGER IF NOT EXISTS forget_mirror_${table}_v3
+    CREATE TRIGGER IF NOT EXISTS forget_mirror_${table}_v4
     AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'
     BEGIN
       DELETE FROM ${table} WHERE owner = OLD.owner;
@@ -92,9 +103,55 @@ function guardMirror(db: Database, table: "snapshots" | "snapshots_v2") {
 /** Mirrors the last readable snapshot so an older build can open Settings. */
 const hasSettings = (records: readonly unknown[]) =>
   records.some((r) => typeof r === "object" && r !== null && Reflect.get(r, "id") === settingsId);
-function mirror(db: Database, owner: string, records: readonly unknown[], text: string, contract?: number) {
-  const [row] = db.getAllSync("SELECT contract FROM contracts_v3 WHERE owner = ?", owner);
+function contractSixData(data: Entity): Entity {
+  switch (data.kind) {
+    case "settings":
+      return data.extraSessions ? { ...data, extraSessions: undefined } : data;
+    case "run":
+      return data.planSessionId || data.unplanned ? { ...data, planSessionId: undefined, unplanned: undefined } : data;
+    case "workout":
+      return data.planSessionId ? { ...data, planSessionId: undefined } : data;
+    case "workoutCorrection":
+      return data.replacement?.planSessionId
+        ? { ...data, replacement: { ...data.replacement, planSessionId: undefined } }
+        : data;
+    default:
+      return data;
+  }
+}
+
+function contractSixRecord(record: RecordEntry): RecordEntry {
+  const data = contractSixData(record.data);
+  // An offline edit to a downgrade copy must conflict if a newer build later
+  // sends the older queue. The copy omits fields that live records still hold.
+  return data === record.data ? record : { ...record, data, revision: Number.MAX_SAFE_INTEGER - 1 };
+}
+
+function mirror(db: Database, owner: string, records: RecordEntry[], text: string, contract?: number) {
+  const [row] = db.getAllSync("SELECT contract FROM contracts_v4 WHERE owner = ?", owner);
   const stored = contract ?? (row ? contractRow.parse(row).contract : 1);
+  if (hasSettings(records)) {
+    const readable = stored >= multipleSessionsContract ? JSON.stringify(records.map(contractSixRecord)) : text;
+    db.runSync(
+      "INSERT INTO snapshots_v3 (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
+      owner,
+      readable,
+    );
+    db.runSync(
+      "INSERT INTO contracts_v3 (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
+      owner,
+      Math.min(stored, multipleSessionsContract - 1),
+    );
+    db.runSync(
+      "INSERT OR IGNORE INTO drafts (owner, key, value) VALUES (?, ?, ?)",
+      owner,
+      contractSixMarker,
+      JSON.stringify({ note: markerNote, pending: [] }),
+    );
+  } else {
+    db.runSync("DELETE FROM snapshots_v3 WHERE owner = ?", owner);
+    db.runSync("DELETE FROM contracts_v3 WHERE owner = ?", owner);
+  }
   if (stored >= runningContract) return;
   const tables: ("snapshots" | "snapshots_v2")[] = stored < 5 ? ["snapshots_v2", "snapshots"] : ["snapshots_v2"];
   for (const table of tables) {
@@ -133,24 +190,28 @@ export function openTables(db: Database) {
   db.execSync(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS snapshots_v3 (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS pending_v3 (
+    CREATE TABLE IF NOT EXISTS contracts_v3 (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS snapshots_v4 (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pending_v4 (
       operation_id TEXT PRIMARY KEY NOT NULL,
       owner TEXT NOT NULL,
       at INTEGER NOT NULL,
       item TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS pending_v3_owner ON pending_v3 (owner, at);
+    CREATE INDEX IF NOT EXISTS pending_v4_owner ON pending_v4 (owner, at);
     CREATE TABLE IF NOT EXISTS drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
     CREATE TABLE IF NOT EXISTS deletion_handoffs (
       owner TEXT PRIMARY KEY NOT NULL,
       state TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS device (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS contracts_v3 (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
-    CREATE TRIGGER IF NOT EXISTS forget_records_v3 AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'
+    CREATE TABLE IF NOT EXISTS contracts_v4 (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS forget_records_v4 AFTER DELETE ON drafts WHEN OLD.key = '${recordsMarker}'
     BEGIN
+      DELETE FROM snapshots_v4 WHERE owner = OLD.owner;
+      DELETE FROM pending_v4 WHERE owner = OLD.owner;
+      DELETE FROM contracts_v4 WHERE owner = OLD.owner;
       DELETE FROM snapshots_v3 WHERE owner = OLD.owner;
-      DELETE FROM pending_v3 WHERE owner = OLD.owner;
       DELETE FROM contracts_v3 WHERE owner = OLD.owner;
     END;
   `);
@@ -165,39 +226,48 @@ export function openTables(db: Database) {
   db.withTransactionSync(() => {
     // Detect a removed marker even if a copied database lost the trigger.
     // Clear the mirrored snapshots before migrating older replicas.
-    const signedOut = "SELECT owner FROM snapshots_v3 WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)";
-    for (const table of ["snapshots_v2", "snapshots"] as const) {
+    const signedOut = "SELECT owner FROM snapshots_v4 WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)";
+    for (const table of ["snapshots_v3", "snapshots_v2", "snapshots"] as const) {
       if (present.has(table)) {
         guardMirror(db, table);
         db.runSync(`DELETE FROM ${table} WHERE owner IN (${signedOut})`, recordsMarker);
       }
     }
-    db.runSync(`DELETE FROM drafts WHERE key = ? AND owner IN (${signedOut})`, previousMarker, recordsMarker);
-    for (const table of ["snapshots_v3", "pending_v3", "contracts_v3"])
+    db.runSync(`DELETE FROM contracts_v3 WHERE owner IN (${signedOut})`, recordsMarker);
+    db.runSync(
+      `DELETE FROM drafts WHERE key IN (?, ?) AND owner IN (${signedOut})`,
+      previousMarker,
+      contractSixMarker,
+      recordsMarker,
+    );
+    for (const table of ["snapshots_v4", "pending_v4", "contracts_v4"])
       db.runSync(`DELETE FROM ${table} WHERE owner NOT IN (SELECT owner FROM drafts WHERE key = ?)`, recordsMarker);
-    for (const table of ["pending_v2", "pending"] as const) {
+    for (const table of ["pending_v3", "pending_v2", "pending"] as const) {
       if (!present.has(table)) continue;
       markMoved(db, table);
       db.runSync(
-        `INSERT OR IGNORE INTO pending_v3 (operation_id, owner, at, item) SELECT operation_id, owner, at, item FROM ${table}`,
+        `INSERT OR IGNORE INTO pending_v4 (operation_id, owner, at, item) SELECT operation_id, owner, at, item FROM ${table}`,
       );
       db.runSync(`DELETE FROM ${table}`);
     }
-    for (const table of ["snapshots_v2", "snapshots"] as const) {
+    for (const table of ["snapshots_v3", "snapshots_v2", "snapshots"] as const) {
       if (!present.has(table)) continue;
       markMoved(db, table);
-      db.runSync(`INSERT OR IGNORE INTO snapshots_v3 (owner, records) SELECT owner, records FROM ${table}`);
+      db.runSync(`INSERT OR IGNORE INTO snapshots_v4 (owner, records) SELECT owner, records FROM ${table}`);
     }
-    if (present.has("contracts"))
+    for (const table of ["contracts_v3", "contracts"] as const) {
+      if (!present.has(table)) continue;
       db.runSync(
-        "INSERT OR IGNORE INTO contracts_v3 (owner, contract) SELECT owner, contract FROM contracts WHERE owner IN (SELECT owner FROM drafts WHERE key = ?)",
+        `INSERT OR IGNORE INTO contracts_v4 (owner, contract) SELECT owner, contract FROM ${table} WHERE owner IN (SELECT owner FROM drafts WHERE key = ?)`,
         recordsMarker,
       );
-    // Its queue moved, so an earlier build exports the v3 marker's copy only.
+    }
+    // Earlier builds export the current marker's copy after their queues move.
     db.runSync(
-      "UPDATE drafts SET value = ? WHERE key = ?",
+      "UPDATE drafts SET value = ? WHERE key IN (?, ?)",
       JSON.stringify({ note: markerNote, pending: [] }),
       previousMarker,
+      contractSixMarker,
     );
     // The markers copy the queues as they are after the move.
     for (const row of db.getAllSync("SELECT owner FROM drafts WHERE key = ?", recordsMarker))
@@ -221,7 +291,7 @@ export function tableStorage(db: () => Database): SyncStorage {
     mark(db(), owner);
     const text = JSON.stringify(records);
     db().runSync(
-      "INSERT INTO snapshots_v3 (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
+      "INSERT INTO snapshots_v4 (owner, records) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET records = excluded.records",
       owner,
       text,
     );
@@ -229,16 +299,16 @@ export function tableStorage(db: () => Database): SyncStorage {
   };
   return {
     readSnapshot(owner) {
-      const row = db().getFirstSync("SELECT records FROM snapshots_v3 WHERE owner = ?", owner);
+      const row = db().getFirstSync("SELECT records FROM snapshots_v4 WHERE owner = ?", owner);
       return row ? z.array(recordSchema).parse(JSON.parse(recordsRow.parse(row).records)) : null;
     },
     writeSnapshot(owner, records, contract, settled = []) {
       db().withTransactionSync(() => {
         for (const operationId of settled)
-          db().runSync("DELETE FROM pending_v3 WHERE owner = ? AND operation_id = ?", owner, operationId);
+          db().runSync("DELETE FROM pending_v4 WHERE owner = ? AND operation_id = ?", owner, operationId);
         const text = writeRecords(owner, records);
         db().runSync(
-          "INSERT INTO contracts_v3 (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
+          "INSERT INTO contracts_v4 (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
           owner,
           contract,
         );
@@ -247,13 +317,13 @@ export function tableStorage(db: () => Database): SyncStorage {
     },
     readPending(owner) {
       return db()
-        .getAllSync("SELECT item FROM pending_v3 WHERE owner = ? ORDER BY at, operation_id", owner)
+        .getAllSync("SELECT item FROM pending_v4 WHERE owner = ? ORDER BY at, operation_id", owner)
         .map((row): Pending => pendingSchema.parse(JSON.parse(rowSchema.parse(row).item)));
     },
     addPending(owner, item) {
       db().withTransactionSync(() => {
         db().runSync(
-          "INSERT INTO pending_v3 (operation_id, owner, at, item) VALUES (?, ?, ?, ?)",
+          "INSERT INTO pending_v4 (operation_id, owner, at, item) VALUES (?, ?, ?, ?)",
           item.request.operationId,
           owner,
           item.at,
@@ -263,19 +333,19 @@ export function tableStorage(db: () => Database): SyncStorage {
       });
     },
     readContract(owner) {
-      const row = db().getFirstSync("SELECT contract FROM contracts_v3 WHERE owner = ?", owner);
+      const row = db().getFirstSync("SELECT contract FROM contracts_v4 WHERE owner = ?", owner);
       return row ? contractRow.parse(row).contract : null;
     },
     removePending(owner, operationId) {
       db().withTransactionSync(() => {
-        db().runSync("DELETE FROM pending_v3 WHERE owner = ? AND operation_id = ?", owner, operationId);
+        db().runSync("DELETE FROM pending_v4 WHERE owner = ? AND operation_id = ?", owner, operationId);
         mark(db(), owner);
       });
     },
     updatePending(owner, item) {
       db().withTransactionSync(() => {
         db().runSync(
-          "UPDATE pending_v3 SET item = ? WHERE owner = ? AND operation_id = ?",
+          "UPDATE pending_v4 SET item = ? WHERE owner = ? AND operation_id = ?",
           JSON.stringify(item),
           owner,
           item.request.operationId,
@@ -285,7 +355,7 @@ export function tableStorage(db: () => Database): SyncStorage {
     },
     acknowledge(owner, operationId, records, contract) {
       db().withTransactionSync(() => {
-        db().runSync("DELETE FROM pending_v3 WHERE owner = ? AND operation_id = ?", owner, operationId);
+        db().runSync("DELETE FROM pending_v4 WHERE owner = ? AND operation_id = ?", owner, operationId);
         const text = writeRecords(owner, records);
         if (contract === undefined) {
           // A reply without the contract comes from a release before it,
@@ -295,7 +365,7 @@ export function tableStorage(db: () => Database): SyncStorage {
           return;
         }
         db().runSync(
-          "INSERT INTO contracts_v3 (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
+          "INSERT INTO contracts_v4 (owner, contract) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET contract = excluded.contract",
           owner,
           contract,
         );
@@ -327,20 +397,22 @@ export function tableDrafts(db: () => Database) {
     },
     remove(owner: string, key: string) {
       db().runSync(
-        "DELETE FROM drafts WHERE owner = ? AND key = ? AND key NOT IN (?, ?)",
+        "DELETE FROM drafts WHERE owner = ? AND key = ? AND key NOT IN (?, ?, ?)",
         owner,
         key,
         recordsMarker,
         previousMarker,
+        contractSixMarker,
       );
     },
     /** Every draft the account keeps on this iPhone, by key, without the records marker. */
     all(owner: string): Record<string, string> {
       const rows = db().getAllSync(
-        "SELECT key, value FROM drafts WHERE owner = ? AND key NOT IN (?, ?) ORDER BY key",
+        "SELECT key, value FROM drafts WHERE owner = ? AND key NOT IN (?, ?, ?) ORDER BY key",
         owner,
         recordsMarker,
         previousMarker,
+        contractSixMarker,
       );
       return Object.fromEntries(
         rows.map((row) => {
@@ -352,7 +424,7 @@ export function tableDrafts(db: () => Database) {
   };
 }
 
-const accountTables = ["snapshots_v3", "pending_v3", "drafts", "contracts_v3"];
+const accountTables = ["snapshots_v4", "pending_v4", "drafts", "contracts_v4"];
 /** This build's account tables and the older build's that `db` has. */
 function tablesWithAccounts(db: Database) {
   const legacy = db

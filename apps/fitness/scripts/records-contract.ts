@@ -6,6 +6,8 @@
  */
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+export const fitnessProduction = "https://fitness.bent.build";
+
 /** The `appContract` a copy of packages/fitness-contracts/src/app.ts declares. */
 export function declaredContract(source: string) {
   const match = /^export const appContract = (\d+);$/m.exec(source);

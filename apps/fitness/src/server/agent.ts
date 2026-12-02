@@ -213,6 +213,9 @@ function plan(account: Account, date: string) {
             exercises: planned.routine.exercises.map((e) => e.name),
           }
         : null,
+    ...(account.settings.extraSessions?.[date]
+      ? { additionalSessions: account.settings.extraSessions[date] }
+      : {}),
   };
 }
 
@@ -849,6 +852,15 @@ export async function getTrainingPlan(owner: string) {
               date >= a.today && day.run ? [[date, day.run]] : [],
             ),
           ),
+          ...(settings.extraSessions
+            ? {
+                additionalSessions: Object.fromEntries(
+                  Object.entries(settings.extraSessions).filter(
+                    ([date]) => date >= a.today,
+                  ),
+                ),
+              }
+            : {}),
           routines: settings.routines.map((routine) => ({
             name: routine.name,
             exercises: routine.exercises.map((e) => ({

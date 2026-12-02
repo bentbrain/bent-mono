@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { runningContract } from "./running";
-import { nutrients, recordSchema } from "./domain";
+import { multipleSessionsContract, nutrients, recordSchema } from "./domain";
 import type { Entity, Exercise, Routine } from "./domain";
 
 /**
@@ -23,13 +23,14 @@ import type { Entity, Exercise, Routine } from "./domain";
  *   bodyweight, and guides without an illustration, which show their
  *   written steps and tutorial video.
  * - 6: structured runs in the repeating week and on specific dates.
+ * - 7: additional planned sessions on a date and their linked results.
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
  * declares it. A build declaring a contract declares everything earlier
  * ones add.
  */
-export const appContract = 6;
+export const appContract = 7;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -144,6 +145,7 @@ function exerciseIds(data: Entity): string[] {
 /** The oldest contract that reads every field `data` uses. */
 function dataContract(data: Entity): number {
   if (data.kind === "settings") {
+    if (data.extraSessions !== undefined) return multipleSessionsContract;
     if (
       data.weeklyRuns !== undefined ||
       Object.values(data.dayPlans ?? {}).some((plan) => plan.run !== undefined)
@@ -162,12 +164,15 @@ function dataContract(data: Entity): number {
   }
   if (data.kind === "meal" || data.kind === "regular")
     return nutrients.some((nutrient) => data[nutrient] !== undefined) ? 2 : 1;
+  if (data.kind === "run" && (data.planSessionId || data.unplanned))
+    return multipleSessionsContract;
   const workout =
     data.kind === "workout"
       ? data
       : data.kind === "workoutCorrection"
         ? data.replacement
         : null;
+  if (workout?.planSessionId) return multipleSessionsContract;
   return workout?.exercises.some((item) => hasLoad(item.prescription)) ? 3 : 1;
 }
 

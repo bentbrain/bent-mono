@@ -1,6 +1,19 @@
-import { type Pool, processPool, relationName } from "../src/server/db";
+import {
+  type Pool,
+  processPool,
+  relation,
+  relationName,
+} from "../src/server/db";
 import { fitnessTables } from "../src/server/tables";
-import { lockBusy } from "./contract-raise";
+import { healthSessionTagColumn } from "../src/server/contract";
+import {
+  lockBusy,
+  RaiseRefused,
+  requireCurrentReleaseMain,
+  storedContract,
+  storeNonce,
+} from "./contract-raise";
+import { fitnessProduction, sampleContract } from "./records-contract";
 import { schemaSql } from "./schema-sql";
 
 type Retry = {
@@ -9,6 +22,11 @@ type Retry = {
   /** How long any statement waits for a lock before the attempt rolls back. */
   lockTimeoutMs?: number;
 };
+type MigrationTarget = Awaited<ReturnType<typeof storedContract>> & {
+  nonce: string;
+  beforeCommit?: () => Promise<void>;
+};
+class MigrationRefused extends Error {}
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -24,6 +42,7 @@ const sleep = (ms: number) =>
 export async function migrate(
   pool: Pool,
   { attempts = 20, wait = sleep, lockTimeoutMs = 2000 }: Retry = {},
+  target?: MigrationTarget,
 ) {
   const template = await schemaSql(pool.schema);
   for (let attempt = 1; ; attempt++) {
@@ -51,9 +70,26 @@ export async function migrate(
           await tx.unsafe(
             `LOCK TABLE ${names.map((table) => relationName(tx, table)).join(", ")} IN ACCESS EXCLUSIVE MODE NOWAIT`,
           );
+        if (target) {
+          const [confirmed] = await tx`
+            SELECT 1 FROM ${relation(tx, "fitness_records_contract")}
+            WHERE singleton AND database_id = ${target.database}
+              AND contract = ${target.contract} AND raise_nonce = ${target.nonce}`;
+          if (!confirmed)
+            throw new MigrationRefused(
+              "The verified production database changed before migration.",
+            );
+        }
         // schema.sql qualifies every table, index, function and trigger
         // with Fitness's schema.
         await tx.unsafe(template);
+        const [schema] =
+          await tx`SELECT ${healthSessionTagColumn(tx)} AS ready`;
+        if (schema?.ready !== true)
+          throw new MigrationRefused(
+            "Fitness's Health sample session column must allow a UUID or null.",
+          );
+        await target?.beforeCommit?.();
       });
       return;
     } catch (error) {
@@ -63,14 +99,74 @@ export async function migrate(
   }
 }
 
+/** Proves the production deployment reads this database before any schema change. */
+export async function migrateProduction(
+  pool: Pool,
+  fetcher?: Parameters<typeof sampleContract>[1],
+  beforeCommit?: () => Promise<void>,
+) {
+  const stored = await storedContract(pool);
+  const before = await sampleContract(fitnessProduction, fetcher);
+  if (!before.ok) throw new MigrationRefused(before.fact);
+  const reportsTarget = (range: typeof before.range) =>
+    range.deployment !== null &&
+    range.database === stored.database &&
+    range.schema === stored.schema &&
+    range.minimum === stored.contract;
+  if (!reportsTarget(before.range))
+    throw new MigrationRefused(
+      "Fitness production reports a different database, schema or stored contract.",
+    );
+  const nonce = crypto.randomUUID();
+  await storeNonce(pool, nonce);
+  const verified = await sampleContract(fitnessProduction, fetcher);
+  if (!verified.ok) throw new MigrationRefused(verified.fact);
+  if (
+    !reportsTarget(verified.range) ||
+    verified.range.deployment !== before.range.deployment ||
+    verified.range.nonce !== nonce
+  )
+    throw new MigrationRefused(
+      "Fitness production did not confirm this database's migration check value.",
+    );
+  await migrate(pool, {}, { ...stored, nonce, beforeCommit });
+}
+
 if (import.meta.main) {
-  if (!process.env.DATABASE_URL)
-    throw new Error("Set the dedicated fitness database URL.");
-  const pool = processPool();
+  const args = process.argv.slice(2);
+  const production = args.length === 1 && args[0] === "--production";
+  if (args.length && !production)
+    throw new Error("Usage: bun run db:migrate [--production]");
+  let pool: Pool | undefined;
   try {
-    await migrate(pool);
-    console.log(`Fitness schema ready in ${pool.schema}.`);
+    if (!process.env.DATABASE_URL)
+      throw new MigrationRefused("Set the dedicated Fitness database URL.");
+    pool = processPool();
+    if (production) {
+      const sha = process.env.RELEASE_SHA;
+      if (!sha)
+        throw new MigrationRefused(
+          "Run the production migration from Deploy Fitness Database.",
+        );
+      await migrateProduction(pool, undefined, () =>
+        requireCurrentReleaseMain(sha),
+      );
+    } else await migrate(pool);
+    console.log(
+      production
+        ? "Fitness production schema ready."
+        : `Fitness schema ready in ${pool.schema}.`,
+    );
+  } catch (error) {
+    if (!production) throw error;
+    console.error(
+      error instanceof MigrationRefused || error instanceof RaiseRefused
+        ? error.message
+        : "Fitness production migration failed.",
+    );
+    process.exitCode = 1;
   } finally {
-    await pool.end();
+    if (production) await pool?.end().catch(() => undefined);
+    else await pool?.end();
   }
 }

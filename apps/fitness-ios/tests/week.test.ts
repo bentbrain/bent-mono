@@ -1,3 +1,4 @@
+import { recordedWorkout } from "@bent/fitness-contracts/week";
 import { describe, expect, test } from "bun:test";
 import { createWorkout, defaultSettings } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
@@ -9,7 +10,6 @@ import {
   parseRun,
   planAction,
   planRoutine,
-  recordedWorkout,
   rotationNote,
   runForm,
   runSummary,

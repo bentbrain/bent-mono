@@ -60,6 +60,7 @@ type HealthRun = {
   start: string;
   minutes: number;
   distanceKm: number;
+  planSessionId?: string;
 };
 type HealthSkip = {
   type: "weight" | "run";
@@ -477,7 +478,12 @@ export function readDeviceExport(
       entries.push({ ...entry, skip: dated.code, duplicate: false });
       continue;
     }
-    collected.run(dated.sample);
+    collected.run({
+      ...dated.sample,
+      ...(workout.planSessionId
+        ? { planSessionId: workout.planSessionId.toLowerCase() }
+        : {}),
+    });
     entries.push({ ...entry, skip: null, duplicate: false });
   }
 

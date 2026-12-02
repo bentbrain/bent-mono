@@ -2,19 +2,27 @@ import { useState } from "react";
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { WorkoutWatch } from "../../../modules/workout-activity";
-import { formatDate, scheduled } from "@bent/fitness-contracts/domain";
+import {
+  completedActivity,
+  formatDate,
+  multipleSessionsContract,
+  regularSessionId,
+  scheduled,
+  scheduledSessions,
+  sessionResults,
+} from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { DateField, NumberField, TextField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
 import { Card, Notice, Screen } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
-import { editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
+import { activeWorkout, editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
 import { runCopy, runningContract } from "@bent/fitness-contracts/running";
-import { lockedDay } from "@bent/fitness-contracts/week";
+import { extraSessionLocked, lockedDay, sessionCopy } from "@bent/fitness-contracts/week";
 import { RunPlanEditor } from "./RunPlanEditor";
 import { RunStepsTimeline } from "./RunTimeline";
 
@@ -23,10 +31,12 @@ import { RunStepsTimeline } from "./RunTimeline";
  * matches the version the form opened with, so a change made on another
  * device is never overwritten without a choice.
  */
-export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: string; editPlan?: boolean }>) {
+export function RunScreen({
+  route,
+}: StaticScreenProps<{ date: string; runId?: string; editPlan?: boolean; sessionId?: string; addSession?: boolean }>) {
   const { sync, settings, date: selectedDate, today, setDate } = useConfiguredAccount();
   const navigation = useWeekNavigation();
-  const { runId, editPlan } = route.params;
+  const { runId, editPlan, sessionId, addSession } = route.params;
   const live = sync.records.find((record) => record.id === runId);
   // The run version the form opened with. Saving checks it is still current.
   const [editing, setEditing] = useState<Opened<Run> | undefined>(() =>
@@ -40,7 +50,13 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
   const day = run?.date || route.params.date || selectedDate;
   const [values, setValues] = useState(() => runForm(run, day, today));
   const [error, setError] = useState("");
-  const [editingPlan, setEditingPlan] = useState(Boolean(editPlan && !runId && sync.storedContract >= runningContract));
+  const [editingPlan, setEditingPlan] = useState(
+    !runId &&
+      Boolean(
+        (addSession && sync.storedContract >= multipleSessionsContract) ||
+        (editPlan && sync.storedContract >= runningContract),
+      ),
+  );
   const [openingWatch, setOpeningWatch] = useState(false);
   const [watchStatus, setWatchStatus] = useState<"delivered" | "failed">();
 
@@ -49,7 +65,7 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
     setOpeningWatch(true);
     setWatchStatus(undefined);
     try {
-      const delivered = await WorkoutWatch.startRun(day);
+      const delivered = await WorkoutWatch.startRun(day, selectedRunId);
       setWatchStatus(delivered ? "delivered" : "failed");
     } catch {
       setWatchStatus("failed");
@@ -60,11 +76,27 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
 
   if (!isDay(day) || (runId && !editing)) return <Unavailable title="Run unavailable" />;
 
-  const plan = scheduled(settings, day);
+  const selected = sessionId
+    ? scheduledSessions(settings, day).find(({ id, type }) => id === sessionId && type === "run")
+    : undefined;
+  if (sessionId && !selected) return <Unavailable title={sessionCopy.unavailable} />;
+  const plan = selected ?? scheduled(settings, day);
+  const sessionDone = sessionResults(scheduledSessions(settings, day), completedActivity(sync.records).get(day)).has(
+    sessionId,
+  );
+  const selectedRunId =
+    sessionId ??
+    (plan.type === "run" && !sessionDone && sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
+  const canStart = !sessionDone && !activeWorkout(sync.records);
   const canEdit =
-    !run && !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract;
+    !run &&
+    (sessionId
+      ? day >= today && !extraSessionLocked(settings, day, sync.records, sessionId)
+      : !lockedDay(day, today, sync.records) && plan.type !== "strength" && sync.storedContract >= runningContract);
   function closePlan() {
-    if (editPlan) navigation.goBack();
+    if (editPlan || addSession) navigation.goBack();
     else setEditingPlan(false);
   }
   const update = (field: keyof typeof values) => (text: string) => {
@@ -95,7 +127,18 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
         return;
       }
     }
-    if (sync.put(result.run, target?.id, target?.revision ?? 0)) {
+    const planSessionId = result.run.date === day ? (target ? target.data.planSessionId : selectedRunId) : undefined;
+    if (
+      sync.put(
+        {
+          ...result.run,
+          ...(planSessionId ? { planSessionId } : {}),
+          ...(target?.data.unplanned ? { unplanned: true } : {}),
+        },
+        target?.id,
+        target?.revision ?? 0,
+      )
+    ) {
       haptic("success");
       setDate(result.run.date);
       // Show the saved run in History, and close this form under it.
@@ -114,7 +157,7 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
         </AppText>
         <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
-          {run ? "Run" : (plan.run?.name ?? (editPlan ? "Run" : "Easy run"))}
+          {run ? "Run" : ((addSession ? undefined : plan.run?.name) ?? (editPlan || addSession ? "Run" : "Easy run"))}
         </AppText>
         {!run && plan.type === "run" && !plan.run && !editingPlan ? (
           <AppText textRole="footnote" tone="secondary">
@@ -130,7 +173,7 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
           <RunStepsTimeline run={plan.run} />
         </Card>
       ) : null}
-      {!run && plan.run && day === today && canEdit && WorkoutWatch && !editingPlan ? (
+      {!run && plan.run && day === today && canStart && WorkoutWatch && !editingPlan ? (
         <Card>
           <Button
             label={openingWatch ? "Sending to Apple Watch…" : "Start on Apple Watch"}
@@ -145,7 +188,13 @@ export function RunScreen({ route }: StaticScreenProps<{ date: string; runId?: s
         </Card>
       ) : null}
       {editingPlan ? (
-        <RunPlanEditor day={day} run={plan.run} onClose={closePlan} />
+        <RunPlanEditor
+          day={day}
+          run={addSession ? undefined : plan.run}
+          sessionId={sessionId}
+          addSession={addSession}
+          onClose={closePlan}
+        />
       ) : canEdit ? (
         <Button
           label={plan.run ? runCopy.edit : runCopy.schedule}

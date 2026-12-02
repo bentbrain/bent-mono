@@ -526,6 +526,15 @@ small,
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.day-session-actions {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin: 12px 0;
+}
+.day-session-actions > .card {
+  width: 100%;
+}
 .week-card {
   margin-bottom: 16px;
   padding: 12px;
@@ -641,6 +650,9 @@ small,
   overflow-wrap: anywhere;
 }
 .day-kind .icon {
+  display: none;
+}
+.day-session-label {
   display: none;
 }
 .state-rest .day-kind {
@@ -3519,6 +3531,12 @@ legend {
   .day-kind {
     display: block;
     font-size: 0.8125rem;
+  }
+  .day-session-label {
+    display: inline;
+  }
+  .day-session-count {
+    display: none;
   }
   .day-kind b {
     margin-left: 3px;

@@ -7,7 +7,8 @@ import {
   loadWording,
   localDate,
   maximumLoadKg,
-  scheduled,
+  multipleSessionsContract,
+  regularSessionId,
   settingsId,
   toKg,
 } from "@bent/fitness-contracts/domain";
@@ -68,9 +69,9 @@ function todayPlan(state: SyncState, now: number) {
   if (!settings || !state.ready) return null;
   const day = localDate(settings.timezone, new Date(now));
   const info = dayInfo(settings, completedActivity(state.records), day, day);
-  const routine = info.plan.type === "strength" && info.state !== "done" ? info.plan.routine : undefined;
+  const strength = info.sessions.find(({ plan, state }) => plan.type === "strength" && state !== "done")?.plan;
   const planRevision = state.records.find((record) => record.id === settingsId)?.revision ?? 0;
-  return { day, info, routine, planRevision };
+  return { day, info, strength, planRevision };
 }
 
 function holdPhases(hold: Hold) {
@@ -97,28 +98,36 @@ export function watchSnapshot(
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);
     if (!plan) return { ...base, title: "Open Fitness on iPhone" };
-    return {
-      ...base,
-      title: plan.info.name,
-      ...(plan.info.plan.run && plan.info.state !== "done"
-        ? {
-            running: {
+    const runs = plan.info.sessions.flatMap(({ name, plan: session, state: sessionState }) =>
+      session.run && sessionState !== "done"
+        ? [
+            {
               scope,
               ...(voiceScope ? { voiceScope } : {}),
               day: plan.day,
               expiresAt: zonedTime(addDays(plan.day, 1), 0, settings.timezone),
-              run: plan.info.plan.run,
-              distanceGoalMetres: runDistanceGoal(plan.info.plan.run),
+              run: session.run,
+              label: name,
+              distanceGoalMetres: runDistanceGoal(session.run),
+              ...(state.storedContract >= multipleSessionsContract
+                ? { planSessionId: session.id ?? regularSessionId }
+                : {}),
             },
-          }
-        : {}),
+          ]
+        : [],
+    );
+    const [running] = runs;
+    return {
+      ...base,
+      title: plan.info.name,
+      ...(running ? { running, ...(runs.length > 1 ? { runningOptions: runs } : {}) } : {}),
       ket: dayKet(plan.info.state),
       status: plan.info.state === "done" ? plan.info.status : undefined,
-      plan: plan.routine
+      plan: plan.strength?.routine
         ? {
             day: plan.day,
             planRevision: plan.planRevision,
-            exercises: plan.routine.exercises.map((exercise) => exercise.name),
+            exercises: plan.strength.routine.exercises.map((exercise) => exercise.name),
           }
         : undefined,
     };
@@ -183,7 +192,7 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
       shownPlan && settings
         ? {
             day: shownPlan.day,
-            session: scheduled(settings, shownPlan.day),
+            session: todayPlan(state, now)?.strength,
             timezone: settings.timezone,
             units: settings.units,
             exerciseLinks: settings.exerciseLinks,
@@ -243,8 +252,15 @@ export function applyWatchCommand(
   if (command.action === "start") {
     if (record?.id === id) return null;
     const plan = todayPlan(state, now);
-    if (!plan?.routine || plan.day !== command.day || record || latest(id).revision) return changed;
-    const workout = createWorkout(state.settings, plan.routine, plan.day, plan.info.plan.intro, state.records);
+    if (!plan?.strength?.routine || plan.day !== command.day || record || latest(id).revision) return changed;
+    const workout = createWorkout(
+      state.settings,
+      plan.strength.routine,
+      plan.day,
+      plan.strength.intro,
+      state.records,
+      state.storedContract >= multipleSessionsContract ? (plan.strength.id ?? regularSessionId) : undefined,
+    );
     return put(workout, id, 0) ? null : "Open Fitness on iPhone to check the save status.";
   }
 

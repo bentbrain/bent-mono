@@ -12,7 +12,7 @@ export function useStartWorkout() {
   const active = sync.records.find(
     (record) => record.data.kind === "workout" && !record.data.finishedAt,
   );
-  function start(routine: Routine, day: string) {
+  function start(routine: Routine, day: string, sessionId?: string) {
     if (starting || active) return;
     setStarting(true);
     const id = crypto.randomUUID();
@@ -24,6 +24,7 @@ export function useStartWorkout() {
           day,
           scheduled(settings, day).intro,
           sync.records,
+          sessionId,
         ),
         id,
       )

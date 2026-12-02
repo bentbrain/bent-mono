@@ -1,18 +1,25 @@
 import {
   addDays,
+  completedActivity,
   loadTypeOf,
   mondayOf,
-  scheduled,
+  scheduledSessions,
+  sessionResults,
   trainingRecords,
   linkedExerciseId,
 } from "./domain";
 import type { Exercise, RecordEntry, Settings, Workout } from "./domain";
 import type { LoadType } from "./catalogue";
 
+export type WeekSessionCount = {
+  done: number;
+  planned: number;
+  plannedDone?: number;
+};
 export type WeekSummary = {
   monday: string;
-  strength: { done: number; planned: number };
-  runs: { done: number; planned: number };
+  strength: WeekSessionCount;
+  runs: WeekSessionCount;
 };
 
 /**
@@ -26,34 +33,45 @@ export function weeklySummary(
   today: string,
   weeks: number,
 ): WeekSummary[] {
-  const activity = new Map<string, { strength: number; runs: number }>();
-  for (const record of trainingRecords(records)) {
-    const data = record.data;
-    if (data.kind !== "run" && !(data.kind === "workout" && data.finishedAt))
-      continue;
-    const day = activity.get(data.date) ?? { strength: 0, runs: 0 };
-    if (data.kind === "run") day.runs++;
-    else day.strength++;
-    activity.set(data.date, day);
-  }
+  const activity = completedActivity(records);
   const current = mondayOf(today);
   return Array.from({ length: weeks }, (_, index) => {
     const monday = addDays(current, (index - weeks + 1) * 7);
+    const days = Array.from({ length: 7 }, (_, offset) =>
+      addDays(monday, offset),
+    );
+    const useMatchedResults = days.some(
+      (day) =>
+        settings.extraSessions?.[day]?.length ||
+        activity.get(day)?.sessions?.some(({ unplanned }) => unplanned),
+    );
     const summary: WeekSummary = {
       monday,
       strength: { done: 0, planned: 0 },
       runs: { done: 0, planned: 0 },
     };
-    for (let offset = 0; offset < 7; offset++) {
-      const day = addDays(monday, offset);
+    const matched = { strength: 0, runs: 0 };
+    for (const day of days) {
       // Days before the plan start date had no plan.
-      const plan =
-        day < settings.startDate ? "rest" : scheduled(settings, day).type;
       const done = activity.get(day);
-      if (plan === "strength") summary.strength.planned++;
-      if (plan === "run") summary.runs.planned++;
-      summary.strength.done += done?.strength ?? 0;
-      summary.runs.done += done?.runs ?? 0;
+      const plans = scheduledSessions(settings, day).filter(
+        ({ id }) => day >= settings.startDate || id,
+      );
+      const results = useMatchedResults
+        ? sessionResults(plans, done)
+        : undefined;
+      for (const plan of plans) {
+        const kind = plan.type === "strength" ? "strength" : "runs";
+        summary[kind].planned++;
+        if (results?.has(plan.id)) matched[kind]++;
+      }
+      for (const result of done?.sessions ?? [])
+        summary[result.type === "strength" ? "strength" : "runs"].done++;
+    }
+    if (useMatchedResults) {
+      if (summary.strength.planned)
+        summary.strength.plannedDone = matched.strength;
+      if (summary.runs.planned) summary.runs.plannedDone = matched.runs;
     }
     return summary;
   });

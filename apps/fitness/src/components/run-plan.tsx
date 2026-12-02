@@ -24,7 +24,7 @@ import type {
   RunTimelineSegment,
   StructuredRun,
 } from "@bent/fitness-contracts/running";
-import { saveRunPlan } from "@bent/fitness-contracts/week";
+import { saveExtraSession, saveRunPlan } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ChoiceField, TextField } from "./fields";
 
@@ -380,21 +380,28 @@ export function RunSteps({ run }: { run: StructuredRun }) {
 export function RunPlanEditor({
   day,
   run,
+  sessionId,
+  addSession,
   onClose,
 }: {
   day: string;
   run?: StructuredRun;
+  sessionId?: string;
+  addSession?: boolean;
   onClose: () => void;
 }) {
   const { settings, sync, today } = useAccount();
   const [origin] = useState(() => sync.latest(settingsId));
   const weekday = runWeekday(day);
-  const weekly = weekday && settings.weeklyRuns?.[weekday];
+  const datedSession = Boolean(sessionId || addSession);
+  const weekly = !datedSession && weekday && settings.weeklyRuns?.[weekday];
   const dated = settings.dayPlans?.[day]?.run;
   const [repeat, setRepeat] = useState(
     Boolean(weekly && !settings.dayPlans?.[day]),
   );
-  const [draft, setDraft] = useState(() => runDraft(run ?? weekly));
+  const [draft, setDraft] = useState(() =>
+    runDraft(run ?? (weekly || undefined)),
+  );
   const [error, setError] = useState("");
   const preview = useMemo(
     () => runTimelineFromDraft(draft.name, draft.steps, draft.distance),
@@ -429,14 +436,16 @@ export function RunPlanEditor({
       setError(runCopy.conflict);
       return;
     }
-    const result = saveRunPlan(
-      latest.data,
-      day,
-      today,
-      sync.records,
-      repeat,
-      plan,
-    );
+    const result = sessionId
+      ? saveExtraSession(latest.data, day, today, sync.records, {
+          id: sessionId,
+          run: plan,
+        })
+      : addSession && plan
+        ? saveExtraSession(latest.data, day, today, sync.records, {
+            add: { id: crypto.randomUUID(), type: "run", run: plan },
+          })
+        : saveRunPlan(latest.data, day, today, sync.records, repeat, plan);
     if ("error" in result) setError(result.error);
     else if (sync.put(result.settings, settingsId, origin.revision)) onClose();
     else setError(runCopy.failed);
@@ -485,15 +494,17 @@ export function RunPlanEditor({
         value={draft.name}
         onValueChange={(name) => setDraft((current) => ({ ...current, name }))}
       />
-      <ChoiceField
-        label={runCopy.frequency}
-        value={repeat ? "weekly" : "once"}
-        items={[
-          { value: "once", label: runCopy.once },
-          { value: "weekly", label: runCopy.weekly(weekday) },
-        ]}
-        onValueChange={(value) => setRepeat(value === "weekly")}
-      />
+      {!datedSession && (
+        <ChoiceField
+          label={runCopy.frequency}
+          value={repeat ? "weekly" : "once"}
+          items={[
+            { value: "once", label: runCopy.once },
+            { value: "weekly", label: runCopy.weekly(weekday) },
+          ]}
+          onValueChange={(value) => setRepeat(value === "weekly")}
+        />
+      )}
       <TextField
         label={runCopy.distance}
         type="number"
@@ -634,7 +645,7 @@ export function RunPlanEditor({
         <Button type="submit" appearance="primary">
           {runCopy.save}
         </Button>
-        {(repeat ? weekly : dated) && (
+        {!datedSession && (repeat ? weekly : dated) && (
           <Button type="button" appearance="outline" onClick={() => save(null)}>
             {repeat ? runCopy.clear : runCopy.reset}
           </Button>

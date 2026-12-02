@@ -1,4 +1,5 @@
 import { useTabNavigation } from "../../navigation/hooks";
+import type { StaticScreenProps } from "@react-navigation/native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Pressable, View } from "react-native";
@@ -180,10 +181,12 @@ function WorkoutCard({
   );
 }
 
-export function HistoryScreen() {
+export function HistoryScreen({ route }: StaticScreenProps<{ recordId?: string; focusRequest?: string } | undefined>) {
+  const { recordId, focusRequest } = route.params ?? {};
   const { sync, settings, date, today } = useConfiguredAccount();
   const scroll = useRef<ScrollHandle>(null);
   const scrolledFor = useRef<string | null>(null);
+  const anchor = useRef<{ key?: string; group?: number; item?: number }>({});
   const headerHeight = useHeaderHeight();
   const notice = useSyncExternalStore(historyNotice.subscribe, historyNotice.get);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -200,7 +203,19 @@ export function HistoryScreen() {
     sessions.some((session) => session.data.kind === "workout" && session.id === completedWorkout);
   const removed = removedWorkouts(sync.records);
   // A chosen day other than today, such as from "View results", scrolls into view.
-  const target = date === today ? undefined : groupFor(groups, date);
+  const selected = sessions.find(({ id }) => id === recordId);
+  const target = selected?.data.date ?? (date === today ? undefined : groupFor(groups, date));
+  const key = selected ? (focusRequest ?? selected.id) : target;
+
+  function focusLayout(kind: "group" | "item", y: number) {
+    if (!key || scrolledFor.current === key) return;
+    if (anchor.current.key !== key) anchor.current = { key };
+    anchor.current[kind] = y;
+    const { group, item } = anchor.current;
+    if (group === undefined || (selected && item === undefined)) return;
+    scrolledFor.current = key;
+    scroll.current?.scrollTo({ y: Math.max(0, group + (item ?? 0) - headerHeight - 8), animated: true });
+  }
 
   function remove(workout: WorkoutEntry) {
     const name = `${workout.data.name} on ${formatDate(workout.data.date)}`;
@@ -261,12 +276,10 @@ export function HistoryScreen() {
       ) : null}
       {groups.map((group) => (
         <View
-          key={group.date}
+          key={`${group.date}:${group.date === target ? (key ?? "") : ""}`}
           className="gap-2"
           onLayout={(event) => {
-            if (group.date !== target || scrolledFor.current === date) return;
-            scrolledFor.current = date;
-            scroll.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - headerHeight - 8), animated: true });
+            if (group.date === target) focusLayout("group", event.nativeEvent.layout.y);
           }}
         >
           <AppText
@@ -278,28 +291,40 @@ export function HistoryScreen() {
           >
             {formatDate(group.date)}
           </AppText>
-          {group.sessions.map((session) =>
-            session.data.kind === "run" ? (
-              <RunCard key={session.id} run={{ ...session, data: session.data }} />
-            ) : (
-              <WorkoutCard
+          {group.sessions.map((session) => {
+            const card =
+              session.data.kind === "run" ? (
+                <RunCard run={{ ...session, data: session.data }} />
+              ) : (
+                <WorkoutCard
+                  workout={{ ...session, data: session.data }}
+                  original={originals.get(session.id)}
+                  correction={corrections.get(session.id)}
+                  units={settings.units}
+                  open={toggled[session.id] ?? (selected ? session.id === selected.id : session.data.date === date)}
+                  onToggle={() =>
+                    setToggled((value) => ({
+                      ...value,
+                      [session.id]: !(
+                        value[session.id] ?? (selected ? session.id === selected.id : session.data.date === date)
+                      ),
+                    }))
+                  }
+                  onRemove={remove}
+                  onRestore={restore}
+                />
+              );
+            return (
+              <View
                 key={session.id}
-                workout={{ ...session, data: session.data }}
-                original={originals.get(session.id)}
-                correction={corrections.get(session.id)}
-                units={settings.units}
-                open={toggled[session.id] ?? session.data.date === date}
-                onToggle={() =>
-                  setToggled((value) => ({
-                    ...value,
-                    [session.id]: !(value[session.id] ?? session.data.date === date),
-                  }))
+                onLayout={
+                  session.id === selected?.id ? (event) => focusLayout("item", event.nativeEvent.layout.y) : undefined
                 }
-                onRemove={remove}
-                onRestore={restore}
-              />
-            ),
-          )}
+              >
+                {card}
+              </View>
+            );
+          })}
         </View>
       ))}
       {removed.length > 0 ? (

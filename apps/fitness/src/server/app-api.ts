@@ -5,7 +5,10 @@ import {
   requestContract,
 } from "@bent/fitness-contracts";
 import type { ApiErrorCode } from "@bent/fitness-contracts";
-import { mutationSchema } from "@bent/fitness-contracts/domain";
+import {
+  mutationSchema,
+  recordBodyLimit,
+} from "@bent/fitness-contracts/domain";
 import { IllustrationReport } from "@bent/fitness-contracts/reports";
 import { z } from "zod";
 import { hasPendingDeletion } from "./account-deletion";
@@ -50,7 +53,7 @@ const noStore = { "Cache-Control": "no-store" };
  * Vercel function accepts. Photos are at most 2 MB before base64.
  */
 const limits = {
-  record: 4.5 * 1024 * 1024,
+  record: recordBodyLimit,
   photo: 3 * 1024 * 1024,
   report: 8 * 1024,
 };

@@ -1,15 +1,28 @@
 import {
   addDays,
+  completedActivity,
   formatDate,
   formatShortDate,
+  maximumExtraSessions,
+  regularSessionId,
   reorganiseDays,
   sameData,
   scheduled,
+  scheduledSessions,
+  sessionResults,
+  trainingRecords,
 } from "./domain";
 import { runCopy, runWeekday, weekdays } from "./running";
 import type { StructuredRun } from "./running";
 import { settingsSchema } from "./domain";
-import type { DayActivity, Entity, RecordEntry, Settings } from "./domain";
+import type {
+  DayActivity,
+  Entity,
+  ExtraSession,
+  RecordEntry,
+  ScheduledSession,
+  Settings,
+} from "./domain";
 
 /*
  * Week rules the website and the iPhone app share: weekly plan progress and
@@ -41,27 +54,115 @@ export function dayInfo(
   day: string,
   today: string,
 ) {
-  const plan = scheduled(settings, day);
   const done = activity.get(day);
+  const plans = scheduledSessions(settings, day);
+  const results = sessionResults(plans, done);
+  const names = plans.map(sessionName);
+  const sessions = plans.map((plan, index) => {
+    const name = sessionName(plan);
+    const duplicates = names.filter((item) => item === name).length;
+    const position = names
+      .slice(0, index + 1)
+      .filter((item) => item === name).length;
+    const resultId = results.get(plan.id);
+    const state: DayState = resultId
+      ? "done"
+      : day < today
+        ? "missed"
+        : "planned";
+    return {
+      plan,
+      name: duplicates > 1 ? `${name} (${position} of ${duplicates})` : name,
+      state,
+      status: sessionStatus[state],
+      resultId,
+    };
+  });
+  const plan: ScheduledSession = sessions[0]?.plan ?? scheduled(settings, day);
+  const name =
+    sessions.length > 1 ? `${sessions.length} sessions` : sessionName(plan);
   const completed =
-    (plan.type === "strength" && done?.strength) ||
-    (plan.type === "run" && done?.run);
-  const activeRest = plan.type === "rest" && (done?.strength || done?.run);
+    sessions.length > 0 && sessions.every(({ state }) => state === "done");
+  const activeRest = sessions.length === 0 && (done?.strength || done?.run);
   const state: DayState =
     completed || activeRest
       ? "done"
-      : plan.type === "rest"
+      : sessions.length === 0
         ? "rest"
         : day < today
           ? "missed"
           : "planned";
-  const status = {
-    done: completed ? "Done" : "Activity recorded",
-    rest: "Rest day",
-    missed: "Not recorded",
-    planned: "Planned",
-  }[state];
-  return { plan, name: sessionName(plan), state, status, done };
+  const status = activeRest ? "Activity recorded" : sessionStatus[state];
+  return { plan, name, state, status, done, sessions, resultId: undefined };
+}
+
+const sessionStatus = {
+  done: "Done",
+  rest: "Rest day",
+  missed: "Not recorded",
+  planned: "Planned",
+};
+
+/** Card information for each session, including the rest card when the date is empty. */
+export function dayCards(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  active?: Entity,
+) {
+  if (active?.kind !== "workout")
+    return info.sessions.length ? info.sessions : [info];
+  if (info.sessions.length < 2) return [];
+  return info.sessions.filter(
+    ({ plan }) =>
+      active.date !== day ||
+      (active.planSessionId ?? regularSessionId) !==
+        (plan.id ?? regularSessionId),
+  );
+}
+
+/** The completed workout for this routine and date, with corrections applied. */
+export function recordedWorkout(
+  records: RecordEntry[],
+  date: string,
+  routineId: string,
+) {
+  return trainingRecords(records).find(
+    ({ data }) =>
+      data.kind === "workout" &&
+      Boolean(data.finishedAt) &&
+      data.date === date &&
+      data.routineId === routineId,
+  );
+}
+
+export function workoutPlanResultId(
+  settings: Settings,
+  date: string,
+  routineId: string,
+  sessionId: string | undefined,
+  records: RecordEntry[],
+) {
+  const sessions = scheduledSessions(settings, date);
+  if (
+    sessionId ||
+    (sessions.length > 1 &&
+      sessions.some(
+        ({ id, type, routine }) =>
+          !id && type === "strength" && routine?.id === routineId,
+      ))
+  ) {
+    const id = sessionResults(
+      sessions,
+      completedActivity(records).get(date),
+    ).get(sessionId);
+    return records.find(
+      (record) =>
+        record.id === id &&
+        record.data.kind === "workout" &&
+        record.data.routineId === routineId,
+    )?.id;
+  }
+  return recordedWorkout(records, date, routineId)?.id;
 }
 
 /** The recorded activity, including on days when the plan still needs doing. */
@@ -71,6 +172,12 @@ export function recordedText(
   today: string,
 ) {
   const { done } = info;
+  if (
+    info.sessions.length > 1 ||
+    (info.sessions.length === 1 &&
+      done?.sessions?.some(({ unplanned }) => unplanned))
+  )
+    return null;
   if (!done?.strength && !done?.run) return null;
   const kind = done.strength
     ? done.run
@@ -87,14 +194,16 @@ export function recordedText(
 export function planProgress({
   done,
   planned,
+  plannedDone = done,
 }: {
   done: number;
   planned: number;
+  plannedDone?: number;
 }) {
   if (planned <= 0 && done <= 0) return null;
   return {
-    met: done >= planned,
-    fraction: planned > 0 ? Math.min(1, done / planned) : 1,
+    met: plannedDone >= planned,
+    fraction: planned > 0 ? Math.min(1, plannedDone / planned) : 1,
   };
 }
 
@@ -124,19 +233,46 @@ export function movableDays(
 export function canReorganise(settings: Settings, movable: string[]) {
   return (
     movable.length >= 2 &&
-    movable.some((day) => scheduled(settings, day).type !== "rest")
+    movable.some((day) => scheduledSessions(settings, day).length > 0)
   );
 }
 
 /** Whether any day of the week has a date-specific plan. */
-export function canResetWeek(settings: Settings, days: string[]) {
-  return days.some((day) => settings.dayPlans?.[day]);
+export function canResetWeek(
+  settings: Settings,
+  days: string[],
+  records: RecordEntry[] = [],
+) {
+  return days.some(
+    (day) =>
+      settings.dayPlans?.[day] ||
+      settings.extraSessions?.[day]?.some(
+        ({ id }) => !extraSessionLocked(settings, day, records, id),
+      ),
+  );
 }
 
 /** The settings with this week's date-specific plans removed. */
-export function resetWeek(settings: Settings, days: string[]): Settings {
+export function resetWeek(
+  settings: Settings,
+  days: string[],
+  records: RecordEntry[] = [],
+): Settings {
+  const extraSessions = Object.fromEntries(
+    Object.entries(settings.extraSessions ?? {}).flatMap(([day, sessions]) => {
+      const kept = days.includes(day)
+        ? sessions.filter(({ id }) =>
+            extraSessionLocked(settings, day, records, id),
+          )
+        : sessions;
+      return kept.length ? [[day, kept]] : [];
+    }),
+  );
   return {
     ...settings,
+    extraSessions: Object.keys(extraSessions).length
+      ? extraSessions
+      : undefined,
     dayPlans: Object.fromEntries(
       Object.entries(settings.dayPlans ?? {}).filter(
         ([day]) => !days.includes(day),
@@ -155,6 +291,16 @@ function samePlan(a: Plan, b: Plan) {
     a.type === b.type &&
     (a.type !== "run" || sameData(a.run ?? null, b.run ?? null)) &&
     (a.type !== "strength" || sameData(a.routine ?? null, b.routine ?? null))
+  );
+}
+
+function sameSessions(a: ScheduledSession[], b: ScheduledSession[]) {
+  return (
+    a.length === b.length &&
+    a.every((plan, i) => {
+      const next = b[i];
+      return next && plan.id === next.id && samePlan(plan, next);
+    })
   );
 }
 
@@ -218,7 +364,9 @@ export function weekSlots(
     return {
       day,
       source,
-      session: sessionName(scheduled(settings, source)),
+      session:
+        scheduledSessions(settings, source).map(sessionName).join(" + ") ||
+        "Rest",
       locked: lockedDay(day, today, records),
     };
   });
@@ -263,9 +411,9 @@ export function reorderPreview(
 ) {
   const changed = days.filter(
     (day, index) =>
-      !samePlan(
-        scheduled(settings, order[index] ?? day),
-        scheduled(settings, day),
+      !sameSessions(
+        scheduledSessions(settings, order[index] ?? day),
+        scheduledSessions(settings, day),
       ),
   );
   if (changed.length === 0) return "";
@@ -306,16 +454,18 @@ export function planWeek(
       error:
         "The week changed. Close this sheet and reopen it to arrange the week shown.",
     };
-  const sessions: Plan[] = [];
-  const keyOf = (plan: Plan) => {
-    const found = sessions.findIndex((session) => samePlan(session, plan));
+  const sessions: ScheduledSession[][] = [];
+  const keyOf = (plan: ScheduledSession[]) => {
+    const found = sessions.findIndex((session) => sameSessions(session, plan));
     if (found >= 0) return found;
     sessions.push(plan);
     return sessions.length - 1;
   };
-  const current = days.map((day) => keyOf(scheduled(origin.settings, day)));
+  const current = days.map((day) =>
+    keyOf(scheduledSessions(origin.settings, day)),
+  );
   const wanted = days.map((day, index) =>
-    keyOf(scheduled(origin.settings, order[index] ?? day)),
+    keyOf(scheduledSessions(origin.settings, order[index] ?? day)),
   );
   const open = days.flatMap((day, index) =>
     lockedDay(day, today, records) ? [] : [index],
@@ -340,7 +490,7 @@ export function planWeek(
       ];
       // The shared rule moves a planned session, so a rest day is never the source.
       const [from, to] =
-        scheduled(settings, first).type === "rest"
+        scheduledSessions(settings, first).length === 0
           ? [second, first]
           : [first, second];
       settings = reorganiseDays(settings, from, to, today, records);
@@ -352,6 +502,83 @@ export function planWeek(
         problem instanceof Error ? problem.message : "Check the selected days.",
     };
   }
+}
+
+export const sessionCopy = {
+  add: "Add session",
+  addRun: "Add easy run",
+  addStrength: "Add a strength workout",
+  addStructuredRun: "Add a structured run",
+  remove: "Remove planned session",
+  unavailable: "This planned session is no longer available.",
+  limit: `Add up to ${maximumExtraSessions} extra sessions to a date.`,
+  past: "Choose today or an upcoming day.",
+  started: "This session has already been started or recorded.",
+  failed: "The plan could not be saved. Check sync and try again.",
+};
+
+/** Add, edit or remove one dated session, leaving the repeating plan in place. */
+export function saveExtraSession(
+  settings: Settings,
+  day: string,
+  today: string,
+  records: RecordEntry[],
+  change: { add: ExtraSession } | { id: string; run: StructuredRun | null },
+): { settings: Settings } | { error: string } {
+  if (day < today) return { error: sessionCopy.past };
+  const extraSessions = { ...settings.extraSessions };
+  const sessions = extraSessions[day] ?? [];
+  if ("add" in change) {
+    if (sessions.length >= maximumExtraSessions)
+      return { error: sessionCopy.limit };
+    extraSessions[day] = [...sessions, change.add];
+  } else {
+    const session = sessions.find(({ id }) => id === change.id);
+    if (!session || (change.run && session.type !== "run"))
+      return { error: sessionCopy.unavailable };
+    if (extraSessionLocked(settings, day, records, change.id))
+      return { error: sessionCopy.started };
+    if (change.run) {
+      const run = change.run;
+      extraSessions[day] = sessions.map((item) =>
+        item.id === change.id ? { id: item.id, type: "run", run } : item,
+      );
+    } else {
+      const remaining = sessions.filter(({ id }) => id !== change.id);
+      if (remaining.length) extraSessions[day] = remaining;
+      else delete extraSessions[day];
+    }
+  }
+  const parsed = settingsSchema.safeParse({
+    ...settings,
+    extraSessions: Object.keys(extraSessions).length
+      ? extraSessions
+      : undefined,
+  });
+  return parsed.success
+    ? { settings: parsed.data }
+    : { error: parsed.error.issues[0]?.message ?? sessionCopy.failed };
+}
+
+export function extraSessionLocked(
+  settings: Settings,
+  day: string,
+  records: RecordEntry[],
+  id: string,
+) {
+  return (
+    records.some(
+      ({ data }) =>
+        data.kind === "workout" &&
+        data.date === day &&
+        !data.finishedAt &&
+        data.planSessionId === id,
+    ) ||
+    sessionResults(
+      scheduledSessions(settings, day),
+      completedActivity(records).get(day),
+    ).has(id)
+  );
 }
 
 /** Updates one calendar date or its weekday's repeating run. */

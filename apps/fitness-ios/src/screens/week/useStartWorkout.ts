@@ -15,14 +15,17 @@ export function useStartWorkout() {
   // Guards a second tap before React renders the first one.
   const busy = useRef(false);
   const active = activeWorkout(sync.records);
-  function start(routine: Routine, day: string) {
+  function start(routine: Routine, day: string, sessionId?: string) {
     const records = sync.getRecords();
     if (busy.current || activeWorkout(records)) return;
     busy.current = true;
     setStarting(true);
     const id = crypto.randomUUID();
     try {
-      const queued = sync.put(createWorkout(settings, routine, day, scheduled(settings, day).intro, records), id);
+      const queued = sync.put(
+        createWorkout(settings, routine, day, scheduled(settings, day).intro, records, sessionId),
+        id,
+      );
       if (queued) {
         haptic("success");
         navigation.navigate("Workout", { workoutId: id });

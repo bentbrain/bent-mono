@@ -249,8 +249,8 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
   return row?.granted === true;
 }
-/** The schema can store proposal codes and group demand from older writers. */
-async function movementDemandReady(sql: TransactionSql) {
+/** The schema can store movement codes and keep session tags between sync pages. */
+async function schemaReady(sql: TransactionSql) {
   const proposals = relationName(sql, "fitness_plan_proposals");
   const demand = relationName(sql, "fitness_custom_exercise_demand");
   const [row] = await sql`
@@ -264,8 +264,19 @@ async function movementDemandReady(sql: TransactionSql) {
       WHERE tgrelid = pg_catalog.to_regclass(${demand})
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
-    ) AS ready`;
+    ) AND ${healthSessionTagColumn(sql)} AS ready`;
   return row?.ready === true;
+}
+
+/** The Health ledger can read and write optional session IDs. */
+export function healthSessionTagColumn(sql: TransactionSql) {
+  const samples = relationName(sql, "fitness_health_samples");
+  return sql`EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${samples})
+        AND attname = 'plan_session_id'
+        AND atttypid = 'uuid'::regtype AND NOT attisdropped AND NOT attnotnull
+    )`;
 }
 /** The Vercel deployment serving this request, when Vercel says. */
 function deploymentId() {
@@ -284,7 +295,7 @@ function deploymentId() {
  * when the database holds no stored contract, or one newer than this
  * deployment understands, and, with the same message, when the role it
  * connects as lacks a privilege loads and saves need or the proposal
- * movement and demand migration is missing.
+ * movement and Health sync migrations are missing.
  */
 export async function handleContractStatus() {
   const headers = { "Cache-Control": "no-store" };
@@ -300,10 +311,7 @@ export async function handleContractStatus() {
         if (!row) throw new ContractUnavailable();
         const stored = statusRow.parse(row);
         const minimum = override ?? servedContract(stored.contract);
-        if (
-          !(await loadsAndSavesGranted(tx)) ||
-          !(await movementDemandReady(tx))
-        )
+        if (!(await loadsAndSavesGranted(tx)) || !(await schemaReady(tx)))
           throw new ContractUnavailable();
         return {
           highest: highestAppContract,

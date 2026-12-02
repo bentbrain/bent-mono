@@ -333,7 +333,7 @@ export function catalogueMatch(
 export function catalogueLinkFor(
   settings:
     | (Pick<Settings, "customExercises" | "exerciseLinks"> &
-        Partial<Pick<Settings, "routines" | "dayPlans">>)
+        Partial<Pick<Settings, "routines" | "dayPlans" | "extraSessions">>)
     | null
     | undefined,
   id: string,
@@ -352,6 +352,9 @@ export function catalogueLinkFor(
     ...Object.values(settings?.dayPlans ?? {}).flatMap((plan) =>
       plan.routine ? [plan.routine] : [],
     ),
+    ...Object.values(settings?.extraSessions ?? {})
+      .flat()
+      .flatMap((plan) => (plan.type === "strength" ? [plan.routine] : [])),
   ].flatMap((routine) => routine.exercises);
   return planned.every(
     (exercise) =>
@@ -418,6 +421,20 @@ export function linkToCatalogue(
             Object.entries(settings.dayPlans).map(([date, plan]) => [
               date,
               plan.routine ? { ...plan, routine: relink(plan.routine) } : plan,
+            ]),
+          ),
+        }
+      : {}),
+    ...(settings.extraSessions
+      ? {
+          extraSessions: Object.fromEntries(
+            Object.entries(settings.extraSessions).map(([date, sessions]) => [
+              date,
+              sessions.map((session) =>
+                session.type === "strength"
+                  ? { ...session, routine: relink(session.routine) }
+                  : session,
+              ),
             ]),
           ),
         }

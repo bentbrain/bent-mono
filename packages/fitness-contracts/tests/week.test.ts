@@ -3,8 +3,18 @@ import {
   completedActivity,
   createWorkout,
   defaultSettings,
+  nextSession,
+  scheduledSessions,
+  settingsSchema,
 } from "../src/domain";
-import type { Entity, RecordEntry, Settings } from "../src/domain";
+import type {
+  Entity,
+  ExtraSession,
+  RecordEntry,
+  Settings,
+} from "../src/domain";
+import { requiredContract } from "../src/app";
+import { weeklySummary } from "../src/progress";
 import {
   canReorganise,
   canResetWeek,
@@ -17,8 +27,10 @@ import {
   reorderPreview,
   reorderWeek,
   resetWeek,
+  saveExtraSession,
   weekDays,
   weekSlots,
+  workoutPlanResultId,
 } from "../src/week";
 
 // Synthetic plan: Monday 23 Nov 2026 starts a week of
@@ -61,6 +73,205 @@ const run = (
   minutes,
   distanceKm,
   notes: "",
+});
+
+describe("additional sessions on a date", () => {
+  const strength: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000071",
+    type: "strength",
+    routine: routineA,
+  };
+  const easy: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000072",
+    type: "run",
+  };
+  const secondRun: ExtraSession = {
+    id: "00000000-0000-4000-8000-000000000073",
+    type: "run",
+  };
+  const multiple: Settings = {
+    ...settings,
+    extraSessions: { [monday]: [strength, easy, secondRun] },
+  };
+
+  test("counts duplicate types, linking each result to just the selected session", () => {
+    const records = [
+      record(finishedWorkout(monday)),
+      record({ ...run(monday), planSessionId: secondRun.id }),
+    ];
+    const info = dayInfo(multiple, completedActivity(records), monday, monday);
+    expect(info.name).toBe("4 sessions");
+    expect(info.state).toBe("planned");
+    expect(info.sessions.map(({ state }) => state)).toEqual([
+      "done",
+      "planned",
+      "planned",
+      "done",
+    ]);
+    expect(nextSession(multiple, monday, records)?.plan.id).toBe(strength.id);
+    expect(weeklySummary(multiple, records, monday, 1)[0]).toMatchObject({
+      strength: { done: 1, planned: 4 },
+      runs: { done: 1, planned: 4 },
+    });
+    expect(requiredContract(multiple)).toBe(7);
+    expect(
+      requiredContract({ ...run(monday), planSessionId: secondRun.id }),
+    ).toBe(7);
+    expect(requiredContract({ ...run(monday), unplanned: true })).toBe(7);
+    expect(
+      requiredContract({
+        ...finishedWorkout(monday),
+        planSessionId: strength.id,
+      }),
+    ).toBe(7);
+  });
+
+  test("keeps a completed regular strength slot even when its recorded routine differed", () => {
+    const records = [record(finishedWorkout(monday, routineB))];
+    const added: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [easy] },
+    };
+    const day = dayInfo(added, completedActivity(records), monday, monday);
+    expect(day.sessions.map(({ state }) => state)).toEqual(["done", "planned"]);
+    expect(
+      workoutPlanResultId(added, monday, routineA.id, undefined, records),
+    ).toBeUndefined();
+  });
+
+  test("extra results do not complete other sessions or fill the weekly plan bar", () => {
+    const records = [
+      record({ ...run(monday), planSessionId: easy.id }),
+      record({ ...run(monday), planSessionId: easy.id }),
+      record(run(monday)),
+    ];
+    const summary = weeklySummary(multiple, records, monday, 1)[0];
+    expect(summary?.runs).toEqual({ done: 3, planned: 4, plannedDone: 1 });
+    expect(summary && planProgress(summary.runs)).toEqual({
+      met: false,
+      fraction: 0.25,
+    });
+  });
+
+  test("workout plans identify the specific completed result among copies of one routine", () => {
+    const regular = record(finishedWorkout(monday));
+    const extra = record({
+      ...finishedWorkout(monday),
+      planSessionId: strength.id,
+    });
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, strength.id, [
+        regular,
+      ]),
+    ).toBeUndefined();
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, strength.id, [
+        regular,
+        extra,
+      ]),
+    ).toBe(extra.id);
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, undefined, [
+        regular,
+        extra,
+      ]),
+    ).toBe(regular.id);
+  });
+
+  test("adding a session keeps historical dates beyond the old count limit", () => {
+    const extraSessions = Object.fromEntries(
+      Array.from({ length: 180 }, (_, index) => [
+        new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10),
+        [{ ...easy, id: crypto.randomUUID() }],
+      ]),
+    );
+    const result = saveExtraSession(
+      { ...settings, extraSessions },
+      monday,
+      monday,
+      [],
+      { add: strength },
+    );
+    if ("error" in result) throw Error(result.error);
+    expect(Object.keys(result.settings.extraSessions ?? {})).toHaveLength(181);
+    expect(
+      scheduledSessions(result.settings, monday).map(({ id }) => id),
+    ).toContain(strength.id);
+  });
+
+  test("rejects a large UTF-8 plan before its mutation can exceed the request limit", () => {
+    const manySteps = Array.from({ length: 40 }, () => ({
+      name: "走".repeat(80),
+      metric: "time",
+      target: 600,
+    }));
+    const extraSessions = Object.fromEntries(
+      Array.from({ length: 130 }, (_, index) => [
+        new Date(Date.UTC(2026, 10, index + 23)).toISOString().slice(0, 10),
+        Array.from({ length: 7 }, () => ({
+          id: crypto.randomUUID(),
+          type: "run",
+          run: { name: "Intervals", steps: manySteps },
+        })),
+      ]),
+    );
+    expect(
+      settingsSchema.safeParse({ ...settings, extraSessions }).error?.issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("too large to sync"),
+      }),
+    );
+  });
+
+  test("can add after another session, and removes only an unstarted extra session", () => {
+    const records = [record(finishedWorkout(monday))];
+    const added = saveExtraSession(settings, monday, monday, records, {
+      add: strength,
+    });
+    if ("error" in added) throw Error(added.error);
+    const started = record(
+      createWorkout(settings, routineA, monday, false, records, strength.id),
+    );
+    expect(
+      saveExtraSession(added.settings, monday, monday, [...records, started], {
+        id: strength.id,
+        run: null,
+      }),
+    ).toHaveProperty("error");
+    const removed = saveExtraSession(added.settings, monday, monday, records, {
+      id: strength.id,
+      run: null,
+    });
+    if ("error" in removed) throw Error(removed.error);
+    expect(scheduledSessions(removed.settings, monday)).toEqual(
+      scheduledSessions(settings, monday),
+    );
+    expect(requiredContract(removed.settings)).toBe(requiredContract(settings));
+  });
+
+  test("reorganises a whole day and resets it to the repeating week", () => {
+    const thursday = "2026-11-26";
+    const order = days.map((date) =>
+      date === monday ? thursday : date === thursday ? monday : date,
+    );
+    const moved = planWeek(
+      { settings: multiple, revision: 1 },
+      { data: multiple, revision: 1 },
+      days,
+      order,
+      monday,
+      [],
+    );
+    if ("error" in moved) throw Error(moved.error);
+    expect(
+      scheduledSessions(moved.settings, thursday).map(({ id }) => id),
+    ).toEqual([undefined, strength.id, easy.id, secondRun.id]);
+    expect(scheduledSessions(moved.settings, monday)).toEqual([]);
+    expect(scheduledSessions(resetWeek(moved.settings, days), monday)).toEqual(
+      scheduledSessions(settings, monday),
+    );
+  });
 });
 
 describe("daily plan status", () => {

@@ -167,6 +167,37 @@ const routineSchema = z
   })
   .strict();
 export type Routine = z.infer<typeof routineSchema>;
+export const multipleSessionsContract = 7;
+export const maximumExtraSessions = 7;
+export const recordBodyLimit = 4.5 * 1024 * 1024;
+/** A date and this ID identify its regular session, even when other sessions share the date. */
+export const regularSessionId = "00000000-0000-4000-8000-000000000070";
+const extraSessionId = identifier.refine((id) => id !== regularSessionId);
+const extraSessionSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      id: extraSessionId,
+      type: z.literal("strength"),
+      routine: routineSchema,
+    })
+    .strict(),
+  z
+    .object({
+      id: extraSessionId,
+      type: z.literal("run"),
+      run: structuredRunSchema.optional(),
+    })
+    .strict(),
+]);
+export type ExtraSession = z.infer<typeof extraSessionSchema>;
+function utf8Size(text: string) {
+  let bytes = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+  }
+  return bytes;
+}
 export const settingsSchema = z
   .object({
     kind: z.literal("settings"),
@@ -198,6 +229,19 @@ export const settingsSchema = z
     introductionWeeks: z.number().int().min(0).max(8),
     schedule: z.array(z.enum(["strength", "run", "rest"])).length(7),
     weeklyRuns: weeklyRunsSchema.optional(),
+    extraSessions: z
+      .record(
+        daySchema,
+        z
+          .array(extraSessionSchema)
+          .min(1)
+          .max(maximumExtraSessions)
+          .refine(
+            (sessions) => unique(sessions.map(({ id }) => id)),
+            "Use a different ID for each session.",
+          ),
+      )
+      .optional(),
     dayPlans: z
       .record(
         daySchema,
@@ -279,7 +323,18 @@ export const settingsSchema = z
       )
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (settings) =>
+      !settings.extraSessions ||
+      // Leave room for the mutation envelope and the reply's record metadata.
+      utf8Size(JSON.stringify(settings)) <= recordBodyLimit - 1024,
+    {
+      message:
+        "This plan is too large to sync. Remove older added sessions or shorten their run steps.",
+      path: ["extraSessions"],
+    },
+  );
 export type Settings = z.infer<typeof settingsSchema>;
 const setSchema = z
   .object({
@@ -297,6 +352,7 @@ export const workoutSchema = z
     kind: z.literal("workout"),
     date: daySchema,
     routineId: identifier,
+    planSessionId: identifier.optional(),
     name: label,
     startedAt: z.iso.datetime(),
     finishedAt: z.iso.datetime().nullable(),
@@ -388,11 +444,17 @@ export const runSchema = z
   .object({
     kind: z.literal("run"),
     date: daySchema,
+    planSessionId: identifier.optional(),
+    unplanned: z.literal(true).optional(),
     minutes: finite.positive().max(1440),
     distanceKm: finite.max(500),
     notes: z.string().max(2000),
   })
-  .strict();
+  .strict()
+  .refine(
+    (run) => !run.unplanned || !run.planSessionId,
+    "Choose a planned session or record the run separately.",
+  );
 const correctionSchema = z
   .object({
     kind: z.literal("workoutCorrection"),
@@ -751,6 +813,30 @@ export function scheduled(settings: Settings, date: string) {
     : repeating;
 }
 
+export type ScheduledSession = ReturnType<typeof scheduled> & { id?: string };
+
+/** The repeating or dated plan followed by any sessions added to this date. */
+export function scheduledSessions(
+  settings: Settings,
+  date: string,
+): ScheduledSession[] {
+  const base = scheduled(settings, date);
+  const extra = (settings.extraSessions?.[date] ?? []).map((session) => ({
+    id: session.id,
+    type: session.type,
+    routine: session.type === "strength" ? session.routine : undefined,
+    run: session.type === "run" ? session.run : undefined,
+    intro: base.intro,
+  }));
+  return base.type === "rest" ? extra : [base, ...extra];
+}
+
+export function plannedSession(settings: Settings, date: string, id: string) {
+  return scheduledSessions(settings, date).find(
+    (plan) => (plan.id ?? regularSessionId) === id,
+  );
+}
+
 /** Swap planned sessions only. Activity records and the repeating week stay unchanged. */
 export function reorganiseDays(
   settings: Settings,
@@ -779,10 +865,18 @@ export function reorganiseDays(
     );
   const source = scheduled(settings, from);
   const destination = scheduled(settings, to);
-  if (source.type === "rest")
+  if (source.type === "rest" && !settings.extraSessions?.[from]?.length)
     throw Error("Choose a planned workout or run to move.");
+  const extraSessions = { ...settings.extraSessions };
+  delete extraSessions[from];
+  delete extraSessions[to];
+  const sourceExtras = settings.extraSessions?.[from];
+  const destinationExtras = settings.extraSessions?.[to];
+  if (sourceExtras) extraSessions[to] = sourceExtras;
+  if (destinationExtras) extraSessions[from] = destinationExtras;
   return settingsSchema.parse({
     ...settings,
+    ...(settings.extraSessions ? { extraSessions } : {}),
     dayPlans: {
       ...settings.dayPlans,
       [from]: {
@@ -802,7 +896,17 @@ export function reorganiseDays(
   });
 }
 
-export type DayActivity = { strength: boolean; run: boolean };
+type CompletedSession = {
+  recordId: string;
+  type: "strength" | "run";
+  planSessionId?: string;
+  unplanned?: true;
+};
+export type DayActivity = {
+  strength: boolean;
+  run: boolean;
+  sessions?: CompletedSession[];
+};
 /** Completed training per date, using corrected workout results. */
 export function completedActivity(records: RecordEntry[]) {
   const days = new Map<string, DayActivity>();
@@ -813,10 +917,51 @@ export function completedActivity(records: RecordEntry[]) {
     const day = days.get(data.date) ?? { strength: false, run: false };
     if (data.kind === "run") day.run = true;
     else day.strength = true;
+    (day.sessions ??= []).push({
+      recordId: record.id,
+      type: data.kind === "run" ? "run" : "strength",
+      planSessionId: data.planSessionId,
+      ...(data.kind === "run" && data.unplanned ? { unplanned: true } : {}),
+    });
     days.set(data.date, day);
   }
   return days;
 }
+
+/** Match each result once, reserving explicitly linked results for their own plan. */
+export function sessionResults(
+  plans: ScheduledSession[],
+  activity?: DayActivity,
+) {
+  const results = new Map<string | undefined, string>();
+  const sessions = activity?.sessions ?? [];
+  for (const result of sessions) {
+    if (result.planSessionId || result.unplanned) continue;
+    if (
+      !results.has(undefined) &&
+      plans.some(({ id, type }) => !id && type === result.type)
+    )
+      results.set(undefined, result.recordId);
+  }
+  for (const result of sessions) {
+    if (
+      result.planSessionId &&
+      plans.some(
+        ({ id, type }) =>
+          (id ?? regularSessionId) === result.planSessionId &&
+          type === result.type,
+      )
+    )
+      results.set(
+        result.planSessionId === regularSessionId
+          ? undefined
+          : result.planSessionId,
+        result.recordId,
+      );
+  }
+  return results;
+}
+
 export function nextSession(
   settings: Settings,
   date: string,
@@ -825,14 +970,10 @@ export function nextSession(
   const activity = completedActivity(records);
   for (let offset = 0; offset < 14; offset++) {
     const candidate = addDays(date, offset);
-    const plan = scheduled(settings, candidate);
-    if (plan.type === "rest") continue;
-    const day = activity.get(candidate);
-    const completed =
-      plan.type === "strength"
-        ? day?.strength
-        : plan.type === "run" && day?.run;
-    if (!completed) return { date: candidate, plan };
+    const plans = scheduledSessions(settings, candidate);
+    const done = sessionResults(plans, activity.get(candidate));
+    const plan = plans.find(({ id }) => !done.has(id));
+    if (plan) return { date: candidate, plan };
   }
   return null;
 }
@@ -851,11 +992,13 @@ export function createWorkout(
   date: string,
   intro: boolean,
   history: RecordEntry[],
+  planSessionId?: string,
 ): Workout {
   return workoutSchema.parse({
     kind: "workout",
     date,
     routineId: routine.id,
+    ...(planSessionId ? { planSessionId } : {}),
     name: routine.name,
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -1297,7 +1440,16 @@ export function trainingRecords(records: RecordEntry[]): RecordEntry[] {
     if (record.data.kind !== "workout" || !corrections.has(record.id))
       return [record];
     const replacement = corrections.get(record.id);
-    return replacement ? [{ ...record, data: replacement }] : [];
+    if (!replacement) return [];
+    return [
+      {
+        ...record,
+        data:
+          replacement.planSessionId && replacement.date !== record.data.date
+            ? { ...replacement, planSessionId: undefined }
+            : replacement,
+      },
+    ];
   });
 }
 
@@ -1319,6 +1471,7 @@ const prescriptionKeys = [
 export function correctionProblem(original: Workout, replacement: Workout) {
   const sameSession =
     replacement.routineId === original.routineId &&
+    replacement.planSessionId === original.planSessionId &&
     replacement.name === original.name &&
     replacement.startedAt === original.startedAt &&
     replacement.finishedAt === original.finishedAt &&

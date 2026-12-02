@@ -16,18 +16,26 @@ import {
   effectivePrescription,
   formatDate,
   formatShortDate,
+  maximumExtraSessions,
+  multipleSessionsContract,
   mondayOf,
   nextSession,
+  regularSessionId,
   sessionMinutes,
+  settingsId,
   totals,
 } from "@bent/fitness-contracts/domain";
 import type { RecordEntry } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration } from "@bent/fitness-contracts/timing";
 import { weeklySummary } from "@bent/fitness-contracts/progress";
 import {
+  dayCards,
   dayInfo,
+  extraSessionLocked,
   planProgress,
   recordedText,
+  saveExtraSession,
+  sessionCopy,
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
@@ -53,6 +61,7 @@ export function WeekScreen() {
   const monday = mondayOf(date);
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
+  const visible = dayCards(info, date, workout.active?.data);
   return (
     <section className="week-screen" data-feedback-private data-feedback-redact>
       <header className="page-head">
@@ -90,7 +99,20 @@ export function WeekScreen() {
         </div>
       </div>
       <div className="week-main">
-        <DayPanel day={date} info={info} workout={workout} />
+        {date >= today && sync.storedContract >= multipleSessionsContract && (
+          <AddSession key={date} day={date} />
+        )}
+        {workout.active && <ResumePanel record={workout.active} />}
+        {visible.map((card, index) => (
+          <DayPanel
+            key={card.plan.id ?? "day"}
+            day={date}
+            info={card}
+            recorded={index === 0 ? recordedText(info, date, today) : null}
+            showExercises={info.sessions.length <= 1}
+            workout={workout}
+          />
+        ))}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
     </section>
@@ -137,7 +159,10 @@ function WeekBoard({ monday }: { monday: string }) {
         {Array.from({ length: 7 }, (_, index) => {
           const day = addDays(monday, index);
           const info = dayInfo(settings, activity, day, today);
-          const [kind, detail] = boardLabel(info.plan.type, info.name);
+          const multiple = info.sessions.length > 1;
+          const [kind, detail] = multiple
+            ? [info.name, ""]
+            : boardLabel(info.plan.type, info.name);
           const weekday = formatShortDate(day).split(" ")[0];
           return (
             <li key={day}>
@@ -156,15 +181,24 @@ function WeekBoard({ monday }: { monday: string }) {
                 <span className="day-name">{weekday}</span>
                 <span className="day-number">{Number(day.slice(8))}</span>
                 <span
-                  className={`day-kind${info.plan.type === "run" || detail ? " has-icon" : ""}`}
+                  className={`day-kind${!multiple && (info.plan.type === "run" || detail) ? " has-icon" : ""}`}
                 >
-                  {info.plan.type !== "rest" && (
+                  {!multiple && info.plan.type !== "rest" && (
                     <Icon
                       name={info.plan.type === "run" ? "run" : "exercises"}
                       size={16}
                     />
                   )}
-                  <span className="kind-word">{kind}</span>
+                  <span
+                    className={multiple ? "day-session-label" : "kind-word"}
+                  >
+                    {kind}
+                  </span>
+                  {multiple && (
+                    <span className="day-session-count">
+                      {info.sessions.length}×
+                    </span>
+                  )}
                   {detail && <b>{detail}</b>}
                 </span>
                 <i className={`mark state-${info.state}`}>
@@ -225,24 +259,55 @@ function ResumePanel({ record }: { record: RecordEntry }) {
 function DayPanel({
   day,
   info,
+  recorded,
+  showExercises,
   workout: { start, starting, active },
 }: {
   day: string;
-  info: ReturnType<typeof dayInfo>;
+  info: ReturnType<typeof dayCards>[number];
+  recorded: string | null;
+  showExercises: boolean;
   workout: ReturnType<typeof useStartWorkout>;
 }) {
   const { sync, settings, today } = useAccount();
   const { plan } = info;
+  const linkedId =
+    plan.id ??
+    (sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
-  const recorded = recordedText(info, day, today);
+  const [error, setError] = useState("");
+  const canRemove =
+    plan.id &&
+    day >= today &&
+    !done &&
+    !extraSessionLocked(settings, day, sync.records, plan.id);
+  function remove(id: string) {
+    const latest = sync.latest(settingsId);
+    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
+    const result = saveExtraSession(latest.data, day, today, sync.records, {
+      id,
+      run: null,
+    });
+    if ("error" in result) setError(result.error);
+    else if (!sync.put(result.settings, settingsId, latest.revision))
+      setError(sessionCopy.failed);
+  }
   const results = (
     <Button
       className="bent-button bent-button--outline"
-      render={<Link to="/history" search={dateSearch(day, today)} />}
+      render={
+        <Link
+          to="/history"
+          search={dateSearch(day, today)}
+          hash={info.resultId ? `result-${info.resultId}` : undefined}
+        />
+      }
     >
       View results
     </Button>
@@ -260,6 +325,7 @@ function DayPanel({
               search={{
                 ...dateSearch(following.date, today),
                 routineId: following.plan.routine.id,
+                sessionId: following.plan.id,
               }}
             />
           }
@@ -269,7 +335,15 @@ function DayPanel({
       ) : (
         <Button
           aria-label={`${sessionName(following.plan)}, next on ${formatDate(following.date)}`}
-          render={<Link to="/run" search={dateSearch(following.date, today)} />}
+          render={
+            <Link
+              to="/run"
+              search={{
+                ...dateSearch(following.date, today),
+                sessionId: following.plan.id,
+              }}
+            />
+          }
         >
           {sessionName(following.plan)}
         </Button>
@@ -278,135 +352,151 @@ function DayPanel({
   );
   return (
     <>
-      {active ? (
-        <ResumePanel record={active} />
-      ) : (
-        <article className={`now-panel state-${info.state}`}>
-          <p className="now-label">
-            {label} <span className="status-pill">{info.status}</span>
-          </p>
-          <h2>{info.name}</h2>
-          {done ? null : routine ? (
-            <>
-              <p className="now-meta">
-                <span>About {sessionMinutes(routine, plan.intro)} min</span>
-                <span>{routine.exercises.length} exercises</span>
-                <span>
-                  {plan.intro ? "Introduction · up to 2 sets" : "Full sets"}
-                </span>
-              </p>
-              <div className="now-actions">
-                {day === today && (
-                  <Button
-                    className="bent-button bent-button--primary"
-                    disabled={starting}
-                    onClick={() => start(routine, today)}
-                  >
-                    {starting ? "Opening workout…" : "Start workout"}
-                  </Button>
-                )}
+      <article className={`now-panel state-${info.state}`}>
+        <p className="now-label">
+          {label} <span className="status-pill">{info.status}</span>
+        </p>
+        <h2>{info.name}</h2>
+        {done ? null : routine ? (
+          <>
+            <p className="now-meta">
+              <span>About {sessionMinutes(routine, plan.intro)} min</span>
+              <span>{routine.exercises.length} exercises</span>
+              <span>
+                {plan.intro ? "Introduction · up to 2 sets" : "Full sets"}
+              </span>
+            </p>
+            <div className="now-actions">
+              {day === today && (
                 <Button
-                  className={`bent-button ${day === today ? "bent-button--outline" : "bent-button--primary"}`}
-                  render={
-                    <Link
-                      to="/plan"
-                      search={{
-                        ...dateSearch(day, today),
-                        routineId: routine.id,
-                      }}
-                    />
-                  }
+                  className="bent-button bent-button--primary"
+                  disabled={starting || Boolean(active)}
+                  onClick={() => start(routine, today, linkedId)}
                 >
-                  View workout plan
+                  {starting ? "Opening workout…" : "Start workout"}
                 </Button>
-              </div>
-              {day < today && (
-                <p className="now-note">
-                  Not recorded. Open the plan to log it for this date or do it
-                  today.
-                </p>
               )}
-            </>
-          ) : plan.type === "run" ? (
-            (() => {
-              const timeline = plan.run ? runTimeline(plan.run) : undefined;
-              const stats = timeline ? formatRunSummaryStats(timeline) : "";
-              return (
-                <>
-                  {timeline ? (
-                    <div className="day-run-preview">
-                      {stats && <p className="now-meta">{stats}</p>}
-                      <RunTimelineBar
-                        timeline={timeline}
-                        size="compact"
-                        showFormula
-                      />
-                    </div>
-                  ) : (
-                    <p>{runCopy.easy}</p>
-                  )}
-                  <div className="now-actions">
-                    <Button
-                      className="bent-button bent-button--primary"
-                      render={
-                        <Link to="/run" search={dateSearch(day, today)} />
-                      }
-                    >
-                      {plan.run ||
-                      day > today ||
-                      (day === today && sync.storedContract >= runningContract)
-                        ? "View run plan"
-                        : "Record run"}
-                    </Button>
-                  </div>
-                </>
-              );
-            })()
-          ) : (
-            <>
-              <p>
-                {upcoming
-                  ? "A recovery day. Light walking is fine."
-                  : "No training days are scheduled. Choose days in Repeating week."}
+              <Button
+                className={`bent-button ${day === today ? "bent-button--outline" : "bent-button--primary"}`}
+                render={
+                  <Link
+                    to="/plan"
+                    search={{
+                      ...dateSearch(day, today),
+                      routineId: routine.id,
+                      sessionId: plan.id,
+                    }}
+                  />
+                }
+              >
+                View workout plan
+              </Button>
+            </div>
+            {day < today && (
+              <p className="now-note">
+                Not recorded. Open the plan to log it for this date or do it
+                today.
               </p>
-              {day >= today && sync.storedContract >= runningContract && (
+            )}
+          </>
+        ) : plan.type === "run" ? (
+          (() => {
+            const timeline = plan.run ? runTimeline(plan.run) : undefined;
+            const stats = timeline ? formatRunSummaryStats(timeline) : "";
+            return (
+              <>
+                {timeline ? (
+                  <div className="day-run-preview">
+                    {stats && <p className="now-meta">{stats}</p>}
+                    <RunTimelineBar
+                      timeline={timeline}
+                      size="compact"
+                      showFormula
+                    />
+                  </div>
+                ) : (
+                  <p>{runCopy.easy}</p>
+                )}
                 <div className="now-actions">
                   <Button
-                    appearance="outline"
+                    className="bent-button bent-button--primary"
                     render={
                       <Link
                         to="/run"
-                        search={{ ...dateSearch(day, today), editPlan: true }}
+                        search={{
+                          ...dateSearch(day, today),
+                          sessionId: plan.id,
+                        }}
                       />
                     }
                   >
-                    {runCopy.schedule}
+                    {plan.run ||
+                    day > today ||
+                    (day === today && sync.storedContract >= runningContract)
+                      ? "View run plan"
+                      : "Record run"}
                   </Button>
                 </div>
-              )}
-              {next}
-              {day <= today && (
-                <div className="now-actions">
-                  <Button
-                    className="bent-button bent-button--outline"
-                    render={<Link to="/run" search={dateSearch(day, today)} />}
-                  >
-                    Record an unscheduled run
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-          {recorded && (
-            <>
-              <p>{recorded}</p>
-              <div className="now-actions">{results}</div>
-              {done && next}
-            </>
-          )}
-        </article>
-      )}
-      {routine && !done && (
+              </>
+            );
+          })()
+        ) : (
+          <>
+            <p>
+              {upcoming
+                ? "A recovery day. Light walking is fine."
+                : "No training days are scheduled. Choose days in Repeating week."}
+            </p>
+            {day >= today && sync.storedContract >= runningContract && (
+              <div className="now-actions">
+                <Button
+                  appearance="outline"
+                  render={
+                    <Link
+                      to="/run"
+                      search={{ ...dateSearch(day, today), editPlan: true }}
+                    />
+                  }
+                >
+                  {runCopy.schedule}
+                </Button>
+              </div>
+            )}
+            {next}
+            {day <= today && (
+              <div className="now-actions">
+                <Button
+                  className="bent-button bent-button--outline"
+                  render={<Link to="/run" search={dateSearch(day, today)} />}
+                >
+                  Record an unscheduled run
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+        {(recorded || done) && (
+          <>
+            {recorded && <p>{recorded}</p>}
+            <div className="now-actions">{results}</div>
+            {done && next}
+          </>
+        )}
+        {canRemove && plan.id && (
+          <div className="now-actions">
+            <Button
+              appearance="outline"
+              onClick={() => {
+                if (plan.id) remove(plan.id);
+              }}
+            >
+              {sessionCopy.remove}
+            </Button>
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </article>
+      {showExercises && routine && !done && (
         <section className="agenda" aria-label={`${routine.name} exercises`}>
           <h2 className="section-label">{routine.name} exercises</h2>
           <ol className="agenda-list">
@@ -434,8 +524,90 @@ function DayPanel({
   );
 }
 
+function AddSession({ day }: { day: string }) {
+  const { settings, sync, today } = useAccount();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const full =
+    (settings.extraSessions?.[day]?.length ?? 0) >= maximumExtraSessions;
+  function add(routine?: (typeof settings.routines)[number]) {
+    const latest = sync.latest(settingsId);
+    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
+    const current =
+      routine && latest.data.routines.find(({ id }) => id === routine.id);
+    if (routine && !current) return setError(sessionCopy.unavailable);
+    const id = crypto.randomUUID();
+    const result = saveExtraSession(latest.data, day, today, sync.records, {
+      add: current
+        ? { id, type: "strength", routine: current }
+        : { id, type: "run" },
+    });
+    if ("error" in result) setError(result.error);
+    else if (!sync.put(result.settings, settingsId, latest.revision))
+      setError(sessionCopy.failed);
+    else {
+      setOpen(false);
+      setError("");
+    }
+  }
+  return (
+    <div className="day-session-actions">
+      <Button
+        appearance="outline"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {sessionCopy.add}
+      </Button>
+      {open && (
+        <section className="card form-grid" aria-label={sessionCopy.add}>
+          {full ? (
+            <p>{sessionCopy.limit}</p>
+          ) : (
+            <>
+              <h2>{sessionCopy.addStrength}</h2>
+              <div className="now-actions">
+                {settings.routines.map((routine) => (
+                  <Button
+                    key={routine.id}
+                    appearance="outline"
+                    onClick={() => add(routine)}
+                  >
+                    {routine.name}
+                  </Button>
+                ))}
+              </div>
+              <div className="now-actions">
+                <Button appearance="outline" onClick={() => add()}>
+                  {sessionCopy.addRun}
+                </Button>
+                <Button
+                  appearance="outline"
+                  render={
+                    <Link
+                      to="/run"
+                      search={{ ...dateSearch(day, today), addSession: true }}
+                    />
+                  }
+                >
+                  {sessionCopy.addStructuredRun}
+                </Button>
+              </div>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** A check once the week's plan is met, otherwise a bar of the sessions done. */
-function PlanProgress({ value }: { value: { done: number; planned: number } }) {
+function PlanProgress({
+  value,
+}: {
+  value: { done: number; planned: number; plannedDone?: number };
+}) {
   const progress = planProgress(value);
   if (!progress) return null;
   return progress.met ? (
@@ -472,7 +644,8 @@ function WeekTotals({
           <div key={name}>
             <dt>{name}</dt>
             <dd>
-              <strong>{value.done}</strong> of {value.planned} planned
+              <strong>{value.plannedDone ?? value.done}</strong> of{" "}
+              {value.planned} planned
               <PlanProgress value={value} />
             </dd>
           </div>

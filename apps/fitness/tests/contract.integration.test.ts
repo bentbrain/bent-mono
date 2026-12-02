@@ -28,8 +28,13 @@ const {
 } = await import("../src/server/store");
 const { browserExport, exportResponse } = await import("../src/server/export");
 const { pageOutdatedMessage } = await import("../src/page-outdated");
-const { lockBusy, nextSteps, raiseStored, runRaise } =
-  await import("../scripts/contract-raise");
+const {
+  lockBusy,
+  nextSteps,
+  raiseStored,
+  requireCurrentReleaseMain,
+  runRaise,
+} = await import("../scripts/contract-raise");
 const { contractGuardState, guardedTables } =
   await import("../src/server/tables");
 const { defaultSettings, settingsId } =
@@ -51,7 +56,7 @@ const renamingSchema = new URL(
   "./fixtures/main-455732b4/schema.sql",
   import.meta.url,
 );
-const { migrate } = await import("../scripts/migrate");
+const { migrate, migrateProduction } = await import("../scripts/migrate");
 /** The write guard's refusal of code that declares contract 4, or none. */
 const guarded = /Fitness stores records contract 5, and this code declares 4/;
 
@@ -164,7 +169,7 @@ test.skipIf(!configured)(
   "a deployment refuses records when Fitness stores a newer contract than it understands",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
-    await storeContractForTests(7);
+    await storeContractForTests(8);
     await expect(minimumAppContract()).rejects.toThrow(ContractAhead);
     // Pages and builds of every contract are asked to reload or update.
     for (const reader of [4, 5, 6])
@@ -215,6 +220,19 @@ test.skipIf(!configured)(
         change(0, defaultSettings("2026-11-01", timezone)),
       );
       expect((await loadRecords(owner)).map((r) => r.id)).toEqual([settingsId]);
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await applySchema(database());
+    }
+    expect((await handleContractStatus()).status).toBe(200);
+  },
+);
+
+test.skipIf(!configured)(
+  "/api/contract requires the Health sample session tag migration before release",
+  async () => {
+    await database()`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
+    try {
       expect((await handleContractStatus()).status).toBe(503);
     } finally {
       await applySchema(database());
@@ -771,7 +789,7 @@ test.skipIf(!configured)(
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
     expect((await browserExport(owner)).status).toBe(200);
     try {
-      await storeContractForTests(7);
+      await storeContractForTests(8);
       const newer = await browserExport(owner);
       expect(newer.status).toBe(409);
       expect(newer.headers.get("cache-control")).toBe("no-store");
@@ -987,6 +1005,7 @@ async function raiseWith(
   answer: (call: number) => Promise<Response>,
   options: {
     gh?: (path: string, raw?: boolean) => Promise<string>;
+    beforeCommit?: () => Promise<void>;
     sql?: ReturnType<typeof database>;
     retry?: {
       attempts?: number;
@@ -1003,6 +1022,7 @@ async function raiseWith(
     {
       get: () => answer(++calls),
       gh: options.gh ?? ghFor5(),
+      beforeCommit: options.beforeCommit,
       retry: options.retry,
     },
     (line) => void lines.push(line),
@@ -1071,6 +1091,81 @@ const range = async (
     schema: suiteSchema(),
     ...extra,
   });
+
+test.skipIf(!configured)(
+  "production migration verifies the live database, schema and current main before committing",
+  async () => {
+    const sql = database();
+    const pool = new Pool(sql);
+    const deployment = "dpl_fitnessProduction";
+    const previousNonce = await storedNonce();
+    await sql`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
+    try {
+      await expect(
+        migrateProduction(pool, () =>
+          range(6, 4, crypto.randomUUID(), { deployment }),
+        ),
+      ).rejects.toThrow(
+        "Fitness production reports a different database, schema or stored contract.",
+      );
+      expect(await storedNonce()).toBe(previousNonce);
+      await expect(
+        migrateProduction(pool, () =>
+          range(6, 4, undefined, { deployment, nonce: previousNonce }),
+        ),
+      ).rejects.toThrow(
+        "Fitness production did not confirm this database's migration check value.",
+      );
+      expect((await handleContractStatus()).status).toBe(503);
+      const sample = () => range(6, 4, undefined, { deployment });
+      await expect(
+        migrateProduction(pool, sample, () =>
+          requireCurrentReleaseMain(sha("a"), async () =>
+            JSON.stringify({ object: { sha: sha("b") } }),
+          ),
+        ),
+      ).rejects.toThrow("The release source is no longer current main.");
+      expect((await handleContractStatus()).status).toBe(503);
+      await sql`ALTER TABLE fitness_health_samples ADD COLUMN plan_session_id text`;
+      await expect(migrateProduction(pool, sample)).rejects.toThrow(
+        "Fitness's Health sample session column must allow a UUID or null.",
+      );
+      expect((await handleContractStatus()).status).toBe(503);
+      await sql`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
+      await migrateProduction(pool, (url) => {
+        expect(url).toBe(contractUrl);
+        return range(6, 4, undefined, { deployment });
+      });
+      expect((await handleContractStatus()).status).toBe(200);
+      expect(await storedNumber()).toBe(4);
+    } finally {
+      await sql`ALTER TABLE fitness_health_samples DROP COLUMN IF EXISTS plan_session_id`;
+      await applySchema(sql);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "a release whose main SHA advanced rolls back the contract raise",
+  async () => {
+    let checked = false;
+    const result = await raiseWith(raiseArgs(), real, {
+      beforeCommit: () =>
+        requireCurrentReleaseMain(sha("a"), async (path) => {
+          expect(path).toBe("repos/bentbrain/bent-mono/git/ref/heads/main");
+          checked = true;
+          return JSON.stringify({ object: { sha: sha("b") } });
+        }),
+    });
+    expect(checked).toBe(true);
+    expect(result.code).toBe(1);
+    expect(result.lines).toContain(
+      "The release source is no longer current main. The database operation was rolled back.",
+    );
+    expect(await storedNumber()).toBe(4);
+  },
+);
+
 /** The facts every run ends with: two reads of the stored contract around one sample. */
 const ending = (
   stored: number,
@@ -1126,6 +1221,7 @@ test.skipIf(!configured)(
             revision: 1,
             distanceKm: null,
             minutes: null,
+            planSessionId: null,
           },
         ]);
       });
@@ -1667,21 +1763,21 @@ test.skipIf(!configured)(
   "a deployment that understands an earlier contract than the stored one answers 503",
   async () => {
     // As after a later raise this deployment doesn't understand.
-    await storeContractForTests(7);
+    await storeContractForTests(8);
     const reply = await handleContractStatus();
     expect(reply.status).toBe(503);
     expect(await reply.json()).toEqual({
       error:
         "This deployment doesn't understand the records contract Fitness stores.",
     });
-    const result = await raiseWith(raiseArgs("7"), real);
+    const result = await raiseWith(raiseArgs("8"), real);
     expect(result).toEqual({
       code: 1,
       calls: 1,
       lines: [
-        "Fitness stores records contract 7.",
+        "Fitness stores records contract 8.",
         "The stored contract is unchanged.",
-        ...ending(7, `${contractUrl} answered 503.`),
+        ...ending(8, `${contractUrl} answered 503.`),
       ],
     });
   },
