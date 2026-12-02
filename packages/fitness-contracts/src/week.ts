@@ -317,6 +317,7 @@ function changedExtras(
 
 /** Which days would gain or lose sessions in a reorganisation. */
 export function movedWeekDays(before: Settings, after: Settings) {
+  if (removedRegularSessionDate(before, after)) return [];
   const {
     dayPlans: beforeDays,
     extraSessions: beforeExtras,
@@ -570,16 +571,82 @@ export function planWeek(
 
 export const sessionCopy = {
   add: "Add session",
+  edit: "Edit sessions",
   addRun: "Add easy run",
   addStrength: "Add a strength workout",
   addStructuredRun: "Add a structured run",
-  remove: "Remove planned session",
+  remove: (name: string) => `Remove ${name}`,
   unavailable: "This planned session is no longer available.",
-  limit: `Add up to ${maximumExtraSessions} extra sessions to a date.`,
+  limit: "This date has reached its session limit.",
   past: "Choose today or an upcoming day.",
   started: "This session has already been started or recorded.",
   failed: "The plan could not be saved. Check sync and try again.",
 };
+
+/** Recognises a single-date removal so it can be checked against that session's activity. */
+export function removedRegularSessionDate(before: Settings, after: Settings) {
+  const { dayPlans: previous, ...beforeSettings } = before;
+  const { dayPlans: next, ...afterSettings } = after;
+  if (!next) return undefined;
+  const dates = new Set([...Object.keys(previous ?? {}), ...Object.keys(next)]);
+  const changed = [...dates].filter(
+    (date) => !sameData(previous?.[date], next[date]),
+  );
+  const date = changed[0];
+  if (
+    changed.length === 1 &&
+    date &&
+    sameData(next[date], { type: "rest", routine: null }) &&
+    scheduled(before, date).type !== "rest" &&
+    sameData(beforeSettings, afterSettings)
+  )
+    return date;
+  return undefined;
+}
+
+export function removableDaySessions(
+  settings: Settings,
+  date: string,
+  today: string,
+  records: RecordEntry[],
+) {
+  if (date < today) return [];
+  return dayInfo(
+    settings,
+    completedActivity(records),
+    date,
+    today,
+  ).sessions.flatMap(({ plan, name }) => {
+    const id = plan.id ?? regularSessionId;
+    return extraSessionLocked(settings, date, records, id)
+      ? []
+      : [{ id, name }];
+  });
+}
+
+/** Removes one scheduled occurrence from its date. */
+export function removeDaySession(
+  settings: Settings,
+  date: string,
+  today: string,
+  records: RecordEntry[],
+  id: string,
+): ReturnType<typeof saveExtraSession> {
+  if (id !== regularSessionId)
+    return saveExtraSession(settings, date, today, records, { id, run: null });
+  if (date < today) return { error: sessionCopy.past };
+  if (scheduled(settings, date).type === "rest")
+    return { error: sessionCopy.unavailable };
+  if (extraSessionLocked(settings, date, records, id))
+    return { error: sessionCopy.started };
+  const parsed = settingsSchema.safeParse({
+    ...settings,
+    dayPlans: { ...settings.dayPlans, [date]: { type: "rest", routine: null } },
+  });
+  return parsed.success
+    ? { settings: parsed.data }
+    : { error: parsed.error.issues[0]?.message ?? sessionCopy.failed };
+}
 
 /** Add, edit or remove one dated session, leaving the repeating plan in place. */
 export function saveExtraSession(
@@ -630,18 +697,22 @@ export function extraSessionLocked(
   records: RecordEntry[],
   id: string,
 ) {
+  const regular = id === regularSessionId;
   return (
     records.some(
       ({ data }) =>
         data.kind === "workout" &&
         data.date === day &&
         !data.finishedAt &&
-        data.planSessionId === id,
+        (data.planSessionId === id ||
+          (regular &&
+            !data.planSessionId &&
+            scheduled(settings, day).type === "strength")),
     ) ||
     sessionResults(
       scheduledSessions(settings, day),
       completedActivity(records).get(day),
-    ).has(id)
+    ).has(regular ? undefined : id)
   );
 }
 

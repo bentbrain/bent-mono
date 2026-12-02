@@ -10,10 +10,11 @@ import {
   defaultSettings,
   localDate,
   mondayOf,
+  regularSessionId,
   reorganiseDays,
   settingsId,
 } from "@bent/fitness-contracts/domain";
-import { resetWeek } from "@bent/fitness-contracts/week";
+import { removeDaySession, resetWeek } from "@bent/fitness-contracts/week";
 import type {
   Mutation,
   Settings,
@@ -141,6 +142,31 @@ test.skipIf(!configured)(
       await expect(save(ownerB, null, correctionId, 1)).rejects.toThrow(
         "already has a result",
       );
+
+      const sameDay: Settings = {
+        ...planned,
+        dayPlans: { [date]: { type: "strength", routine } },
+      };
+      const removed = removeDaySession(
+        sameDay,
+        date,
+        date,
+        [],
+        regularSessionId,
+      );
+      if ("error" in removed) throw Error(removed.error);
+
+      await save(ownerC, sameDay, settingsId);
+      await save(ownerC, { ...run, planSessionId: runSessionId });
+      expect((await save(ownerC, removed.settings, settingsId, 1)).status).toBe(
+        "saved",
+      );
+
+      await save(ownerD, sameDay, settingsId);
+      await save(ownerD, { ...draft, planSessionId: regularSessionId });
+      await expect(
+        save(ownerD, removed.settings, settingsId, 1),
+      ).rejects.toThrow("already been started or recorded");
     } finally {
       await isolated.drop();
       setDatabaseForTests(normal);

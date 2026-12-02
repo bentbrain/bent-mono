@@ -4,6 +4,7 @@ import {
   createWorkout,
   defaultSettings,
   nextSession,
+  regularSessionId,
   scheduledSessions,
   settingsSchema,
 } from "../src/domain";
@@ -23,7 +24,10 @@ import {
   movableDays,
   planProgress,
   planWeek,
+  movedWeekDays,
   recordedText,
+  removableDaySessions,
+  removeDaySession,
   reorderPreview,
   reorderWeek,
   resetWeek,
@@ -93,6 +97,42 @@ describe("additional sessions on a date", () => {
     ...settings,
     extraSessions: { [monday]: [strength, easy, secondRun] },
   };
+
+  test("day editing lets either unstarted session be removed from the date", () => {
+    const initial = { ...settings, extraSessions: { [monday]: [easy] } };
+    expect(removableDaySessions(initial, monday, monday, [])).toEqual([
+      { id: regularSessionId, name: routineA.name },
+      { id: easy.id, name: "Easy run" },
+    ]);
+    const records = [record({ ...run(monday), planSessionId: easy.id })];
+    expect(removableDaySessions(initial, monday, monday, records)).toEqual([
+      { id: regularSessionId, name: routineA.name },
+    ]);
+    const removed = removeDaySession(
+      initial,
+      monday,
+      monday,
+      records,
+      regularSessionId,
+    );
+    if ("error" in removed) throw Error(removed.error);
+    expect(
+      scheduledSessions(removed.settings, monday).map(({ id }) => id),
+    ).toEqual([easy.id]);
+    expect(scheduledSessions(removed.settings, "2026-11-30")).toEqual(
+      scheduledSessions(initial, "2026-11-30"),
+    );
+    expect(movedWeekDays(initial, removed.settings)).toEqual([]);
+    expect(
+      removeDaySession(
+        initial,
+        monday,
+        monday,
+        [record(finishedWorkout(monday))],
+        regularSessionId,
+      ),
+    ).toHaveProperty("error");
+  });
 
   test("counts duplicate types, linking each result to just the selected session", () => {
     const records = [

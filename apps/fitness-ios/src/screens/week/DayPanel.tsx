@@ -1,7 +1,6 @@
 import { formatRunSummaryStats, runCopy, runningContract, runTimeline } from "@bent/fitness-contracts/running";
-import { extraSessionLocked, saveExtraSession, sessionCopy, sessionName } from "@bent/fitness-contracts/week";
+import { sessionName } from "@bent/fitness-contracts/week";
 import type { dayCards } from "@bent/fitness-contracts/week";
-import { useState } from "react";
 import { View } from "react-native";
 import {
   effectivePrescription,
@@ -10,11 +9,10 @@ import {
   nextSession,
   regularSessionId,
   sessionMinutes,
-  settingsId,
 } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
-import { Badge, Card, Notice } from "../../ui/Layout";
+import { Badge, Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { historyResultParams } from "../progress/history";
@@ -55,15 +53,6 @@ export function DayPanel({
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
-  const [error, setError] = useState("");
-  const canRemove = plan.id && day >= today && !done && !extraSessionLocked(settings, day, sync.records, plan.id);
-  function remove(id: string) {
-    const latest = sync.latest(settingsId);
-    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
-    const result = saveExtraSession(latest.data, day, today, sync.getRecords(), { id, run: null });
-    if ("error" in result) setError(result.error);
-    else if (!sync.put(result.settings, settingsId, latest.revision)) setError(sessionCopy.failed);
-  }
 
   const openHistory = () => {
     setDate(day);
@@ -235,16 +224,6 @@ export function DayPanel({
             {done ? next : null}
           </>
         ) : null}
-        {canRemove && plan.id ? (
-          <Button
-            label={sessionCopy.remove}
-            tone="secondary"
-            onPress={() => {
-              if (plan.id) remove(plan.id);
-            }}
-          />
-        ) : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
       {showExercises && routine && !done ? (
         <ListSection title={`${routine.name} exercises`} testID="day-exercises">

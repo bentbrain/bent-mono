@@ -31,9 +31,10 @@ import { weeklySummary } from "@bent/fitness-contracts/progress";
 import {
   dayCards,
   dayInfo,
-  extraSessionLocked,
   planProgress,
   recordedText,
+  removableDaySessions,
+  removeDaySession,
   saveExtraSession,
   sessionCopy,
 } from "@bent/fitness-contracts/week";
@@ -100,7 +101,7 @@ export function WeekScreen() {
       </div>
       <div className="week-main">
         {date >= today && sync.storedContract >= multipleSessionsContract && (
-          <AddSession key={date} day={date} />
+          <SessionActions key={date} day={date} />
         )}
         {workout.active && <ResumePanel record={workout.active} />}
         {visible.map((card, index) => (
@@ -281,23 +282,6 @@ function DayPanel({
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
-  const [error, setError] = useState("");
-  const canRemove =
-    plan.id &&
-    day >= today &&
-    !done &&
-    !extraSessionLocked(settings, day, sync.records, plan.id);
-  function remove(id: string) {
-    const latest = sync.latest(settingsId);
-    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
-    const result = saveExtraSession(latest.data, day, today, sync.records, {
-      id,
-      run: null,
-    });
-    if ("error" in result) setError(result.error);
-    else if (!sync.put(result.settings, settingsId, latest.revision))
-      setError(sessionCopy.failed);
-  }
   const results = (
     <Button
       className="bent-button bent-button--outline"
@@ -482,19 +466,6 @@ function DayPanel({
             {done && next}
           </>
         )}
-        {canRemove && plan.id && (
-          <div className="now-actions">
-            <Button
-              appearance="outline"
-              onClick={() => {
-                if (plan.id) remove(plan.id);
-              }}
-            >
-              {sessionCopy.remove}
-            </Button>
-          </div>
-        )}
-        {error && <p role="alert">{error}</p>}
       </article>
       {showExercises && routine && !done && (
         <section className="agenda" aria-label={`${routine.name} exercises`}>
@@ -524,12 +495,26 @@ function DayPanel({
   );
 }
 
-function AddSession({ day }: { day: string }) {
+function SessionActions({ day }: { day: string }) {
   const { settings, sync, today } = useAccount();
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"add" | "edit" | null>(null);
   const [error, setError] = useState("");
+  const removable = removableDaySessions(settings, day, today, sync.records);
   const full =
     (settings.extraSessions?.[day]?.length ?? 0) >= maximumExtraSessions;
+  function toggle(next: "add" | "edit") {
+    setError("");
+    setMode(mode === next ? null : next);
+  }
+  function remove(id: string) {
+    const latest = sync.latest(settingsId);
+    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
+    const result = removeDaySession(latest.data, day, today, sync.records, id);
+    if ("error" in result) setError(result.error);
+    else if (!sync.put(result.settings, settingsId, latest.revision))
+      setError(sessionCopy.failed);
+    else setError("");
+  }
   function add(routine?: (typeof settings.routines)[number]) {
     const latest = sync.latest(settingsId);
     if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
@@ -546,20 +531,43 @@ function AddSession({ day }: { day: string }) {
     else if (!sync.put(result.settings, settingsId, latest.revision))
       setError(sessionCopy.failed);
     else {
-      setOpen(false);
+      setMode(null);
       setError("");
     }
   }
   return (
     <div className="day-session-actions">
-      <Button
-        appearance="outline"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {sessionCopy.add}
-      </Button>
-      {open && (
+      <div className="now-actions">
+        <Button
+          appearance="outline"
+          aria-expanded={mode === "add"}
+          onClick={() => toggle("add")}
+        >
+          {sessionCopy.add}
+        </Button>
+        {removable.length > 0 && (
+          <Button
+            appearance="outline"
+            aria-expanded={mode === "edit"}
+            onClick={() => toggle("edit")}
+          >
+            {sessionCopy.edit}
+          </Button>
+        )}
+      </div>
+      {mode === "edit" && removable.length > 0 && (
+        <section className="card form-grid" aria-label={sessionCopy.edit}>
+          <div className="now-actions">
+            {removable.map(({ id, name }) => (
+              <Button key={id} appearance="outline" onClick={() => remove(id)}>
+                {sessionCopy.remove(name)}
+              </Button>
+            ))}
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </section>
+      )}
+      {mode === "add" && (
         <section className="card form-grid" aria-label={sessionCopy.add}>
           {full ? (
             <p>{sessionCopy.limit}</p>

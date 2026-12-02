@@ -11,6 +11,7 @@ import {
   localDate,
   correctionProblem,
   plannedSession,
+  regularSessionId,
   trainingRecords,
 } from "@bent/fitness-contracts/domain";
 import type {
@@ -34,7 +35,9 @@ import { customMovementSchema } from "@bent/fitness-contracts/custom";
 import type { CustomMovement } from "@bent/fitness-contracts/custom";
 import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import {
+  extraSessionLocked,
   movedWeekDays,
+  removedRegularSessionDate,
   weekActivityConflict,
 } from "@bent/fitness-contracts/week";
 import { z } from "zod";
@@ -1229,13 +1232,18 @@ async function requirePlanWrite(
         },
       ),
     );
-    if (!removed.size) return;
-    const inUse = trainingRecords(await loadRecords(owner, sql)).some(
-      ({ data }) =>
-        (data.kind === "workout" || data.kind === "run") &&
-        data.planSessionId &&
-        removed.get(data.date)?.has(data.planSessionId),
-    );
+    const regularDate = removedRegularSessionDate(previous, next);
+    if (!removed.size && !regularDate) return;
+    const records = await loadRecords(owner, sql);
+    const inUse =
+      (regularDate &&
+        extraSessionLocked(previous, regularDate, records, regularSessionId)) ||
+      trainingRecords(records).some(
+        ({ data }) =>
+          (data.kind === "workout" || data.kind === "run") &&
+          data.planSessionId &&
+          removed.get(data.date)?.has(data.planSessionId),
+      );
     if (inUse)
       throw new StoreRuleError(
         "A planned session has already been started or recorded. Reload your week and try again.",

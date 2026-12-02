@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { View } from "react-native";
 import { maximumExtraSessions, settingsId } from "@bent/fitness-contracts/domain";
 import type { Routine } from "@bent/fitness-contracts/domain";
-import { saveExtraSession, sessionCopy } from "@bent/fitness-contracts/week";
+import { removableDaySessions, removeDaySession, saveExtraSession, sessionCopy } from "@bent/fitness-contracts/week";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { Card, Notice } from "../../ui/Layout";
@@ -9,12 +10,30 @@ import { AppText } from "../../ui/Text";
 import { haptic } from "../../ui/haptics";
 import { useWeekNavigation } from "./navigation";
 
-export function AddSession({ day }: { day: string }) {
+export function SessionActions({ day }: { day: string }) {
   const { settings, sync, today } = useConfiguredAccount();
   const navigation = useWeekNavigation();
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"add" | "edit" | null>(null);
   const [error, setError] = useState("");
   const full = (settings.extraSessions?.[day]?.length ?? 0) >= maximumExtraSessions;
+  const removable = removableDaySessions(settings, day, today, sync.records);
+
+  function toggle(next: "add" | "edit") {
+    setError("");
+    setMode(mode === next ? null : next);
+  }
+
+  function remove(id: string) {
+    const latest = sync.latest(settingsId);
+    if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
+    const result = removeDaySession(latest.data, day, today, sync.getRecords(), id);
+    if ("error" in result) setError(result.error);
+    else if (!sync.put(result.settings, settingsId, latest.revision)) setError(sessionCopy.failed);
+    else {
+      haptic("success");
+      setError("");
+    }
+  }
 
   function add(routine?: Routine) {
     const latest = sync.latest(settingsId);
@@ -29,15 +48,28 @@ export function AddSession({ day }: { day: string }) {
     else if (!sync.put(result.settings, settingsId, latest.revision)) setError(sessionCopy.failed);
     else {
       haptic("success");
-      setOpen(false);
+      setMode(null);
       setError("");
     }
   }
 
   return (
     <>
-      <Button label={sessionCopy.add} tone="secondary" icon="plus" onPress={() => setOpen(!open)} />
-      {open ? (
+      <View className="flex-row flex-wrap gap-2">
+        <Button label={sessionCopy.add} tone="secondary" icon="plus" onPress={() => toggle("add")} />
+        {removable.length > 0 ? (
+          <Button label={sessionCopy.edit} tone="secondary" onPress={() => toggle("edit")} />
+        ) : null}
+      </View>
+      {mode === "edit" && removable.length > 0 ? (
+        <Card>
+          {removable.map(({ id, name }) => (
+            <Button key={id} label={sessionCopy.remove(name)} tone="secondary" onPress={() => remove(id)} />
+          ))}
+          {error ? <Notice tone="danger">{error}</Notice> : null}
+        </Card>
+      ) : null}
+      {mode === "add" ? (
         <Card>
           {full ? (
             <AppText>{sessionCopy.limit}</AppText>
