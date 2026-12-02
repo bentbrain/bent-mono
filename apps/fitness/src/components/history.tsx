@@ -10,6 +10,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { RecordEntry, Workout } from "@bent/fitness-contracts/domain";
 import { useAccount } from "./account-context";
+import { useAgentCheck } from "./agent-hooks";
 import { ConfirmButton, confirmLeave } from "./confirm";
 import { ExerciseList, InputNotices, NotesField } from "./workout";
 import { useWorkoutInputs } from "./workout-inputs";
@@ -34,6 +35,14 @@ declare module "@tanstack/react-router" {
 }
 
 type WorkoutEntry = RecordEntry & { data: Workout };
+const correctionSaveLabel = "Save correction";
+
+function correctionConflictMessage(status: "changed" | "removed") {
+  return status === "changed"
+    ? "This correction changed. Review the saved version before continuing."
+    : "This correction was removed. Save your changes as a new correction to keep them.";
+}
+
 type CorrectionEntry = RecordEntry & {
   data: Extract<RecordEntry["data"], { kind: "workoutCorrection" }>;
 };
@@ -399,6 +408,16 @@ function CorrectionEditor({
   const [draft, setDraft] = useState<Workout>(opened.workout);
   const latest = useRef(draft);
   const [reason, setReason] = useState(opened.reason);
+  const reasonLabel = "Reason for correction";
+  const reasonRequired = "Enter a short reason for the correction.";
+  useAgentCheck(reasonLabel, (action, args) => {
+    if (
+      action === "clear" ||
+      (action === "setValue" &&
+        (typeof args[0] !== "string" || !args[0].trim()))
+    )
+      return reasonRequired;
+  });
   const [date, setDate] = useState(opened.workout.date);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<"changed" | "removed">();
@@ -433,6 +452,11 @@ function CorrectionEditor({
     liveOther,
   );
   const status = derived === "current" ? checked : derived;
+  useAgentCheck(correctionSaveLabel, (action) =>
+    action === "press" && status
+      ? correctionConflictMessage(status)
+      : undefined,
+  );
   const saved =
     liveOther?.data ??
     (live?.data.kind === "workoutCorrection" ? live.data : undefined);
@@ -464,21 +488,18 @@ function CorrectionEditor({
         }
       : undefined;
   }
+  /** Shows and returns why this correction could not be queued. */
   function save(target: OpenedCorrection) {
-    if (!reason.trim()) {
-      setError("Enter a short reason for the correction.");
-      return;
+    function fail(message: string) {
+      setError(message);
+      return message;
     }
-    if (!date || date > today) {
-      setError("Choose today or an earlier date.");
-      return;
-    }
-    if (!inputs.commit({ change: (workout) => ({ ...workout, date }) })) return;
+    if (!reason.trim()) return fail(reasonRequired);
+    if (!date || date > today) return fail("Choose today or an earlier date.");
+    if (!inputs.commit({ change: (workout) => ({ ...workout, date }) }))
+      return inputs.failure();
     const result = correctionReplacement(original.data, latest.current, date);
-    if ("problem" in result) {
-      setError(result.problem);
-      return;
-    }
+    if ("problem" in result) return fail(result.problem);
     const state = correctionStatus(
       target,
       sync.latest(target.id),
@@ -487,7 +508,7 @@ function CorrectionEditor({
     if (state !== "current") {
       setChecked(state);
       setError("");
-      return;
+      return correctionConflictMessage(state);
     }
     if (
       sync.put(
@@ -504,7 +525,7 @@ function CorrectionEditor({
       setClosing(true);
       onClose(`Saved corrected results for ${label}.`);
     } else
-      setError(
+      return fail(
         "This correction could not be saved. Check the message above, then cancel and reopen the workout.",
       );
   }
@@ -553,7 +574,7 @@ function CorrectionEditor({
           onValueChange={setDate}
         />
         <TextField
-          label="Reason for correction"
+          label={reasonLabel}
           value={reason}
           maxLength={160}
           required
@@ -596,9 +617,12 @@ function CorrectionEditor({
         <Button
           appearance="primary"
           disabled={Boolean(status)}
-          onClick={() => save(opened.version)}
+          onClick={(_, details) => {
+            const problem = save(opened.version);
+            if (details.source === "agent" && problem) throw new Error(problem);
+          }}
         >
-          Save correction
+          {correctionSaveLabel}
         </Button>
         <ConfirmButton
           appearance="ghost"
