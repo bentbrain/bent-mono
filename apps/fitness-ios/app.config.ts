@@ -18,6 +18,11 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   platforms: ["ios"],
   ios: {
+    icon: {
+      light: "../../packages/fitness-contracts/assets/ket/icon.png",
+      dark: "../../packages/fitness-contracts/assets/ket/icon-dark.png",
+      tinted: "../../packages/fitness-contracts/assets/ket/icon-tinted.png",
+    },
     bundleIdentifier: settings.bundleIdentifier,
     buildNumber: "1",
     supportsTablet: false,

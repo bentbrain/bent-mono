@@ -27,7 +27,7 @@ export const Route = createRootRoute({
         content:
           "Private tracker for strength sessions, runs, food and bodyweight. Instructions for AI assistants are at /llms.txt.",
       },
-      { name: "theme-color", content: "#0647ff" },
+      { name: "theme-color", content: "#141612" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
     ],
     links: [

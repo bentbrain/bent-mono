@@ -61,6 +61,7 @@ try {
         (expression) => {
           const model = createKetRenderer(gl, expression, {
             random: () => 0.3,
+            appearance: "dark",
           });
           try {
             canvas.clearRect(0, 0, sheet.width, sheet.height);

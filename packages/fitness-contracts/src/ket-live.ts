@@ -6,12 +6,30 @@ import type { KetExpression } from "./ket";
 
 type Graphics = WebGLRenderingContext | WebGL2RenderingContext;
 type Surface = { positions: number[]; indices: number[] };
+export type KetAppearance = "light" | "dark";
 export type KetGeometry = {
   unit: number;
   camera: number[];
   limits: { yaw: number; pitch: number; roll: number; lift: number };
   body: Surface;
   poses: Record<KetExpression, { face: number[][]; blink: number[][] }>;
+};
+
+const PALETTES: Record<
+  KetAppearance,
+  {
+    body: readonly [number, number, number, number];
+    face: readonly [number, number, number, number];
+  }
+> = {
+  light: {
+    body: [20 / 255, 22 / 255, 18 / 255, 1],
+    face: [200 / 255, 245 / 255, 59 / 255, 1],
+  },
+  dark: {
+    body: [200 / 255, 245 / 255, 59 / 255, 1],
+    face: [17 / 255, 19 / 255, 14 / 255, 1],
+  },
 };
 
 const vertexShader = `
@@ -153,13 +171,16 @@ export function createKetRenderer(
     random = Math.random,
     exclusiveContext = false,
     continuous = false,
+    appearance = "light",
   }: {
     geometry?: KetGeometry;
     random?: () => number;
     exclusiveContext?: boolean;
     continuous?: boolean;
+    appearance?: KetAppearance;
   } = {},
 ) {
+  const palette = PALETTES[appearance];
   const program = createProgram(gl);
   const locations = {
     position: gl.getAttribLocation(program, "a_position"),
@@ -267,11 +288,11 @@ export function createKetRenderer(
           Math.cos(roll),
         );
         gl.uniform1f(locations.lift, movement.breath * limits.lift);
-        gl.uniform4f(locations.ink, 6 / 255, 71 / 255, 1, 1);
+        gl.uniform4f(locations.ink, ...palette.body);
         draw(body);
 
         // Depth testing keeps the curved face behind the body wherever it turns away.
-        gl.uniform4f(locations.ink, 1, 1, 1, 1);
+        gl.uniform4f(locations.ink, ...palette.face);
         face.forEach((part, index) => {
           const eye = movement.closure > 0 ? movingLids[index] : undefined;
           if (!eye) {

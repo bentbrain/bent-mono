@@ -185,9 +185,14 @@ function withWatchTarget(config, ketExpressions) {
           images: [{ filename: "AppIcon.png", idiom: "universal", platform: "watchos", size: "1024x1024" }],
         }),
       );
-      fs.copyFileSync(path.join(mod.modRequest.projectRoot, config.icon), path.join(icon, "AppIcon.png"));
-      const artwork = ketExpressions.flatMap((expression) => [`ket-${expression}`, `ket-${expression}-watch`]);
-      for (const name of artwork) {
+      const watchIcon =
+        typeof config.ios?.icon === "object" && config.ios.icon?.dark ? config.ios.icon.dark : config.icon;
+      fs.copyFileSync(path.join(mod.modRequest.projectRoot, watchIcon), path.join(icon, "AppIcon.png"));
+      const artwork = ketExpressions.flatMap((expression) => [
+        { name: `ket-${expression}`, source: `ket-${expression}-dark.png` },
+        { name: `ket-${expression}-watch`, source: `ket-${expression}-watch.png` },
+      ]);
+      for (const { name, source } of artwork) {
         const filename = `${name}.png`;
         const image = path.join(dir, `${name}.imageset`);
         fs.mkdirSync(image, { recursive: true });
@@ -195,7 +200,7 @@ function withWatchTarget(config, ketExpressions) {
           path.join(image, "Contents.json"),
           JSON.stringify({ info, images: [{ filename, idiom: "universal" }] }),
         );
-        fs.copyFileSync(require.resolve(`@bent/fitness-contracts/ket-assets/${filename}`), path.join(image, filename));
+        fs.copyFileSync(require.resolve(`@bent/fitness-contracts/ket-assets/${source}`), path.join(image, filename));
       }
       return mod;
     },

@@ -20,9 +20,11 @@ const sources = [
   "Shared/TodaySnapshot.swift",
 ];
 const ketExpressions = ["default", "nudge", "focus", "rest", "wink", "celebrate"];
-const ketResources = ketExpressions.flatMap(
-  (expression) => [`ket-${expression}.png`, `ket-${expression}-template.png`],
-);
+const ketResources = ketExpressions.flatMap((expression) => [
+  `ket-${expression}.png`,
+  `ket-${expression}-dark.png`,
+  `ket-${expression}-template.png`,
+]);
 const deploymentTarget = "16.4";
 const appGroupsKey = "com.apple.security.application-groups";
 const entitlementsFile = `${targetName}.entitlements`;
