@@ -92,7 +92,10 @@ async function connect(owner: string, access = plan) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "1.0.0" });
   await Promise.all([
-    createFitnessMcpServer(owner, access).connect(serverSide),
+    createFitnessMcpServer(owner, {
+      ...access,
+      connectionId: "test:planner",
+    }).connect(serverSide),
     client.connect(clientSide),
   ]);
   async function invoke(name: string, args: Record<string, unknown>) {

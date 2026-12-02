@@ -116,6 +116,7 @@ export async function saveRecord(
 }
 /** A record rule rejected the change. The message is safe to show. */
 export class StoreRuleError extends Error {}
+export class ConnectionEntryDenied extends StoreRuleError {}
 export class BatchConflict extends Error {
   constructor(readonly current: RecordEntry | null) {
     super("A record changed before this change could be saved.");
@@ -351,15 +352,52 @@ export type HealthChange = AccountChange & {
    */
   holdDeviceKey(key: DeviceKeyClaims): Promise<boolean>;
 };
-function accountChange(sql: TransactionSql, owner: string): AccountChange {
+type AgentWriter = { connectionId: string; read: boolean };
+export const connectionEntryUnavailable =
+  "Use an entry and revision from this connection's latest receipts.";
+export const connectionRemovalUnavailable = `Nothing was removed. ${connectionEntryUnavailable}`;
+
+function accountChange(
+  sql: TransactionSql,
+  owner: string,
+  agent?: AgentWriter,
+): AccountChange {
   return {
     proposals: planProposals(sql, owner),
     records: () => loadRecords(owner, sql),
     contract: async () => (await storedContract(sql)).minimum,
     async save(input) {
-      const outcome = await saveWithin(sql, owner, mutationSchema.parse(input));
+      const request = mutationSchema.parse(input);
+      if (
+        agent &&
+        !agent.read &&
+        request.revision > 0 &&
+        request.id !== settingsId
+      ) {
+        const { records } = await tablesIn(sql);
+        const [owned] = await sql`
+          SELECT 1 FROM ${records}
+          WHERE owner_id=${owner} AND id=${request.id}
+            AND deleted=false AND mcp_connection=${agent.connectionId}`;
+        if (!owned)
+          throw new ConnectionEntryDenied(
+            request.data === null
+              ? connectionRemovalUnavailable
+              : connectionEntryUnavailable,
+          );
+      }
+      const outcome = await saveWithin(sql, owner, request);
       if (outcome.status === "conflict")
         throw new BatchConflict(outcome.current);
+      if (
+        agent &&
+        request.revision === 0 &&
+        outcome.record &&
+        request.id !== settingsId
+      ) {
+        const { records } = await tablesIn(sql);
+        await sql`UPDATE ${records} SET mcp_connection=${agent.connectionId} WHERE owner_id=${owner} AND id=${request.id}`;
+      }
       return outcome.record;
     },
   };
@@ -457,8 +495,13 @@ export async function changeHealth<T>(
  */
 export async function changeOnce(
   owner: string,
-  receipt: { id: string; fingerprint: string },
+  receipt: {
+    id: string;
+    fingerprint: string;
+    legacy?: { id: string; fingerprints: string[] };
+  },
   work: (change: AccountChange) => Promise<object>,
+  agent?: AgentWriter,
 ): Promise<z.infer<typeof storedResult>> {
   return transaction(async (sql) => {
     await lockAccount(sql, owner);
@@ -472,8 +515,20 @@ export async function changeOnce(
         );
       return storedResult.parse(previous.result);
     }
+    if (receipt.legacy) {
+      // Older receipts have no connection. An exact retry must not repeat
+      // the change or return the earlier connection's data.
+      const [accepted] = await sql`
+        SELECT 1 FROM ${t.operations}
+        WHERE owner_id=${owner} AND id=${receipt.legacy.id}
+          AND fingerprint = ANY(${receipt.legacy.fingerprints}::text[])`;
+      if (accepted)
+        throw new StoreRuleError(
+          "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",
+        );
+    }
     const result = storedResult.parse(
-      JSON.parse(JSON.stringify(await work(accountChange(sql, owner)))),
+      JSON.parse(JSON.stringify(await work(accountChange(sql, owner, agent)))),
     );
     await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)})`;
     return result;

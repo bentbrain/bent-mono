@@ -89,11 +89,13 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_records (
   id uuid NOT NULL,
   revision integer NOT NULL CHECK (revision > 0),
   data jsonb,
+  mcp_connection text,
   deleted boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id,id),
   CHECK ((deleted AND data IS NULL) OR (NOT deleted AND data IS NOT NULL))
 );
+ALTER TABLE {{schema}}.fitness_records ADD COLUMN IF NOT EXISTS mcp_connection text;
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_operations (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   id uuid NOT NULL,

@@ -2,6 +2,7 @@ import { applySchema } from "./apply-schema";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { database } from "../src/server/db";
 import { agentAccess } from "../src/server/auth";
@@ -117,11 +118,17 @@ const full: AgentAccess = {
   targets: true,
   plan: false,
 };
-async function connect(owner: string, access = full) {
+async function connect(
+  owner: string,
+  access = full,
+  connectionId = "test:owner",
+) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "1.0.0" });
   await Promise.all([
-    createFitnessMcpServer(owner, access).connect(serverSide),
+    createFitnessMcpServer(owner, { ...access, connectionId }).connect(
+      serverSide,
+    ),
     client.connect(clientSide),
   ]);
   async function invoke(name: string, args: Record<string, unknown>) {
@@ -842,30 +849,37 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "write-only connections receive receipts without other entries",
+  "write-only connections receive their own receipts and change their own entries",
   async () => {
     const owner = await connect(ownerB);
     const date = addDays(today, -5);
-    await owner.call(
-      "fitness_add_meals",
-      {
-        requestId: key(),
-        date,
-        meals: [{ name: "Private dinner", calories: 800, protein: 40 }],
-      },
-      added,
-    );
+    const dinner = (
+      await owner.call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ name: "Private dinner", calories: 800, protein: 40 }],
+        },
+        added,
+      )
+    ).added[0];
+    if (!dinner) throw new Error("Expected a recorded meal.");
     await owner.call(
       "fitness_log_weight",
       { requestId: key(), date, weight: 70, unit: "kg" },
       logged,
     );
-    const writer = await connect(ownerB, {
-      read: false,
-      write: true,
-      targets: false,
-      plan: false,
-    });
+    const writer = await connect(
+      ownerB,
+      {
+        read: false,
+        write: true,
+        targets: false,
+        plan: false,
+      },
+      "test:writer",
+    );
     const request = {
       requestId: key(),
       date,
@@ -891,15 +905,59 @@ test.skipIf(!configured)(
       z.unknown(),
     );
     expect(edit).toEqual({ updated: { id: snack.id, revision: 2 } });
-    const weigh = await writer.call(
+    expect(
+      await writer.failure("fitness_update_meal", {
+        requestId: key(),
+        id: dinner.id,
+        revision: dinner.revision,
+        calories: 500,
+      }),
+    ).toBe(
+      await writer.failure("fitness_update_meal", {
+        requestId: key(),
+        id: key(),
+        revision: dinner.revision,
+        calories: 500,
+      }),
+    );
+    expect(
+      await writer.failure("fitness_delete_entries", {
+        requestId: key(),
+        entries: [{ id: dinner.id, revision: dinner.revision }],
+      }),
+    ).toContain("Nothing was removed");
+    const submission = { requestId: key(), date, weight: 71, unit: "kg" };
+    const occupied = await writer.call(
       "fitness_log_weight",
-      { requestId: key(), date, weight: 71, unit: "kg" },
+      submission,
       z.unknown(),
     );
-    expect(weigh).toEqual({
-      date,
-      weight: expect.objectContaining({ kg: 71 }),
-    });
+    expect(
+      await writer.call("fitness_log_weight", submission, z.unknown()),
+    ).toEqual(occupied);
+    expect(
+      (await owner.call("fitness_get_day", { date }, day)).weight?.kg,
+    ).toBe(70);
+    const ownDate = addDays(date, -1);
+    const weigh = await writer.call(
+      "fitness_log_weight",
+      { requestId: key(), date: ownDate, weight: 71, unit: "kg" },
+      z.unknown(),
+    );
+    const submitted = { status: "submitted", weight: { kg: 71 } };
+    expect(occupied).toEqual({ date, ...submitted });
+    expect(weigh).toEqual({ date: ownDate, ...submitted });
+    expect(
+      (await owner.call("fitness_get_day", { date: ownDate }, day)).weight?.kg,
+    ).toBe(71);
+    await writer.call(
+      "fitness_log_weight",
+      { ...submission, requestId: key(), date: ownDate, weight: 72 },
+      z.unknown(),
+    );
+    expect(
+      (await owner.call("fitness_get_day", { date: ownDate }, day)).weight?.kg,
+    ).toBe(72);
     const removal = await writer.call(
       "fitness_delete_entries",
       { requestId: key(), entries: [{ id: snack.id, revision: 2 }] },
@@ -907,7 +965,7 @@ test.skipIf(!configured)(
     );
     expect(removal).toEqual({ deleted: [{ id: snack.id }] });
 
-    // A full result stored for a reader stays hidden from a writer's retry.
+    // Each connection can use the same request ID for its own write.
     const shared = {
       requestId: key(),
       date,
@@ -915,9 +973,102 @@ test.skipIf(!configured)(
     };
     const full = await owner.call("fitness_add_meals", shared, added);
     expect(full.food.meals.map((m) => m.name)).toContain("Private dinner");
-    const replay = await writer.call("fitness_add_meals", shared, z.unknown());
-    expect(JSON.stringify(replay)).not.toContain("Private dinner");
-    expect(replay).toEqual({ date, added: full.added });
+    const writerResult = await writer.call(
+      "fitness_add_meals",
+      shared,
+      z.object({ date: z.string(), added: z.array(meal) }),
+    );
+    expect(JSON.stringify(writerResult)).not.toContain("Private dinner");
+    expect(writerResult.added[0]?.id).not.toBe(full.added[0]?.id);
+    expect(await writer.call("fitness_add_meals", shared, z.unknown())).toEqual(
+      writerResult,
+    );
+  },
+);
+
+function legacyReceipt(requestId: string, tool: string, input: object) {
+  const digest = createHash("sha256")
+    .update(`fitness-agent:${requestId}`)
+    .digest("hex");
+  return {
+    id: `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`,
+    fingerprint: createHash("sha256")
+      .update(JSON.stringify({ tool, input }))
+      .digest("hex"),
+  };
+}
+
+test.skipIf(!configured)(
+  "an older receipt prevents an exact retry from recording an entry twice",
+  async () => {
+    const requestId = key();
+    const tool = "log_run";
+    const input = { date: addDays(today, -6), minutes: 22, distanceKm: 3 };
+    await changeOnce(
+      ownerC,
+      legacyReceipt(requestId, tool, input),
+      async (change) => {
+        const recorded = await change.save({
+          operationId: key(),
+          id: key(),
+          revision: 0,
+          data: { kind: "run", ...input, notes: "" },
+        });
+        return { full: { run: recorded }, receipt: { run: recorded } };
+      },
+    );
+    const before = await loadRecords(ownerC);
+    const { failure } = await connect(
+      ownerC,
+      { read: false, write: true, targets: false, plan: false },
+      "test:legacy-retry",
+    );
+    expect(await failure("fitness_log_run", { requestId, ...input })).toBe(
+      "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",
+    );
+    expect(await loadRecords(ownerC)).toEqual(before);
+  },
+);
+
+test.skipIf(!configured)(
+  "older saved-meal receipts prevent an exact retry after the grant changes",
+  async () => {
+    for (const legacyRead of [true, false]) {
+      const requestId = key();
+      const tool = legacyRead
+        ? "add_saved_meals"
+        : "add_saved_meals_write_only";
+      const mealInput = { name: "Breakfast", calories: 420, protein: 32 };
+      const input = { savedMeals: [mealInput] };
+      await changeOnce(
+        ownerC,
+        legacyReceipt(requestId, tool, input),
+        async (change) => {
+          const recorded = await change.save({
+            operationId: key(),
+            id: key(),
+            revision: 0,
+            data: { kind: "regular", ...mealInput },
+          });
+          return {
+            full: { added: [recorded] },
+            receipt: { added: [recorded] },
+          };
+        },
+      );
+      const before = await loadRecords(ownerC);
+      const { failure } = await connect(
+        ownerC,
+        { read: !legacyRead, write: true, targets: false, plan: false },
+        "test:legacy-grant-change",
+      );
+      expect(
+        await failure("fitness_add_saved_meals", { requestId, ...input }),
+      ).toBe(
+        "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",
+      );
+      expect(await loadRecords(ownerC)).toEqual(before);
+    }
   },
 );
 

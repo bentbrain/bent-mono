@@ -144,11 +144,17 @@ function bare(token: string, init: RequestInit = {}, path = "/") {
 
 describe("bare API keys", () => {
   test("verify as Clerk reads them, on MCP and the import", async () => {
-    fake.addKey({ secret: "ak_owner" });
+    const key = fake.addKey({ secret: "ak_owner" });
     fake.addKey({ secret: "ak_other", scopes: ["other:scope"] });
     expect(await auth.requireAgentOwner(bare("ak_owner"))).toEqual({
       owner: syntheticOwner.id,
-      access: { read: true, write: true, targets: true, plan: true },
+      access: {
+        read: true,
+        write: true,
+        targets: true,
+        plan: true,
+        connectionId: `api_key:${key.id}`,
+      },
     });
     // Verified, then refused only for its scope, as before.
     const scoped = await handleHealthImport(
@@ -173,7 +179,7 @@ describe("bare API keys", () => {
 describe("MCP", () => {
   test("refuses device keys and keeps other keys' access", async () => {
     deviceKey();
-    fake.addKey({ secret: "ak_owner" });
+    const key = fake.addKey({ secret: "ak_owner" });
     fake.addKey({
       secret: "ak_both",
       scopes: ["fitness:read", "fitness:health:import"],
@@ -186,7 +192,13 @@ describe("MCP", () => {
     ).rejects.toBeInstanceOf(auth.AgentScopeError);
     expect(await auth.requireAgentOwner(bearer("ak_owner"))).toEqual({
       owner: syntheticOwner.id,
-      access: { read: true, write: true, targets: true, plan: true },
+      access: {
+        read: true,
+        write: true,
+        targets: true,
+        plan: true,
+        connectionId: `api_key:${key.id}`,
+      },
     });
     const response = await handleMcp(
       bearer("ak_device", { method: "POST", body: "{}" }),

@@ -242,7 +242,7 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "/api/contract requires the exercise demand migration before release",
+  "/api/contract requires the demand and MCP connection migrations before release",
   async () => {
     const sql = database();
     await sql`ALTER TABLE fitness_plan_proposals RENAME COLUMN custom_exercise_movements TO old_movement_column`;
@@ -256,6 +256,12 @@ test.skipIf(!configured)(
       expect((await handleContractStatus()).status).toBe(503);
     } finally {
       await sql`ALTER TABLE fitness_custom_exercise_demand ENABLE ALWAYS TRIGGER fitness_custom_exercise_demand_movement`;
+    }
+    await sql`ALTER TABLE fitness_records RENAME COLUMN mcp_connection TO old_connection_column`;
+    try {
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE fitness_records RENAME COLUMN old_connection_column TO mcp_connection`;
     }
     expect((await handleContractStatus()).status).toBe(200);
   },

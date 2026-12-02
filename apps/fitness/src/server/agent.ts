@@ -59,12 +59,15 @@ import { mcpResource } from "./config";
 import {
   BatchConflict,
   changeOnce,
+  ConnectionEntryDenied,
+  connectionEntryUnavailable,
+  connectionRemovalUnavailable,
   loadRecords,
   pendingProposal,
   proposalById,
 } from "./store";
 import type { AccountChange } from "./store";
-import type { AgentAccess } from "./auth";
+import type { AgentConnection } from "./auth";
 
 export class AgentError extends Error {}
 
@@ -337,11 +340,9 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown): T {
   );
 }
 
-/** Derives the stored receipt ID from the caller's request ID. */
-function receiptId(requestId: string) {
-  const hex = createHash("sha256")
-    .update("fitness-agent:" + requestId)
-    .digest("hex");
+/** Derives a stored receipt ID from its namespace and request ID. */
+function receiptId(seed: string) {
+  const hex = createHash("sha256").update(seed).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -350,24 +351,43 @@ const outcome = z.object({
   receipt: z.record(z.string(), z.json()),
 });
 /**
- * Runs a write tool once per request ID. A retry with the same input
+ * Runs a write tool once per request ID and connection. A retry with the same input
  * returns the first result instead of saving again. The full result includes
  * the day's other entries and previous values, so only connections with read
  * access see it. Others get a receipt of what they submitted.
  */
 async function once(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   tool: string,
   { requestId, ...input }: { requestId: string },
   work: (change: AccountChange) => Promise<{ full: object; receipt: object }>,
 ) {
-  const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ tool, input }))
-    .digest("hex");
+  const payload = { tool, input };
+  const fingerprint = (value: object) =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  // Earlier saved-meal receipts used a tool name for each read grant.
+  const legacyTools =
+    tool === "add_saved_meals" ? [tool, "add_saved_meals_write_only"] : [tool];
   try {
     const result = outcome.parse(
-      await changeOnce(owner, { id: receiptId(requestId), fingerprint }, work),
+      await changeOnce(
+        owner,
+        {
+          id: receiptId(
+            JSON.stringify(["fitness-agent", access.connectionId, requestId]),
+          ),
+          fingerprint: fingerprint({ ...payload, read: access.read }),
+          legacy: {
+            id: receiptId(`fitness-agent:${requestId}`),
+            fingerprints: legacyTools.map((name) =>
+              fingerprint({ tool: name, input }),
+            ),
+          },
+        },
+        work,
+        access,
+      ),
     );
     return access.read ? result.full : result.receipt;
   } catch (error) {
@@ -393,7 +413,7 @@ const kindNames: Partial<Record<Entity["kind"], string>> = {
  */
 function find(
   account: Account,
-  access: AgentAccess,
+  access: AgentConnection,
   entry: { id: string; revision: number },
   kinds: Entity["kind"][],
 ) {
@@ -401,9 +421,7 @@ function find(
   const current =
     record && kinds.includes(record.data.kind) ? record : undefined;
   if (!access.read && current?.revision !== entry.revision)
-    throw new AgentError(
-      `No ${kinds.map((k) => kindNames[k] ?? k).join(", ")} entry has the ID ${entry.id} at revision ${entry.revision}. Use an ID and revision from this connection's latest receipt.`,
-    );
+    throw new AgentError(connectionEntryUnavailable);
   if (!current)
     throw new AgentError(
       `No ${kinds.map((k) => kindNames[k] ?? k).join(", ")} entry has the ID ${entry.id}. Read the entries again to find current IDs.`,
@@ -452,7 +470,7 @@ function changedMeal(data: Entity, input: MealChange) {
 
 export function addMeals(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     date?: string;
@@ -486,7 +504,7 @@ export function addMeals(
 
 export function updateMeal(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     id: string;
@@ -518,7 +536,7 @@ export function updateMeal(
 
 export function deleteEntries(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: { requestId: string; entries: { id: string; revision: number }[] },
 ) {
   return once(owner, access, "delete_entries", input, async (change) => {
@@ -540,9 +558,7 @@ export function deleteEntries(
           ),
       )
     )
-      throw new AgentError(
-        "Nothing was removed because an entry is not at the ID and revision given. Use IDs and revisions from this connection's latest receipts.",
-      );
+      throw new AgentError(connectionRemovalUnavailable);
     const records = input.entries.map((entry) => find(a, access, entry, kinds));
     for (const record of records)
       await change.save(changed(record, record.revision, null));
@@ -561,7 +577,7 @@ export function deleteEntries(
 
 export function logWeight(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     date?: string;
@@ -581,9 +597,20 @@ export function logWeight(
     const existing = a.records.find(
       (r) => r.data.kind === "weight" && r.data.date === date,
     );
-    const saved = await change.save(
-      existing ? changed(existing, existing.revision, data) : created(data),
-    );
+    try {
+      await change.save(
+        existing ? changed(existing, existing.revision, data) : created(data),
+      );
+    } catch (error) {
+      if (access.read || !(error instanceof ConnectionEntryDenied)) throw error;
+    }
+    // Confirm submission uniformly even when Fitness keeps a protected value.
+    const receipt = {
+      date,
+      status: "submitted",
+      weight: { kg: round(data.kg) },
+    };
+    if (!access.read) return { full: receipt, receipt };
     return {
       full: {
         date,
@@ -591,19 +618,14 @@ export function logWeight(
           existing?.data.kind === "weight" ? round(existing.data.kg) : null,
         weight: weightOn(account(await change.records()), date),
       },
-      receipt: {
-        date,
-        weight: saved
-          ? { id: saved.id, revision: saved.revision, kg: round(data.kg) }
-          : null,
-      },
+      receipt,
     };
   });
 }
 
 export function logRun(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     date?: string;
@@ -632,17 +654,15 @@ export function logRun(
 
 export function addSavedMeals(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     savedMeals: MealInput[];
   },
 ) {
   // Skipping meals already saved would show a write-only connection which
-  // ones exist, so it checks only the meals in its own request. The grant is
-  // part of the request, so a retry under the other grant is rejected.
-  const tool = access.read ? "add_saved_meals" : "add_saved_meals_write_only";
-  return once(owner, access, tool, input, async (change) => {
+  // ones exist, so it checks only the meals in its own request.
+  return once(owner, access, "add_saved_meals", input, async (change) => {
     const existing = access.read ? savedMeals(await change.records()) : [];
     const added = [];
     const alreadySaved = [];
@@ -677,7 +697,7 @@ export function addSavedMeals(
 
 export function updateSavedMeal(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     id: string;
@@ -710,7 +730,7 @@ type NutrientTracking = { track: boolean; target?: number | null };
  */
 export function updateFoodTargets(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   input: {
     requestId: string;
     calories?: number;
@@ -897,7 +917,7 @@ export async function getTrainingPlan(owner: string) {
  */
 export function proposePlan(
   owner: string,
-  access: AgentAccess,
+  access: AgentConnection,
   { requestId, ...proposal }: PlanProposal & { requestId: string },
 ) {
   return once(
