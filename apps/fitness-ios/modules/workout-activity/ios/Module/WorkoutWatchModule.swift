@@ -31,8 +31,8 @@ public final class WorkoutWatchModule: Module {
     Function("isPending") { (token: String) in
       WorkoutWatchBridge.shared.isPending(token)
     }
-    Function("reply") { (token: String, message: String?) in
-      WorkoutWatchBridge.shared.reply(token, message: message)
+    Function("reply") { (token: String, message: String?, fresh: Bool?) in
+      WorkoutWatchBridge.shared.reply(token, message: message, fresh: fresh ?? true)
     }
   }
 }
@@ -217,8 +217,8 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.sync { pending[token] != nil }
   }
 
-  func reply(_ token: String, message: String?) {
-    queue.async { self.complete(token, message: message, fresh: true) }
+  func reply(_ token: String, message: String?, fresh: Bool = true) {
+    queue.async { self.complete(token, message: message, fresh: fresh) }
   }
 
   private func isFinishedWorkout(_ workoutId: String) -> Bool? {
@@ -333,7 +333,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         : nil
       self.pending[token] = PendingReply(reply: replyHandler, checkedWorkoutId: checkedWorkoutId)
       listener(token, refresh ? nil : request)
-      self.queue.asyncAfter(deadline: .now() + (refresh ? 1.5 : 4)) {
+      self.queue.asyncAfter(deadline: .now() + (refresh ? 3.5 : 4)) {
         self.complete(token, message: refresh ? nil : self.unavailable)
       }
     }

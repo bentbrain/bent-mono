@@ -4,6 +4,7 @@ import {
   pendingPrefix,
   pruneRestOverrides,
   workoutRestKey,
+  workoutRestPrefix,
 } from "./storage-keys";
 import {
   acknowledgedRecords,
@@ -112,6 +113,7 @@ export function useSync(owner: string, transport: Transport) {
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
     needsRefresh = useRef(false),
+    crossTabActivity = useRef(0),
     // Whether the error shown came from losing the connection, which
     // coming back online clears.
     connectionError = useRef(false),
@@ -224,6 +226,7 @@ export function useSync(owner: string, transport: Transport) {
     () =>
       serial(async (signal) => {
         const started = Date.now();
+        const activityBefore = crossTabActivity.current;
         const result = await transport.load(signal);
         stopIfAborted(signal);
         if (!result) throw new LaneClosed();
@@ -249,7 +252,12 @@ export function useSync(owner: string, transport: Transport) {
             setPending(queue.current);
           }
         }
-        if (queue.current.length === 0) {
+        if (
+          queue.current.length === 0 &&
+          !queueUnreadable.current &&
+          !needsRefresh.current &&
+          crossTabActivity.current === activityBefore
+        ) {
           try {
             pruneRestOverrides(localStorage, owner, cloud.current);
           } catch {
@@ -331,13 +339,17 @@ export function useSync(owner: string, transport: Transport) {
         else void retry();
       }
     };
+    const restPrefix = workoutRestPrefix(owner);
     const storage = (event: StorageEvent) => {
       if (
         event.key?.startsWith(prefix) ||
         event.key?.startsWith(legacyPrefix)
       ) {
+        crossTabActivity.current += 1;
         restore();
         needsRefresh.current = true;
+      } else if (event.key === null || event.key.startsWith(restPrefix)) {
+        crossTabActivity.current += 1;
       }
     };
     network();
@@ -357,7 +369,7 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("storage", storage);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [legacyPrefix, prefix, reload, restoreQueue, setError]);
+  }, [legacyPrefix, owner, prefix, reload, restoreQueue, setError]);
   /**
    * Marks a queued change Fitness answered without saying whether it was a
    * first save, under its key. If the browser can't store it, the mark

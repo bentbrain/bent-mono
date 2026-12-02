@@ -8,7 +8,7 @@ function workoutPrefix(owner: string, version: 1 | 2) {
   return `bent:fitness:inputs:v${version}:${owner}:`;
 }
 
-function workoutRestPrefix(owner: string) {
+export function workoutRestPrefix(owner: string) {
   return `bent:fitness:rest:v1:${owner}:`;
 }
 

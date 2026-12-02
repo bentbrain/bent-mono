@@ -80,7 +80,7 @@ type WorkoutWatchNative = {
   startStrength(workoutId: string): Promise<boolean>;
   publish(snapshot: string): void;
   isPending(token: string): boolean;
-  reply(token: string, message: string | null): void;
+  reply(token: string, message: string | null, fresh?: boolean): void;
   addListener(
     event: "onCommand",
     listener: (message: { token: string; request?: string | null }) => void,

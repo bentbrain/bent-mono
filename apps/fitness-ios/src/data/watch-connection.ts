@@ -36,8 +36,21 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
 
   const commands = native.addListener("onCommand", ({ token, request }) => {
     if (request == null) {
-      publish();
-      native.reply(token, null);
+      if (!signedIn()) {
+        publish();
+        native.reply(token, null, true);
+        return;
+      }
+      void engine.refresh().then(
+        (reconciled) => {
+          publish();
+          if (native.isPending(token)) native.reply(token, null, reconciled);
+        },
+        () => {
+          publish();
+          if (native.isPending(token)) native.reply(token, null, false);
+        },
+      );
       return;
     }
     if (!native.isPending(token)) return;
