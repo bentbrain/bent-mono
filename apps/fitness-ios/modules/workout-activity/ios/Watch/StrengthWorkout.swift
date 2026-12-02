@@ -254,8 +254,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     )
     switch action {
     case .none:
-      dispositionTask?.cancel()
-      dispositionTask = nil
+      if session == nil || (observation?.freshness != .cached && observation?.workoutId == state.activeWorkoutId) {
+        dispositionTask?.cancel()
+        dispositionTask = nil
+      }
     case .start(let workoutId, let scope):
       Task { await startSession(workoutId: workoutId, scope: scope, mode: .automatic) }
     case .end(let save):
@@ -635,12 +637,16 @@ private extension StrengthWorkout {
           guard !Task.isCancelled, self.session != nil, !self.ending else { return }
         }
         _ = await WatchConnection.shared.fetchFreshSnapshot(workoutId: workoutId)
-        guard self.state.action(
-          for: self.observation,
-          isForeground: self.watchForeground,
-          sessionBusy: self.coordinator.isBusy
-        ) == .resolveDisposition(workoutId: workoutId) else { return }
-        guard WatchConnection.shared.reachable else { return }
+        let stillNeedsLookup =
+          self.state.activeWorkoutId == workoutId && (
+            self.observation?.freshness == .cached ||
+            self.state.action(
+              for: self.observation,
+              isForeground: self.watchForeground,
+              sessionBusy: self.coordinator.isBusy
+            ) == .resolveDisposition(workoutId: workoutId)
+          )
+        guard stillNeedsLookup, WatchConnection.shared.reachable else { return }
       }
     }
   }

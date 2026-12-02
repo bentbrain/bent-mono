@@ -66,7 +66,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     delivery = SnapshotDelivery(snapshot: delivery.snapshot, freshness: .cached, checkedDisposition: nil)
   }
 
-  private static func disposition(from fields: [String: Any]) -> WorkoutDisposition? {
+  private nonisolated static func disposition(from fields: [String: Any]) -> WorkoutDisposition? {
     (fields["checkedWorkoutId"] as? String).flatMap { id in
       (fields["checkedWorkoutFinished"] as? Bool).map {
         WorkoutDisposition(
