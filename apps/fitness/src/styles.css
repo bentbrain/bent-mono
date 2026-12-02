@@ -30,7 +30,7 @@
   --run-easy: #16a34a;
   --run-tempo: #d97706;
   --run-fast: #dc2626;
-  --run-other: var(--chart);
+  --run-other: #7c3aed;
   --radius: 16px;
   --radius-md: 12px;
   --radius-sm: 8px;
@@ -2074,7 +2074,13 @@ small,
 .set.is-done .bent-button--primary {
   background: var(--done);
   border-color: var(--done);
+  color: #fff;
   box-shadow: none;
+}
+.set.is-done .bent-button--primary:hover {
+  background: var(--done-ink);
+  border-color: var(--done-ink);
+  color: #fff;
 }
 .set-error,
 .field-error {

@@ -47,6 +47,7 @@
       --color-run-easy: #16a34a;
       --color-run-tempo: #d97706;
       --color-run-fast: #dc2626;
+      --color-run-other: #7c3aed;
       --color-backdrop: rgba(20, 22, 18, 0.32);
     }
     @variant dark {
@@ -87,6 +88,7 @@
       --color-run-easy: #30d158;
       --color-run-tempo: #f59e0b;
       --color-run-fast: #ff5c5c;
+      --color-run-other: #a78bfa;
       --color-backdrop: rgba(0, 0, 0, 0.5);
     }
   }

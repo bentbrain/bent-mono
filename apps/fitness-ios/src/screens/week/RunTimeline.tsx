@@ -26,7 +26,7 @@ const zoneBackground: Record<RunEffortZone, string> = {
   easy: "bg-run-easy",
   tempo: "bg-run-tempo",
   fast: "bg-run-fast",
-  other: "bg-primary",
+  other: "bg-run-other",
 };
 
 function segmentWindow(segment: RunTimelineSegment) {
