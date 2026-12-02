@@ -23,6 +23,7 @@ private struct StrengthCheckpoint: Codable {
   let terminalDecision: StrengthTerminalDecision?
   let fromPendingFinish: Bool?
   let suppressRestart: Bool?
+  let endDate: Date?
 }
 
 /// Records a strength workout in Apple Health on Apple Watch so heart rate and
@@ -169,20 +170,12 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecoveryTask = nil
     awaitingConfirmation = false
     ending = true
-    if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
-      saveCheckpoint(
-        workoutId: workoutId,
-        scope: scope,
-        decision: save ? .save : .discard,
-        fromPendingFinish: pending.fromPendingFinish,
-        suppressRestart: true
-      )
-      state.suppress(workoutId: workoutId)
-      persistSuppression()
-    }
     let endDate = save
       ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
       : pending.endDate
+    persistTerminalCheckpoint(
+      save: save, fromPendingFinish: pending.fromPendingFinish, suppressRestart: true, endDate: endDate
+    )
     Task {
       await finalizeStoppedRecovery(
         pending.builder, at: endDate, save: save, suppressRestart: true
@@ -218,7 +211,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       collecting = false
       let fromFinish = saved?.fromPendingFinish == true
       let endDate = state.resolvedEndDate(
-        startedAt: startedAt, fallback: workout.endDate ?? Date(), observation: observation
+        startedAt: startedAt, fallback: saved?.endDate ?? workout.endDate ?? Date(), observation: observation
       )
       if let outcome = state.recoveredStoppedDecision(
         for: observation,
@@ -227,6 +220,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         checkpointSuppressRestart: saved?.suppressRestart == true
       ) {
         ending = true
+        persistTerminalCheckpoint(
+          save: outcome.save, fromPendingFinish: fromFinish, suppressRestart: outcome.suppressRestart, endDate: endDate
+        )
         await finalizeStoppedRecovery(live, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart)
       } else {
         saving = true
@@ -508,6 +504,12 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
             for: observation, checkpointDecision: nil, fromPendingFinish: fromFinish
           ) {
             ending = true
+            persistTerminalCheckpoint(
+              save: outcome.save,
+              fromPendingFinish: fromFinish,
+              suppressRestart: outcome.suppressRestart,
+              endDate: endDate
+            )
             await finalizeStoppedRecovery(
               builder, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart
             )
@@ -576,9 +578,7 @@ private extension StrengthWorkout {
   func tryResolvePendingRecovery() {
     guard let pending = pendingRecovery, !ending else { return }
     guard let outcome = state.recoveredStoppedDecision(
-      for: observation,
-      checkpointDecision: pending.decision,
-      fromPendingFinish: pending.fromPendingFinish
+      for: observation, checkpointDecision: pending.decision, fromPendingFinish: pending.fromPendingFinish
     ) else { return }
     pendingRecovery = nil
     pendingRecoveryTask?.cancel()
@@ -588,10 +588,26 @@ private extension StrengthWorkout {
     let endDate = outcome.save
       ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
       : pending.endDate
+    persistTerminalCheckpoint(
+      save: outcome.save, fromPendingFinish: pending.fromPendingFinish,
+      suppressRestart: outcome.suppressRestart, endDate: endDate
+    )
     Task {
       await finalizeStoppedRecovery(
         pending.builder, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart
       )
+    }
+  }
+
+  func persistTerminalCheckpoint(save: Bool, fromPendingFinish: Bool, suppressRestart: Bool, endDate: Date) {
+    guard let workoutId = state.activeWorkoutId, let scope = state.activeScope else { return }
+    saveCheckpoint(
+      workoutId: workoutId, scope: scope, decision: save ? .save : .discard,
+      fromPendingFinish: fromPendingFinish, suppressRestart: suppressRestart, endDate: save ? endDate : nil
+    )
+    if suppressRestart {
+      state.suppress(workoutId: workoutId)
+      persistSuppression()
     }
   }
 
@@ -646,20 +662,14 @@ private extension StrengthWorkout {
   }
 
   func saveCheckpoint(
-    workoutId: String,
-    scope: String,
-    decision: StrengthTerminalDecision? = nil,
-    fromPendingFinish: Bool = false,
-    suppressRestart: Bool = false
+    workoutId: String, scope: String, decision: StrengthTerminalDecision? = nil,
+    fromPendingFinish: Bool = false, suppressRestart: Bool = false, endDate: Date? = nil
   ) {
     guard let startedAt, var url = checkpointURL else { return }
     let value = StrengthCheckpoint(
-      startedAt: startedAt,
-      workoutId: workoutId,
-      scope: scope,
-      terminalDecision: decision,
-      fromPendingFinish: fromPendingFinish ? true : nil,
-      suppressRestart: suppressRestart ? true : nil
+      startedAt: startedAt, workoutId: workoutId, scope: scope, terminalDecision: decision,
+      fromPendingFinish: fromPendingFinish ? true : nil, suppressRestart: suppressRestart ? true : nil,
+      endDate: endDate
     )
     guard let data = try? JSONEncoder().encode(value) else { return }
     do {
