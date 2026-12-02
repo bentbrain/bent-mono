@@ -251,7 +251,6 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
 async function schemaReady(sql: TransactionSql) {
   const proposals = relationName(sql, "fitness_plan_proposals");
   const demand = relationName(sql, "fitness_custom_exercise_demand");
-  const samples = relationName(sql, "fitness_health_samples");
   const [row] = await sql`
     SELECT EXISTS (
       SELECT 1 FROM pg_catalog.pg_attribute
@@ -263,13 +262,19 @@ async function schemaReady(sql: TransactionSql) {
       WHERE tgrelid = pg_catalog.to_regclass(${demand})
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
-    ) AND EXISTS (
+    ) AND ${healthSessionTagColumn(sql)} AS ready`;
+  return row?.ready === true;
+}
+
+/** The Health ledger can read and write optional session IDs. */
+export function healthSessionTagColumn(sql: TransactionSql) {
+  const samples = relationName(sql, "fitness_health_samples");
+  return sql`EXISTS (
       SELECT 1 FROM pg_catalog.pg_attribute
       WHERE attrelid = pg_catalog.to_regclass(${samples})
         AND attname = 'plan_session_id'
-        AND atttypid = 'uuid'::regtype AND NOT attisdropped
-    ) AS ready`;
-  return row?.ready === true;
+        AND atttypid = 'uuid'::regtype AND NOT attisdropped AND NOT attnotnull
+    )`;
 }
 /** The Vercel deployment serving this request, when Vercel says. */
 function deploymentId() {

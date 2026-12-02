@@ -104,6 +104,7 @@ jobs:
         if: inputs.operation == 'migrate'
         working-directory: apps/fitness
         env:
+          GH_TOKEN: ${{ github.token }}
           DATABASE_URL: ${{ secrets.FITNESS_DATABASE_OWNER_URL }}
           FITNESS_DATABASE_SCHEMA: ${{ vars.FITNESS_DATABASE_SCHEMA || 'public' }}
         run: bun run db:migrate --production

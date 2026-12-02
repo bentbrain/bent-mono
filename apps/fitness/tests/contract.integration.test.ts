@@ -28,8 +28,13 @@ const {
 } = await import("../src/server/store");
 const { browserExport, exportResponse } = await import("../src/server/export");
 const { pageOutdatedMessage } = await import("../src/page-outdated");
-const { lockBusy, nextSteps, raiseStored, runRaise } =
-  await import("../scripts/contract-raise");
+const {
+  lockBusy,
+  nextSteps,
+  raiseStored,
+  requireCurrentReleaseMain,
+  runRaise,
+} = await import("../scripts/contract-raise");
 const { contractGuardState, guardedTables } =
   await import("../src/server/tables");
 const { defaultSettings, settingsId } =
@@ -993,6 +998,7 @@ async function raiseWith(
   answer: (call: number) => Promise<Response>,
   options: {
     gh?: (path: string, raw?: boolean) => Promise<string>;
+    beforeCommit?: () => Promise<void>;
     sql?: ReturnType<typeof database>;
     retry?: {
       attempts?: number;
@@ -1009,6 +1015,7 @@ async function raiseWith(
     {
       get: () => answer(++calls),
       gh: options.gh ?? ghFor5(),
+      beforeCommit: options.beforeCommit,
       retry: options.retry,
     },
     (line) => void lines.push(line),
@@ -1079,7 +1086,7 @@ const range = async (
   });
 
 test.skipIf(!configured)(
-  "production migration requires the live database to echo a fresh check value before changing its schema",
+  "production migration verifies the live database, schema and current main before committing",
   async () => {
     const sql = database();
     const pool = new Pool(sql);
@@ -1103,6 +1110,21 @@ test.skipIf(!configured)(
         "Fitness production did not confirm this database's migration check value.",
       );
       expect((await handleContractStatus()).status).toBe(503);
+      const sample = () => range(6, 4, undefined, { deployment });
+      await expect(
+        migrateProduction(pool, sample, () =>
+          requireCurrentReleaseMain(sha("a"), async () =>
+            JSON.stringify({ object: { sha: sha("b") } }),
+          ),
+        ),
+      ).rejects.toThrow("The release source is no longer current main.");
+      expect((await handleContractStatus()).status).toBe(503);
+      await sql`ALTER TABLE fitness_health_samples ADD COLUMN plan_session_id text`;
+      await expect(migrateProduction(pool, sample)).rejects.toThrow(
+        "Fitness's Health sample session column must allow a UUID or null.",
+      );
+      expect((await handleContractStatus()).status).toBe(503);
+      await sql`ALTER TABLE fitness_health_samples DROP COLUMN plan_session_id`;
       await migrateProduction(pool, (url) => {
         expect(url).toBe(contractUrl);
         return range(6, 4, undefined, { deployment });
@@ -1110,8 +1132,30 @@ test.skipIf(!configured)(
       expect((await handleContractStatus()).status).toBe(200);
       expect(await storedNumber()).toBe(4);
     } finally {
+      await sql`ALTER TABLE fitness_health_samples DROP COLUMN IF EXISTS plan_session_id`;
       await applySchema(sql);
     }
+  },
+);
+
+test.skipIf(!configured)(
+  "a release whose main SHA advanced rolls back the contract raise",
+  async () => {
+    let checked = false;
+    const result = await raiseWith(raiseArgs(), real, {
+      beforeCommit: () =>
+        requireCurrentReleaseMain(sha("a"), async (path) => {
+          expect(path).toBe("repos/bentbrain/bent-mono/git/ref/heads/main");
+          checked = true;
+          return JSON.stringify({ object: { sha: sha("b") } });
+        }),
+    });
+    expect(checked).toBe(true);
+    expect(result.code).toBe(1);
+    expect(result.lines).toContain(
+      "The release source is no longer current main. The database operation was rolled back.",
+    );
+    expect(await storedNumber()).toBe(4);
   },
 );
 
