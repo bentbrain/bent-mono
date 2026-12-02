@@ -3,27 +3,11 @@ import Foundation
 import HealthKit
 import WatchKit
 
-private enum StrengthStartMode {
-  case automatic
-  case phoneLaunch
-  case manual
-}
-
 private struct PendingStrengthRecovery {
   let builder: HKLiveWorkoutBuilder
   let endDate: Date
   let decision: StrengthTerminalDecision?
   let fromPendingFinish: Bool
-}
-
-private struct StrengthCheckpoint: Codable {
-  let startedAt: Date
-  let workoutId: String
-  let scope: String
-  let terminalDecision: StrengthTerminalDecision?
-  let fromPendingFinish: Bool?
-  let suppressRestart: Bool?
-  let endDate: Date?
 }
 
 /// Records a strength workout in Apple Health on Apple Watch so heart rate and
@@ -60,6 +44,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var observation: StrengthSnapshotObservation?
   private var pendingRecovery: PendingStrengthRecovery?
   private var pendingRecoveryTask: Task<Void, Never>?
+  private var pendingLookupRetry = PendingLookupRetry()
   private var dispositionTask: Task<Void, Never>?
   private var snapshotSubscription: AnyCancellable?
   private var reachableSubscription: AnyCancellable?
@@ -169,6 +154,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecovery = nil
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
+    pendingLookupRetry.reset()
     awaitingConfirmation = false
     ending = true
     let endDate = save
@@ -444,6 +430,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     persistSuppression()
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
+    pendingLookupRetry.reset()
     pendingRecovery = nil
     dispositionTask?.cancel()
     dispositionTask = nil
@@ -554,30 +541,43 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 private extension StrengthWorkout {
   func handlePendingRecoveryDelivery() {
     tryResolvePendingRecovery()
-    if pendingRecovery != nil, WatchConnection.shared.reachable, state.needsPendingLookup(for: observation) {
-      schedulePendingRecoveryRefresh()
+    guard pendingRecovery != nil else { return }
+    let needsLookup = WatchConnection.shared.reachable && state.needsPendingLookup(for: observation)
+    let waiting = state.isWaitingOnPhoneSync(for: observation)
+    if pendingLookupRetry.noteDelivery(needsLookup: needsLookup, waitingOnPhoneSync: waiting) {
+      startPendingRecoveryTask()
     }
   }
 
   func schedulePendingRecoveryRefresh() {
-    guard pendingRecovery != nil, pendingRecoveryTask == nil else { return }
+    guard pendingRecovery != nil,
+      pendingLookupRetry.beginPass(waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: observation))
+    else { return }
+    startPendingRecoveryTask()
+  }
+
+  func startPendingRecoveryTask() {
     pendingRecoveryTask = Task { [weak self] in
-      defer { self?.pendingRecoveryTask = nil }
+      guard let self else { return }
       for attempt in 0..<5 {
-        guard let self, !Task.isCancelled, self.pendingRecovery != nil else { return }
+        guard !Task.isCancelled, self.pendingRecovery != nil else { break }
         if attempt > 0 {
           try? await Task.sleep(for: .seconds(2))
-          guard !Task.isCancelled, self.pendingRecovery != nil else { return }
+          guard !Task.isCancelled, self.pendingRecovery != nil else { break }
         }
         let fresh = await WatchConnection.shared.fetchFreshSnapshot(workoutId: self.state.activeWorkoutId)
         self.tryResolvePendingRecovery()
-        if self.pendingRecovery == nil { return }
-        if fresh,
-          let current = self.observation,
-          current.isReady && current.isCloudLoaded && !current.finishedWorkoutsTruncated {
-          return
-        }
-        guard WatchConnection.shared.reachable else { return }
+        if self.pendingRecovery == nil { break }
+        if fresh, let current = self.observation,
+          current.isReady && current.isCloudLoaded && !current.finishedWorkoutsTruncated { break }
+        guard WatchConnection.shared.reachable else { break }
+      }
+      guard !Task.isCancelled else { return }
+      self.pendingRecoveryTask = nil
+      let stillNeeds = self.pendingRecovery != nil &&
+        WatchConnection.shared.reachable && self.state.needsPendingLookup(for: self.observation)
+      if self.pendingLookupRetry.finishPass(stillNeedsLookup: stillNeeds) {
+        self.schedulePendingRecoveryRefresh()
       }
     }
   }
@@ -590,6 +590,7 @@ private extension StrengthWorkout {
     pendingRecovery = nil
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
+    pendingLookupRetry.reset()
     awaitingConfirmation = false
     ending = true
     let endDate = outcome.save

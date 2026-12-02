@@ -529,5 +529,28 @@ final class StrengthSessionStateTests: XCTestCase {
       isReady: true, isCloudLoaded: true, freshness: .confirmed
     )
     XCTAssertFalse(state.needsPendingLookup(for: syncedWithDisposition))
+
+    // If sync settles while the final retry attempt is in flight, preserve the signal and
+    // run one follow-up pass when the active pass finishes, without looping on cached failures.
+    var retry = PendingLookupRetry()
+    XCTAssertTrue(retry.beginPass(waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: stillPending)))
+    XCTAssertFalse(retry.noteDelivery(
+      needsLookup: state.needsPendingLookup(for: stillPending),
+      waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: stillPending)
+    ))
+    // Settled snapshot arrives mid-pass without an exact disposition.
+    XCTAssertFalse(retry.noteDelivery(
+      needsLookup: state.needsPendingLookup(for: syncedWithoutDisposition),
+      waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: syncedWithoutDisposition)
+    ))
+    // Active pass finishes without resolving -> triggers follow-up pass.
+    XCTAssertTrue(retry.finishPass(stillNeedsLookup: state.needsPendingLookup(for: syncedWithoutDisposition)))
+    XCTAssertTrue(retry.beginPass(waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: syncedWithoutDisposition)))
+    // Repeated unchanged cached failure during the follow-up pass does not loop again.
+    XCTAssertFalse(retry.noteDelivery(
+      needsLookup: state.needsPendingLookup(for: syncedWithoutDisposition),
+      waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: syncedWithoutDisposition)
+    ))
+    XCTAssertFalse(retry.finishPass(stillNeedsLookup: state.needsPendingLookup(for: syncedWithoutDisposition)))
   }
 }

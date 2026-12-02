@@ -92,9 +92,70 @@ struct WatchRefreshTracker: Equatable, Sendable {
   }
 }
 
+/// Tracks bounded disposition-lookup passes so a settled-workout snapshot arriving
+/// while a pass is already in flight triggers one follow-up pass on exit without
+/// looping on unchanged cached failures.
+struct PendingLookupRetry: Equatable, Sendable {
+  private(set) var running = false
+  private(set) var queuedFollowUp = false
+  private var lastWasPendingOrUnloaded = false
+
+  mutating func beginPass(waitingOnPhoneSync: Bool) -> Bool {
+    guard !running else { return false }
+    running = true
+    queuedFollowUp = false
+    lastWasPendingOrUnloaded = waitingOnPhoneSync
+    return true
+  }
+
+  /// Records a snapshot delivery; returns true if a new lookup pass should start now.
+  mutating func noteDelivery(needsLookup: Bool, waitingOnPhoneSync: Bool) -> Bool {
+    let becameSettled = lastWasPendingOrUnloaded && !waitingOnPhoneSync
+    lastWasPendingOrUnloaded = waitingOnPhoneSync
+    guard needsLookup else { return false }
+    if running {
+      if becameSettled { queuedFollowUp = true }
+      return false
+    }
+    running = true
+    queuedFollowUp = false
+    return true
+  }
+
+  /// Marks the active pass complete; returns true if a queued follow-up pass should start.
+  mutating func finishPass(stillNeedsLookup: Bool) -> Bool {
+    running = false
+    let shouldRestart = queuedFollowUp && stillNeedsLookup
+    queuedFollowUp = false
+    return shouldRestart
+  }
+
+  mutating func reset() {
+    running = false
+    queuedFollowUp = false
+    lastWasPendingOrUnloaded = false
+  }
+}
+
 enum StrengthTerminalDecision: String, Codable, Equatable, Sendable {
   case save
   case discard
+}
+
+enum StrengthStartMode: Equatable, Sendable {
+  case automatic
+  case phoneLaunch
+  case manual
+}
+
+struct StrengthCheckpoint: Codable, Equatable, Sendable {
+  let startedAt: Date
+  let workoutId: String
+  let scope: String
+  let terminalDecision: StrengthTerminalDecision?
+  let fromPendingFinish: Bool?
+  let suppressRestart: Bool?
+  let endDate: Date?
 }
 
 enum SnapshotFreshness: Equatable, Sendable {
@@ -370,6 +431,13 @@ struct StrengthSessionState: Equatable, Sendable {
       return StoppedRecoveryDecision(save: true, suppressRestart: true)
     }
     return StoppedRecoveryDecision(save: true, suppressRestart: false)
+  }
+
+  /// Returns true when the phone has not yet settled sync for the active workout.
+  func isWaitingOnPhoneSync(for observation: StrengthSnapshotObservation?) -> Bool {
+    guard let observation, observation.isReady, observation.isCloudLoaded else { return true }
+    guard let activeWorkoutId else { return false }
+    return observation.pendingWorkoutIds.contains(activeWorkoutId)
   }
 
   /// Returns true when a stopped pending session still needs an exact phone lookup
