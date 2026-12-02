@@ -270,14 +270,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     case .none:
       break
     case .start(let workoutId, let scope):
-      Task { await startSession(workoutId: workoutId, scope: scope) }
+      Task { await startSession(workoutId: workoutId, scope: scope, automatic: true) }
     case .end(let save):
       suppressOnEnd = false
       endSession(save: save)
     }
   }
 
-  private func startSession(workoutId: String, scope: String) async {
+  private func startSession(workoutId: String, scope: String, automatic: Bool = false) async {
     guard !starting, !ending, !saving, session == nil else { return }
     guard coordinator.begin(.strength) else { return }
     starting = true
@@ -307,8 +307,21 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         return
       }
       guard session == nil else { return }
-      if let current = observation, current.scope == nil || (current.isReady && current.workoutId != workoutId) {
-        return
+      var activeScope = scope
+      if automatic {
+        guard case .start(let currentId, let currentScope) = state.action(
+          for: observation,
+          isForeground: watchForeground,
+          sessionBusy: false
+        ), currentId == workoutId else { return }
+        activeScope = currentScope
+      } else if let current = observation, current.freshness != .cached {
+        if current.scope == nil || (current.isReady && current.workoutId != workoutId) {
+          return
+        }
+        if current.freshness == .confirmed, current.workoutId == workoutId, let currentScope = current.scope {
+          activeScope = currentScope
+        }
       }
       let configuration = HKWorkoutConfiguration()
       configuration.activityType = .traditionalStrengthTraining
@@ -317,9 +330,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       let live = attach(workout)
       let start = Date()
       startedAt = start
-      state.markStarted(workoutId: workoutId, scope: scope, startedAtMs: start.timeIntervalSince1970 * 1000)
+      state.markStarted(workoutId: workoutId, scope: activeScope, startedAtMs: start.timeIntervalSince1970 * 1000)
       persistSuppression()
-      saveCheckpoint(workoutId: workoutId, scope: scope)
+      saveCheckpoint(workoutId: workoutId, scope: activeScope)
       heartRate = nil
       activeCalories = nil
       workout.startActivity(with: start)
