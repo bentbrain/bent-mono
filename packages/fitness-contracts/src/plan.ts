@@ -5,7 +5,12 @@
  */
 import { catalogueEntry, equipmentNames, missingEquipment } from "./catalogue";
 import type { CatalogueExercise } from "./catalogue";
-import { customExercisePrefix, sessionMinutes, settingsSchema } from "./domain";
+import {
+  customExercisePrefix,
+  scheduled,
+  sessionMinutes,
+  settingsSchema,
+} from "./domain";
 import type { Exercise, Routine, Settings } from "./domain";
 
 export type PlanIssue = { path: string; message: string };
@@ -54,7 +59,7 @@ export function checkPlan(
   );
   const routineIds = new Set<string>();
 
-  const checkRoutine = (routine: Routine, at: string) => {
+  const checkRoutine = (routine: Routine, at: string, intro = false) => {
     const seen = new Set<string>();
     routine.exercises.forEach((exercise, e) => {
       const here = `${at}.exercises.${e}`;
@@ -118,7 +123,7 @@ export function checkPlan(
       }
     });
     if (settings.sessionMinutes !== undefined) {
-      const minutes = sessionMinutes(routine, false);
+      const minutes = sessionMinutes(routine, intro);
       if (minutes > settings.sessionMinutes + 10)
         warnings.push({
           path: at,
@@ -140,10 +145,16 @@ export function checkPlan(
     });
   for (const [date, plan] of Object.entries(settings.dayPlans ?? {}))
     if (plan.routine) checkRoutine(plan.routine, `dayPlans.${date}.routine`);
-  for (const [date, sessions] of Object.entries(settings.extraSessions ?? {}))
+  for (const [date, sessions] of Object.entries(settings.extraSessions ?? {})) {
+    const { intro } = scheduled(settings, date);
     for (const [index, session] of sessions.entries())
       if (session.type === "strength")
-        checkRoutine(session.routine, `extraSessions.${date}.${index}.routine`);
+        checkRoutine(
+          session.routine,
+          `extraSessions.${date}.${index}.routine`,
+          intro,
+        );
+  }
 
   const strengthDays = settings.schedule.filter(
     (day) => day === "strength",

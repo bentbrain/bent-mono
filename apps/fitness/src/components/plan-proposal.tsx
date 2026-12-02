@@ -228,7 +228,7 @@ function WeeklyRunsList({
           (item.delayedByOverrides || (hasDatedBlock && item.startsAfterBlock));
         const effectiveNote =
           hasDatedBlock && !item.startsAfterBlock && item.firstEffectiveDate
-            ? `From ${formatDate(item.firstEffectiveDate)} · fills dates without a dated run`
+            ? `From ${formatDate(item.firstEffectiveDate)} · skips dates with overrides`
             : item.delayedByOverrides && item.firstEffectiveDate
               ? `First runs ${formatDate(item.firstEffectiveDate)} (after existing overrides)`
               : undefined;
@@ -690,9 +690,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       <td colSpan={8}>
                         {schedule.allWeeklyAfterBlock && schedule.handoffDate
                           ? `Ongoing repeating week (from ${formatDate(schedule.handoffDate)})`
-                          : hasAddedRuns
-                            ? "Ongoing repeating week"
-                            : "Ongoing repeating week (fills dates without a dated run)"}
+                          : "Ongoing repeating week (skips dates with overrides)"}
                       </td>
                     </tr>
                     <tr>
@@ -859,7 +857,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                 <p className="subtitle">
                   {schedule.allWeeklyAfterBlock
                     ? "Repeats each week once the dated block ends."
-                    : "Repeats on any matching weekday without a dated run."}
+                    : "Repeats each week. Date overrides take priority."}
                 </p>
               </div>
             </div>

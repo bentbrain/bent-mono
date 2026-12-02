@@ -98,6 +98,35 @@ test("extra proposals keep dated strength and existing additions and check the c
   });
 });
 
+test("duration warnings use the dated strength session's effective sets", () => {
+  const fullSetsDate = "2026-12-21";
+  const plan = storePlan({
+    summary: "Train rows now and after the introduction.",
+    additionalSessions: Object.fromEntries(
+      [monday, fullSetsDate].map((date) => [
+        date,
+        [
+          {
+            type: "strength",
+            routine: {
+              name: "Rows",
+              exercises: [{ id: "row", sets: 5, min: 10, max: 12, rest: 300 }],
+            },
+          },
+        ],
+      ]),
+    ),
+  });
+  const checked = reviewPlan({ ...settings, sessionMinutes: 15 }, plan, monday);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  expect(checked.warnings).toEqual([
+    {
+      path: `extraSessions.${fullSetsDate}.0.routine`,
+      message: "Rows takes about 35 minutes, longer than the 15 available.",
+    },
+  ]);
+});
+
 test("the editors round-trip ordered steps, including target pace", () => {
   const draft = runDraft(intervals);
   expect(parseRunPlan(draft.name, draft.steps).run).toEqual(intervals);
