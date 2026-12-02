@@ -60,6 +60,7 @@ function mockReleaseHarness({
   secondaryAliasDeploymentId = aliasDeploymentId,
   secondaryRedirectLocation = "https://www.bent.build/",
   hasBypass = true,
+  commandForIgnoringBuildStep,
   stageStates = ["BUILDING", "READY"],
   affected = true,
   promoteFails = false,
@@ -75,6 +76,7 @@ function mockReleaseHarness({
     nodeVersion: "24.x",
     sourceFilesOutsideRootDirectory: true,
     autoAssignCustomDomains: false,
+    commandForIgnoringBuildStep,
     ...(hasBypass
       ? {
           protectionBypass: {
@@ -115,6 +117,7 @@ function mockReleaseHarness({
   const fetches = [];
   let stateIdx = 0;
   let stagedCreated = false;
+  let canceledByIgnoreCommand = false;
   let promoted = false;
   let currentAliasId = aliasDeploymentId;
   let currentSecondaryAliasId = secondaryAliasDeploymentId;
@@ -125,6 +128,9 @@ function mockReleaseHarness({
       posts.push({ path, body });
       if (path === "/v13/deployments") {
         stagedCreated = true;
+        canceledByIgnoreCommand =
+          Boolean(commandForIgnoringBuildStep) &&
+          body.projectSettings?.commandForIgnoringBuildStep !== "exit 1";
         return { id: "dpl_staged", secretBlob: "never-leak-raw-vercel-body" };
       }
       if (
@@ -157,8 +163,9 @@ function mockReleaseHarness({
       };
     }
     if (path.startsWith("/v13/deployments/dpl_staged")) {
-      const readyState =
-        stageStates[Math.min(stateIdx++, stageStates.length - 1)];
+      const readyState = canceledByIgnoreCommand
+        ? "CANCELED"
+        : stageStates[Math.min(stateIdx++, stageStates.length - 1)];
       return {
         id: "dpl_staged",
         url: `${app.project.replace(".", "")}-staged.vercel.app`,
@@ -407,6 +414,27 @@ test("skips unaffected apps without staging or promoting, and verifies live read
     rerun.fetches.some((f) => f.href === "https://bent.build/"),
     true,
   );
+});
+
+test("builds a selected app even when the Vercel Git ignore command would cancel its candidate", async () => {
+  const options = { app: wwwApp, sha, projectConfig };
+  const commandForIgnoringBuildStep = "exit 0";
+  const unchanged = mockReleaseHarness({
+    app: wwwApp,
+    affected: false,
+    commandForIgnoringBuildStep,
+  });
+  assert.equal((await releaseVercelInCi(options, unchanged)).status, "skipped");
+  assert.deepEqual(unchanged.posts, []);
+
+  const selected = mockReleaseHarness({
+    app: wwwApp,
+    commandForIgnoringBuildStep,
+  });
+  assert.equal((await releaseVercelInCi(options, selected)).status, "promoted");
+  assert.deepEqual(selected.posts[0].body.projectSettings, {
+    commandForIgnoringBuildStep: "exit 1",
+  });
 });
 
 test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitness deployment", async () => {
