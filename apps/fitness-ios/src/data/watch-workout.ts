@@ -84,16 +84,23 @@ function holdPhases(hold: Hold) {
   return phases;
 }
 
-function finishedWorkoutIds(records: SyncState["records"]) {
-  return records
+const maxFinishedWorkoutIds = 50;
+
+function finishedWorkouts(records: SyncState["records"]) {
+  const sorted = records
     .flatMap((record) =>
       record.data.kind === "workout" && record.data.finishedAt
         ? [{ id: record.id, finishedAt: record.data.finishedAt }]
         : [],
     )
-    .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
-    .slice(0, 50)
-    .map((entry) => entry.id);
+    .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+  const ids = sorted.slice(0, maxFinishedWorkoutIds).map((entry) => entry.id);
+  const oldestIncluded = sorted.length > maxFinishedWorkoutIds ? sorted[maxFinishedWorkoutIds - 1] : undefined;
+  const cutoff = oldestIncluded ? Date.parse(oldestIncluded.finishedAt) : undefined;
+  return {
+    finishedWorkoutIds: ids,
+    ...(cutoff !== undefined && Number.isFinite(cutoff) ? { finishedWorkoutCutoff: cutoff } : {}),
+  };
 }
 
 export function watchSnapshot(
@@ -110,7 +117,7 @@ export function watchSnapshot(
     ...(voiceScope ? { voiceScope } : {}),
   };
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
-  const readyBase = { ...base, finishedWorkoutIds: finishedWorkoutIds(state.records) };
+  const readyBase = { ...base, ...finishedWorkouts(state.records) };
   const record = activeWorkout(state.records);
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);

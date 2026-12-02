@@ -34,14 +34,35 @@ struct WatchSessionLock: Equatable, Sendable {
   }
 }
 
+enum StrengthTerminalDecision: String, Codable, Equatable, Sendable {
+  case save
+  case discard
+}
+
 struct StrengthSnapshotObservation: Equatable, Sendable {
   let scope: String?
   let workoutId: String?
   /// Present (possibly empty) from current iPhone builds; nil from older builds
   /// or unready startup snapshots.
   let finishedWorkoutIds: Set<String>?
+  /// Epoch ms of the oldest included finished workout when the list was truncated.
+  let finishedWorkoutCutoffMs: Double?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
   let isReady: Bool
+
+  init(
+    scope: String?,
+    workoutId: String?,
+    finishedWorkoutIds: Set<String>?,
+    finishedWorkoutCutoffMs: Double? = nil,
+    isReady: Bool
+  ) {
+    self.scope = scope
+    self.workoutId = workoutId
+    self.finishedWorkoutIds = finishedWorkoutIds
+    self.finishedWorkoutCutoffMs = finishedWorkoutCutoffMs
+    self.isReady = isReady
+  }
 }
 
 enum StrengthSessionAction: Equatable, Sendable {
@@ -56,21 +77,28 @@ struct StrengthSessionState: Equatable, Sendable {
   private(set) var hasSession = false
   private(set) var activeWorkoutId: String?
   private(set) var activeScope: String?
+  private(set) var activeStartedAtMs: Double?
   private(set) var suppressedWorkoutId: String?
 
-  mutating func markStarted(workoutId: String, scope: String) {
+  init(suppressedWorkoutId: String? = nil) {
+    self.suppressedWorkoutId = suppressedWorkoutId
+  }
+
+  mutating func markStarted(workoutId: String, scope: String, startedAtMs: Double? = nil) {
     hasSession = true
     activeWorkoutId = workoutId
     activeScope = scope
+    activeStartedAtMs = startedAtMs
     if suppressedWorkoutId == workoutId {
       suppressedWorkoutId = nil
     }
   }
 
-  mutating func markRecovered(workoutId: String?, scope: String?) {
+  mutating func markRecovered(workoutId: String?, scope: String?, startedAtMs: Double? = nil) {
     hasSession = true
     activeWorkoutId = workoutId
     activeScope = scope
+    activeStartedAtMs = startedAtMs
   }
 
   mutating func markEnded(suppressCurrent: Bool) {
@@ -80,6 +108,7 @@ struct StrengthSessionState: Equatable, Sendable {
     hasSession = false
     activeWorkoutId = nil
     activeScope = nil
+    activeStartedAtMs = nil
   }
 
   mutating func suppress(workoutId: String) {
@@ -95,6 +124,11 @@ struct StrengthSessionState: Equatable, Sendable {
   /// Links a recovered session that lacked a checkpoint to the active workout,
   /// and refreshes the scope if the iPhone app restarted during the same workout.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
+    if let suppressed = suppressedWorkoutId,
+      let observation,
+      observation.scope == nil || (observation.isReady && observation.workoutId != suppressed) {
+      suppressedWorkoutId = nil
+    }
     guard hasSession, let scope = observation?.scope, let workoutId = observation?.workoutId else { return }
     if activeWorkoutId == nil {
       activeWorkoutId = workoutId
@@ -102,6 +136,22 @@ struct StrengthSessionState: Equatable, Sendable {
     } else if activeWorkoutId == workoutId {
       activeScope = scope
     }
+  }
+
+  private func shouldSaveEndedWorkout(_ activeWorkoutId: String, observation: StrengthSnapshotObservation) -> Bool {
+    guard let finishedIds = observation.finishedWorkoutIds else {
+      // Older iPhone builds omit finishedWorkoutIds; save rather than discarding completed work.
+      return true
+    }
+    if finishedIds.contains(activeWorkoutId) {
+      return true
+    }
+    if let cutoff = observation.finishedWorkoutCutoffMs,
+      let startedAtMs = activeStartedAtMs,
+      startedAtMs <= cutoff {
+      return true
+    }
+    return false
   }
 
   func action(
@@ -117,11 +167,7 @@ struct StrengthSessionState: Equatable, Sendable {
           return .none
         }
         guard observation.isReady else { return .none }
-        if let finishedIds = observation.finishedWorkoutIds {
-          return .end(save: finishedIds.contains(activeWorkoutId))
-        }
-        // Older iPhone builds omit finishedWorkoutIds; save rather than discarding completed work.
-        return .end(save: true)
+        return .end(save: shouldSaveEndedWorkout(activeWorkoutId, observation: observation))
       }
       // A recovered session without a checkpoint stays open while a workout is active
       // or while the iPhone app is still starting up; otherwise it saves what was recorded.
@@ -139,20 +185,28 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   /// Decides whether a recovered session that is already stopped or ended should
-  /// be saved to Apple Health or discarded based on the persisted decision and
-  /// the latest known snapshot.
-  func shouldSaveRecoveredStoppedSession(
+  /// be saved (`true`), discarded (`false`), or wait for a fresh phone snapshot (`nil`).
+  func recoveredStoppedDecision(
     for observation: StrengthSnapshotObservation?,
-    checkpointDiscarded: Bool
-  ) -> Bool {
-    if checkpointDiscarded { return false }
-    guard let observation else { return true }
-    guard observation.scope != nil else { return false }
-    guard observation.isReady,
-      let activeWorkoutId,
-      let finishedIds = observation.finishedWorkoutIds,
-      observation.workoutId != activeWorkoutId
-    else { return true }
-    return finishedIds.contains(activeWorkoutId)
+    checkpointDecision: StrengthTerminalDecision?,
+    hasFreshSnapshot: Bool
+  ) -> Bool? {
+    if let checkpointDecision {
+      return checkpointDecision == .save
+    }
+    guard let observation else { return nil }
+    if observation.scope == nil {
+      return false
+    }
+    if let activeWorkoutId {
+      if observation.isReady, observation.workoutId != activeWorkoutId {
+        return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
+      }
+      return hasFreshSnapshot ? true : nil
+    }
+    if observation.isReady, observation.workoutId == nil {
+      return true
+    }
+    return hasFreshSnapshot ? true : nil
   }
 }

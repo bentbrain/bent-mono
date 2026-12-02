@@ -32,6 +32,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   private var sequence = 0.0
   private var retry: WorkoutRequest?
   private var refreshing = false
+  private var refreshWaiters: [(Bool) -> Void] = []
   private let disconnected = "Open Fitness on iPhone and try again."
 
   override init() {
@@ -110,23 +111,46 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func refresh() {
+    Task { _ = await fetchFreshSnapshot() }
+  }
+
+  /// Requests the latest snapshot from iPhone and returns true if iPhone replied.
+  func fetchFreshSnapshot() async -> Bool {
     let session = WCSession.default
-    guard reachable, !refreshing, !sending else { return }
-    refreshing = true
-    session.sendMessage(
-      ["refresh": true],
-      replyHandler: { [weak self] fields in
-        let packet = PhonePacket(fields)
-        Task { @MainActor in
-          guard let self else { return }
-          self.refreshing = false
-          self.apply(packet)
-        }
-      },
-      errorHandler: { [weak self] _ in
-        Task { @MainActor in self?.refreshing = false }
+    guard reachable, !sending else { return false }
+    if refreshing {
+      return await withCheckedContinuation { continuation in
+        refreshWaiters.append { continuation.resume(returning: $0) }
       }
-    )
+    }
+    refreshing = true
+    return await withCheckedContinuation { continuation in
+      refreshWaiters.append { continuation.resume(returning: $0) }
+      session.sendMessage(
+        ["refresh": true],
+        replyHandler: { [weak self] fields in
+          let packet = PhonePacket(fields)
+          Task { @MainActor in
+            guard let self else { return }
+            self.refreshing = false
+            let received = packet.snapshot != nil
+            self.apply(packet)
+            let waiters = self.refreshWaiters
+            self.refreshWaiters.removeAll()
+            for waiter in waiters { waiter(received) }
+          }
+        },
+        errorHandler: { [weak self] _ in
+          Task { @MainActor in
+            guard let self else { return }
+            self.refreshing = false
+            let waiters = self.refreshWaiters
+            self.refreshWaiters.removeAll()
+            for waiter in waiters { waiter(false) }
+          }
+        }
+      )
+    }
   }
 
   func dismissCommandErrors() {
