@@ -92,29 +92,29 @@ struct WatchRefreshTracker: Equatable, Sendable {
   }
 }
 
-/// Tracks bounded disposition-lookup passes so a settled-workout snapshot arriving
-/// while a pass is already in flight triggers one follow-up pass on exit without
-/// looping on unchanged cached failures.
+/// Tracks bounded disposition-lookup passes so a snapshot that newly makes an exact
+/// lookup necessary while a pass is already in flight triggers one follow-up pass on
+/// exit without looping on repeated deliveries of the same state.
 struct PendingLookupRetry: Equatable, Sendable {
   private(set) var running = false
   private(set) var queuedFollowUp = false
-  private var lastWasPendingOrUnloaded = false
+  private var lastNeededLookup = false
 
-  mutating func beginPass(waitingOnPhoneSync: Bool) -> Bool {
+  mutating func beginPass(needsLookup: Bool) -> Bool {
     guard !running else { return false }
     running = true
     queuedFollowUp = false
-    lastWasPendingOrUnloaded = waitingOnPhoneSync
+    lastNeededLookup = needsLookup
     return true
   }
 
   /// Records a snapshot delivery; returns true if a new lookup pass should start now.
-  mutating func noteDelivery(needsLookup: Bool, waitingOnPhoneSync: Bool) -> Bool {
-    let becameSettled = lastWasPendingOrUnloaded && !waitingOnPhoneSync
-    lastWasPendingOrUnloaded = waitingOnPhoneSync
+  mutating func noteDelivery(needsLookup: Bool) -> Bool {
+    let newlyNeeded = !lastNeededLookup && needsLookup
+    lastNeededLookup = needsLookup
     guard needsLookup else { return false }
     if running {
-      if becameSettled { queuedFollowUp = true }
+      if newlyNeeded { queuedFollowUp = true }
       return false
     }
     running = true
@@ -133,7 +133,7 @@ struct PendingLookupRetry: Equatable, Sendable {
   mutating func reset() {
     running = false
     queuedFollowUp = false
-    lastWasPendingOrUnloaded = false
+    lastNeededLookup = false
   }
 }
 
@@ -431,13 +431,6 @@ struct StrengthSessionState: Equatable, Sendable {
       return StoppedRecoveryDecision(save: true, suppressRestart: true)
     }
     return StoppedRecoveryDecision(save: true, suppressRestart: false)
-  }
-
-  /// Returns true when the phone has not yet settled sync for the active workout.
-  func isWaitingOnPhoneSync(for observation: StrengthSnapshotObservation?) -> Bool {
-    guard let observation, observation.isReady, observation.isCloudLoaded else { return true }
-    guard let activeWorkoutId else { return false }
-    return observation.pendingWorkoutIds.contains(activeWorkoutId)
   }
 
   /// Returns true when a stopped pending session still needs an exact phone lookup

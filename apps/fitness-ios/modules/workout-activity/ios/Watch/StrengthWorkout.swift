@@ -543,15 +543,14 @@ private extension StrengthWorkout {
     tryResolvePendingRecovery()
     guard pendingRecovery != nil else { return }
     let needsLookup = WatchConnection.shared.reachable && state.needsPendingLookup(for: observation)
-    let waiting = state.isWaitingOnPhoneSync(for: observation)
-    if pendingLookupRetry.noteDelivery(needsLookup: needsLookup, waitingOnPhoneSync: waiting) {
+    if pendingLookupRetry.noteDelivery(needsLookup: needsLookup) {
       startPendingRecoveryTask()
     }
   }
 
   func schedulePendingRecoveryRefresh() {
     guard pendingRecovery != nil,
-      pendingLookupRetry.beginPass(waitingOnPhoneSync: state.isWaitingOnPhoneSync(for: observation))
+      pendingLookupRetry.beginPass(needsLookup: state.needsPendingLookup(for: observation))
     else { return }
     startPendingRecoveryTask()
   }
