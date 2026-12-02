@@ -1571,6 +1571,15 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
   await expect(
     page.getByRole("button", { name: "Save food changes" }),
   ).toBeDisabled();
+  await conflict.getByRole("button", { name: "Load saved version" }).click();
+  await expect(page.getByLabel("Calories · kcal")).toHaveValue("999");
+  await page
+    .getByLabel("Meal or snack")
+    .fill("Edit while storage is unreadable");
+  await page.getByRole("button", { name: "Save food changes" }).click();
+  await expect(page.getByLabel("Meal or snack")).toHaveValue(
+    "Edit while storage is unreadable",
+  );
   await page.evaluate(() =>
     window.dispatchEvent(new Event("restore-draft-reads")),
   );

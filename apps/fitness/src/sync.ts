@@ -27,6 +27,8 @@ const pendingSchema = z.object({
   acknowledgedAt: z.number().optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
+const draftReadWarning =
+  "A saved draft could not be read. Export the browser drafts before clearing them.";
 export type Transport = {
   /**
    * The owner's records and the records contract Fitness stores, which
@@ -154,7 +156,7 @@ export function useSync(owner: string, transport: Transport) {
       setPending(queue.current);
       return "";
     } catch {
-      return "A saved draft could not be read. Export the browser drafts before clearing them.";
+      return draftReadWarning;
     }
   }, [readPending]);
   // Loads and saves run one at a time, in the order requested, and each
@@ -293,7 +295,7 @@ export function useSync(owner: string, transport: Transport) {
       if (navigator.onLine && connectionError.current) {
         connectionError.current = false;
         // A first load that failed runs again, then the queue flushes.
-        if (loaded.current) setError("");
+        if (loaded.current) setError(restoreQueue());
         else void retry();
       }
     };
@@ -484,14 +486,8 @@ export function useSync(owner: string, transport: Transport) {
       });
     return next;
   }, records);
-  /**
-   * The newest version of a record on this device, including changes another
-   * tab queued. A removed or unknown record has no data.
-   */
-  function latest(id: string): { revision: number; data: Entity | null } {
-    const previous = readPending()
-      .filter((p) => p.request.id === id)
-      .at(-1);
+  function latestIn(drafts: Pending[], id: string) {
+    const previous = drafts.filter((p) => p.request.id === id).at(-1);
     if (previous)
       return {
         revision: previous.request.revision + 1,
@@ -499,6 +495,17 @@ export function useSync(owner: string, transport: Transport) {
       };
     const record = cloud.current.find((r) => r.id === id);
     return { revision: record?.revision ?? 0, data: record?.data ?? null };
+  }
+  /**
+   * The newest readable version of a record on this device. A removed or
+   * unknown record has no data. Saving requires a fresh queue read.
+   */
+  function latest(id: string): { revision: number; data: Entity | null } {
+    try {
+      return latestIn(readPending(), id);
+    } catch {
+      return latestIn(queue.current, id);
+    }
   }
   function put(
     data: Entity | null,
@@ -511,7 +518,14 @@ export function useSync(owner: string, transport: Transport) {
       );
       return false;
     }
-    const { revision } = latest(id);
+    let drafts: Pending[];
+    try {
+      drafts = readPending();
+    } catch {
+      setError(draftReadWarning);
+      return false;
+    }
+    const { revision } = latestIn(drafts, id);
     if (expectedRevision !== undefined && revision !== expectedRevision) {
       setError(
         "This record changed since you opened it. Reopen it to load the current version before saving.",
@@ -533,20 +547,23 @@ export function useSync(owner: string, transport: Transport) {
     const request = parsed.data;
     const item = {
       request,
-      at: Math.max(Date.now(), (queue.current.at(-1)?.at ?? 0) + 1),
+      at: Math.max(Date.now(), (drafts.at(-1)?.at ?? 0) + 1),
     };
     try {
       localStorage.setItem(prefix + request.operationId, JSON.stringify(item));
-      queue.current = readPending();
-      setPending(queue.current);
-      setError("");
-      return true;
     } catch {
       setError(
         "Device storage is full or unavailable. This change was not saved. Free space and retry.",
       );
       return false;
     }
+    const problem = restoreQueue();
+    if (problem) {
+      queue.current = [...drafts, item];
+      setPending(queue.current);
+    }
+    setError(problem);
+    return true;
   }
   /**
    * After a first load fails for want of a connection: runs it again at
@@ -577,6 +594,7 @@ export function useSync(owner: string, transport: Transport) {
       const problem = await reload();
       opening.current = false;
       loaded.current = true;
+      connectionError.current = false;
       setReady(true);
       // Reading the queue again picks up drafts a failed read left out.
       setError(problem || restoreQueue());
