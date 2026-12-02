@@ -3245,6 +3245,120 @@ describe("device import", () => {
       }
     },
   );
+  test.skipIf(!configured)(
+    "keeps a Watch run for a removed session out of the regular plan",
+    async () => {
+      const days = [
+        { date: "2026-11-06", initial: "tagged" },
+        { date: "2026-11-13", initial: "untagged" },
+        { date: "2026-11-20", initial: "matched" },
+      ].map((day) => ({ ...day, extraId: crypto.randomUUID() }));
+      const separate = isolatedSchema("fitness_removed_watch_plan", {
+        database: true,
+      });
+      await separate.create();
+      try {
+        await applySchema(database());
+        await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        const settings = defaultSettings("2026-11-01", timezone);
+        const regular = {
+          ...settings,
+          schedule: settings.schedule.map((type, index) =>
+            index === 4 ? "run" : type,
+          ),
+        };
+        const planned = await saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id: settingsId,
+          revision: 0,
+          data: {
+            ...regular,
+            extraSessions: Object.fromEntries(
+              days.map(({ date, extraId }) => [
+                date,
+                [{ type: "run", id: extraId }],
+              ]),
+            ),
+          },
+        });
+        if (planned.status !== "saved" || !planned.record)
+          throw new Error("Expected the saved plan.");
+        const removed = await saveRecord(owner, {
+          operationId: crypto.randomUUID(),
+          id: settingsId,
+          revision: planned.record.revision,
+          data: regular,
+        });
+        expect(removed.status).toBe("saved");
+        const key = await deviceKey();
+        for (const { date, initial, extraId } of days) {
+          const manualId =
+            initial === "matched" ? crypto.randomUUID() : undefined;
+          if (manualId) {
+            const recorded = await saveRecord(owner, {
+              operationId: crypto.randomUUID(),
+              id: manualId,
+              revision: 0,
+              data: {
+                kind: "run",
+                date,
+                distanceKm: 5,
+                minutes: 25,
+                notes: "Legacy run",
+              },
+            });
+            expect(recorded.status).toBe("saved");
+          }
+          const sample = {
+            ref: ref("r", 1),
+            name: "Running",
+            start: `${date}T07:00:00+10:00`,
+            duration: 48 * 60,
+            distance: { qty: 5, units: "km" },
+          };
+          if (initial !== "tagged") {
+            const first = await post(key, { data: { workouts: [sample] } });
+            expect(await first.json()).toMatchObject({
+              outcomes: [{ code: manualId ? "matched_existing" : "new" }],
+            });
+          }
+          const body = {
+            data: { workouts: [{ ...sample, planSessionId: extraId }] },
+          };
+          const synced = await post(key, body);
+          expect(await synced.json()).toMatchObject({
+            outcomes: [
+              { code: initial === "untagged" ? "already_imported" : "new" },
+            ],
+          });
+          const replay = await post(key, { data: { workouts: [sample] } });
+          expect(await replay.json()).toMatchObject({
+            outcomes: [{ code: "already_imported" }],
+          });
+          const records = await loadRecords(owner);
+          const week = dayInfo(regular, completedActivity(records), date, date);
+          expect(week.sessions).toMatchObject([
+            { state: manualId ? "done" : "planned", resultId: manualId },
+          ]);
+          const results = records.filter(
+            ({ data }) => data.kind === "run" && data.date === date,
+          );
+          expect(results).toHaveLength(manualId ? 2 : 1);
+          expect(results.map(({ data }) => data)).toContainEqual({
+            kind: "run",
+            date,
+            distanceKm: 5,
+            minutes: 48,
+            notes: "Apple Health",
+            unplanned: true,
+          });
+        }
+      } finally {
+        await separate.drop();
+        setDatabaseForTests(isolated.pool());
+      }
+    },
+  );
   const weighIns = (data: object[]) => ({
     data: { metrics: [{ name: "weight_body_mass", units: "kg", data }] },
   });

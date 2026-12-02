@@ -320,7 +320,7 @@ async function recordCustomExerciseDemand(
 /**
  * An Apple Health sample and the record it became, or matched when one
  * already existed. `date` and `revision` are the record's when they were
- * linked. Run links keep the sample's measurements and validated session tag.
+ * linked. Run links keep the sample's measurements and original session tag.
  */
 export type HealthLink = {
   sample: string;

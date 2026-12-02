@@ -251,19 +251,20 @@ async function decide(
     scheduledSessions(settings, date).filter(({ type }) => type === "run")
       .length > 1;
   type RunMetrics = { date: string; minutes: number; distanceKm: number };
-  const identified = new Map<string, RunMetrics & { id: string }>();
-  function identifyRun(sample: string, run: RunMetrics, id: string | null) {
-    if (
-      id &&
-      sessionsEnabled &&
+  const taggedRuns = new Map<
+    string,
+    RunMetrics & { id: string; available: boolean }
+  >();
+  function tagRun(sample: string, run: RunMetrics, id: string | null) {
+    if (!id || !sessionsEnabled) return;
+    const available =
       settings?.kind === "settings" &&
-      plannedSession(settings, run.date, id)?.type === "run"
-    )
-      identified.set(sample, { ...run, id });
+      plannedSession(settings, run.date, id)?.type === "run";
+    taggedRuns.set(sample, { ...run, id, available });
   }
   for (const [sample, run] of receivedRuns) {
     const link = links.get(sample);
-    identifyRun(
+    tagRun(
       sample,
       run,
       run.planSessionId ??
@@ -272,7 +273,7 @@ async function decide(
   }
   // A page can supply the tag that disambiguates a run from an earlier page.
   // Revisit the earlier import without adding an outcome for an absent sample.
-  const taggedDates = new Set([...identified.values()].map(({ date }) => date));
+  const taggedDates = new Set([...taggedRuns.values()].map(({ date }) => date));
   for (const link of toEntered) {
     const { sample, date, minutes, distanceKm, planSessionId } = link;
     if (
@@ -283,7 +284,7 @@ async function decide(
       minutes !== null &&
       distanceKm !== null
     ) {
-      identifyRun(sample, { date, minutes, distanceKm }, planSessionId);
+      tagRun(sample, { date, minutes, distanceKm }, planSessionId);
       links.set(sample, link);
     }
   }
@@ -306,7 +307,7 @@ async function decide(
       stored?.kind === "run" && stored.date === date
         ? stored.planSessionId
         : undefined;
-    const tagged = identified.get(sample);
+    const tagged = taggedRuns.get(sample);
     const previousTag =
       link?.date === date ? (link.planSessionId ?? undefined) : undefined;
     const planSessionId =
@@ -318,7 +319,7 @@ async function decide(
     candidates.push({ sample, planSessionId });
     candidatesByMetrics.set(metrics, candidates);
   }
-  if (identified.size > 0) {
+  if (taggedRuns.size > 0) {
     for (const [sample, run] of receivedRuns) {
       rememberCandidate(
         run.date,
@@ -340,11 +341,11 @@ async function decide(
     }
   }
   // Reuse an earlier import first when a plan has no result yet.
-  const runsForMatching = [...identified].sort(
+  const runsForMatching = [...taggedRuns].sort(
     ([first], [second]) => Number(links.has(second)) - Number(links.has(first)),
   );
   for (const [sample, run] of runsForMatching) {
-    const { id } = run;
+    const { id, available } = run;
     let link = links.get(sample);
     const linked = link && live.get(link.recordId);
     // A tag is tied to the live record's date and existing assignment.
@@ -355,7 +356,7 @@ async function decide(
         linked.data.planSessionId !== undefined)
     )
       continue;
-    // Keep a valid tag for later pages, including after the owner edits the run.
+    // Keep the source tag for later pages, including after the owner edits the run.
     if (link && link.planSessionId !== id) {
       link = { ...link, planSessionId: id };
       moved.set(sample, link);
@@ -373,12 +374,14 @@ async function decide(
           other.sample !== sample &&
           (other.planSessionId === undefined || other.planSessionId === id),
       );
-    const existing = entered.find(
-      ({ data }) =>
-        data.kind === "run" &&
-        data.date === run.date &&
-        data.planSessionId === id,
-    );
+    const existing = available
+      ? entered.find(
+          ({ data }) =>
+            data.kind === "run" &&
+            data.date === run.date &&
+            data.planSessionId === id,
+        )
+      : undefined;
     if (existing?.data.kind === "run") {
       reserved.add(slot);
       if (
@@ -416,7 +419,7 @@ async function decide(
         }
         continue;
       }
-    } else if (!reserved.has(slot)) {
+    } else if (available && !reserved.has(slot)) {
       reserved.add(slot);
       if (
         link &&
@@ -463,11 +466,11 @@ async function decide(
   }
   const unlinked = samples.runs.filter(({ start }) => {
     const sample = runKey(start);
-    return !links.has(sample) && !identified.has(sample);
+    return !links.has(sample) && !taggedRuns.has(sample);
   });
   for (const date of new Set(unlinked.map((r) => r.date))) {
     const held = movable.filter(
-      (l) => l.date === date && !identified.has(l.sample),
+      (l) => l.date === date && !taggedRuns.has(l.sample),
     );
     // A result assigned to a session is only available to the plan-aware pass.
     // This also holds when untagged samples arrive before the Watch metadata.
@@ -567,13 +570,13 @@ async function decide(
         revision: existing.revision,
         distanceKm: run.distanceKm,
         minutes: run.minutes,
-        planSessionId: identified.get(sample)?.id ?? null,
+        planSessionId: taggedRuns.get(sample)?.id ?? null,
       });
       continue;
     }
     const planSessionId = sessionIds.get(sample);
     const unplanned =
-      !planSessionId && (identified.has(sample) || ambiguousRunDate(run.date));
+      !planSessionId && (taggedRuns.has(sample) || ambiguousRunDate(run.date));
     const saved = await change.save(
       created(
         runSchema.parse({
@@ -599,7 +602,7 @@ async function decide(
       revision: saved.revision,
       distanceKm: run.distanceKm,
       minutes: run.minutes,
-      planSessionId: identified.get(sample)?.id ?? null,
+      planSessionId: taggedRuns.get(sample)?.id ?? null,
     };
     if (replacedLinks.has(sample)) moved.set(sample, savedLink);
     else added.push(savedLink);
