@@ -13,6 +13,7 @@ import {
   plannedSession,
   regularSessionId,
   trainingRecords,
+  unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
 import type {
   Entity,
@@ -1210,6 +1211,7 @@ function hasPlanResult(
 ) {
   return (
     Boolean(next.planSessionId) &&
+    next.planSessionId !== unplannedWorkoutSessionId &&
     trainingRecords(records).some(
       (record) =>
         record.id !== id &&
@@ -1265,6 +1267,11 @@ async function planWriteConflict(
   previous?: Entity,
 ) {
   if ((next?.kind !== "run" && next?.kind !== "workout") || !next.planSessionId)
+    return false;
+  if (
+    next.kind === "workout" &&
+    next.planSessionId === unplannedWorkoutSessionId
+  )
     return false;
   if (
     (previous?.kind === "run" || previous?.kind === "workout") &&

@@ -172,7 +172,11 @@ export const maximumExtraSessions = 7;
 export const recordBodyLimit = 4.5 * 1024 * 1024;
 /** A date and this ID identify its regular session, even when other sessions share the date. */
 export const regularSessionId = "00000000-0000-4000-8000-000000000070";
-const extraSessionId = identifier.refine((id) => id !== regularSessionId);
+/** Marks a workout as independent of the plan using the existing contract-7 field. */
+export const unplannedWorkoutSessionId = "86266348-1dae-49bc-91bb-452dc63fa011";
+const extraSessionId = identifier.refine(
+  (id) => id !== regularSessionId && id !== unplannedWorkoutSessionId,
+);
 const extraSessionSchema = z.discriminatedUnion("type", [
   z
     .object({
@@ -1446,7 +1450,9 @@ export function trainingRecords(records: RecordEntry[]): RecordEntry[] {
       {
         ...record,
         data:
-          replacement.planSessionId && replacement.date !== record.data.date
+          replacement.planSessionId &&
+          replacement.planSessionId !== unplannedWorkoutSessionId &&
+          replacement.date !== record.data.date
             ? { ...replacement, planSessionId: undefined }
             : replacement,
       },

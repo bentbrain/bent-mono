@@ -19,6 +19,7 @@ import {
   scheduled,
   scheduledSessions,
   regularSessionId,
+  unplannedWorkoutSessionId,
   completedActivity,
   sessionResults,
   multipleSessionsContract,
@@ -85,8 +86,10 @@ export function PlanScreen({
     sessionId,
     sync.records,
   );
-  const linkedId = recordedId
-    ? undefined
+  const startSessionId = recordedId
+    ? sync.storedContract >= multipleSessionsContract
+      ? unplannedWorkoutSessionId
+      : undefined
     : (sessionId ??
       (sync.storedContract >= multipleSessionsContract &&
       planned?.type === "strength" &&
@@ -211,7 +214,7 @@ export function PlanScreen({
                 start(
                   routine,
                   workoutDate,
-                  workoutDate === date ? linkedId : undefined,
+                  workoutDate === date ? startSessionId : undefined,
                 )
               }
             >

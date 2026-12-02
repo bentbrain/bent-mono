@@ -15,6 +15,7 @@ import {
   regularSessionId,
   reorganiseDays,
   settingsId,
+  unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
 import {
   removeDaySession,
@@ -150,6 +151,9 @@ test.skipIf(!configured)(
       await expect(save(ownerB, null, correctionId, 1)).rejects.toThrow(
         "already has a result",
       );
+      const repeat = { ...completed, planSessionId: unplannedWorkoutSessionId };
+      expect((await save(ownerB, repeat)).status).toBe("saved");
+      expect((await save(ownerB, repeat)).status).toBe("saved");
 
       const sameDay: Settings = {
         ...planned,

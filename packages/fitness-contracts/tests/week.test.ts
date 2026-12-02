@@ -8,6 +8,7 @@ import {
   regularSessionId,
   scheduledSessions,
   settingsSchema,
+  unplannedWorkoutSessionId,
 } from "../src/domain";
 import type {
   Entity,
@@ -226,6 +227,61 @@ describe("additional sessions on a date", () => {
         otherResult,
       ]),
     ).toBe(otherResult.id);
+  });
+
+  test("repeating a completed workout leaves the rest of the plan and results intact", () => {
+    const original = record({
+      ...finishedWorkout(monday),
+      planSessionId: strength.id,
+    });
+    const repeat = {
+      ...createWorkout(
+        multiple,
+        routineA,
+        monday,
+        false,
+        [],
+        unplannedWorkoutSessionId,
+      ),
+      startedAt: `${monday}T11:00:00.000Z`,
+    };
+    const active = record(repeat);
+    const before = dayInfo(
+      multiple,
+      completedActivity([original]),
+      monday,
+      monday,
+    );
+    expect(dayCards(before, monday, active.data)).toEqual(before.sessions);
+    expect(
+      removableDaySessions(multiple, monday, monday, [original, active]).map(
+        ({ id }) => id,
+      ),
+    ).toContain(regularSessionId);
+
+    const completedRepeat = record({
+      ...finishedWorkout(monday),
+      planSessionId: unplannedWorkoutSessionId,
+    });
+    const after = dayInfo(
+      multiple,
+      completedActivity([completedRepeat, original]),
+      monday,
+      monday,
+    );
+    expect(after.sessions.map(({ resultId }) => resultId)).toEqual([
+      undefined,
+      original.id,
+      undefined,
+      undefined,
+    ]);
+    const regularResult = record(finishedWorkout(monday));
+    expect(
+      workoutPlanResultId(multiple, monday, routineA.id, regularSessionId, [
+        completedRepeat,
+        regularResult,
+      ]),
+    ).toBe(regularResult.id);
   });
 
   test("counts duplicate types, linking each result to just the selected session", () => {
