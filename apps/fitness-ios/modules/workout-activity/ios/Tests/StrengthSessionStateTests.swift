@@ -114,6 +114,11 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertEqual(state.action(for: unconfirmedDiscard, isForeground: false, sessionBusy: true), .none)
     XCTAssertNil(state.recoveredStoppedDecision(for: unconfirmedDiscard, checkpointDecision: nil))
 
+    let pendingActiveEdit = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], pendingWorkoutIds: [workout1], isReady: true
+    )
+    XCTAssertNil(state.recoveredStoppedDecision(for: pendingActiveEdit, checkpointDecision: nil))
+
     let truncatedUnchecked = StrengthSnapshotObservation(
       scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true, isReady: true
     )

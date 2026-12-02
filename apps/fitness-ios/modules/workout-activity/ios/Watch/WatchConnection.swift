@@ -73,7 +73,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
-    if freshness == .confirmed { confirmedFresh = true }
+    if freshness == .confirmed {
+      confirmedFresh = true
+    } else if freshness == .cached {
+      confirmedFresh = false
+    }
     delivery = SnapshotDelivery(snapshot: next, freshness: freshness, checkedDisposition: checkedDisposition)
   }
 
@@ -245,7 +249,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in
           guard let self else { return }
           let freshness: SnapshotFreshness =
-            epoch == self.freshnessEpoch && self.confirmedFresh ? .confirmed : .cached
+            packet.error == nil && epoch == self.freshnessEpoch && self.confirmedFresh ? .confirmed : .cached
           self.apply(packet, freshness: freshness)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }
@@ -253,6 +257,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
             self.retry = nil
             WKInterfaceDevice.current().play(.success)
           }
+          if freshness == .cached { self.refresh() }
         }
       },
       errorHandler: { [weak self] _ in

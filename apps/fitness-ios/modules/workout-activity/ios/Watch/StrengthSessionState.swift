@@ -240,11 +240,13 @@ struct StrengthSessionState: Equatable, Sendable {
       return false
     }
     guard observation.isReady, observation.isCloudLoaded else { return nil }
-    if let activeWorkoutId, observation.workoutId != activeWorkoutId {
+    if let activeWorkoutId {
       if observation.pendingWorkoutIds.contains(activeWorkoutId) {
         return nil
       }
-      return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
+      if observation.workoutId != activeWorkoutId {
+        return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
+      }
     }
     return true
   }
