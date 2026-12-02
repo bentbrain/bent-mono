@@ -10,7 +10,7 @@ export type AppTextProps = TextProps & {
   textRole?: TextRole;
   /** Medium, semibold or bold weight. */
   weight?: "regular" | "medium" | "semibold" | "bold" | "heavy";
-  tone?: "default" | "secondary" | "muted" | "primary" | "done" | "missed" | "danger" | "inverse";
+  tone?: "default" | "secondary" | "muted" | "primary" | "done" | "onDone" | "missed" | "danger" | "inverse";
 };
 
 const weights = {
@@ -26,6 +26,7 @@ const tones = {
   muted: "text-foreground-muted",
   primary: "text-primary",
   done: "text-done-foreground",
+  onDone: "text-on-done",
   missed: "text-missed-foreground",
   danger: "text-danger-foreground",
   inverse: "text-primary-foreground",

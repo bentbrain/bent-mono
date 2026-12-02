@@ -20,9 +20,11 @@ const sources = [
   "Shared/TodaySnapshot.swift",
 ];
 const ketExpressions = ["default", "nudge", "focus", "rest", "wink", "celebrate"];
-const ketResources = ketExpressions.flatMap(
-  (expression) => [`ket-${expression}.png`, `ket-${expression}-template.png`],
-);
+const ketResources = ketExpressions.flatMap((expression) => [
+  `ket-${expression}.png`,
+  `ket-${expression}-dark.png`,
+  `ket-${expression}-template.png`,
+]);
 const deploymentTarget = "16.4";
 const appGroupsKey = "com.apple.security.application-groups";
 const entitlementsFile = `${targetName}.entitlements`;
@@ -102,9 +104,60 @@ function buildPhase(project, type, targetUuid, comment) {
   return phase ? section[phase.value] : undefined;
 }
 
+/** Removes unset "undefined" entries that the xcode package emits on file references. */
+function cleanFileRef(references, ref) {
+  const entry = references[ref];
+  if (entry && typeof entry === "object")
+    for (const key of Object.keys(entry)) if (entry[key] === undefined || entry[key] === "undefined") delete entry[key];
+}
+
+/** Ensures every Ket resource is registered on an already-created extension target. */
+function ensureExtensionResources(project, targetUuid) {
+  const groupKey = project.findPBXGroupKey({ name: targetName });
+  const group = groupKey ? project.getPBXGroupByKey(groupKey) : undefined;
+  const resources = buildPhase(project, "PBXResourcesBuildPhase", targetUuid, "Resources");
+  if (!group || !resources) return;
+  const references = project.pbxFileReferenceSection();
+  const buildFiles = project.pbxBuildFileSection();
+  const normalize = (value) => (typeof value === "string" ? value.replace(/^"|"$/g, "") : "");
+  const groupRefsByPath = new Map();
+  for (const child of group.children ?? []) {
+    const ref = references[child.value];
+    const filePath = normalize(ref?.path ?? ref?.name ?? child.comment);
+    if (filePath) groupRefsByPath.set(filePath, child.value);
+  }
+  const bundledRefs = new Set(
+    (resources.files ?? []).map((item) => buildFiles[item.value]?.fileRef).filter(Boolean),
+  );
+  for (const resource of ketResources) {
+    let fileRef = groupRefsByPath.get(resource);
+    if (!fileRef) {
+      const added = project.addFile(resource, groupKey);
+      if (!added) continue;
+      fileRef = added.fileRef;
+      cleanFileRef(references, fileRef);
+    }
+    if (!bundledRefs.has(fileRef)) {
+      const buildFile = {
+        uuid: project.generateUuid(),
+        fileRef,
+        basename: path.basename(resource),
+        group: "Resources",
+      };
+      project.addToPbxBuildFileSection(buildFile);
+      resources.files.push({ value: buildFile.uuid, comment: `${buildFile.basename} in Resources` });
+      bundledRefs.add(fileRef);
+    }
+  }
+}
+
 /** Adds the extension target to the app's Xcode project, once. */
 function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir, iosDir }) {
-  if (project.pbxTargetByName(targetName)) return;
+  const existingTargetUuid = project.findTargetKey(targetName);
+  if (existingTargetUuid) {
+    ensureExtensionResources(project, existingTargetUuid);
+    return;
+  }
   const groupDir = path.join(iosDir, targetName);
   const files = sources.map((file) => path.relative(groupDir, path.join(moduleDir, "ios", file)).split(path.sep).join("/"));
 

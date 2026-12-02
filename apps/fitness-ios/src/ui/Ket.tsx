@@ -3,9 +3,10 @@ import { GLView } from "expo-gl";
 import type { ExpoWebGLRenderingContext } from "expo-gl";
 import { NavigationContext } from "@react-navigation/native";
 import { useContext, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, AppState, StyleSheet, useColorScheme, View } from "react-native";
 import type { ReactNode } from "react";
 import { createKetRenderer } from "@bent/fitness-contracts/ket-live";
+import type { KetAppearance } from "@bent/fitness-contracts/ket-live";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
 
 import neutral from "@bent/fitness-contracts/ket-assets/ket-default.png";
@@ -14,8 +15,24 @@ import focus from "@bent/fitness-contracts/ket-assets/ket-focus.png";
 import rest from "@bent/fitness-contracts/ket-assets/ket-rest.png";
 import wink from "@bent/fitness-contracts/ket-assets/ket-wink.png";
 import celebrate from "@bent/fitness-contracts/ket-assets/ket-celebrate.png";
+import neutralDark from "@bent/fitness-contracts/ket-assets/ket-default-dark.png";
+import nudgeDark from "@bent/fitness-contracts/ket-assets/ket-nudge-dark.png";
+import focusDark from "@bent/fitness-contracts/ket-assets/ket-focus-dark.png";
+import restDark from "@bent/fitness-contracts/ket-assets/ket-rest-dark.png";
+import winkDark from "@bent/fitness-contracts/ket-assets/ket-wink-dark.png";
+import celebrateDark from "@bent/fitness-contracts/ket-assets/ket-celebrate-dark.png";
 
-const assets = { default: neutral, nudge, focus, rest, wink, celebrate };
+const assets: Record<KetAppearance, Record<KetExpression, number>> = {
+  light: { default: neutral, nudge, focus, rest, wink, celebrate },
+  dark: {
+    default: neutralDark,
+    nudge: nudgeDark,
+    focus: focusDark,
+    rest: restDark,
+    wink: winkDark,
+    celebrate: celebrateDark,
+  },
+};
 
 /** Decorative artwork. The surrounding labels carry the state and action. */
 export function Ket({
@@ -29,6 +46,7 @@ export function Ket({
   motion?: boolean;
   continuous?: boolean;
 }) {
+  const appearance: KetAppearance = useColorScheme() === "dark" ? "dark" : "light";
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     if (!motion) return;
@@ -52,7 +70,7 @@ export function Ket({
 
   const image = (
     <Image
-      source={assets[expression]}
+      source={assets[appearance][expression]}
       style={{ width: size, height: size, flexShrink: 0 }}
       accessible={false}
       contentFit="contain"
@@ -60,7 +78,7 @@ export function Ket({
     />
   );
   return motion && allowed ? (
-    <LiveKet expression={expression} size={size} continuous={continuous}>
+    <LiveKet expression={expression} size={size} continuous={continuous} appearance={appearance}>
       {image}
     </LiveKet>
   ) : (
@@ -72,11 +90,13 @@ function LiveKet({
   expression,
   size,
   continuous,
+  appearance,
   children,
 }: {
   expression: KetExpression;
   size: number;
   continuous: boolean;
+  appearance: KetAppearance;
   children: ReactNode;
 }) {
   const navigation = useContext(NavigationContext);
@@ -90,7 +110,7 @@ function LiveKet({
     const gl = context;
     let renderer: ReturnType<typeof createKetRenderer>;
     try {
-      renderer = createKetRenderer(gl, expression, { exclusiveContext: true, continuous });
+      renderer = createKetRenderer(gl, expression, { exclusiveContext: true, continuous, appearance });
     } catch {
       setReady(false);
       return;
@@ -138,7 +158,7 @@ function LiveKet({
       blur?.();
       if (surface.current) renderer.dispose();
     };
-  }, [context, expression, continuous, navigation]);
+  }, [context, expression, continuous, appearance, navigation]);
 
   return (
     <View

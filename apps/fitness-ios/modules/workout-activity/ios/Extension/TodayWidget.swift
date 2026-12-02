@@ -387,11 +387,11 @@ struct TodayPalette {
 
   init(_ scheme: ColorScheme) {
     let dark = scheme == .dark
-    accent = dark ? Color(red: 0.157, green: 0.439, blue: 1.0) : Color(red: 0.024, green: 0.278, blue: 1.0)
+    accent = dark ? Color(red: 0.784, green: 0.961, blue: 0.231) : Color(red: 0.078, green: 0.086, blue: 0.071)
     done = dark ? Color(red: 0.188, green: 0.820, blue: 0.345) : Color(red: 0.082, green: 0.502, blue: 0.239)
     missed = dark ? Color(red: 1.0, green: 0.541, blue: 0.298) : Color(red: 0.851, green: 0.282, blue: 0.059)
-    card = dark ? Color(red: 0.110, green: 0.110, blue: 0.118) : .white
-    track = dark ? Color(red: 0.227, green: 0.227, blue: 0.235) : Color(red: 0.890, green: 0.902, blue: 0.929)
+    card = dark ? Color(red: 0.090, green: 0.098, blue: 0.078) : .white
+    track = dark ? Color(red: 0.153, green: 0.165, blue: 0.133) : Color(red: 0.886, green: 0.894, blue: 0.863)
   }
 
   func tone(_ tone: String) -> Color {

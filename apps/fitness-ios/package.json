@@ -23,7 +23,6 @@
     "eas-build-post-install": "node scripts/native.mjs xcode 26.6"
   },
   "dependencies": {
-    "@bent/design-tokens": "workspace:*",
     "@bent/fitness-contracts": "workspace:*",
     "@expo/ui": "58.0.29",
     "@react-navigation/bottom-tabs": "7.22.0",

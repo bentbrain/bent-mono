@@ -4,20 +4,21 @@
 
 /* Tokens */
 :root {
-  --accent: var(--bent-color-accent-light);
-  --accent-strong: #0336c8;
-  --accent-soft: #eaf0ff;
-  --accent-line: #c9d6ff;
-  --ink: #14171f;
-  --ink-2: #3d4350;
-  --muted: #5c6474;
-  --bg: #f4f5f8;
+  --accent: #141612;
+  --accent-strong: #272b22;
+  --accent-foreground: #c8f53b;
+  --accent-soft: #edf8c7;
+  --accent-line: #c7e378;
+  --ink: #141612;
+  --ink-2: #393d35;
+  --muted: #60655a;
+  --bg: #f4f4f0;
   --surface: #fff;
-  --surface-2: #f1f3f7;
-  --line: #e3e6ed;
-  --line-strong: #cfd4de;
-  --field-line: #7d8696;
-  --chart: #6b8aff;
+  --surface-2: #efefea;
+  --line: #e2e4dc;
+  --line-strong: #cccfc4;
+  --field-line: #7a8073;
+  --chart: #6ea10b;
   --done: #15803d;
   --done-ink: #13753a;
   --done-soft: #e8f7ee;
@@ -29,12 +30,12 @@
   --run-easy: #16a34a;
   --run-tempo: #d97706;
   --run-fast: #dc2626;
-  --run-other: var(--accent);
+  --run-other: #7c3aed;
   --radius: 16px;
   --radius-md: 12px;
   --radius-sm: 8px;
-  --shadow: 0 1px 2px rgb(20 23 31 / 0.04), 0 2px 8px rgb(20 23 31 / 0.04);
-  --shadow-lift: 0 4px 16px rgb(20 23 31 / 0.1);
+  --shadow: 0 1px 2px rgb(20 22 18 / 0.04), 0 2px 8px rgb(20 22 18 / 0.04);
+  --shadow-lift: 0 4px 16px rgb(20 22 18 / 0.1);
   --sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", Inter,
     Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -186,7 +187,8 @@ small,
     color 0.15s;
 }
 .bent-button--primary {
-  box-shadow: 0 1px 2px rgb(20 23 31 / 0.16);
+  color: var(--accent-foreground);
+  box-shadow: 0 1px 2px rgb(20 22 18 / 0.16);
 }
 .bent-button--primary:hover {
   background: var(--accent-strong);
@@ -296,7 +298,7 @@ small,
   gap: 12px;
   height: calc(var(--header) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) var(--gutter) 0;
-  background: rgb(244 245 248 / 0.88);
+  background: rgb(244 244 240 / 0.88);
   backdrop-filter: saturate(1.6) blur(14px);
   -webkit-backdrop-filter: saturate(1.6) blur(14px);
   border-bottom: 1px solid var(--line);
@@ -637,7 +639,7 @@ small,
 }
 .is-today .day-number {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-foreground);
 }
 .day-kind {
   display: grid;
@@ -1389,7 +1391,7 @@ small,
   flex: none;
 }
 .video-link:hover {
-  background: #2a2f3a;
+  background: #272b22;
 }
 .video-link-label {
   display: grid;
@@ -1812,7 +1814,7 @@ small,
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #7ea0ff;
+  background: var(--accent-foreground);
 }
 .rest-finished .session-progress span {
   background: #fff;
@@ -1924,7 +1926,7 @@ small,
 }
 .is-current .number {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-foreground);
 }
 .current-tag {
   display: inline-block;
@@ -2072,7 +2074,13 @@ small,
 .set.is-done .bent-button--primary {
   background: var(--done);
   border-color: var(--done);
+  color: #fff;
   box-shadow: none;
+}
+.set.is-done .bent-button--primary:hover {
+  background: var(--done-ink);
+  border-color: var(--done-ink);
+  color: #fff;
 }
 .set-error,
 .field-error {
@@ -2238,7 +2246,7 @@ small,
   padding: 2px;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-foreground);
 }
 .quick-add small {
   font-size: 0.75rem;
@@ -2408,7 +2416,7 @@ small,
   margin-bottom: 20px;
   padding: 3px;
   border-radius: 999px;
-  background: #e7e9ef;
+  background: #e6e8df;
 }
 .segmented a {
   display: grid;
@@ -2541,14 +2549,14 @@ small,
 }
 .sparkline polyline {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--chart);
   stroke-width: 2.5;
   stroke-linejoin: round;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
 .sparkline circle {
-  fill: var(--accent);
+  fill: var(--chart);
   stroke: var(--surface);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
@@ -3478,7 +3486,7 @@ legend {
     border-radius: 0;
   }
   .navigation a:hover {
-    background: #e9ebf0;
+    background: #e8eae1;
   }
   .navigation a[aria-current="page"] {
     background: var(--surface);
@@ -4065,7 +4073,7 @@ legend {
   height: 24px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-foreground);
   font-size: 0.75rem;
   font-weight: 700;
   flex: none;

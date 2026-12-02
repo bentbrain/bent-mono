@@ -11,8 +11,8 @@ struct WorkoutActivityBundle: WidgetBundle {
 }
 
 /// The app's primary colour in its light and dark themes (global.css).
-private let accent = Color(red: 0.024, green: 0.278, blue: 1.0)
-private let accentDark = Color(red: 0.157, green: 0.439, blue: 1.0)
+private let accent = Color(red: 0.078, green: 0.086, blue: 0.071)
+private let accentDark = Color(red: 0.784, green: 0.961, blue: 0.231)
 
 /// The workout Live Activity on the Lock Screen and in the Dynamic Island.
 struct WorkoutActivityWidget: Widget {
@@ -20,7 +20,6 @@ struct WorkoutActivityWidget: Widget {
     ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
       LockScreenView(context: context)
         .activityBackgroundTint(nil)
-        .activitySystemActionForegroundColor(accent)
     } dynamicIsland: { context in
       let view = Content(context: context)
       return DynamicIsland {
@@ -28,7 +27,7 @@ struct WorkoutActivityWidget: Widget {
           Label {
             Text(view.leadingTitle).font(.caption.weight(.semibold)).lineLimit(1)
           } icon: {
-            WidgetKet(expression: view.expression, size: 18)
+            WidgetKet(expression: view.expression, size: 18, darkSurface: true)
           }
           .foregroundStyle(accentDark)
           .padding(.leading, 4)
@@ -55,11 +54,11 @@ struct WorkoutActivityWidget: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        WidgetKet(expression: view.expression, size: 18)
+        WidgetKet(expression: view.expression, size: 18, darkSurface: true)
       } compactTrailing: {
         view.compact.foregroundStyle(view.counting ? accentDark : .primary)
       } minimal: {
-        WidgetKet(expression: view.expression, size: 18)
+        WidgetKet(expression: view.expression, size: 18, darkSurface: true)
       }
       .keylineTint(accentDark)
     }

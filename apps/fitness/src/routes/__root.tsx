@@ -27,14 +27,30 @@ export const Route = createRootRoute({
         content:
           "Private tracker for strength sessions, runs, food and bodyweight. Instructions for AI assistants are at /llms.txt.",
       },
-      { name: "theme-color", content: "#0647ff" },
+      { name: "theme-color", content: "#141612" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
     ],
     links: [
       { rel: "stylesheet", href: css },
       { rel: "manifest", href: "/manifest.webmanifest" },
-      { rel: "icon", href: "/icon.svg" },
-      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
+      {
+        rel: "icon",
+        type: "image/png",
+        sizes: "32x32",
+        href: "/favicon-32x32.png",
+      },
+      {
+        rel: "icon",
+        type: "image/png",
+        sizes: "192x192",
+        href: "/icon-192.png",
+      },
+      {
+        rel: "apple-touch-icon",
+        sizes: "180x180",
+        href: "/apple-touch-icon.png",
+      },
       {
         rel: "alternate",
         type: "text/plain",
@@ -72,7 +88,14 @@ function Root() {
         ) : ready ||
           (accountServices &&
             pathname.replace(/\/$/, "") === "/delete-account") ? (
-          <ClerkProvider>
+          <ClerkProvider
+            appearance={{
+              variables: {
+                colorPrimary: "#141612",
+                colorPrimaryForeground: "#c8f53b",
+              },
+            }}
+          >
             <Outlet />
           </ClerkProvider>
         ) : (

@@ -63,21 +63,21 @@ test("fails closed without provider configuration and serves installation assets
     if (!context) return null;
     context.drawImage(image, 0, 0);
     const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-    let whitePixels = 0;
+    let voltFacePixels = 0;
     for (let index = 0; index < data.length; index += 4) {
       if (
-        data[index] === 255 &&
-        data[index + 1] === 255 &&
-        data[index + 2] === 255 &&
+        Math.abs((data[index] ?? 0) - 200) <= 2 &&
+        Math.abs((data[index + 1] ?? 0) - 245) <= 2 &&
+        Math.abs((data[index + 2] ?? 0) - 59) <= 2 &&
         data[index + 3] === 255
       ) {
-        whitePixels++;
+        voltFacePixels++;
       }
     }
-    return { cornerAlpha: data[3], whitePixels };
+    return { cornerAlpha: data[3], voltFacePixels };
   });
   expect(artwork?.cornerAlpha).toBe(0);
-  expect(artwork?.whitePixels).toBeGreaterThan(0);
+  expect(artwork?.voltFacePixels).toBeGreaterThan(0);
   const liveKet = page.locator("canvas[data-ket-live=default]");
   await expect(liveKet).toBeHidden();
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -97,6 +97,7 @@ test("fails closed without provider configuration and serves installation assets
   await expect(liveKet).toBeHidden();
   await expect(mascot).toBeVisible();
   for (const src of [
+    "/favicon-32x32.png",
     "/apple-touch-icon.png",
     "/icon-192.png",
     "/icon-512.png",
@@ -105,6 +106,8 @@ test("fails closed without provider configuration and serves installation assets
     expect(response.ok()).toBe(true);
     expect(response.headers()["content-type"]).toContain("image/png");
   }
+  const favicon = await request.get("/favicon.ico");
+  expect(favicon.ok()).toBe(true);
 });
 
 test.describe("Ket rendering fallback", () => {

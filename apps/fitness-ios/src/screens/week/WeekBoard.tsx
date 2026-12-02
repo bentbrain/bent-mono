@@ -32,9 +32,9 @@ function StateMark({ state, size = 18 }: { state: DayState; size?: number }) {
       style={{ width: size, height: size }}
     >
       {state === "done" ? (
-        <Symbol name="checkmark" size={size * 0.55} weight="bold" tintColorClassName="accent-primary-foreground" />
+        <Symbol name="checkmark" size={size * 0.55} weight="bold" tintColorClassName="accent-on-done" />
       ) : state === "missed" ? (
-        <Symbol name="minus" size={size * 0.55} weight="bold" tintColorClassName="accent-primary-foreground" />
+        <Symbol name="minus" size={size * 0.55} weight="bold" tintColorClassName="accent-on-missed" />
       ) : null}
     </View>
   );

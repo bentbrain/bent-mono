@@ -2,6 +2,9 @@ import HealthKit
 import SwiftUI
 import WatchKit
 
+private let watchAccent = Color(red: 0.784, green: 0.961, blue: 0.231)
+private let watchPrimaryInk = Color(red: 0.067, green: 0.075, blue: 0.055)
+
 @main
 struct FitnessWatchApp: App {
   @WKApplicationDelegateAdaptor private var delegate: FitnessWatchDelegate
@@ -147,7 +150,7 @@ private struct WorkoutView: View {
       .padding(.bottom, 8)
     }
     .id(run.plan != nil)
-    .tint(Color(red: 0.16, green: 0.44, blue: 1))
+    .tint(watchAccent)
     .onChange(of: scenePhase, initial: true) { previous, phase in
       if previous != phase, phase == .active {
         phone.invalidateFreshness()
@@ -180,9 +183,12 @@ private struct WorkoutView: View {
       action("Start workout", .start(plan), from: snapshot)
     }
     if let plan = snapshot.running, plan.isCurrent {
-      Button(run.waitingToStart ? "Waiting for previous workout…" : "Start \(plan.label ?? plan.run.name)") {
+      Button {
         strength.dismissMessage()
         Task { await run.start(plan) }
+      } label: {
+        Text(run.waitingToStart ? "Waiting for previous workout…" : "Start \(plan.label ?? plan.run.name)")
+          .foregroundStyle(watchPrimaryInk)
       }
       .buttonStyle(.borderedProminent)
       .disabled(run.waitingToStart)
@@ -300,10 +306,12 @@ private struct WorkoutView: View {
   }
 
   private func action(_ title: String, _ command: WorkoutCommand, from snapshot: WorkoutSnapshot) -> some View {
-    Button(title) {
+    Button {
       run.dismissMessage()
       strength.dismissMessage()
       phone.send(command, from: snapshot)
+    } label: {
+      Text(title).foregroundStyle(watchPrimaryInk)
     }
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
@@ -576,13 +584,15 @@ private struct SetEditor: View {
         Adjustment(label: "Left \(measure.lowercased())", value: $value, increment: 1, minimum: 0, maximum: 600)
         Adjustment(label: "Right \(measure.lowercased())", value: $right, increment: 1, minimum: 0, maximum: 600)
       }
-      Button("Done") {
+      Button {
         var command = WorkoutCommand.set("done", workout, target)
         command.units = workout.units
         command.weight = target.weight == nil ? nil : weight
         command.value = value
         command.right = !target.side ? nil : right
         send(command)
+      } label: {
+        Text("Done").foregroundStyle(watchPrimaryInk)
       }
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)

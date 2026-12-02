@@ -21,8 +21,8 @@ enum KetExpression: String {
     }
   }
 
-  func artwork(monochrome: Bool = false) -> Image {
-    let suffix = monochrome ? "-template" : ""
+  func artwork(monochrome: Bool = false, dark: Bool = false) -> Image {
+    let suffix = monochrome ? "-template" : dark ? "-dark" : ""
     guard let url = Bundle.main.url(forResource: "ket-\(rawValue)\(suffix)", withExtension: "png"),
           let image = UIImage(contentsOfFile: url.path)
     else { return Image(systemName: "dumbbell.fill") }
@@ -33,11 +33,14 @@ enum KetExpression: String {
 /// Ket uses a cutout face when the system tints the artwork.
 struct WidgetKet: View {
   @Environment(\.widgetRenderingMode) private var renderingMode
+  @Environment(\.colorScheme) private var colorScheme
   let expression: KetExpression
   let size: CGFloat
+  var darkSurface: Bool?
 
   var body: some View {
-    expression.artwork(monochrome: renderingMode != .fullColor)
+    let dark = darkSurface ?? (colorScheme == .dark)
+    expression.artwork(monochrome: renderingMode != .fullColor, dark: dark)
       .resizable()
       .scaledToFit()
       .frame(width: size, height: size)
