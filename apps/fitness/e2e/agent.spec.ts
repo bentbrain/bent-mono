@@ -1278,11 +1278,7 @@ test("an agent learns the equipment limit", async ({ page }) => {
   expect(result.error?.message).toContain("Keep up to 40 equipment items.");
 });
 
-test("an agent records a set and notes on the workout screen", async ({
-  page,
-}) => {
-  const failures: string[] = [];
-  page.on("pageerror", (error) => failures.push(error.message));
+async function startPastWorkout(page: Page) {
   await page.goto("/schedule");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   await page.getByLabel("Plan start date").fill("2026-01-05");
@@ -1302,6 +1298,49 @@ test("an agent records a set and notes on the workout screen", async ({
     .click();
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
+}
+
+test("an agent sees why an incomplete correction cannot save", async ({
+  page,
+}) => {
+  await startPastWorkout(page);
+  const incomplete = page.getByRole("button", { name: / set \d+ complete$/ });
+  while ((await incomplete.count()) > 0) await incomplete.first().click();
+  await page
+    .getByRole("button", { name: "Finish workout", exact: true })
+    .click();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await page
+    .getByRole("button", { name: "Correct Strength A on Mon 5 Jan 2026" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Correct Strength A" }),
+  ).toBeVisible();
+
+  const reason = "Reason for correction";
+  for (const step of [
+    { ref: reason, action: "clear" },
+    { ref: reason, action: "setValue", args: ["   "] },
+    { ref: "Save correction", action: "press" },
+  ]) {
+    const result = await act(page, [step]);
+    expect(result.ok).toBe(false);
+    expect(result.error?.message).toContain(
+      "Enter a short reason for the correction.",
+    );
+  }
+  await expect(page.getByLabel(reason)).toHaveValue("");
+  await expect(
+    page.getByText("Enter a short reason for the correction."),
+  ).toBeVisible();
+});
+
+test("an agent records a set and notes on the workout screen", async ({
+  page,
+}) => {
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  await startPastWorkout(page);
 
   const entries = await snapshot(page);
   const ref = (match: (label: string) => boolean) =>
