@@ -174,13 +174,28 @@ final class StrengthSessionStateTests: XCTestCase {
     let rolledBackActive = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
     )
-    XCTAssertEqual(
-      state.recoveredStoppedDecision(for: rolledBackActive, checkpointDecision: nil, fromPendingFinish: true),
-      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    XCTAssertNil(
+      state.recoveredStoppedDecision(for: rolledBackActive, checkpointDecision: nil, fromPendingFinish: true)
     )
     XCTAssertEqual(
       state.recoveredStoppedDecision(for: rolledBackActive, checkpointDecision: nil, fromPendingFinish: false),
       StoppedRecoveryDecision(save: true, suppressRestart: true)
+    )
+
+    let confirmedFinishedLater = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: confirmedFinishedLater, checkpointDecision: nil, fromPendingFinish: true),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
+
+    let confirmedDiscardedLater = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: confirmedDiscardedLater, checkpointDecision: nil, fromPendingFinish: true),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
     )
   }
 
@@ -457,9 +472,9 @@ final class StrengthSessionStateTests: XCTestCase {
     pendingFinishState.markRecovered(workoutId: workout1, scope: scopeA)
     XCTAssertEqual(
       pendingFinishState.recoveredStoppedDecision(
-        for: liveActive, checkpointDecision: .discard, fromPendingFinish: true, checkpointSuppressRestart: false
+        for: liveActive, checkpointDecision: .save, fromPendingFinish: true, checkpointSuppressRestart: true
       ),
-      StoppedRecoveryDecision(save: false, suppressRestart: false)
+      StoppedRecoveryDecision(save: true, suppressRestart: true)
     )
   }
 }

@@ -169,26 +169,23 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecoveryTask = nil
     awaitingConfirmation = false
     ending = true
-    let suppressRestart = !pending.fromPendingFinish
     if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
       saveCheckpoint(
         workoutId: workoutId,
         scope: scope,
         decision: save ? .save : .discard,
         fromPendingFinish: pending.fromPendingFinish,
-        suppressRestart: suppressRestart
+        suppressRestart: true
       )
-      if suppressRestart {
-        state.suppress(workoutId: workoutId)
-        persistSuppression()
-      }
+      state.suppress(workoutId: workoutId)
+      persistSuppression()
     }
     let endDate = save
       ? state.resolvedEndDate(startedAt: startedAt, fallback: pending.endDate, observation: observation)
       : pending.endDate
     Task {
       await finalizeStoppedRecovery(
-        pending.builder, at: endDate, save: save, suppressRestart: suppressRestart
+        pending.builder, at: endDate, save: save, suppressRestart: true
       )
     }
   }
@@ -603,10 +600,6 @@ private extension StrengthWorkout {
     if suppressRestart, let activeWorkoutId = state.activeWorkoutId {
       suppressOnEnd = true
       state.suppress(workoutId: activeWorkoutId)
-      persistSuppression()
-    } else if !suppressRestart, let activeWorkoutId = state.activeWorkoutId, observation?.workoutId == activeWorkoutId {
-      suppressOnEnd = false
-      state.allowRestart(for: activeWorkoutId)
       persistSuppression()
     }
     await finalizeWorkout(builder, at: endDate, save: save)

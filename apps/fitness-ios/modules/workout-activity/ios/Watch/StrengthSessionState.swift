@@ -334,7 +334,10 @@ struct StrengthSessionState: Equatable, Sendable {
         }
         return StoppedRecoveryDecision(save: save, suppressRestart: false)
       }
-      return StoppedRecoveryDecision(save: true, suppressRestart: !fromPendingFinish)
+      if fromPendingFinish {
+        return nil
+      }
+      return StoppedRecoveryDecision(save: true, suppressRestart: true)
     }
     return StoppedRecoveryDecision(save: true, suppressRestart: false)
   }
