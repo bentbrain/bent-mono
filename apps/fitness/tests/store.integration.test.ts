@@ -13,6 +13,7 @@ import {
   reorganiseDays,
   settingsId,
 } from "@bent/fitness-contracts/domain";
+import { resetWeek } from "@bent/fitness-contracts/week";
 import type {
   Mutation,
   Settings,
@@ -267,6 +268,72 @@ test.skipIf(!configured).each([
       expect((await write(ownerE, settingsId, 1, addedOnSameDay)).status).toBe(
         "saved",
       );
+    } finally {
+      await isolated.drop();
+      setDatabaseForTests(normal);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "reset week retains the recorded session when its ID also appeared on another day",
+  async () => {
+    const normal = database();
+    const isolated = isolatedSchema("fitness_week_reset", { database: true });
+    await isolated.create();
+    try {
+      await applySchema(database());
+      await raiseStored(new Pool(isolated.pool(), isolated.schema), 7, null);
+      const first = mondayOf(localDate("UTC"));
+      const second = addDays(first, 1);
+      const defaults = defaultSettings(addDays(first, -28), "UTC");
+      const routine = defaults.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const extra = { id: crypto.randomUUID(), type: "run" as const };
+      const settings: Settings = {
+        ...defaults,
+        dayPlans: {
+          [first]: { type: "rest", routine: null },
+          [second]: { type: "rest", routine: null },
+        },
+        extraSessions: {
+          [first]: [extra],
+          [second]: [
+            extra,
+            { id: crypto.randomUUID(), type: "strength", routine },
+          ],
+        },
+      };
+      expect((await write(ownerE, settingsId, 0, settings)).status).toBe(
+        "saved",
+      );
+      const staleSwap = reorganiseDays(settings, first, second, first, []);
+      expect(
+        (
+          await write(ownerE, crypto.randomUUID(), 0, {
+            kind: "run",
+            date: second,
+            minutes: 20,
+            distanceKm: 3,
+            notes: "",
+            planSessionId: extra.id,
+          })
+        ).status,
+      ).toBe("saved");
+      expect(await write(ownerE, settingsId, 1, staleSwap)).toMatchObject({
+        status: "conflict",
+        reason: "week_activity",
+      });
+      const reset = resetWeek(
+        settings,
+        [first, second],
+        await loadRecords(ownerE),
+      );
+      expect(reset.extraSessions).toEqual({ [second]: [extra] });
+      expect(await write(ownerE, settingsId, 1, reset)).toMatchObject({
+        status: "saved",
+        record: { revision: 2, data: reset },
+      });
     } finally {
       await isolated.drop();
       setDatabaseForTests(normal);

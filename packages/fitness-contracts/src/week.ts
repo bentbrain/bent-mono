@@ -304,13 +304,14 @@ function sameSessions(a: ScheduledSession[], b: ScheduledSession[]) {
   );
 }
 
-/** Dates whose ordered list of added sessions differs between the plans. */
+/** Changed added-session lists on dates with a saved override. */
 function changedExtras(
   extras: Settings["extraSessions"],
   other: Settings["extraSessions"],
+  dated: NonNullable<Settings["dayPlans"]>,
 ) {
   return Object.entries(extras ?? {}).filter(
-    ([day, sessions]) => !sameData(sessions, other?.[day]),
+    ([day, sessions]) => dated[day] && !sameData(sessions, other?.[day]),
   );
 }
 
@@ -326,18 +327,19 @@ export function movedWeekDays(before: Settings, after: Settings) {
     extraSessions: afterExtras,
     ...afterSettings
   } = after;
-  if (!sameData(beforeSettings, afterSettings)) return [];
+  if (!afterDays || !sameData(beforeSettings, afterSettings)) return [];
   // Reset can remove overrides. A rearrangement sets the new dated plans.
-  const changed = Object.entries(afterDays ?? {}).flatMap(([day, plan]) =>
+  const changed = Object.entries(afterDays).flatMap(([day, plan]) =>
     !sameData(beforeDays?.[day], plan) &&
     !samePlan(scheduled(before, day), scheduled(after, day))
       ? [day]
       : [],
   );
-  // A reorganisation moves each day's whole list in order. IDs can
-  // appear on multiple dates, so match the full session data.
-  const removed = changedExtras(beforeExtras, afterExtras);
-  const added = changedExtras(afterExtras, beforeExtras);
+  // A reorganisation moves each day's whole list and writes an override
+  // on both days. Reset clears those overrides while keeping recorded
+  // sessions. IDs can recur on different dates, so match full lists.
+  const removed = changedExtras(beforeExtras, afterExtras, afterDays);
+  const added = changedExtras(afterExtras, beforeExtras, afterDays);
   const changes = new Set(changed);
   const additionsById = new Map<string, typeof added>();
   for (const [day, sessions] of added) {
