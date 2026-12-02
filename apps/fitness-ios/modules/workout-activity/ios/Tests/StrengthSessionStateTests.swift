@@ -124,14 +124,19 @@ final class StrengthSessionStateTests: XCTestCase {
     state.markStarted(workoutId: workout1, scope: scopeA)
 
     let unconfirmedDiscard = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], pendingWorkoutIds: [workout1], isReady: true
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], pendingWorkoutIds: [workout1],
+      isReady: true, isCloudLoaded: false, freshness: .cached
     )
-    XCTAssertEqual(state.action(for: unconfirmedDiscard, isForeground: false, sessionBusy: true), .none)
+    XCTAssertEqual(
+      state.action(for: unconfirmedDiscard, isForeground: false, sessionBusy: true),
+      .stopAndAwaitConfirmation
+    )
     XCTAssertNil(state.recoveredStoppedDecision(for: unconfirmedDiscard, checkpointDecision: nil))
 
     let pendingActiveEdit = StrengthSnapshotObservation(
       scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], pendingWorkoutIds: [workout1], isReady: true
     )
+    XCTAssertEqual(state.action(for: pendingActiveEdit, isForeground: false, sessionBusy: true), .none)
     XCTAssertNil(state.recoveredStoppedDecision(for: pendingActiveEdit, checkpointDecision: nil))
 
     let offlinePendingFinish = StrengthSnapshotObservation(

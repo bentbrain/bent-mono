@@ -271,15 +271,17 @@ struct StrengthSessionState: Equatable, Sendable {
   ) -> StrengthSessionAction {
     if hasSession {
       guard let observation else { return .none }
-      // A workout UUID in finishedWorkoutIds can only come from a snapshot after this workout
-      // was finished. If the finish is still pending sync or unconfirmed offline, stop collecting
-      // immediately at the finish time and defer the final save/discard until sync settles.
+      // A workout UUID in pendingWorkoutIds or finishedWorkoutIds can only come from a snapshot
+      // after this workout was created. When it is no longer active because of a pending offline
+      // finish or discard (or an unconfirmed/cached finish), stop collecting immediately and defer
+      // the final save/discard decision until sync settles.
       if let activeWorkoutId,
+        observation.isReady,
         observation.scope != nil,
         observation.workoutId != activeWorkoutId,
-        observation.finishedWorkoutIds?.contains(activeWorkoutId) == true,
-        observation.freshness == .cached || !observation.isCloudLoaded
-          || observation.pendingWorkoutIds.contains(activeWorkoutId) {
+        observation.pendingWorkoutIds.contains(activeWorkoutId)
+          || (observation.finishedWorkoutIds?.contains(activeWorkoutId) == true
+            && (observation.freshness == .cached || !observation.isCloudLoaded)) {
         return .stopAndAwaitConfirmation
       }
       // Never end or discard an active or recovered session from a cached launch context.
