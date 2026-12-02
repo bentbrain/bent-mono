@@ -5,7 +5,12 @@ import {
   clerkSetup,
   setupClerkTestingToken,
 } from "@clerk/testing/playwright";
-import { removeAccounts, testDatabase } from "./test-database";
+import {
+  ownerId,
+  removeAccounts,
+  testDatabase,
+  withTestDatabase,
+} from "./test-database";
 import { z } from "zod";
 import { settleWrites, trackWrites } from "./quiescence";
 
@@ -558,17 +563,21 @@ test("an agent moves between sections by pressing links", async ({ page }) => {
   await expect(page).toHaveURL(/\/settings$/);
 });
 
-test("an agent's remove asks the person once, and their own question stays hidden", async ({
-  page,
-}) => {
+async function addSavedMeal(page: Page, name: string) {
   await page.goto("/food");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await page.getByLabel("Meal or snack").fill("Oats");
+  await page.getByLabel("Meal or snack").fill(name);
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByLabel("Save as a regular meal").check();
   await page.getByRole("button", { name: "Add food", exact: true }).click();
   await expect(page.locator(".sync-state")).toHaveText("Saved");
+}
+
+test("an agent's remove asks the person once, and their own question stays hidden", async ({
+  page,
+}) => {
+  await addSavedMeal(page, "Oats");
   const label = "Remove saved meal 1: Oats";
   const remove = page.getByRole("button", { name: label, exact: true });
   // A person's press asks in the page, where the agent can't see or answer.
@@ -610,6 +619,71 @@ test("an agent's remove asks the person once, and their own question stays hidde
   await expect(remove).toHaveCount(0);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 });
+
+test("an agent sees a queued removal and the server's stale revision conflict", async ({
+  page,
+}) => {
+  await addSavedMeal(page, "Stale removal oats");
+  await page.getByRole("button", { name: "Manage saved meals" }).click();
+
+  const owner = await ownerId(page);
+  const updated = await withTestDatabase(async (sql, t) => {
+    const meals = await sql<{ id: string }[]>`SELECT id FROM ${t.records}
+      WHERE owner_id=${owner} AND deleted=false
+        AND data->>'kind'='regular' AND data->>'name'='Stale removal oats'`;
+    expect(meals).toHaveLength(1);
+    const [meal] = meals;
+    const changes = await sql<
+      { id: string; revision: number }[]
+    >`UPDATE ${t.records}
+      SET revision=revision+1, data=jsonb_set(data, '{calories}', '400'::jsonb)
+      WHERE owner_id=${owner} AND id=${meal.id}
+      RETURNING id, revision`;
+    expect(changes).toHaveLength(1);
+    return changes[0];
+  });
+
+  // Hold the removal request until the tool reports the local queue.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const path = "**/_serverFn/**";
+  await page.route(path, async (route) => {
+    if (route.request().method() === "POST") await released;
+    await route.continue();
+  });
+  try {
+    const removal = tool(page, "act", {
+      steps: [
+        { ref: "Remove saved meal 1: Stale removal oats", action: "press" },
+      ],
+    });
+    await page
+      .getByRole("alertdialog", { name: "Allow your assistant to do this?" })
+      .getByRole("button", { name: "Allow" })
+      .click();
+    expect(await removal).toMatchObject({
+      ok: true,
+      saveStatus: { status: "queued", pending: 1 },
+    });
+    expect(await tool(page, "query", { saveStatus: true })).toEqual({
+      saveStatus: { status: "queued", pending: 1 },
+    });
+  } finally {
+    release();
+  }
+  await expect
+    .poll(() => tool(page, "query", { saveStatus: true }))
+    .toEqual({ saveStatus: { status: "conflict", pending: 1 } });
+  await page.unroute(path);
+
+  const [saved] = await withTestDatabase(
+    (sql, t) =>
+      sql`SELECT revision, deleted FROM ${t.records}
+        WHERE owner_id=${owner} AND id=${updated.id}`,
+  );
+  expect(saved).toMatchObject({ revision: updated.revision, deleted: false });
+});
+
 test("an assistant's question ends when the page changes", async ({ page }) => {
   // An in-app link, so Back stays in the app.
   await page.getByRole("link", { name: "Food", exact: true }).first().click();

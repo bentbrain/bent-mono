@@ -21,6 +21,7 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { useRouterState } from "@tanstack/react-router";
 import { approvalWords, withoutTargets } from "./confirm";
+import type { Sync } from "../sync";
 
 type Request = { action: string };
 type Execute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -35,9 +36,19 @@ type Bridge = {
   /** The suffix of the bridge's tool names, once registered. */
   id?: string;
 };
+type BrowserTool = {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: string;
+    properties: Record<string, object | undefined>;
+    required?: string[];
+    additionalProperties?: boolean;
+  };
+};
 type ModelContext = {
   registerTool?: (
-    tool: (typeof agentTools)[number] & {
+    tool: BrowserTool & {
       annotations: Record<string, boolean>;
       execute: Execute;
     },
@@ -70,6 +81,7 @@ const queryInput = z.strictObject({
   kind: z.string().optional(),
   closed: z.boolean().optional(),
   from: z.number().optional(),
+  saveStatus: z.boolean().optional(),
 });
 const invocation = z.object({ signal: z.instanceof(AbortSignal).optional() });
 const hints: Record<string, Record<string, boolean>> = {
@@ -88,7 +100,8 @@ function invalid(error: z.ZodError, takes: string) {
     .join(" ");
 }
 const actTakes = "A step takes ref, action and args; put values in args.";
-const queryTakes = "A query takes text, within, kind, closed and from.";
+const queryTakes =
+  "A query takes text, within, kind, closed, from and saveStatus.";
 
 /** The step a validation error is about, or 0 for the call itself. */
 function failedStep(error: z.ZodError) {
@@ -145,7 +158,7 @@ function stoppedAt(steps: { action: string }[], done: { step: number }[]) {
  * every step they still have, including ones waiting on a question. A step
  * on a control marked `data-agent-confirm` waits for the person to allow it.
  */
-function createBridge(): Bridge {
+function createBridge(readSaveStatus: Sync["readSaveStatus"]): Bridge {
   const ask = createConfirm<Request>();
   // Closing the dialog updates React, so it waits until any commit that
   // ended the account has finished.
@@ -232,6 +245,7 @@ function createBridge(): Bridge {
         return Promise.resolve({ error: invalid(request.error, queryTakes) });
       return inTurn(async () => {
         if (!live()) return { error: closed };
+        if (request.data.saveStatus) return { saveStatus: readSaveStatus() };
         const found = await agent.query(request.data);
         return live() ? withoutTargets(found) : { error: closed };
       });
@@ -262,18 +276,21 @@ function createBridge(): Bridge {
         lastAsked = undefined;
         try {
           const result = await agent.act(request.data, { signal });
+          if (!live()) return refused();
+          const saveStatus = readSaveStatus();
           // The call stops at the press the person stopped. Steps that don't
           // ask first, like expect, may have run after it; they don't count.
-          if (agentStayed() && live()) {
+          if (agentStayed()) {
             const step = stoppedAt(request.data.steps, result.steps);
             return withoutTargets({
               ...result,
               ok: false,
               steps: result.steps.filter((done) => done.step <= step),
               error: { step, message: stayedMessage },
+              saveStatus,
             });
           }
-          return live() ? withoutTargets(result) : refused();
+          return withoutTargets({ ...result, saveStatus });
         } finally {
           end();
           release();
@@ -320,10 +337,30 @@ function registerBrowserTools(bridge: Bridge, signal: AbortSignal) {
     const execute = bridge.tools[tool.name];
     if (!execute) continue;
     const name = `${tool.name}_${id}`;
+    const definition: BrowserTool = { ...tool, name };
+    if (tool.name === "query") {
+      definition.description +=
+        ' Use { "saveStatus": true } to read the account save queue and check for conflicts or failures.';
+      definition.inputSchema = {
+        ...tool.inputSchema,
+        properties: {
+          ...tool.inputSchema.properties,
+          saveStatus: { type: "boolean" },
+        },
+      };
+    } else if (tool.name === "act") {
+      definition.description =
+        "Runs Fitness controls in order and stops when a step fails. " +
+        "Use a label, a row's text, a component kind, or a region and label as ref. " +
+        "Actions include press, setValue, setChecked and expect. Expect reads a value without changing it. " +
+        "A step that needs a person waits for approval. " +
+        "The result reports the controls that ran and saveStatus for the account queue. " +
+        "Queued changes are still on this device. Use query with saveStatus to check for a conflict or failure before reporting that changes are saved.";
+    }
     try {
       void Promise.resolve(
         context.registerTool(
-          { ...tool, name, annotations: hints[tool.name] ?? {}, execute },
+          { ...definition, annotations: hints[tool.name] ?? {}, execute },
           { signal },
         ),
       ).catch(() => undefined);
@@ -338,7 +375,11 @@ function registerBrowserTools(bridge: Bridge, signal: AbortSignal) {
  * this account is open. Every step on a marked control waits for the person
  * to answer in this dialog.
  */
-export function AgentBridge() {
+export function AgentBridge({
+  readSaveStatus,
+}: {
+  readSaveStatus: Sync["readSaveStatus"];
+}) {
   const [bridge, setBridge] = useState<Bridge>();
   const current = useRef<Bridge>(undefined);
   const href = useRouterState({ select: (state) => state.location.href });
@@ -348,11 +389,11 @@ export function AgentBridge() {
   }, [bridge, href]);
   useEffect(() => watchAgentClicks(), []);
   useEffect(() => {
-    const next = createBridge();
+    const next = createBridge(readSaveStatus);
     current.current = next;
     setBridge(next);
     return next.end;
-  }, []);
+  }, [readSaveStatus]);
   // Ends the tools as React removes the account, before the next account's
   // screen is on the page. Unlike a layout effect, it doesn't run while a
   // Suspense boundary only hides this screen.

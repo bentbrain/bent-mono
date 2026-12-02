@@ -202,7 +202,7 @@ function Account({ owner }: { owner: string }) {
   );
   return (
     <div className={settings ? "app-shell" : "app-shell app-shell--setup"}>
-      <AgentBridge />
+      <AgentBridge readSaveStatus={sync.readSaveStatus} />
       <ConfirmDialog />
       <PageRegion
         kind="banner"

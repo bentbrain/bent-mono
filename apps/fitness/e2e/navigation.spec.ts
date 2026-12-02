@@ -7,6 +7,7 @@ import {
 } from "@clerk/testing/playwright";
 import { mkdir } from "node:fs/promises";
 import {
+  ownerId,
   removeAccounts,
   testDatabase,
   withTestDatabase,
@@ -624,18 +625,6 @@ async function startPastWorkout(page: Page) {
   if (!workoutId) throw Error("Missing synthetic workout ID");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   return workoutId;
-}
-async function ownerId(page: Page) {
-  const owner = await page.evaluate(() => {
-    const value: unknown = Reflect.get(window, "Clerk");
-    const user: unknown =
-      value && typeof value === "object" ? Reflect.get(value, "user") : null;
-    const id: unknown =
-      user && typeof user === "object" ? Reflect.get(user, "id") : null;
-    return typeof id === "string" ? id : "";
-  });
-  expect(owner).not.toBe("");
-  return owner;
 }
 async function keepTypedValues(page: Page, key: string, values: object) {
   await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {

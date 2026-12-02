@@ -1,3 +1,4 @@
+import { expect, type Page } from "@playwright/test";
 import postgres, { type TransactionSql } from "postgres";
 import { Pool, relation } from "../src/server/db";
 
@@ -10,6 +11,20 @@ import { Pool, relation } from "../src/server/db";
  * Production never carries it.
  */
 const marker = "fitness:test-database";
+
+/** The signed-in synthetic user's ID, for scoping database fixtures. */
+export async function ownerId(page: Page) {
+  const owner = await page.evaluate(() => {
+    const value: unknown = Reflect.get(window, "Clerk");
+    const user: unknown =
+      value && typeof value === "object" ? Reflect.get(value, "user") : null;
+    const id: unknown =
+      user && typeof user === "object" ? Reflect.get(user, "id") : null;
+    return typeof id === "string" ? id : "";
+  });
+  expect(owner).not.toBe("");
+  return owner;
+}
 
 /**
  * Checks the provider configuration, then opens `DATABASE_URL` once the

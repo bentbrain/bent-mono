@@ -80,7 +80,12 @@ export function useSync(owner: string, transport: Transport) {
   const [records, setRecords] = useState<RecordEntry[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setErrorState] = useState("");
+  const syncError = useRef("");
+  const setError = useCallback((message: string) => {
+    syncError.current = message;
+    setErrorState(message);
+  }, []);
   const [conflict, setConflict] = useState<
     (SaveResult & { status: "conflict" }) | null
   >(null);
@@ -314,7 +319,7 @@ export function useSync(owner: string, transport: Transport) {
       window.removeEventListener("storage", storage);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [legacyPrefix, prefix, reload, restoreQueue]);
+  }, [legacyPrefix, prefix, reload, restoreQueue, setError]);
   /**
    * Marks a queued change Fitness answered without saying whether it was a
    * first save, under its key. If the browser can't store it, the mark
@@ -453,6 +458,7 @@ export function useSync(owner: string, transport: Transport) {
     reload,
     saveFailure,
     serial,
+    setError,
     transport,
   ]);
   useEffect(() => {
@@ -606,6 +612,16 @@ export function useSync(owner: string, transport: Transport) {
       2,
     );
   }
+  // Tool calls can finish before React renders a queued write or its result.
+  const readSaveStatus = useCallback(() => {
+    const pending = queue.current.length;
+    if (conflictId.current !== null)
+      return { status: "conflict" as const, pending };
+    if (!navigator.onLine) return { status: "offline" as const, pending };
+    if (syncError.current) return { status: "failed" as const, pending };
+    if (!loaded.current) return { status: "loading" as const, pending };
+    return { status: pending ? "queued" : "up_to_date", pending } as const;
+  }, []);
   return {
     records: visible,
     editorReset,
@@ -622,6 +638,7 @@ export function useSync(owner: string, transport: Transport) {
     retry,
     useCloud,
     draftExport,
+    readSaveStatus,
     settings: visible.find((r) => r.id === settingsId)?.data,
   };
 }
