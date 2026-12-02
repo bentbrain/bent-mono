@@ -277,7 +277,6 @@ function createBridge(readSaveStatus: Sync["readSaveStatus"]): Bridge {
         try {
           const result = await agent.act(request.data, { signal });
           if (!live()) return refused();
-          const saveStatus = readSaveStatus();
           // The call stops at the press the person stopped. Steps that don't
           // ask first, like expect, may have run after it; they don't count.
           if (agentStayed()) {
@@ -287,10 +286,28 @@ function createBridge(readSaveStatus: Sync["readSaveStatus"]): Bridge {
               ok: false,
               steps: result.steps.filter((done) => done.step <= step),
               error: { step, message: stayedMessage },
-              saveStatus,
+              saveStatus: readSaveStatus(),
             });
           }
-          return withoutTargets({ ...result, saveStatus });
+          // UI SDK refuses disabled buttons before invoking allow. Resolve
+          // the ref it refused so a screen can explain that same failure.
+          const failure = result.error;
+          const blocked = failure
+            ? /^button (c\d+) has nothing to press now\./.exec(failure.message)
+            : null;
+          if (failure && blocked) {
+            const entries = await agent.query({ within: blocked[1] });
+            if (!live()) return refused();
+            const control = Array.isArray(entries) ? entries[0] : undefined;
+            if (control?.disabled && control.label) {
+              const args = request.data.steps[failure.step]?.args ?? [];
+              const reason = agentRefusal(control.label, "press", args);
+              if (reason)
+                failure.message =
+                  reason + failure.message.slice(blocked[0].length);
+            }
+          }
+          return withoutTargets({ ...result, saveStatus: readSaveStatus() });
         } finally {
           end();
           release();

@@ -35,6 +35,14 @@ declare module "@tanstack/react-router" {
 }
 
 type WorkoutEntry = RecordEntry & { data: Workout };
+const correctionSaveLabel = "Save correction";
+
+function correctionConflictMessage(status: "changed" | "removed") {
+  return status === "changed"
+    ? "This correction changed. Review the saved version before continuing."
+    : "This correction was removed. Save your changes as a new correction to keep them.";
+}
+
 type CorrectionEntry = RecordEntry & {
   data: Extract<RecordEntry["data"], { kind: "workoutCorrection" }>;
 };
@@ -444,6 +452,11 @@ function CorrectionEditor({
     liveOther,
   );
   const status = derived === "current" ? checked : derived;
+  useAgentCheck(correctionSaveLabel, (action) =>
+    action === "press" && status
+      ? correctionConflictMessage(status)
+      : undefined,
+  );
   const saved =
     liveOther?.data ??
     (live?.data.kind === "workoutCorrection" ? live.data : undefined);
@@ -495,7 +508,7 @@ function CorrectionEditor({
     if (state !== "current") {
       setChecked(state);
       setError("");
-      return "This correction changed. Review the saved version before continuing.";
+      return correctionConflictMessage(state);
     }
     if (
       sync.put(
@@ -609,7 +622,7 @@ function CorrectionEditor({
             if (details.source === "agent" && problem) throw new Error(problem);
           }}
         >
-          Save correction
+          {correctionSaveLabel}
         </Button>
         <ConfirmButton
           appearance="ghost"

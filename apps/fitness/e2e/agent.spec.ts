@@ -1300,7 +1300,7 @@ async function startPastWorkout(page: Page) {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
 }
 
-test("an agent sees why an incomplete correction cannot save", async ({
+test("an agent sees why an incomplete or stale correction cannot save", async ({
   page,
 }) => {
   await startPastWorkout(page);
@@ -1333,6 +1333,34 @@ test("an agent sees why an incomplete correction cannot save", async ({
   await expect(
     page.getByText("Enter a short reason for the correction."),
   ).toBeVisible();
+
+  const other = await page.context().newPage();
+  try {
+    await setupClerkTestingToken({ page: other });
+    await other.goto("/history?date=2026-01-05");
+    await expect(other.locator(".sync-state")).toHaveText("Saved");
+    await other
+      .getByRole("button", { name: "Correct Strength A on Mon 5 Jan 2026" })
+      .click();
+    await other.getByLabel(reason).fill("Saved from the other tab");
+    await other.getByRole("button", { name: "Save correction" }).click();
+    await expect(other.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator(".edit-conflict")).toContainText(
+      "Saved from the other tab",
+    );
+    await expect(
+      page.getByRole("button", { name: "Save correction" }),
+    ).toBeDisabled();
+    const result = await act(page, [
+      { ref: "Save correction", action: "press" },
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.error?.message).toContain(
+      "This correction changed. Review the saved version before continuing.",
+    );
+  } finally {
+    await other.close();
+  }
 });
 
 test("an agent records a set and notes on the workout screen", async ({
