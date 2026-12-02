@@ -1550,6 +1550,34 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
     },
     pendingPrefix(owner, 2),
   );
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/privacy");
+  const hiddenDraftKey = await otherTab.evaluate(
+    ({ prefix, meal }) => {
+      const operationId = crypto.randomUUID();
+      const key = prefix + operationId;
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          request: {
+            operationId,
+            id: meal.id,
+            revision: meal.revision + 1,
+            data: { ...meal.data, name: "Change in another tab" },
+          },
+          at: Date.now(),
+        }),
+      );
+      return key;
+    },
+    { prefix: pendingPrefix(owner, 2), meal },
+  );
+  await otherTab.close();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "A saved draft could not be read." }),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Use cloud version for this record" })
     .click();
@@ -1562,6 +1590,9 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
       .filter({ hasText: "A saved draft could not be read." }),
   ).toBeVisible();
   await expect(page.getByText("Pending snack", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), hiddenDraftKey),
+  ).toBeNull();
   expect(
     (await records(page)).filter((r) => r.data.kind === "meal"),
   ).toHaveLength(1);

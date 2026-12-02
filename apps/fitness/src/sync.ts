@@ -29,6 +29,10 @@ const pendingSchema = z.object({
 type Pending = z.infer<typeof pendingSchema>;
 const draftReadWarning =
   "A saved draft could not be read. Export the browser drafts before clearing them.";
+function readDraft(key: string) {
+  const raw = localStorage.getItem(key);
+  return raw ? pendingSchema.parse(JSON.parse(raw)) : undefined;
+}
 export type Transport = {
   /**
    * The owner's records and the records contract Fitness stores, which
@@ -99,6 +103,7 @@ export function useSync(owner: string, transport: Transport) {
   // Counts passes run again after a failure that came back online.
   const [sendAgain, setSendAgain] = useState(0);
   const queue = useRef<Pending[]>([]),
+    queueUnreadable = useRef(false),
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
@@ -131,31 +136,36 @@ export function useSync(owner: string, transport: Transport) {
     },
     [legacyPrefix, prefix],
   );
-  const readPending = useCallback(() => {
-    const items = new Map<string, Pending>();
+  const pendingKeys = useCallback(() => {
+    const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix)) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const item = pendingSchema.parse(JSON.parse(raw));
-          items.set(item.request.operationId, item);
-        }
-      }
+      if (key?.startsWith(prefix) || key?.startsWith(legacyPrefix))
+        keys.push(key);
+    }
+    return keys;
+  }, [legacyPrefix, prefix]);
+  const readPending = useCallback(() => {
+    const items = new Map<string, Pending>();
+    for (const key of pendingKeys()) {
+      const item = readDraft(key);
+      if (item) items.set(item.request.operationId, item);
     }
     return [...items.values()].sort(
       (a, b) =>
         a.at - b.at ||
         a.request.operationId.localeCompare(b.request.operationId),
     );
-  }, [legacyPrefix, prefix]);
+  }, [pendingKeys]);
   /** Reads both queues; a message when an entry can't be read. */
   const restoreQueue = useCallback(() => {
     try {
       queue.current = readPending();
+      queueUnreadable.current = false;
       setPending(queue.current);
       return "";
     } catch {
+      queueUnreadable.current = true;
       return draftReadWarning;
     }
   }, [readPending]);
@@ -351,7 +361,14 @@ export function useSync(owner: string, transport: Transport) {
     [legacyPrefix, prefix],
   );
   const flush = useCallback(async () => {
-    if (busy.current || !ready || !online || conflict) return;
+    if (
+      busy.current ||
+      queueUnreadable.current ||
+      !ready ||
+      !online ||
+      conflict
+    )
+      return;
     // A refresh asked for during this load asks again; a load that fails
     // stays due, so the next pass, such as one back online, runs it.
     const refresh = async () => {
@@ -380,12 +397,16 @@ export function useSync(owner: string, transport: Transport) {
       // again, so changes other devices made while it was sending show.
       for (;;) {
         for (;;) {
+          if (queueUnreadable.current) return;
           // Changes Fitness answered already wait for a load, not a resend.
           const item = queue.current.find(
             (p) => p.acknowledgedAt === undefined,
           );
           if (!item) break;
           const sent = await serial(async (signal) => {
+            // Another tab can replace the queue before this save gets the lane.
+            if (queueUnreadable.current || !queue.current.includes(item))
+              return "rescan";
             const result = await transport.save(item.request, owner, signal);
             stopIfAborted(signal);
             if (!result) throw new LaneClosed();
@@ -408,7 +429,6 @@ export function useSync(owner: string, transport: Transport) {
               result,
             );
             needsRefresh.current = true;
-            setError("");
             if (!acknowledged.settled) {
               holdForLoad(item);
               return "held";
@@ -418,8 +438,14 @@ export function useSync(owner: string, transport: Transport) {
             if (result.contract !== undefined)
               setStoredContract(result.contract);
             forget(item.request.operationId);
-            queue.current = readPending();
-            setPending(queue.current);
+            const problem = restoreQueue();
+            if (problem) {
+              queue.current = queue.current.filter(
+                (p) => p.request.operationId !== item.request.operationId,
+              );
+              setPending(queue.current);
+            }
+            setError(problem);
             return "saved";
           });
           if (sent === "conflict") {
@@ -461,9 +487,9 @@ export function useSync(owner: string, transport: Transport) {
     holdForLoad,
     online,
     owner,
-    readPending,
     ready,
     reload,
+    restoreQueue,
     saveFailure,
     serial,
     setError,
@@ -522,6 +548,7 @@ export function useSync(owner: string, transport: Transport) {
     try {
       drafts = readPending();
     } catch {
+      queueUnreadable.current = true;
       setError(draftReadWarning);
       return false;
     }
@@ -613,8 +640,35 @@ export function useSync(owner: string, transport: Transport) {
   async function useCloud() {
     const id = conflictId.current;
     if (!id) return;
-    for (const item of queue.current.filter((p) => p.request.id === id))
-      forget(item.request.operationId);
+    // Include drafts another tab queued since the last complete read.
+    const cached = new Map(
+      queue.current.map((item) => [item.request.operationId, item.request.id]),
+    );
+    let discarded: string[];
+    try {
+      discarded = pendingKeys().filter((key) => {
+        try {
+          return readDraft(key)?.request.id === id;
+        } catch (error) {
+          const start = key.startsWith(prefix) ? prefix : legacyPrefix;
+          const recordId = cached.get(key.slice(start.length));
+          if (!recordId) throw error;
+          return recordId === id;
+        }
+      });
+    } catch {
+      queueUnreadable.current = true;
+      setError(draftReadWarning);
+      return;
+    }
+    try {
+      for (const key of discarded) localStorage.removeItem(key);
+    } catch {
+      setError(
+        "The browser could not discard the draft. Try again when device storage is available.",
+      );
+      return;
+    }
     queue.current = queue.current.filter((p) => p.request.id !== id);
     setPending(queue.current);
     if (await retry()) {
@@ -629,10 +683,14 @@ export function useSync(owner: string, transport: Transport) {
       raw: string | null;
       unreadable?: true;
     }[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || (!key.startsWith(prefix) && !key.startsWith(legacyPrefix)))
-        continue;
+    let keys: string[] = [];
+    let unreadable = false;
+    try {
+      keys = pendingKeys();
+    } catch {
+      unreadable = true;
+    }
+    for (const key of keys) {
       try {
         browserDrafts.push({ key, raw: localStorage.getItem(key) });
       } catch {
@@ -640,7 +698,12 @@ export function useSync(owner: string, transport: Transport) {
       }
     }
     return JSON.stringify(
-      { format: "fitness-pending-v1", pending: queue.current, browserDrafts },
+      {
+        format: "fitness-pending-v1",
+        pending: queue.current,
+        browserDrafts,
+        ...(unreadable ? { unreadable } : {}),
+      },
       null,
       2,
     );
