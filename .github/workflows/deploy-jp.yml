@@ -1,4 +1,5 @@
 name: Deploy JP
+run-name: Deploy JP (${{ github.event.workflow_run.head_sha || github.sha }})
 on:
   workflow_run:
     workflows: [Quality]
@@ -14,22 +15,91 @@ permissions:
 concurrency:
   group: jp-production
   cancel-in-progress: false
+  queue: max
 jobs:
-  deploy:
+  qualify:
+    name: Qualify JP release
     if: >-
       vars.JP_DEPLOYMENT_ENABLED == 'true' && github.repository == 'bentbrain/bent-mono' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.full_name == 'bentbrain/bent-mono'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_deploy: ${{ steps.scope.outputs.should_deploy }}
+      sha: ${{ steps.current.outputs.sha }}
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.18.0
+      - name: Check whether release commit is still current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api repos/bentbrain/bent-mono/git/ref/heads/main --jq .object.sha)"
+          echo "sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+          if [ "$main_sha" != "$RELEASE_SHA" ]; then
+            echo "Superseded release commit $RELEASE_SHA (current main is $main_sha); skipping."
+            echo "is_current_main=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_current_main=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check whether JP is affected under deployment lock
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_CURRENT_MAIN: ${{ steps.current.outputs.is_current_main }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_CURRENT_MAIN" != "true" ]; then
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/release-scope.mjs \
+              --app jp \
+              --previous-from deploy-jp.yml \
+              --deploy-step "Deploy without replacing provisioned runtime secrets" \
+              --head "$RELEASE_SHA" \
+              --github-output "$RUNNER_TEMP/jp-scope.out"
+            affected="$(awk -F= '$1=="affected"{print $2}' "$RUNNER_TEMP/jp-scope.out")"
+            echo "should_deploy=$affected" >> "$GITHUB_OUTPUT"
+            if [ "$affected" = "false" ]; then
+              awk -F= '$1=="base_sha"{print}' "$RUNNER_TEMP/jp-scope.out" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Confirm unchanged deployment (${{ steps.scope.outputs.base_sha }})
+        if: steps.scope.outputs.base_sha != ''
+        run: echo "JP inputs are unchanged since the deployed commit."
+      - name: Qualify exact main source before credentials
+        if: steps.scope.outputs.should_deploy == 'true'
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  deploy:
+    needs: qualify
+    if: needs.qualify.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     environment:
       name: jp-production
       url: https://jp.bent.build
     timeout-minutes: 25
     env:
-      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      RELEASE_SHA: ${{ needs.qualify.outputs.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

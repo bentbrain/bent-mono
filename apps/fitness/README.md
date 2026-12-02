@@ -74,7 +74,17 @@ bun run test:browser
 
 Run tests from `apps/fitness` with Bun 1.4.4 first on `PATH`; an older Bun stops the run. `test`, `test:integration` and `fixtures:wire` stop after 15 minutes; `FITNESS_TEST_DEADLINE_MS` changes the limit in milliseconds. `bun run test:integration` runs the Postgres tests against `FITNESS_TEST_DATABASE_URL`, a disposable database whose user can create schemas and roles. `bun run fixtures:wire` rewrites the iPhone sync reply fixtures after an intended change, and needs the same database variable.
 
-Merges don't deploy. Release with `bun run release:vercel` as the [root README](../../README.md#releases) describes. Configure the production database and account access before runtime qualification, and apply `schema.sql` to that database with `bun run db:migrate` through the reviewed release procedure first. It is safe to run again. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner, with every privilege. A runtime role that doesn't own them needs `USAGE` on Fitness's schema; `SELECT` and `UPDATE` on `fitness_records_contract`, since each load and save reads it `FOR SHARE` and the write guard reads it; `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`; `SELECT` on `fitness_account_deletions` and `fitness_pending_clerk_deletions`; and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`. `/api/contract` answers `503` until the role has those grants and the schema can store proposal movement codes and group demand from earlier writers. Exports and illustration reports read the `fitness_illustration_reports` table, so apply the schema before releasing a website that has them, and send a report and download an export from the staged website during qualification. Release that website before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
+When Fitness inputs change on `main`, the enabled `Deploy Vercel` workflow stages the website after `Quality` passes and promotes it after runtime checks pass. Those checks cover the home page, `/api/contract`, the OAuth issuer, the production iPhone OAuth client and an unlisted client, and access controls on `/api/export` and `/api/app/illustration-reports`. The production OAuth issuer and client must match the EAS values for `FITNESS_OAUTH_ISSUER` and `FITNESS_OAUTH_CLIENT_ID`. For workflow setup and manual releases, see the [root README](../../README.md#releases).
+
+Configure the production database and account access before runtime qualification. Apply `schema.sql` with `bun run db:migrate` through the reviewed release procedure. It is safe to run again. Applying it as the role in the runtime `DATABASE_URL` makes that role the tables' owner. A runtime role that doesn't own the tables needs these grants:
+
+- `USAGE` on the Fitness schema.
+- `SELECT` and `UPDATE` on `fitness_records_contract` so reads can lock the row with `FOR SHARE`.
+- `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts` and `fitness_illustration_reports`.
+- `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
+- `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`.
+
+`/api/contract` answers `503` until the role has these grants and the schema can store proposal movement codes and group demand from earlier writers. During manual qualification, send an illustration report and download an export from the staged website. Release a website that supports illustration reports before an iPhone build with the report sheet, which posts to `/api/app/illustration-reports`.
 
 ### Account deletion database grants
 

@@ -8,6 +8,7 @@ const directories = {
   drive: "products/drive",
   trackmap: "apps/trackmap",
   stay: "apps/stay",
+  fitness: "apps/fitness",
 };
 const sha = /^[a-f0-9]{40}$/;
 
@@ -60,7 +61,9 @@ export function shouldBuild(
       if (/^scripts\/[^/]+\.test\.mjs$/.test(file)) return false;
       if (
         [
+          "scripts/release-scope.mjs",
           "scripts/release-vercel.mjs",
+          "scripts/release-vercel-ci.mjs",
           "scripts/require-release-checks.mjs",
           "scripts/vercel-ignore-build.mjs",
         ].includes(file)

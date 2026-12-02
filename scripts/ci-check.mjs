@@ -103,6 +103,10 @@ if (task === "browser") {
       "scripts/workspace.test.mjs",
       "scripts/ci-scope.test.mjs",
       "scripts/format.test.mjs",
+      "scripts/release-scope.test.mjs",
+      "scripts/release-vercel.test.mjs",
+      "scripts/release-vercel-ci.test.mjs",
+      "scripts/vercel-ignore-build.test.mjs",
     ]);
   const packages = scope.packages;
   if (packages.length)

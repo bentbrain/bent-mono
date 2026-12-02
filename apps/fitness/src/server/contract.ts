@@ -236,6 +236,8 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     ["fitness_records", all],
     ["fitness_operations", all],
     ["fitness_plan_proposals", all],
+    ["fitness_illustration_reports", ["SELECT", "INSERT", "UPDATE"]],
+    ["fitness_photos", ["SELECT"]],
   ];
   const tables = needed.flatMap(([table, privileges]) =>
     privileges.map(() => relationName(sql, table)),
