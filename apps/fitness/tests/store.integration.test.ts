@@ -10,6 +10,7 @@ import {
   defaultSettings,
   localDate,
   mondayOf,
+  plannedSession,
   regularSessionId,
   reorganiseDays,
   settingsId,
@@ -83,13 +84,14 @@ test.skipIf(!configured)(
         [],
         planSessionId,
       );
-      const race = await Promise.allSettled([
+      const race = await Promise.all([
         save(ownerA, draft),
         save(ownerA, settings, settingsId, 1),
       ]);
-      expect(race.filter(({ status }) => status === "fulfilled")).toHaveLength(
-        1,
-      );
+      expect(race.map(({ status }) => status).sort()).toEqual([
+        "conflict",
+        "saved",
+      ]);
       const live = await loadRecords(ownerA);
       const stored = live.find(({ id }) => id === settingsId)?.data;
       if (stored?.kind !== "settings") throw Error("Missing settings");
@@ -147,13 +149,12 @@ test.skipIf(!configured)(
         ...planned,
         dayPlans: { [date]: { type: "strength", routine } },
       };
-      const removed = removeDaySession(
-        sameDay,
-        date,
-        date,
-        [],
-        regularSessionId,
-      );
+      const plan = plannedSession(sameDay, date, regularSessionId);
+      if (!plan) throw Error("Expected a regular plan");
+      const removed = removeDaySession(sameDay, date, date, [], {
+        id: regularSessionId,
+        plan,
+      });
       if ("error" in removed) throw Error(removed.error);
 
       await save(ownerC, sameDay, settingsId);
@@ -161,12 +162,22 @@ test.skipIf(!configured)(
       expect((await save(ownerC, removed.settings, settingsId, 1)).status).toBe(
         "saved",
       );
+      expect(
+        await save(ownerC, { ...draft, planSessionId: regularSessionId }),
+      ).toMatchObject({
+        status: "conflict",
+        current: null,
+      });
 
       await save(ownerD, sameDay, settingsId);
       await save(ownerD, { ...draft, planSessionId: regularSessionId });
-      await expect(
-        save(ownerD, removed.settings, settingsId, 1),
-      ).rejects.toThrow("already been started or recorded");
+      expect(await save(ownerD, removed.settings, settingsId, 1)).toMatchObject(
+        {
+          status: "conflict",
+          current: { id: settingsId, revision: 1 },
+          reason: "week_activity",
+        },
+      );
     } finally {
       await isolated.drop();
       setDatabaseForTests(normal);

@@ -4,6 +4,7 @@ import {
   formatDate,
   formatShortDate,
   maximumExtraSessions,
+  plannedSession,
   regularSessionId,
   reorganiseDays,
   sameData,
@@ -109,12 +110,11 @@ export function dayCards(
   day: string,
   active?: Entity,
 ) {
-  if (active?.kind !== "workout")
+  if (active?.kind !== "workout" || active.date !== day)
     return info.sessions.length ? info.sessions : [info];
-  if (info.sessions.length < 2) return [];
   return info.sessions.filter(
     ({ plan }) =>
-      active.date !== day ||
+      plan.type !== "strength" ||
       (active.planSessionId ?? regularSessionId) !==
         (plan.id ?? regularSessionId),
   );
@@ -154,7 +154,7 @@ export function workoutPlanResultId(
     const id = sessionResults(
       sessions,
       completedActivity(records).get(date),
-    ).get(sessionId);
+    ).get(sessionId === regularSessionId ? undefined : sessionId);
     return records.find(
       (record) =>
         record.id === id &&
@@ -620,7 +620,7 @@ export function removableDaySessions(
     const id = plan.id ?? regularSessionId;
     return extraSessionLocked(settings, date, records, id)
       ? []
-      : [{ id, name }];
+      : [{ id, name, plan }];
   });
 }
 
@@ -630,13 +630,14 @@ export function removeDaySession(
   date: string,
   today: string,
   records: RecordEntry[],
-  id: string,
+  choice: { id: string; plan: ScheduledSession },
 ): ReturnType<typeof saveExtraSession> {
+  const { id, plan } = choice;
+  if (!sameData(plannedSession(settings, date, id), plan))
+    return { error: sessionCopy.unavailable };
   if (id !== regularSessionId)
     return saveExtraSession(settings, date, today, records, { id, run: null });
   if (date < today) return { error: sessionCopy.past };
-  if (scheduled(settings, date).type === "rest")
-    return { error: sessionCopy.unavailable };
   if (extraSessionLocked(settings, date, records, id))
     return { error: sessionCopy.started };
   const parsed = settingsSchema.safeParse({

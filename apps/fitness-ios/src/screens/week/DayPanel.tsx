@@ -51,6 +51,8 @@ export function DayPanel({
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
+  const followingId =
+    following?.plan.id ?? (sync.storedContract >= multipleSessionsContract ? regularSessionId : undefined);
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
 
@@ -79,7 +81,7 @@ export function DayPanel({
               navigation.navigate("Plan", {
                 date: following.date,
                 routineId: nextRoutine.id,
-                sessionId: following.plan.id,
+                sessionId: followingId,
               });
           }}
         >
@@ -91,7 +93,7 @@ export function DayPanel({
           weight="semibold"
           tone="primary"
           accessibilityRole="link"
-          onPress={() => openRun(following.date, following.plan.id)}
+          onPress={() => openRun(following.date, followingId)}
         >
           {sessionName(following.plan)}
         </AppText>
@@ -139,7 +141,7 @@ export function DayPanel({
                 label="View workout plan"
                 tone={day === today ? "secondary" : "primary"}
                 icon="list.bullet"
-                onPress={() => navigation.navigate("Plan", { date: day, routineId: routine.id, sessionId: plan.id })}
+                onPress={() => navigation.navigate("Plan", { date: day, routineId: routine.id, sessionId: linkedId })}
                 testID="view-plan"
               />
             </View>
@@ -170,7 +172,7 @@ export function DayPanel({
                       : "Record run"
                   }
                   icon="figure.run"
-                  onPress={() => openRun(day, plan.id)}
+                  onPress={() => openRun(day, linkedId)}
                   testID="record-run"
                 />
               </>

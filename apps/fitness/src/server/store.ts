@@ -19,6 +19,7 @@ import type {
   Mutation,
   RecordEntry,
   SaveResult,
+  Settings,
   Workout,
 } from "@bent/fitness-contracts/domain";
 import {
@@ -1211,53 +1212,53 @@ function requireUniquePlanResult(
     );
 }
 
-async function requirePlanWrite(
+async function removedSessionInUse(
+  sql: TransactionSql,
+  owner: string,
+  previous: Settings,
+  next: Settings,
+) {
+  const removed = new Map<string, Set<string>>(
+    Object.entries(previous.extraSessions ?? {}).flatMap(([date, sessions]) => {
+      const gone = sessions.filter(
+        (session) =>
+          !next.extraSessions?.[date]?.some(
+            ({ id, type }) => id === session.id && type === session.type,
+          ),
+      );
+      return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
+    }),
+  );
+  const regularDate = removedRegularSessionDate(previous, next);
+  if (!removed.size && !regularDate) return false;
+  const records = await loadRecords(owner, sql);
+  return (
+    (regularDate !== undefined &&
+      extraSessionLocked(previous, regularDate, records, regularSessionId)) ||
+    trainingRecords(records).some(
+      ({ data }) =>
+        (data.kind === "workout" || data.kind === "run") &&
+        data.planSessionId &&
+        removed.get(data.date)?.has(data.planSessionId),
+    )
+  );
+}
+
+async function planWriteConflict(
   sql: TransactionSql,
   owner: string,
   id: string,
   next: Entity | null,
   previous?: Entity,
 ) {
-  if (next?.kind === "settings" && previous?.kind === "settings") {
-    const removed = new Map<string, Set<string>>(
-      Object.entries(previous.extraSessions ?? {}).flatMap(
-        ([date, sessions]) => {
-          const gone = sessions.filter(
-            (session) =>
-              !next.extraSessions?.[date]?.some(
-                ({ id, type }) => id === session.id && type === session.type,
-              ),
-          );
-          return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
-        },
-      ),
-    );
-    const regularDate = removedRegularSessionDate(previous, next);
-    if (!removed.size && !regularDate) return;
-    const records = await loadRecords(owner, sql);
-    const inUse =
-      (regularDate &&
-        extraSessionLocked(previous, regularDate, records, regularSessionId)) ||
-      trainingRecords(records).some(
-        ({ data }) =>
-          (data.kind === "workout" || data.kind === "run") &&
-          data.planSessionId &&
-          removed.get(data.date)?.has(data.planSessionId),
-      );
-    if (inUse)
-      throw new StoreRuleError(
-        "A planned session has already been started or recorded. Reload your week and try again.",
-      );
-    return;
-  }
   if ((next?.kind !== "run" && next?.kind !== "workout") || !next.planSessionId)
-    return;
+    return false;
   if (
     (previous?.kind === "run" || previous?.kind === "workout") &&
     previous.date === next.date &&
     previous.planSessionId === next.planSessionId
   )
-    return;
+    return false;
   const records = await loadRecords(owner, sql);
   const settings = records.find((record) => record.id === settingsId)?.data;
   const slot =
@@ -1269,10 +1270,9 @@ async function requirePlanWrite(
     slot.type !== type ||
     (next.kind === "workout" && slot.routine?.id !== next.routineId)
   )
-    throw new StoreRuleError(
-      "This planned session is no longer available. Reload your week and try again.",
-    );
+    return true;
   requireUniquePlanResult(records, id, next);
+  return false;
 }
 async function saveWithin(
   sql: TransactionSql,
@@ -1349,10 +1349,19 @@ async function saveWithin(
           reason: weekActivityConflict.reason,
         };
     }
+    if (await removedSessionInUse(sql, owner, current.data, request.data))
+      return {
+        status: "conflict",
+        current,
+        reason: weekActivityConflict.reason,
+      };
   }
   if (current?.data.kind === "workout" && current.data.finishedAt)
     throw new StoreRuleError("Completed workouts keep their original results.");
-  await requirePlanWrite(sql, owner, request.id, request.data, current?.data);
+  if (
+    await planWriteConflict(sql, owner, request.id, request.data, current?.data)
+  )
+    return { status: "conflict", current };
   let original: Workout | null = null;
   if (request.data?.kind === "workoutCorrection") {
     const correction = request.data;

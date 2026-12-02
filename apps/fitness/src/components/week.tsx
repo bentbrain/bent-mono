@@ -280,6 +280,11 @@ function DayPanel({
   const label = day === today ? "Today" : formatDate(day);
   const upcoming = nextSession(settings, day, sync.records);
   const following = upcoming && upcoming.date !== day ? upcoming : undefined;
+  const followingId =
+    following?.plan.id ??
+    (sync.storedContract >= multipleSessionsContract
+      ? regularSessionId
+      : undefined);
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
   const results = (
@@ -309,7 +314,7 @@ function DayPanel({
               search={{
                 ...dateSearch(following.date, today),
                 routineId: following.plan.routine.id,
-                sessionId: following.plan.id,
+                sessionId: followingId,
               }}
             />
           }
@@ -324,7 +329,7 @@ function DayPanel({
               to="/run"
               search={{
                 ...dateSearch(following.date, today),
-                sessionId: following.plan.id,
+                sessionId: followingId,
               }}
             />
           }
@@ -368,7 +373,7 @@ function DayPanel({
                     search={{
                       ...dateSearch(day, today),
                       routineId: routine.id,
-                      sessionId: plan.id,
+                      sessionId: linkedId,
                     }}
                   />
                 }
@@ -409,7 +414,7 @@ function DayPanel({
                         to="/run"
                         search={{
                           ...dateSearch(day, today),
-                          sessionId: plan.id,
+                          sessionId: linkedId,
                         }}
                       />
                     }
@@ -506,10 +511,16 @@ function SessionActions({ day }: { day: string }) {
     setError("");
     setMode(mode === next ? null : next);
   }
-  function remove(id: string) {
+  function remove(choice: (typeof removable)[number]) {
     const latest = sync.latest(settingsId);
     if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
-    const result = removeDaySession(latest.data, day, today, sync.records, id);
+    const result = removeDaySession(
+      latest.data,
+      day,
+      today,
+      sync.records,
+      choice,
+    );
     if ("error" in result) setError(result.error);
     else if (!sync.put(result.settings, settingsId, latest.revision))
       setError(sessionCopy.failed);
@@ -558,9 +569,14 @@ function SessionActions({ day }: { day: string }) {
       {mode === "edit" && removable.length > 0 && (
         <section className="card form-grid" aria-label={sessionCopy.edit}>
           <div className="now-actions">
-            {removable.map(({ id, name }) => (
-              <Button key={id} appearance="outline" onClick={() => remove(id)}>
-                {sessionCopy.remove(name)}
+            {removable.map((choice) => (
+              <Button
+                key={choice.id}
+                appearance="outline"
+                data-agent-confirm={`Removes ${choice.name} from ${formatDate(day)}`}
+                onClick={() => remove(choice)}
+              >
+                {sessionCopy.remove(choice.name)}
               </Button>
             ))}
           </div>

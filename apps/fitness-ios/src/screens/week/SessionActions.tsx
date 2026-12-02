@@ -23,10 +23,10 @@ export function SessionActions({ day }: { day: string }) {
     setMode(mode === next ? null : next);
   }
 
-  function remove(id: string) {
+  function remove(choice: (typeof removable)[number]) {
     const latest = sync.latest(settingsId);
     if (latest?.data?.kind !== "settings") return setError(sessionCopy.failed);
-    const result = removeDaySession(latest.data, day, today, sync.getRecords(), id);
+    const result = removeDaySession(latest.data, day, today, sync.getRecords(), choice);
     if ("error" in result) setError(result.error);
     else if (!sync.put(result.settings, settingsId, latest.revision)) setError(sessionCopy.failed);
     else {
@@ -63,8 +63,13 @@ export function SessionActions({ day }: { day: string }) {
       </View>
       {mode === "edit" && removable.length > 0 ? (
         <Card>
-          {removable.map(({ id, name }) => (
-            <Button key={id} label={sessionCopy.remove(name)} tone="secondary" onPress={() => remove(id)} />
+          {removable.map((choice) => (
+            <Button
+              key={choice.id}
+              label={sessionCopy.remove(choice.name)}
+              tone="secondary"
+              onPress={() => remove(choice)}
+            />
           ))}
           {error ? <Notice tone="danger">{error}</Notice> : null}
         </Card>
