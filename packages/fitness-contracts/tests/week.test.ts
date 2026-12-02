@@ -3,6 +3,7 @@ import {
   completedActivity,
   createWorkout,
   defaultSettings,
+  maximumExtraSessions,
   nextSession,
   regularSessionId,
   scheduledSessions,
@@ -21,6 +22,7 @@ import {
   canResetWeek,
   dayCards,
   dayInfo,
+  daySessionLimitReached,
   lockedDay,
   movableDays,
   planProgress,
@@ -142,6 +144,34 @@ describe("additional sessions on a date", () => {
     expect(removeDaySession(changed, monday, monday, [], choice)).toEqual({
       error: sessionCopy.unavailable,
     });
+  });
+
+  test("removing either kind of session frees room on the date", () => {
+    const initial: Settings = {
+      ...settings,
+      extraSessions: {
+        [monday]: Array.from({ length: maximumExtraSessions }, () => ({
+          ...easy,
+          id: crypto.randomUUID(),
+        })),
+      },
+    };
+    expect(daySessionLimitReached(initial, monday)).toBe(true);
+    const choices = removableDaySessions(initial, monday, monday, []);
+    for (const choice of [choices[0]!, choices[1]!]) {
+      const removed = removeDaySession(initial, monday, monday, [], choice);
+      if ("error" in removed) throw Error(removed.error);
+      expect(daySessionLimitReached(removed.settings, monday)).toBe(false);
+      const added = saveExtraSession(removed.settings, monday, monday, [], {
+        add: { id: crypto.randomUUID(), type: "run" },
+      });
+      if ("error" in added) throw Error(added.error);
+      expect(daySessionLimitReached(added.settings, monday)).toBe(true);
+      expect(scheduledSessions(added.settings, monday)).toHaveLength(
+        maximumExtraSessions + 1,
+      );
+      expect(movedWeekDays(removed.settings, added.settings)).toEqual([]);
+    }
   });
 
   test("an active workout leaves other planned cards visible", () => {

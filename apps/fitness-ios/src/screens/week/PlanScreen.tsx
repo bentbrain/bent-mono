@@ -40,13 +40,13 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
   const sessions = scheduledSessions(settings, date);
   const recordedId = workoutPlanResultId(settings, date, routine.id, sessionId, sync.records);
-  const linkedId =
-    sessionId ??
-    (!recordedId &&
-    sync.storedContract >= multipleSessionsContract &&
-    sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
-      ? regularSessionId
-      : undefined);
+  const linkedId = recordedId
+    ? undefined
+    : (sessionId ??
+      (sync.storedContract >= multipleSessionsContract &&
+      sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
+        ? regularSessionId
+        : undefined));
 
   return (
     <Screen testID="screen-plan">

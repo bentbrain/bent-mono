@@ -317,7 +317,7 @@ function changedExtras(
 
 /** Which days would gain or lose sessions in a reorganisation. */
 export function movedWeekDays(before: Settings, after: Settings) {
-  if (removedRegularSessionDate(before, after)) return [];
+  if (regularSessionChange(before, after)) return [];
   const {
     dayPlans: beforeDays,
     extraSessions: beforeExtras,
@@ -583,8 +583,8 @@ export const sessionCopy = {
   failed: "The plan could not be saved. Check sync and try again.",
 };
 
-/** Recognises a single-date removal so it can be checked against that session's activity. */
-export function removedRegularSessionDate(before: Settings, after: Settings) {
+/** Recognises isolated changes to the date's regular slot. */
+export function regularSessionChange(before: Settings, after: Settings) {
   const { dayPlans: previous, ...beforeSettings } = before;
   const { dayPlans: next, ...afterSettings } = after;
   if (!next) return undefined;
@@ -593,15 +593,28 @@ export function removedRegularSessionDate(before: Settings, after: Settings) {
     (date) => !sameData(previous?.[date], next[date]),
   );
   const date = changed[0];
+  if (changed.length !== 1 || !date || !sameData(beforeSettings, afterSettings))
+    return undefined;
   if (
-    changed.length === 1 &&
-    date &&
     sameData(next[date], { type: "rest", routine: null }) &&
-    scheduled(before, date).type !== "rest" &&
-    sameData(beforeSettings, afterSettings)
+    scheduled(before, date).type !== "rest"
   )
-    return date;
+    return { date, operation: "remove" as const };
+  if (
+    (before.extraSessions?.[date]?.length ?? 0) === maximumExtraSessions &&
+    scheduled(before, date).type === "rest" &&
+    next[date] &&
+    next[date].type !== "rest"
+  )
+    return { date, operation: "add" as const };
   return undefined;
+}
+
+export function daySessionLimitReached(settings: Settings, date: string) {
+  return (
+    (settings.extraSessions?.[date]?.length ?? 0) >= maximumExtraSessions &&
+    scheduled(settings, date).type !== "rest"
+  );
 }
 
 export function removableDaySessions(
@@ -660,10 +673,30 @@ export function saveExtraSession(
   if (day < today) return { error: sessionCopy.past };
   const extraSessions = { ...settings.extraSessions };
   const sessions = extraSessions[day] ?? [];
+  let dayPlans = settings.dayPlans;
   if ("add" in change) {
-    if (sessions.length >= maximumExtraSessions)
+    if (daySessionLimitReached(settings, day))
       return { error: sessionCopy.limit };
-    extraSessions[day] = [...sessions, change.add];
+    if (sessions.length === maximumExtraSessions) {
+      // Reuse an empty regular slot when all separately stored slots are taken.
+      const session = change.add;
+      const plan =
+        session.type === "strength"
+          ? { type: session.type, routine: session.routine }
+          : { type: session.type, routine: null, run: session.run };
+      dayPlans = { ...dayPlans, [day]: plan };
+      if (
+        extraSessionLocked(
+          { ...settings, dayPlans },
+          day,
+          records,
+          regularSessionId,
+        )
+      )
+        return { error: sessionCopy.started };
+    } else {
+      extraSessions[day] = [...sessions, change.add];
+    }
   } else {
     const session = sessions.find(({ id }) => id === change.id);
     if (!session || (change.run && session.type !== "run"))
@@ -683,6 +716,7 @@ export function saveExtraSession(
   }
   const parsed = settingsSchema.safeParse({
     ...settings,
+    dayPlans,
     extraSessions: Object.keys(extraSessions).length
       ? extraSessions
       : undefined,

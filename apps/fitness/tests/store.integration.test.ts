@@ -9,13 +9,18 @@ import {
   createWorkout,
   defaultSettings,
   localDate,
+  maximumExtraSessions,
   mondayOf,
   plannedSession,
   regularSessionId,
   reorganiseDays,
   settingsId,
 } from "@bent/fitness-contracts/domain";
-import { removeDaySession, resetWeek } from "@bent/fitness-contracts/week";
+import {
+  removeDaySession,
+  resetWeek,
+  saveExtraSession,
+} from "@bent/fitness-contracts/week";
 import type {
   Mutation,
   Settings,
@@ -108,13 +113,14 @@ test.skipIf(!configured)(
         notes: "",
         planSessionId: runSessionId,
       };
-      const duplicate = await Promise.allSettled([
+      const duplicate = await Promise.all([
         save(ownerB, run),
         save(ownerB, run),
       ]);
-      expect(
-        duplicate.filter(({ status }) => status === "rejected"),
-      ).toHaveLength(1);
+      expect(duplicate.map(({ status }) => status).sort()).toEqual([
+        "conflict",
+        "saved",
+      ]);
       expect(
         (await loadRecords(ownerB)).filter(({ data }) => data.kind === "run"),
       ).toHaveLength(1);
@@ -148,6 +154,15 @@ test.skipIf(!configured)(
       const sameDay: Settings = {
         ...planned,
         dayPlans: { [date]: { type: "strength", routine } },
+        extraSessions: {
+          [date]: [
+            ...planned.extraSessions[date]!,
+            ...Array.from({ length: maximumExtraSessions - 2 }, () => ({
+              id: crypto.randomUUID(),
+              type: "run" as const,
+            })),
+          ],
+        },
       };
       const plan = plannedSession(sameDay, date, regularSessionId);
       if (!plan) throw Error("Expected a regular plan");
@@ -167,6 +182,19 @@ test.skipIf(!configured)(
       ).toMatchObject({
         status: "conflict",
         current: null,
+      });
+      const refilled = saveExtraSession(
+        removed.settings,
+        date,
+        date,
+        await loadRecords(ownerC),
+        { add: { id: crypto.randomUUID(), type: "run" } },
+      );
+      if ("error" in refilled) throw Error(refilled.error);
+      expect(
+        await save(ownerC, refilled.settings, settingsId, 2),
+      ).toMatchObject({
+        status: "saved",
       });
 
       await save(ownerD, sameDay, settingsId);

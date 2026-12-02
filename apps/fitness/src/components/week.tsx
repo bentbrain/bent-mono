@@ -16,7 +16,6 @@ import {
   effectivePrescription,
   formatDate,
   formatShortDate,
-  maximumExtraSessions,
   multipleSessionsContract,
   mondayOf,
   nextSession,
@@ -31,6 +30,7 @@ import { weeklySummary } from "@bent/fitness-contracts/progress";
 import {
   dayCards,
   dayInfo,
+  daySessionLimitReached,
   planProgress,
   recordedText,
   removableDaySessions,
@@ -312,7 +312,7 @@ function DayPanel({
             <Link
               to="/plan"
               search={{
-                ...dateSearch(following.date, today),
+                date: following.date,
                 routineId: following.plan.routine.id,
                 sessionId: followingId,
               }}
@@ -328,7 +328,7 @@ function DayPanel({
             <Link
               to="/run"
               search={{
-                ...dateSearch(following.date, today),
+                date: following.date,
                 sessionId: followingId,
               }}
             />
@@ -371,7 +371,7 @@ function DayPanel({
                   <Link
                     to="/plan"
                     search={{
-                      ...dateSearch(day, today),
+                      date: day,
                       routineId: routine.id,
                       sessionId: linkedId,
                     }}
@@ -413,7 +413,7 @@ function DayPanel({
                       <Link
                         to="/run"
                         search={{
-                          ...dateSearch(day, today),
+                          date: day,
                           sessionId: linkedId,
                         }}
                       />
@@ -505,8 +505,7 @@ function SessionActions({ day }: { day: string }) {
   const [mode, setMode] = useState<"add" | "edit" | null>(null);
   const [error, setError] = useState("");
   const removable = removableDaySessions(settings, day, today, sync.records);
-  const full =
-    (settings.extraSessions?.[day]?.length ?? 0) >= maximumExtraSessions;
+  const full = daySessionLimitReached(settings, day);
   function toggle(next: "add" | "edit") {
     setError("");
     setMode(mode === next ? null : next);

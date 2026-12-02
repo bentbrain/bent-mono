@@ -85,14 +85,14 @@ export function PlanScreen({
     sessionId,
     sync.records,
   );
-  const linkedId =
-    sessionId ??
-    (!recordedId &&
-    sync.storedContract >= multipleSessionsContract &&
-    planned?.type === "strength" &&
-    planned.routine?.id === routine.id
-      ? regularSessionId
-      : undefined);
+  const linkedId = recordedId
+    ? undefined
+    : (sessionId ??
+      (sync.storedContract >= multipleSessionsContract &&
+      planned?.type === "strength" &&
+      planned.routine?.id === routine.id
+        ? regularSessionId
+        : undefined));
   const label =
     date > today
       ? "Do this workout today"

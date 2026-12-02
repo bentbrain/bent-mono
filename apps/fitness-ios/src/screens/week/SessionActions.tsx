@@ -1,8 +1,14 @@
 import { useState } from "react";
 import { View } from "react-native";
-import { maximumExtraSessions, settingsId } from "@bent/fitness-contracts/domain";
+import { settingsId } from "@bent/fitness-contracts/domain";
 import type { Routine } from "@bent/fitness-contracts/domain";
-import { removableDaySessions, removeDaySession, saveExtraSession, sessionCopy } from "@bent/fitness-contracts/week";
+import {
+  daySessionLimitReached,
+  removableDaySessions,
+  removeDaySession,
+  saveExtraSession,
+  sessionCopy,
+} from "@bent/fitness-contracts/week";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { Card, Notice } from "../../ui/Layout";
@@ -15,7 +21,7 @@ export function SessionActions({ day }: { day: string }) {
   const navigation = useWeekNavigation();
   const [mode, setMode] = useState<"add" | "edit" | null>(null);
   const [error, setError] = useState("");
-  const full = (settings.extraSessions?.[day]?.length ?? 0) >= maximumExtraSessions;
+  const full = daySessionLimitReached(settings, day);
   const removable = removableDaySessions(settings, day, today, sync.records);
 
   function toggle(next: "add" | "edit") {

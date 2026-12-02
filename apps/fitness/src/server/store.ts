@@ -38,7 +38,7 @@ import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import {
   extraSessionLocked,
   movedWeekDays,
-  removedRegularSessionDate,
+  regularSessionChange,
   weekActivityConflict,
 } from "@bent/fitness-contracts/week";
 import { z } from "zod";
@@ -1197,8 +1197,19 @@ function requireUniquePlanResult(
   id: string,
   next: Extract<Entity, { kind: "run" | "workout" }>,
 ) {
-  if (
-    next.planSessionId &&
+  if (hasPlanResult(records, id, next))
+    throw new StoreRuleError(
+      "This planned session already has a result. Reload your week and try again.",
+    );
+}
+
+function hasPlanResult(
+  records: RecordEntry[],
+  id: string,
+  next: Extract<Entity, { kind: "run" | "workout" }>,
+) {
+  return (
+    Boolean(next.planSessionId) &&
     trainingRecords(records).some(
       (record) =>
         record.id !== id &&
@@ -1206,13 +1217,10 @@ function requireUniquePlanResult(
         record.data.date === next.date &&
         record.data.planSessionId === next.planSessionId,
     )
-  )
-    throw new StoreRuleError(
-      "This planned session already has a result. Reload your week and try again.",
-    );
+  );
 }
 
-async function removedSessionInUse(
+async function planChangeInUse(
   sql: TransactionSql,
   owner: string,
   previous: Settings,
@@ -1229,12 +1237,17 @@ async function removedSessionInUse(
       return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
     }),
   );
-  const regularDate = removedRegularSessionDate(previous, next);
-  if (!removed.size && !regularDate) return false;
+  const regular = regularSessionChange(previous, next);
+  if (!removed.size && !regular) return false;
   const records = await loadRecords(owner, sql);
   return (
-    (regularDate !== undefined &&
-      extraSessionLocked(previous, regularDate, records, regularSessionId)) ||
+    (regular &&
+      extraSessionLocked(
+        regular.operation === "remove" ? previous : next,
+        regular.date,
+        records,
+        regularSessionId,
+      )) ||
     trainingRecords(records).some(
       ({ data }) =>
         (data.kind === "workout" || data.kind === "run") &&
@@ -1271,8 +1284,7 @@ async function planWriteConflict(
     (next.kind === "workout" && slot.routine?.id !== next.routineId)
   )
     return true;
-  requireUniquePlanResult(records, id, next);
-  return false;
+  return hasPlanResult(records, id, next);
 }
 async function saveWithin(
   sql: TransactionSql,
@@ -1349,7 +1361,7 @@ async function saveWithin(
           reason: weekActivityConflict.reason,
         };
     }
-    if (await removedSessionInUse(sql, owner, current.data, request.data))
+    if (await planChangeInUse(sql, owner, current.data, request.data))
       return {
         status: "conflict",
         current,
