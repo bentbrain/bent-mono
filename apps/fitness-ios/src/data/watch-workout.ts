@@ -121,7 +121,12 @@ export function watchSnapshot(
     ...(voiceScope ? { voiceScope } : {}),
   };
   if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
-  const readyBase = { ...base, ...finishedWorkouts(state.records) };
+  const pendingWorkoutIds = state.pendingRecordIds ?? [];
+  const readyBase = {
+    ...base,
+    ...finishedWorkouts(state.records),
+    ...(pendingWorkoutIds.length ? { pendingWorkoutIds } : {}),
+  };
   const record = activeWorkout(state.records);
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);

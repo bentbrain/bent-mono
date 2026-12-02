@@ -21,6 +21,7 @@ import { ConfirmDialog } from "./confirm";
 import { appContract } from "@bent/fitness-contracts";
 import { localDate, settingsId } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
+import { pruneRestOverrides } from "../storage-keys";
 import { useSync } from "../sync";
 import type { Transport } from "../sync";
 import { download } from "./fields";
@@ -168,6 +169,14 @@ function Account({ owner }: { owner: string }) {
     [loadCloud, saveCloud],
   );
   const sync = useSync(owner, transport);
+  useEffect(() => {
+    if (!sync.ready || sync.pending > 0) return;
+    try {
+      pruneRestOverrides(window.localStorage, owner, sync.records);
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }, [sync.ready, sync.pending, sync.records, owner]);
   const { assistantEndpoint, betaOpen } = useLoaderData({ from: "__root__" });
   const location = useLocation();
   const { date: selectedDate } = useSearch({ from: "/_app" });

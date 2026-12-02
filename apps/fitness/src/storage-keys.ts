@@ -1,3 +1,5 @@
+import type { RecordEntry } from "@bent/fitness-contracts/domain";
+
 export function pendingPrefix(owner: string, version: 1 | 2) {
   return `fitness:pending:v${version}:${owner}:`;
 }
@@ -35,5 +37,27 @@ export function clearAccountDrafts(storage: Storage, owner: string) {
     const key = storage.key(index);
     if (key && prefixes.some((prefix) => key.startsWith(prefix)))
       storage.removeItem(key);
+  }
+}
+
+/** Removes stored rest overrides for workouts that are no longer active. */
+export function pruneRestOverrides(
+  storage: Storage,
+  owner: string,
+  records: readonly RecordEntry[],
+) {
+  const prefix = workoutRestPrefix(owner);
+  const active = new Set(
+    records.flatMap((record) =>
+      record.data.kind === "workout" && !record.data.finishedAt
+        ? [record.id]
+        : [],
+    ),
+  );
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (!key?.startsWith(prefix)) continue;
+    const id = key.slice(prefix.length);
+    if (!active.has(id)) storage.removeItem(key);
   }
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { displayLoad, loadWording, toKg, workoutSchema } from "@bent/fitness-contracts/domain";
-import type { Exercise, Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { Exercise, RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
 
 /*
  * Typed workout values. Text typed into a set field stays on this iPhone
@@ -165,9 +165,27 @@ export function workoutInputKeys(workoutId: string) {
   return { current: `workout-inputs:v2:${workoutId}`, legacy: `workout-inputs:v1:${workoutId}` };
 }
 
+const workoutRestPrefix = "workout-rest:v1:";
+
 /** The draft key for a custom rest length chosen for one workout on this device. */
 export function workoutRestKey(workoutId: string) {
-  return `workout-rest:v1:${workoutId}`;
+  return `${workoutRestPrefix}${workoutId}`;
+}
+
+/** Removes stored rest overrides for workouts that are no longer active. */
+export function pruneRestOverrides(
+  keys: readonly string[],
+  records: readonly RecordEntry[],
+  remove: (key: string) => void,
+) {
+  const active = new Set(
+    records.flatMap((record) => (record.data.kind === "workout" && !record.data.finishedAt ? [record.id] : [])),
+  );
+  for (const key of keys) {
+    if (!key.startsWith(workoutRestPrefix)) continue;
+    const id = key.slice(workoutRestPrefix.length);
+    if (!active.has(id)) remove(key);
+  }
 }
 
 function parse<T>(raw: string | null, schema: z.ZodType<T>) {

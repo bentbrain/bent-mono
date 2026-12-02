@@ -61,6 +61,8 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
   let finishedWorkoutIds: Set<String>?
   /// True when the iPhone omitted older finished workout IDs from the Watch snapshot.
   let finishedWorkoutsTruncated: Bool
+  /// Workout IDs with unconfirmed queued changes or conflicts on iPhone.
+  let pendingWorkoutIds: Set<String>
   /// Exact phone lookup for a specific workout ID when history is truncated.
   let checkedDisposition: WorkoutDisposition?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
@@ -73,6 +75,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     workoutId: String?,
     finishedWorkoutIds: Set<String>?,
     finishedWorkoutsTruncated: Bool = false,
+    pendingWorkoutIds: Set<String> = [],
     checkedDisposition: WorkoutDisposition? = nil,
     isReady: Bool,
     freshness: SnapshotFreshness = .confirmed
@@ -81,6 +84,7 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     self.workoutId = workoutId
     self.finishedWorkoutIds = finishedWorkoutIds
     self.finishedWorkoutsTruncated = finishedWorkoutsTruncated
+    self.pendingWorkoutIds = pendingWorkoutIds
     self.checkedDisposition = checkedDisposition
     self.isReady = isReady
     self.freshness = freshness
@@ -146,7 +150,9 @@ struct StrengthSessionState: Equatable, Sendable {
     if let suppressed = suppressedWorkoutId, let observation, observation.freshness == .confirmed {
       let signedOut = observation.scope == nil
       let startedOther = observation.workoutId != nil && observation.workoutId != suppressed
-      let confirmedFinished = observation.finishedWorkoutIds?.contains(suppressed) == true
+      let confirmedFinished =
+        !observation.pendingWorkoutIds.contains(suppressed)
+        && observation.finishedWorkoutIds?.contains(suppressed) == true
       if signedOut || startedOther || confirmedFinished {
         suppressedWorkoutId = nil
       }
@@ -189,7 +195,7 @@ struct StrengthSessionState: Equatable, Sendable {
         if observation.workoutId == activeWorkoutId {
           return .none
         }
-        guard observation.isReady else { return .none }
+        guard observation.isReady, !observation.pendingWorkoutIds.contains(activeWorkoutId) else { return .none }
         guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
           return .resolveDisposition(workoutId: activeWorkoutId)
         }
@@ -225,6 +231,9 @@ struct StrengthSessionState: Equatable, Sendable {
     }
     guard observation.isReady else { return nil }
     if let activeWorkoutId, observation.workoutId != activeWorkoutId {
+      if observation.pendingWorkoutIds.contains(activeWorkoutId) {
+        return nil
+      }
       return shouldSaveEndedWorkout(activeWorkoutId, observation: observation)
     }
     return true

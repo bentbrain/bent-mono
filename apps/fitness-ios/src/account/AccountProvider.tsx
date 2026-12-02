@@ -11,6 +11,7 @@ import { drafts, sqliteStorage } from "../data/storage";
 import { RejectedChange, SyncEngine } from "../data/sync-engine";
 import { clearWatch, connectWatch, setWatchVoiceScope } from "../data/watch-connection";
 import { widget } from "../data/widget";
+import { pruneRestOverrides } from "../screens/week/workout/inputs";
 import type { SyncState } from "../data/sync-engine";
 import { Session } from "./session";
 import type { OAuthClient } from "./session";
@@ -126,6 +127,15 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
     });
   }, [owner]);
   const state = useSyncExternalStore(engine.subscribe, engine.getState);
+
+  useEffect(() => {
+    if (!state.ready || state.pending > 0) return;
+    try {
+      pruneRestOverrides(Object.keys(drafts.all(owner)), state.records, (key) => drafts.remove(owner, key));
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }, [state.ready, state.pending, state.records, owner]);
 
   useEffect(() => {
     const generation = session.generation();

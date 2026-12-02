@@ -16,6 +16,7 @@ import {
   holdInBackground,
   migrateLegacy,
   planCommit,
+  pruneRestOverrides,
   savedBase,
   savedText,
   setInputs,
@@ -23,6 +24,7 @@ import {
   shownText,
   unconfirmedKeys,
   workoutInputKeys,
+  workoutRestKey,
 } from "../src/screens/week/workout/inputs";
 import type { DraftBackend } from "../src/screens/week/workout/inputs";
 import {
@@ -460,6 +462,26 @@ describe("session and rest timers", () => {
     );
     expect(nextExercise.restUntil).toBe(5000 + 90 * 1000);
     expect(restChoices(nextExercise, 90)).toContain(original);
+  });
+  test("pruneRestOverrides removes overrides for finished or discarded workouts and keeps active ones", () => {
+    const active = fresh();
+    const finished = finishChange(new Date("2026-01-05T09:00:00.000Z"))(handleEverySet(fresh()));
+    const records: RecordEntry[] = [
+      { id: "w-active", revision: 1, updatedAt: "2026-01-05T08:00:00.000Z", data: active },
+      { id: "w-finished", revision: 2, updatedAt: "2026-01-05T09:00:00.000Z", data: finished },
+    ];
+    const removed: string[] = [];
+    pruneRestOverrides(
+      [
+        workoutRestKey("w-active"),
+        workoutRestKey("w-finished"),
+        workoutRestKey("w-discarded"),
+        workoutInputKeys("w-finished").current,
+      ],
+      records,
+      (key) => removed.push(key),
+    );
+    expect(removed).toEqual([workoutRestKey("w-finished"), workoutRestKey("w-discarded")]);
   });
   test("rest choices include common lengths and every prescribed rest", () => {
     const workout = fresh();

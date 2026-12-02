@@ -223,6 +223,9 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
 
   private func isFinishedWorkout(_ workoutId: String) -> Bool? {
     guard let fields = snapshotFields(snapshot) else { return nil }
+    if let pendingIds = fields["pendingWorkoutIds"] as? [String], pendingIds.contains(workoutId) {
+      return nil
+    }
     if let all = fields["allFinishedWorkoutIds"] as? [String] {
       return all.contains(workoutId)
     }

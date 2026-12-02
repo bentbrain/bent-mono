@@ -133,6 +133,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         workoutId: snap.workout?.workoutId,
         finishedWorkoutIds: snap.finishedWorkoutIds.map(Set.init),
         finishedWorkoutsTruncated: snap.finishedWorkoutsTruncated ?? false,
+        pendingWorkoutIds: Set(snap.pendingWorkoutIds ?? []),
         checkedDisposition: delivery.checkedDisposition,
         isReady: isReady,
         freshness: delivery.freshness

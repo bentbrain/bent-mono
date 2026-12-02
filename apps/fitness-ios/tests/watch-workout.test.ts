@@ -413,6 +413,10 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   removeWorkout();
   expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
   expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("finishedWorkoutsTruncated");
+  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("pendingWorkoutIds");
+  expect(
+    watchSnapshot({ ...context.state, pending: 1, pendingRecordIds: [workoutId] }, scope, null, now),
+  ).toMatchObject({ pendingWorkoutIds: [workoutId] });
   expect(watchSnapshot({ ...context.state, ready: false }, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
 
   const manyFinished: RecordEntry[] = [

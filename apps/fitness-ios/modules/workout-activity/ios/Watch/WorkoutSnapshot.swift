@@ -12,6 +12,7 @@ struct WorkoutSnapshot: Decodable {
   let workout: Workout?
   let finishedWorkoutIds: [String]?
   let finishedWorkoutsTruncated: Bool?
+  let pendingWorkoutIds: [String]?
   let food: Food?
 
   struct Food: Decodable {
