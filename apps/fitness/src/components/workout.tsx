@@ -289,10 +289,8 @@ export function WorkoutEditor({
                   restUntil: null,
                 }),
               })
-            ) {
-              clearRestOverride();
+            )
               onFinish();
-            }
             // A person sees why next to the fields; an agent's press fails.
             else if (details.source === "agent")
               throw new Error(`The workout didn't finish. ${inputs.failure()}`);
@@ -334,7 +332,6 @@ export function WorkoutEditor({
             if (sync.put(null, entry.id, draftRevision)) {
               // Only the values the person saw; a value typed since stays.
               inputs.clearSeen(typedHere);
-              clearRestOverride();
               onDiscard();
             } else if (source === "agent")
               throw new Error(

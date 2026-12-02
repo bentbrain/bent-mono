@@ -215,6 +215,17 @@ final class StrengthSessionStateTests: XCTestCase {
     )
 
     state.suppress(workoutId: workout1)
+    let pendingReplacement = StrengthSnapshotObservation(
+      scope: scopeA,
+      workoutId: workout2,
+      finishedWorkoutIds: [],
+      pendingWorkoutIds: [workout1, workout2],
+      isReady: true,
+      freshness: .confirmed
+    )
+    state.syncIdentity(from: pendingReplacement)
+    XCTAssertEqual(state.suppressedWorkoutId, workout1)
+
     state.syncIdentity(from: active2)
     XCTAssertNil(state.suppressedWorkoutId)
     XCTAssertEqual(

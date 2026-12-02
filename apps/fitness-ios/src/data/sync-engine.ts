@@ -82,7 +82,7 @@ export type SyncState = {
   error: string;
   conflict: (SaveResult & { status: "conflict" }) | null;
   pending: number;
-  /** Record IDs with an unacknowledged change still in the sync queue. */
+  /** Record IDs with a change still in the sync queue, including acknowledged saves awaiting reload. */
   pendingRecordIds?: string[];
   profilePending: boolean;
   saving: boolean;
@@ -165,9 +165,7 @@ export class SyncEngine {
       return next;
     }, this.cloud);
     const settings = records.find((r) => r.id === settingsId)?.data;
-    const pendingRecordIds = [
-      ...new Set(this.queue.filter((item) => item.acknowledgedAt === undefined).map((item) => item.request.id)),
-    ];
+    const pendingRecordIds = [...new Set(this.queue.map((item) => item.request.id))];
     return {
       ...this.base,
       records,

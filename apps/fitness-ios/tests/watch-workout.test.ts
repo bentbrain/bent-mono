@@ -438,10 +438,9 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   expect("allFinishedWorkoutIds" in truncated ? truncated.allFinishedWorkoutIds : []).toHaveLength(55);
 });
 
-test("a wrist set uses the iPhone rest override without changing the workout prescription, and Watch finish clears it", () => {
-  const { context, workout, writes, replaceWorkout } = setup();
+test("a wrist set uses the iPhone rest override without changing the workout prescription", () => {
+  const { context, workout, writes } = setup();
   const originalRest = workout.exercises[0]?.prescription.rest ?? 0;
-  let override: number | null = 90;
   const done = request({
     action: "done",
     workoutId,
@@ -452,38 +451,22 @@ test("a wrist set uses the iPhone rest override without changing the workout pre
     weight: 30,
     value: 10,
   });
-  expect(
-    applyWatchCommand(done, {
-      ...context,
-      restOverride: () => override,
-      clearRestOverride: () => {
-        override = null;
-      },
-    }),
-  ).toBeNull();
+  expect(applyWatchCommand(done, { ...context, restOverride: () => 90 })).toBeNull();
   const saved = writes[0];
   if (saved?.kind !== "workout") throw new Error("Expected workout");
   expect(saved.restUntil).toBe(now + 90 * 1000);
   expect(saved.exercises[0]?.prescription.rest).toBe(originalRest);
-  expect(override).toBe(90);
+});
 
-  const allDone = structuredClone(saved);
-  for (const exercise of allDone.exercises)
-    for (const set of exercise.sets) {
-      set.done = true;
-      set.value = exercise.prescription.max;
-      set.right = exercise.prescription.side ? exercise.prescription.max : null;
-    }
-  replaceWorkout(allDone);
-  const finish = request({ action: "finish", workoutId, revision: 3 }, "015b773b-464e-440f-8337-af9c40020099");
-  expect(
-    applyWatchCommand(finish, {
-      ...context,
-      restOverride: () => override,
-      clearRestOverride: () => {
-        override = null;
-      },
-    }),
-  ).toBeNull();
-  expect(override).toBeNull();
+test("unrelated queued saves do not rotate the Watch command identity", () => {
+  const { context, removeWorkout } = setup();
+  removeWorkout();
+  const snapshotFor = createWatchSnapshot(scope);
+  const first = snapshotFor(context.state, null, now);
+  const withPendingMeal = snapshotFor(
+    { ...context.state, pending: 1, pendingRecordIds: ["015b773b-464e-440f-8337-af9c40099999"] },
+    null,
+    now,
+  );
+  expect(withPendingMeal.identity).toBe(first.identity);
 });

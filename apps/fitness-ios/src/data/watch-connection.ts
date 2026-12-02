@@ -64,13 +64,6 @@ export function connectWatch(engine: SyncEngine, owner: string, signedIn: () => 
                   return null;
                 }
               },
-              clearRestOverride: (id) => {
-                try {
-                  drafts.remove(owner, workoutRestKey(id));
-                } catch {
-                  // Ignore unavailable device storage.
-                }
-              },
               put: (data, id, revision) => engine.put(data, id, revision),
               latest: (id) => engine.latest(id),
             });

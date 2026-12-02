@@ -1,15 +1,14 @@
 import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
 import { historyNotice } from "../../progress/notice";
 import type { StaticScreenProps } from "@react-navigation/native";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { useConfiguredAccount } from "../../../account/AccountProvider";
-import { drafts } from "../../../data/storage";
 import { useTabNavigation } from "../../../navigation/hooks";
 import { Button } from "../../../ui/Button";
 import { EmptyState, Notice, Screen } from "../../../ui/Layout";
 import { shareJson } from "../../settings/share";
-import { WorkoutInputStore, forgetWorkoutInputs, workoutRestKey } from "./inputs";
+import { WorkoutInputStore, forgetWorkoutInputs } from "./inputs";
 import { draftBackend } from "./useWorkoutInputs";
 import { WorkoutEditor } from "./WorkoutEditor";
 
@@ -22,15 +21,6 @@ export function WorkoutScreen({ route }: StaticScreenProps<{ workoutId: string }
   // Values typed here but not saved, for example when another device
   // finished the workout first. They stay until exported or discarded.
   const finished = entry?.data.kind === "workout" && Boolean(entry.data.finishedAt);
-  const gone = sync.ready && !entry;
-  useEffect(() => {
-    if (!finished && !gone) return;
-    try {
-      drafts.remove(owner, workoutRestKey(workoutId));
-    } catch {
-      // Ignore unavailable device storage.
-    }
-  }, [finished, gone, owner, workoutId]);
   const [discarded, setDiscarded] = useState(false);
   const leftover = useMemo(() => {
     if (!finished || discarded) return {};

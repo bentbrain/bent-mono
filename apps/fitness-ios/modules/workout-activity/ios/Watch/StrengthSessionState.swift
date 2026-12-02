@@ -149,10 +149,12 @@ struct StrengthSessionState: Equatable, Sendable {
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
     if let suppressed = suppressedWorkoutId, let observation, observation.freshness == .confirmed {
       let signedOut = observation.scope == nil
-      let startedOther = observation.workoutId != nil && observation.workoutId != suppressed
+      let suppressedPending = observation.pendingWorkoutIds.contains(suppressed)
+      let startedOther =
+        !suppressedPending
+        && observation.workoutId.map { $0 != suppressed && !observation.pendingWorkoutIds.contains($0) } == true
       let confirmedFinished =
-        !observation.pendingWorkoutIds.contains(suppressed)
-        && observation.finishedWorkoutIds?.contains(suppressed) == true
+        !suppressedPending && observation.finishedWorkoutIds?.contains(suppressed) == true
       if signedOut || startedOther || confirmedFinished {
         suppressedWorkoutId = nil
       }

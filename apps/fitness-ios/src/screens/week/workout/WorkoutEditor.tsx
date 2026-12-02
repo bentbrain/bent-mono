@@ -135,7 +135,6 @@ export function WorkoutEditor({
   function finish() {
     if (inputs.commit({ change: finishChange(new Date()) })) {
       endWorkoutActivity(entry.id);
-      clearRestOverride();
       haptic("success");
       onFinish();
     } else haptic("error");
@@ -154,7 +153,6 @@ export function WorkoutEditor({
           if (sync.put(null, entry.id, shown)) {
             endWorkoutActivity(entry.id);
             inputs.clear();
-            clearRestOverride();
             onDiscard();
           }
         },
