@@ -95,11 +95,15 @@ function finishedWorkouts(records: SyncState["records"]) {
     )
     .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
   const ids = sorted.slice(0, maxFinishedWorkoutIds).map((entry) => entry.id);
-  const oldestIncluded = sorted.length > maxFinishedWorkoutIds ? sorted[maxFinishedWorkoutIds - 1] : undefined;
-  const cutoff = oldestIncluded ? Date.parse(oldestIncluded.finishedAt) : undefined;
+  const truncated = sorted.length > maxFinishedWorkoutIds;
   return {
     finishedWorkoutIds: ids,
-    ...(cutoff !== undefined && Number.isFinite(cutoff) ? { finishedWorkoutCutoff: cutoff } : {}),
+    ...(truncated
+      ? {
+          finishedWorkoutsTruncated: true,
+          allFinishedWorkoutIds: sorted.map((entry) => entry.id),
+        }
+      : {}),
   };
 }
 

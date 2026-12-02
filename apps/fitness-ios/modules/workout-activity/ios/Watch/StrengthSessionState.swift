@@ -48,14 +48,21 @@ enum SnapshotFreshness: Equatable, Sendable {
   case confirmed
 }
 
+struct WorkoutDisposition: Equatable, Sendable {
+  let workoutId: String
+  let finished: Bool
+}
+
 struct StrengthSnapshotObservation: Equatable, Sendable {
   let scope: String?
   let workoutId: String?
   /// Present (possibly empty) from current iPhone builds; nil from older builds
   /// or unready startup snapshots.
   let finishedWorkoutIds: Set<String>?
-  /// Epoch ms of the oldest included finished workout when the list was truncated.
-  let finishedWorkoutCutoffMs: Double?
+  /// True when the iPhone omitted older finished workout IDs from the Watch snapshot.
+  let finishedWorkoutsTruncated: Bool
+  /// Exact phone lookup for a specific workout ID when history is truncated.
+  let checkedDisposition: WorkoutDisposition?
   /// False for brief startup snapshots sent while the iPhone app is still loading.
   let isReady: Bool
   /// Freshness of this snapshot from WatchConnectivity.
@@ -65,14 +72,16 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     scope: String?,
     workoutId: String?,
     finishedWorkoutIds: Set<String>?,
-    finishedWorkoutCutoffMs: Double? = nil,
+    finishedWorkoutsTruncated: Bool = false,
+    checkedDisposition: WorkoutDisposition? = nil,
     isReady: Bool,
     freshness: SnapshotFreshness = .confirmed
   ) {
     self.scope = scope
     self.workoutId = workoutId
     self.finishedWorkoutIds = finishedWorkoutIds
-    self.finishedWorkoutCutoffMs = finishedWorkoutCutoffMs
+    self.finishedWorkoutsTruncated = finishedWorkoutsTruncated
+    self.checkedDisposition = checkedDisposition
     self.isReady = isReady
     self.freshness = freshness
   }
@@ -82,6 +91,7 @@ enum StrengthSessionAction: Equatable, Sendable {
   case none
   case start(workoutId: String, scope: String)
   case end(save: Bool)
+  case resolveDisposition(workoutId: String)
 }
 
 /// Pure lifecycle state for deciding when Apple Watch should start, keep,
@@ -90,28 +100,25 @@ struct StrengthSessionState: Equatable, Sendable {
   private(set) var hasSession = false
   private(set) var activeWorkoutId: String?
   private(set) var activeScope: String?
-  private(set) var activeStartedAtMs: Double?
   private(set) var suppressedWorkoutId: String?
 
   init(suppressedWorkoutId: String? = nil) {
     self.suppressedWorkoutId = suppressedWorkoutId
   }
 
-  mutating func markStarted(workoutId: String, scope: String, startedAtMs: Double? = nil) {
+  mutating func markStarted(workoutId: String, scope: String) {
     hasSession = true
     activeWorkoutId = workoutId
     activeScope = scope
-    activeStartedAtMs = startedAtMs
     if suppressedWorkoutId == workoutId {
       suppressedWorkoutId = nil
     }
   }
 
-  mutating func markRecovered(workoutId: String?, scope: String?, startedAtMs: Double? = nil) {
+  mutating func markRecovered(workoutId: String?, scope: String?) {
     hasSession = true
     activeWorkoutId = workoutId
     activeScope = scope
-    activeStartedAtMs = startedAtMs
   }
 
   mutating func markEnded(suppressCurrent: Bool) {
@@ -121,7 +128,6 @@ struct StrengthSessionState: Equatable, Sendable {
     hasSession = false
     activeWorkoutId = nil
     activeScope = nil
-    activeStartedAtMs = nil
   }
 
   mutating func suppress(workoutId: String) {
@@ -153,7 +159,7 @@ struct StrengthSessionState: Equatable, Sendable {
     activeScope = scope
   }
 
-  private func shouldSaveEndedWorkout(_ activeWorkoutId: String, observation: StrengthSnapshotObservation) -> Bool {
+  private func shouldSaveEndedWorkout(_ activeWorkoutId: String, observation: StrengthSnapshotObservation) -> Bool? {
     guard let finishedIds = observation.finishedWorkoutIds else {
       // Older iPhone builds omit finishedWorkoutIds; save rather than discarding completed work.
       return true
@@ -161,10 +167,11 @@ struct StrengthSessionState: Equatable, Sendable {
     if finishedIds.contains(activeWorkoutId) {
       return true
     }
-    if let cutoff = observation.finishedWorkoutCutoffMs,
-      let startedAtMs = activeStartedAtMs,
-      startedAtMs <= cutoff {
-      return true
+    if observation.finishedWorkoutsTruncated {
+      if let checked = observation.checkedDisposition, checked.workoutId == activeWorkoutId {
+        return checked.finished
+      }
+      return nil
     }
     return false
   }
@@ -183,7 +190,10 @@ struct StrengthSessionState: Equatable, Sendable {
           return .none
         }
         guard observation.isReady else { return .none }
-        return .end(save: shouldSaveEndedWorkout(activeWorkoutId, observation: observation))
+        guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
+          return .resolveDisposition(workoutId: activeWorkoutId)
+        }
+        return .end(save: save)
       }
       // A recovered session without a known workout ID never attaches to another
       // workout; once the phone reports live ready state, end and save it cleanly.

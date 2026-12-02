@@ -412,5 +412,24 @@ test("finished strength workout IDs are shared with the Watch so it saves finish
   });
   removeWorkout();
   expect(watchSnapshot(context.state, scope, null, now)).toMatchObject({ finishedWorkoutIds: [] });
+  expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("finishedWorkoutsTruncated");
   expect(watchSnapshot({ ...context.state, ready: false }, scope, null, now)).not.toHaveProperty("finishedWorkoutIds");
+
+  const manyFinished: RecordEntry[] = [
+    ...context.state.records,
+    ...Array.from({ length: 55 }, (_, index) => {
+      const copy = structuredClone(finished);
+      copy.finishedAt = new Date(now - index * 60_000).toISOString();
+      return {
+        id: `015b773b-464e-440f-8337-af9c4003${String(index).padStart(4, "0")}`,
+        revision: 1,
+        updatedAt: copy.finishedAt,
+        data: copy,
+      };
+    }),
+  ];
+  const truncated = watchSnapshot({ ...context.state, records: manyFinished }, scope, null, now);
+  expect(truncated).toMatchObject({ finishedWorkoutsTruncated: true });
+  expect("finishedWorkoutIds" in truncated ? truncated.finishedWorkoutIds : []).toHaveLength(50);
+  expect("allFinishedWorkoutIds" in truncated ? truncated.allFinishedWorkoutIds : []).toHaveLength(55);
 });

@@ -121,14 +121,22 @@ private struct WorkoutView: View {
           RunWorkoutView(run: run, plan: plan)
         } else if run.starting {
           ProgressView("Starting run…")
-        } else if let snapshot = phone.snapshot {
-          if let workout = snapshot.workout {
-            activeWorkout(workout, snapshot: snapshot)
-          } else {
-            today(snapshot)
-          }
+        } else if let snapshot = phone.snapshot, let workout = snapshot.workout {
+          activeWorkout(workout, snapshot: snapshot)
         } else {
-          Text("Open Fitness on iPhone").font(.headline)
+          if strength.recording || strength.saving {
+            VStack(alignment: .leading, spacing: 6) {
+              healthStatusBar
+              if strength.recording {
+                healthControlButton
+              }
+            }
+          }
+          if let snapshot = phone.snapshot {
+            today(snapshot)
+          } else {
+            Text("Open Fitness on iPhone").font(.headline)
+          }
         }
         if runMessage == nil, phoneMessage == nil, !phone.reachable, phone.snapshot?.scope != nil {
           Text("iPhone out of reach").font(.footnote).foregroundStyle(.secondary)
@@ -141,9 +149,12 @@ private struct WorkoutView: View {
     .id(run.plan != nil)
     .tint(Color(red: 0.16, green: 0.44, blue: 1))
     .onChange(of: scenePhase, initial: true) { previous, phase in
+      if previous != phase, phase == .active {
+        phone.invalidateFreshness()
+        phone.refresh()
+      }
       run.setWatchForeground(phase == .active)
       strength.setWatchForeground(phase == .active)
-      if previous != phase, phase == .active { phone.refresh() }
     }
     .onChange(of: runMessage) { _, message in
       if let message { AccessibilityNotification.Announcement(message).post() }

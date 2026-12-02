@@ -75,7 +75,7 @@ final class StrengthSessionStateTests: XCTestCase {
 
   func testSavesWhenFinishedAndDiscardsWhenDeletedOrSignedOut() {
     var state = StrengthSessionState()
-    state.markStarted(workoutId: workout1, scope: scopeA, startedAtMs: 5_000)
+    state.markStarted(workoutId: workout1, scope: scopeA)
 
     let finished = StrengthSnapshotObservation(
       scope: scopeA, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
@@ -95,13 +95,50 @@ final class StrengthSessionStateTests: XCTestCase {
     )
     XCTAssertEqual(state.action(for: discarded, isForeground: false, sessionBusy: true), .end(save: false))
 
-    let truncatedOlderThanCutoff = StrengthSnapshotObservation(
-      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutCutoffMs: 10_000, isReady: true
+    let truncatedUnchecked = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], finishedWorkoutsTruncated: true, isReady: true
     )
     XCTAssertEqual(
-      state.action(for: truncatedOlderThanCutoff, isForeground: false, sessionBusy: true),
-      .end(save: true)
+      state.action(for: truncatedUnchecked, isForeground: false, sessionBusy: true),
+      .resolveDisposition(workoutId: workout1)
     )
+    XCTAssertNil(state.recoveredStoppedDecision(for: truncatedUnchecked, checkpointDecision: nil))
+
+    let truncatedWrongChecked = StrengthSnapshotObservation(
+      scope: scopeA,
+      workoutId: nil,
+      finishedWorkoutIds: [],
+      finishedWorkoutsTruncated: true,
+      checkedDisposition: WorkoutDisposition(workoutId: workout2, finished: true),
+      isReady: true
+    )
+    XCTAssertEqual(
+      state.action(for: truncatedWrongChecked, isForeground: false, sessionBusy: true),
+      .resolveDisposition(workoutId: workout1)
+    )
+    XCTAssertNil(state.recoveredStoppedDecision(for: truncatedWrongChecked, checkpointDecision: nil))
+
+    let truncatedDeleted = StrengthSnapshotObservation(
+      scope: scopeA,
+      workoutId: nil,
+      finishedWorkoutIds: [],
+      finishedWorkoutsTruncated: true,
+      checkedDisposition: WorkoutDisposition(workoutId: workout1, finished: false),
+      isReady: true
+    )
+    XCTAssertEqual(state.action(for: truncatedDeleted, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(state.recoveredStoppedDecision(for: truncatedDeleted, checkpointDecision: nil), false)
+
+    let truncatedFinished = StrengthSnapshotObservation(
+      scope: scopeA,
+      workoutId: nil,
+      finishedWorkoutIds: [],
+      finishedWorkoutsTruncated: true,
+      checkedDisposition: WorkoutDisposition(workoutId: workout1, finished: true),
+      isReady: true
+    )
+    XCTAssertEqual(state.action(for: truncatedFinished, isForeground: false, sessionBusy: true), .end(save: true))
+    XCTAssertEqual(state.recoveredStoppedDecision(for: truncatedFinished, checkpointDecision: nil), true)
 
     let signedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false

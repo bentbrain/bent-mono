@@ -44,7 +44,11 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
 
   private let queue = DispatchQueue(label: "build.bent.fitness.watch")
   private var listener: ((String, String?) -> Void)?
-  private var pending: [String: ([String: Any]) -> Void] = [:]
+  private struct PendingReply {
+    let reply: ([String: Any]) -> Void
+    let checkedWorkoutId: String?
+  }
+  private var pending: [String: PendingReply] = [:]
   private var packet: [String: Any] = [:]
   private var snapshot = ""
   private var version = 0.0
@@ -97,10 +101,14 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       snapshot = json
       version = max(Date().timeIntervalSince1970 * 1000, version + 1)
       var outgoing = json
-      if var fields = snapshotFields(json), fields.removeValue(forKey: "runningOptions") != nil,
-        let data = try? JSONSerialization.data(withJSONObject: fields),
-        let message = String(data: data, encoding: .utf8) {
-        outgoing = message
+      if var fields = snapshotFields(json) {
+        let strippedRun = fields.removeValue(forKey: "runningOptions") != nil
+        let strippedHistory = fields.removeValue(forKey: "allFinishedWorkoutIds") != nil
+        if (strippedRun || strippedHistory),
+          let data = try? JSONSerialization.data(withJSONObject: fields),
+          let message = String(data: data, encoding: .utf8) {
+          outgoing = message
+        }
       }
       packet = ["snapshot": outgoing, "sequence": version]
       sendContext()
@@ -213,12 +221,27 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.async { self.complete(token, message: message, fresh: true) }
   }
 
+  private func isFinishedWorkout(_ workoutId: String) -> Bool? {
+    guard let fields = snapshotFields(snapshot) else { return nil }
+    if let all = fields["allFinishedWorkoutIds"] as? [String] {
+      return all.contains(workoutId)
+    }
+    if let recent = fields["finishedWorkoutIds"] as? [String] {
+      return recent.contains(workoutId)
+    }
+    return nil
+  }
+
   private func complete(_ token: String, message: String?, fresh: Bool = false) {
-    guard let callback = pending.removeValue(forKey: token) else { return }
+    guard let entry = pending.removeValue(forKey: token) else { return }
     var response = packet
     response["fresh"] = fresh
+    if fresh, let workoutId = entry.checkedWorkoutId, let finished = isFinishedWorkout(workoutId) {
+      response["checkedWorkoutId"] = workoutId
+      response["checkedWorkoutFinished"] = finished
+    }
     if let message { response["error"] = message }
-    callback(response)
+    entry.reply(response)
   }
 
   private func sendContext() {
@@ -302,7 +325,10 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         return
       }
       let token = UUID().uuidString
-      self.pending[token] = replyHandler
+      let checkedWorkoutId = refresh
+        ? (message["workoutId"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 128 ? $0 : nil }
+        : nil
+      self.pending[token] = PendingReply(reply: replyHandler, checkedWorkoutId: checkedWorkoutId)
       listener(token, refresh ? nil : request)
       self.queue.asyncAfter(deadline: .now() + (refresh ? 1.5 : 4)) {
         self.complete(token, message: refresh ? nil : self.unavailable)

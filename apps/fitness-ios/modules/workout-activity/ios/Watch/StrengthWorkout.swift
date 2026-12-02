@@ -69,6 +69,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private var observation: StrengthSnapshotObservation?
   private var pendingRecovery: PendingRecovery?
   private var pendingRecoveryTask: Task<Void, Never>?
+  private var dispositionTask: Task<Void, Never>?
   private var snapshotSubscription: AnyCancellable?
   private var reachableSubscription: AnyCancellable?
 
@@ -93,14 +94,18 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 
   func bind(to connection: WatchConnection) {
     guard snapshotSubscription == nil else { return }
-    snapshotSubscription = connection.$snapshot.sink { [weak self, weak connection] snapshot in
-      self?.updateSnapshot(snapshot, freshness: connection?.snapshotFreshness ?? .cached)
+    snapshotSubscription = connection.$delivery.sink { [weak self] delivery in
+      self?.updateDelivery(delivery)
     }
     reachableSubscription = connection.$reachable.sink { [weak self] reachable in
-      guard let self, reachable, self.pendingRecovery != nil else { return }
-      self.schedulePendingRecoveryRefresh()
+      guard let self, reachable else { return }
+      if self.pendingRecovery != nil {
+        self.schedulePendingRecoveryRefresh()
+      } else {
+        self.reconcile()
+      }
     }
-    updateSnapshot(connection.snapshot, freshness: connection.snapshotFreshness)
+    updateDelivery(connection.delivery)
   }
 
   func setWatchForeground(_ foreground: Bool) {
@@ -111,8 +116,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     reconcile()
   }
 
-  func updateSnapshot(_ snapshot: WorkoutSnapshot?, freshness: SnapshotFreshness) {
-    observation = snapshot.map { snap in
+  func updateDelivery(_ delivery: SnapshotDelivery) {
+    observation = delivery.snapshot.map { snap in
       let isReady =
         snap.workout != nil || snap.finishedWorkoutIds != nil || snap.ket != nil ||
         snap.plan != nil || snap.running != nil || snap.status != nil || snap.food != nil
@@ -120,9 +125,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         scope: snap.scope,
         workoutId: snap.workout?.workoutId,
         finishedWorkoutIds: snap.finishedWorkoutIds.map(Set.init),
-        finishedWorkoutCutoffMs: snap.finishedWorkoutCutoff,
+        finishedWorkoutsTruncated: snap.finishedWorkoutsTruncated ?? false,
+        checkedDisposition: delivery.checkedDisposition,
         isReady: isReady,
-        freshness: freshness
+        freshness: delivery.freshness
       )
     }
     state.syncIdentity(from: observation)
@@ -189,8 +195,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     let recoveredId = saved?.workoutId ?? (live.metadata["build.bent.fitness.workoutId"] as? String)
     state.markRecovered(
       workoutId: recoveredId,
-      scope: saved?.scope,
-      startedAtMs: start.timeIntervalSince1970 * 1000
+      scope: saved?.scope
     )
     state.syncIdentity(from: observation)
     persistSuppression()
@@ -229,9 +234,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
           try? await Task.sleep(for: .seconds(2))
           guard !Task.isCancelled, self.pendingRecovery != nil else { return }
         }
-        let fresh = await WatchConnection.shared.fetchFreshSnapshot()
+        let fresh = await WatchConnection.shared.fetchFreshSnapshot(workoutId: self.state.activeWorkoutId)
         self.tryResolvePendingRecovery()
-        if fresh && self.observation?.isReady == true { return }
+        if self.pendingRecovery == nil { return }
+        if fresh && self.observation?.isReady == true && self.observation?.finishedWorkoutsTruncated == false { return }
         guard WatchConnection.shared.reachable else { return }
       }
     }
@@ -259,6 +265,27 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     await finalizeWorkout(builder, at: endDate, save: save)
   }
 
+  private func scheduleDispositionRefresh(workoutId: String) {
+    guard session != nil, !ending, dispositionTask == nil else { return }
+    dispositionTask = Task { [weak self] in
+      defer { self?.dispositionTask = nil }
+      for attempt in 0..<5 {
+        guard let self, !Task.isCancelled, self.session != nil, !self.ending else { return }
+        if attempt > 0 {
+          try? await Task.sleep(for: .seconds(2))
+          guard !Task.isCancelled, self.session != nil, !self.ending else { return }
+        }
+        _ = await WatchConnection.shared.fetchFreshSnapshot(workoutId: workoutId)
+        guard self.state.action(
+          for: self.observation,
+          isForeground: self.watchForeground,
+          sessionBusy: self.coordinator.isBusy
+        ) == .resolveDisposition(workoutId: workoutId) else { return }
+        guard WatchConnection.shared.reachable else { return }
+      }
+    }
+  }
+
   private func reconcile() {
     guard !starting, !ending, !saving, pendingRecovery == nil else { return }
     let action = state.action(
@@ -268,12 +295,17 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     )
     switch action {
     case .none:
-      break
+      dispositionTask?.cancel()
+      dispositionTask = nil
     case .start(let workoutId, let scope):
       Task { await startSession(workoutId: workoutId, scope: scope, automatic: true) }
     case .end(let save):
+      dispositionTask?.cancel()
+      dispositionTask = nil
       suppressOnEnd = false
       endSession(save: save)
+    case .resolveDisposition(let workoutId):
+      scheduleDispositionRefresh(workoutId: workoutId)
     }
   }
 
@@ -330,7 +362,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       let live = attach(workout)
       let start = Date()
       startedAt = start
-      state.markStarted(workoutId: workoutId, scope: activeScope, startedAtMs: start.timeIntervalSince1970 * 1000)
+      state.markStarted(workoutId: workoutId, scope: activeScope)
       persistSuppression()
       saveCheckpoint(workoutId: workoutId, scope: activeScope)
       heartRate = nil
@@ -409,6 +441,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
     pendingRecovery = nil
+    dispositionTask?.cancel()
+    dispositionTask = nil
     startedAt = nil
     session = nil
     builder = nil

@@ -11,7 +11,7 @@ struct WorkoutSnapshot: Decodable {
   let plan: Plan?
   let workout: Workout?
   let finishedWorkoutIds: [String]?
-  let finishedWorkoutCutoff: Double?
+  let finishedWorkoutsTruncated: Bool?
   let food: Food?
 
   struct Food: Decodable {

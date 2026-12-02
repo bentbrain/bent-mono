@@ -19,21 +19,34 @@ private struct PhonePacket {
   }
 }
 
+struct SnapshotDelivery {
+  let snapshot: WorkoutSnapshot?
+  let freshness: SnapshotFreshness
+  let checkedDisposition: WorkoutDisposition?
+}
+
 @MainActor
 final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = WatchConnection()
 
-  @Published private(set) var snapshot: WorkoutSnapshot?
-  private(set) var snapshotFreshness: SnapshotFreshness = .cached
+  @Published private(set) var delivery = SnapshotDelivery(
+    snapshot: nil, freshness: .cached, checkedDisposition: nil
+  )
   @Published private(set) var reachable = false
   @Published private(set) var sending = false
   @Published private(set) var message: String?
 
+  var snapshot: WorkoutSnapshot? { delivery.snapshot }
+  var snapshotFreshness: SnapshotFreshness { delivery.freshness }
+
   private var showCommandErrors = true
   private var confirmedFresh = false
+  private var freshnessEpoch = 0
   private var sequence = 0.0
   private var retry: WorkoutRequest?
   private var refreshing = false
+  private var refreshingEpoch = 0
+  private var refreshingWorkoutId: String?
   private var refreshWaiters: [(Bool) -> Void] = []
   private let disconnected = "Open Fitness on iPhone and try again."
 
@@ -45,13 +58,23 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     session.activate()
   }
 
-  private func apply(_ packet: PhonePacket, freshness: SnapshotFreshness) {
+  func invalidateFreshness() {
+    freshnessEpoch += 1
+    confirmedFresh = false
+    guard delivery.freshness != .cached || delivery.checkedDisposition != nil else { return }
+    delivery = SnapshotDelivery(snapshot: delivery.snapshot, freshness: .cached, checkedDisposition: nil)
+  }
+
+  private func apply(
+    _ packet: PhonePacket,
+    freshness: SnapshotFreshness,
+    checkedDisposition: WorkoutDisposition? = nil
+  ) {
     guard packet.sequence >= sequence, let next = packet.snapshot, next.version == 1 else { return }
     if snapshot?.scope != next.scope { retry = nil }
     sequence = packet.sequence
     if freshness == .confirmed { confirmedFresh = true }
-    snapshotFreshness = freshness
-    snapshot = next
+    delivery = SnapshotDelivery(snapshot: next, freshness: freshness, checkedDisposition: checkedDisposition)
   }
 
   private func replyFreshness(for packet: PhonePacket, explicitFresh: Bool?) -> SnapshotFreshness {
@@ -97,6 +120,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     let session = WCSession.default
     for _ in 0..<40 {
       if reachable {
+        let epoch = freshnessEpoch
         return await withCheckedContinuation { continuation in
           session.sendMessage(
             ["takeStrengthStart": true],
@@ -106,7 +130,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
               let scope = fields["scope"] as? String
               let matched = workoutId != nil && scope != nil
               Task { @MainActor in
-                self?.apply(packet, freshness: matched ? .confirmed : .cached)
+                let freshness: SnapshotFreshness =
+                  matched && self?.freshnessEpoch == epoch ? .confirmed : .cached
+                self?.apply(packet, freshness: freshness)
                 if let workoutId, let scope {
                   continuation.resume(returning: (workoutId, scope))
                 } else {
@@ -128,27 +154,45 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   /// Requests the latest snapshot from iPhone and returns true if iPhone replied.
-  func fetchFreshSnapshot() async -> Bool {
+  func fetchFreshSnapshot(workoutId: String? = nil) async -> Bool {
     let session = WCSession.default
     guard reachable, !sending else { return false }
     if refreshing {
-      return await withCheckedContinuation { continuation in
+      let matchesRequest =
+        refreshingEpoch == freshnessEpoch && (workoutId == nil || refreshingWorkoutId == workoutId)
+      let result = await withCheckedContinuation { continuation in
         refreshWaiters.append { continuation.resume(returning: $0) }
       }
+      if matchesRequest { return result }
+      guard reachable, !sending else { return false }
+      return await fetchFreshSnapshot(workoutId: workoutId)
     }
     refreshing = true
+    let epoch = freshnessEpoch
+    refreshingEpoch = epoch
+    refreshingWorkoutId = workoutId
+    var payload: [String: Any] = ["refresh": true]
+    if let workoutId { payload["workoutId"] = workoutId }
     return await withCheckedContinuation { continuation in
       refreshWaiters.append { continuation.resume(returning: $0) }
       session.sendMessage(
-        ["refresh": true],
+        payload,
         replyHandler: { [weak self] fields in
           let packet = PhonePacket(fields)
           let explicitFresh = fields["fresh"] as? Bool
+          let checked: WorkoutDisposition? =
+            (fields["checkedWorkoutId"] as? String).flatMap { id in
+              (fields["checkedWorkoutFinished"] as? Bool).map { WorkoutDisposition(workoutId: id, finished: $0) }
+            }
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
-            let freshness = self.replyFreshness(for: packet, explicitFresh: explicitFresh)
-            self.apply(packet, freshness: freshness)
+            self.refreshingWorkoutId = nil
+            let freshness: SnapshotFreshness =
+              epoch == self.freshnessEpoch
+              ? self.replyFreshness(for: packet, explicitFresh: explicitFresh)
+              : .cached
+            self.apply(packet, freshness: freshness, checkedDisposition: freshness == .confirmed ? checked : nil)
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
             for waiter in waiters { waiter(freshness != .cached) }
@@ -158,6 +202,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           Task { @MainActor in
             guard let self else { return }
             self.refreshing = false
+            self.refreshingWorkoutId = nil
             let waiters = self.refreshWaiters
             self.refreshWaiters.removeAll()
             for waiter in waiters { waiter(false) }
@@ -193,6 +238,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     retry = request
     message = nil
     sending = true
+    let epoch = freshnessEpoch
     WCSession.default.sendMessage(
       ["request": json],
       replyHandler: { [weak self] fields in
@@ -200,7 +246,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         let explicitFresh = fields["fresh"] as? Bool
         Task { @MainActor in
           guard let self else { return }
-          let freshness = self.replyFreshness(for: packet, explicitFresh: explicitFresh)
+          let freshness: SnapshotFreshness =
+            epoch == self.freshnessEpoch
+            ? self.replyFreshness(for: packet, explicitFresh: explicitFresh)
+            : .cached
           self.apply(packet, freshness: freshness)
           self.sending = false
           if self.showCommandErrors { self.message = packet.error }
@@ -237,7 +286,11 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     let reachable = session.isReachable
     Task { @MainActor in
       self.reachable = reachable
-      refresh()
+      if reachable {
+        refresh()
+      } else {
+        invalidateFreshness()
+      }
     }
   }
 
