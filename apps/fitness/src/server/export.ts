@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { recordSchema } from "@bent/fitness-contracts/domain";
 import { relation, transaction } from "./db";
-import { proposalOf } from "./store";
+import { proposalColumns, proposalOf } from "./store";
 import { requireReader, storedContractReadOnly } from "./contract";
 import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
 import { pageOutdatedMessage } from "../page-outdated";
@@ -80,7 +80,7 @@ export async function exportResponse(owner: string, reader?: number) {
       // synced records.
       push(encoder.encode('],"planProposals":['));
       separator = "";
-      for await (const rows of sql`SELECT id,status,plan,created_at,decided_at FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+      for await (const rows of sql`SELECT ${proposalColumns(sql)} FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         25,
       )) {
         for (const row of rows) {

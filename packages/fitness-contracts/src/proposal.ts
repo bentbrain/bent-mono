@@ -19,11 +19,19 @@ import {
   defaultIncrementsKg,
   displayLoad,
   maximumCustomExercises,
+  maximumExtraSessions,
   mondayOf,
   scheduled,
+  scheduledSessions,
   settingsSchema,
 } from "./domain";
-import type { CustomExercise, Exercise, RecordEntry, Settings } from "./domain";
+import type {
+  CustomExercise,
+  Exercise,
+  ExtraSession,
+  RecordEntry,
+  Settings,
+} from "./domain";
 import { checkPlan } from "./plan";
 import type { PlanCheck } from "./plan";
 import {
@@ -32,10 +40,12 @@ import {
   runStepDetail,
   runTimeline,
   runWeekday,
+  structuredRunSchema,
   weeklyRunsSchema,
   weekdays,
 } from "./running";
 import type { RunTimeline, StructuredRun } from "./running";
+import { sessionName } from "./week";
 
 const label = z.string().trim().min(1).max(160);
 const proposedCustomExerciseSchema = customExerciseSchema.safeExtend({
@@ -111,6 +121,28 @@ export const planProfileSchema = z.strictObject({
 });
 export type PlanProfile = z.infer<typeof planProfileSchema>;
 
+const proposedRunSession = z.strictObject({
+  type: z.literal("run"),
+  run: structuredRunSchema,
+});
+const proposedStrengthSession = z.strictObject({
+  type: z.literal("strength"),
+  routine: proposedRoutineSchema,
+});
+
+function additionalSessionsField<T extends z.ZodType>(session: T) {
+  return z
+    .record(z.iso.date(), z.array(session).min(1).max(maximumExtraSessions))
+    .refine((days) => {
+      const count = Object.values(days).reduce(
+        (total, runs) => total + runs.length,
+        0,
+      );
+      return count >= 1 && count <= 180;
+    }, "Schedule 1 to 180 additional sessions.")
+    .optional();
+}
+
 const proposalFields = {
   summary: z
     .string()
@@ -146,6 +178,14 @@ const proposalFields = {
 export const planProposalSchema = z
   .object({
     ...proposalFields,
+    additionalSessions: additionalSessionsField(
+      z.discriminatedUnion("type", [
+        proposedRunSession,
+        proposedStrengthSession,
+      ]),
+    ).describe(
+      "Sessions to add alongside the existing plan, grouped by YYYY-MM-DD. Each date has an array. Use type run with a structured run, or type strength with a named routine and its exercises. Multiple sessions of either type can share a date. Omit schedule and routines to keep the repeating plan and existing strength exercises.",
+    ),
     customExercises: proposalExercisesField(proposedCustomExerciseSchema),
     routines: z
       .array(proposedRoutineSchema)
@@ -163,6 +203,12 @@ export type PlanProposal = z.infer<typeof planProposalSchema>;
 export const storedPlanSchema = z
   .object({
     ...proposalFields,
+    additionalSessions: additionalSessionsField(
+      z.discriminatedUnion("type", [
+        proposedRunSession.extend({ id: z.uuid() }),
+        proposedStrengthSession.extend({ id: z.uuid() }),
+      ]),
+    ),
     customExercises: proposalExercisesField(customExerciseSchema),
     routines: z
       .array(z.object({ ...proposedRoutine, id: z.uuid() }).strict())
@@ -191,6 +237,7 @@ export const planProposalRecordSchema = z
   })
   .strict();
 export type PlanProposalRecord = z.infer<typeof planProposalRecordSchema>;
+export const proposalPageVersion = 2;
 
 /** Gives each proposed routine a new id. */
 export function storePlan(
@@ -199,6 +246,18 @@ export function storePlan(
 ): StoredPlan {
   return storedPlanSchema.parse({
     ...proposal,
+    ...(proposal.additionalSessions
+      ? {
+          additionalSessions: Object.fromEntries(
+            Object.entries(proposal.additionalSessions).map(
+              ([date, sessions]) => [
+                date,
+                sessions.map((session) => ({ ...session, id: newId() })),
+              ],
+            ),
+          ),
+        }
+      : {}),
     customExercises: proposal.customExercises?.map((exercise) => {
       const saved = { ...exercise };
       delete saved.movement;
@@ -282,15 +341,20 @@ export function reviewPlan(
   } = {},
 ): PlanCheck {
   const errors: PlanCheck["warnings"] = [];
-  const runningOnly = !plan.routines && !plan.schedule;
-  if ((!plan.routines || !plan.schedule) && !plan.weeklyRuns && !plan.datedRuns)
+  const keepRepeating = !plan.routines && !plan.schedule;
+  if (
+    (!plan.routines || !plan.schedule) &&
+    !plan.weeklyRuns &&
+    !plan.datedRuns &&
+    !plan.additionalSessions
+  )
     return {
       ok: false,
       errors: [
         {
           path: "",
           message:
-            "Supply the repeating week and routines, or propose structured runs.",
+            "Supply the repeating week and routines, structured runs or additional sessions.",
         },
       ],
       warnings: [],
@@ -311,6 +375,15 @@ export function reviewPlan(
         recorded.set(prescription.id, prescription);
   }
   const proposed = plan.customExercises ?? [];
+  const additionEntries = Object.entries(plan.additionalSessions ?? {});
+  const proposedRoutines = [
+    ...(plan.routines ?? []),
+    ...additionEntries.flatMap(([, sessions]) =>
+      sessions.flatMap((session) =>
+        session.type === "strength" ? [session.routine] : [],
+      ),
+    ),
+  ];
   const ids = new Set<string>();
   proposed.forEach((custom, c) => {
     const at = `customExercises.${c}`;
@@ -344,7 +417,7 @@ export function reviewPlan(
         message: `${custom.id} is ${existing.name} in this account. Keep its name and how it is recorded, or give a new exercise its own id.`,
       });
     if (
-      !plan.routines?.some((routine) =>
+      !proposedRoutines.some((routine) =>
         routine.exercises.some((exercise) => exercise.id === custom.id),
       )
     )
@@ -360,21 +433,46 @@ export function reviewPlan(
       });
   });
   const library = proposalCustomExercises(current, plan);
-  const routines = plan.routines?.map((routine, r) => ({
-    id: routine.id,
+  const resolveRoutine = (
+    routine: z.infer<typeof proposedRoutineSchema>,
+    id: string,
+    path: string,
+  ) => ({
+    id,
     name: routine.name,
     exercises: routine.exercises.flatMap((exercise, e) => {
       const prescription = proposedPrescription(exercise, library);
       if (!prescription) {
         errors.push({
-          path: `routines.${r}.exercises.${e}.id`,
+          path: `${path}.exercises.${e}.id`,
           message: `${routine.name}: ${exercise.id} is not in the exercise catalogue${isCustomExerciseId(exercise.id) ? " or the custom exercises" : ""}.`,
         });
         return [];
       }
       return [prescription];
     }),
-  }));
+  });
+  const routines = plan.routines?.map((routine, r) =>
+    resolveRoutine(routine, routine.id, `routines.${r}`),
+  );
+  const additions = Object.fromEntries(
+    additionEntries.map(([date, sessions]) => [
+      date,
+      sessions.map((session, index): ExtraSession =>
+        session.type === "run"
+          ? session
+          : {
+              id: session.id,
+              type: "strength",
+              routine: resolveRoutine(
+                session.routine,
+                session.id,
+                `additionalSessions.${date}.${index}.routine`,
+              ),
+            },
+      ),
+    ]),
+  );
   const schedule =
     plan.schedule ??
     current.schedule.map((type, index) => {
@@ -399,6 +497,19 @@ export function reviewPlan(
           "Choose today or a future day without a started workout or recorded run.",
       });
   }
+  for (const [date, sessions] of additionEntries) {
+    const path = `additionalSessions.${date}`;
+    if (date < today)
+      errors.push({ path, message: "Choose today or a future date." });
+    if (
+      (current.extraSessions?.[date]?.length ?? 0) + sessions.length >
+      maximumExtraSessions
+    )
+      errors.push({
+        path,
+        message: `A date can have up to ${maximumExtraSessions} added sessions.`,
+      });
+  }
   for (const [index, day] of weekdays.entries()) {
     if (plan.weeklyRuns?.[day] && schedule[index] !== "run")
       errors.push({
@@ -411,7 +522,7 @@ export function reviewPlan(
     ...Object.fromEntries(
       Object.entries(current.dayPlans ?? {}).filter(
         ([date, day]) =>
-          runningOnly ||
+          keepRepeating ||
           date < today ||
           day.run !== undefined ||
           occupied.has(date),
@@ -450,11 +561,32 @@ export function reviewPlan(
     ...(weeklyRuns === undefined ? {} : { weeklyRuns }),
     routines: routines ?? current.routines,
     dayPlans: datedPlans,
+    ...(plan.additionalSessions
+      ? {
+          extraSessions: {
+            ...current.extraSessions,
+            ...Object.fromEntries(
+              Object.entries(additions).map(([date, sessions]) => [
+                date,
+                [...(current.extraSessions?.[date] ?? []), ...sessions],
+              ]),
+            ),
+          },
+        }
+      : {}),
   };
   // Validate the prescriptions in proposed routines. A running-only edit
   // keeps the account's established strength prescriptions.
-  const check = plan.routines
-    ? checkPlan({ ...candidate, dayPlans: {}, extraSessions: undefined })
+  const check = proposedRoutines.length
+    ? checkPlan(
+        {
+          ...candidate,
+          dayPlans: {},
+          extraSessions: plan.additionalSessions ? additions : undefined,
+        },
+        [],
+        { checkRepeating: plan.routines !== undefined },
+      )
     : undefined;
   if (check && !check.ok) return check;
   const warnings = check?.warnings ?? [];
@@ -717,6 +849,7 @@ export type ProposalWeekDay = {
 };
 
 export type ProposalWeekRun = {
+  key: string;
   date: string;
   weekday: ProposalWeekday;
   run: StructuredRun;
@@ -724,6 +857,7 @@ export type ProposalWeekRun = {
   timeline: RunTimeline;
   /** What the repeating week normally schedules on this weekday (for dated overrides). */
   replacesLabel?: string;
+  alongsideLabels?: string[];
 };
 
 export type ProposalWeekBlock = {
@@ -842,6 +976,25 @@ function firstUncoveredWeekdayDate(
   return undefined;
 }
 
+/** Sessions the proposal appends, with the other planned activities on their dates. */
+export function proposalAdditions(settings: Settings, plan: StoredPlan) {
+  return Object.entries(plan.additionalSessions ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([date, sessions]) => {
+      const added = new Set(sessions.map(({ id }) => id));
+      const alongsideLabels = scheduledSessions(settings, date)
+        .filter(({ id }) => id === undefined || !added.has(id))
+        .map(sessionName);
+      const { intro } = scheduled(settings, date);
+      return sessions.map((session) => ({
+        date,
+        session,
+        alongsideLabels,
+        intro,
+      }));
+    });
+}
+
 /**
  * Organises a proposal's dated and repeating runs chronologically against the
  * resulting schedule, so dated overrides and ongoing weekly templates are never
@@ -861,10 +1014,33 @@ export function proposalRunSchedule(
     accepted,
     records,
   );
-  const datedEntries = Object.entries(plan.datedRuns ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  const lastDated = datedEntries[datedEntries.length - 1]?.[0];
+  const datedEntries = Object.entries(plan.datedRuns ?? {});
+  const addedRuns = new Map<string, ProposalWeekRun[]>();
+  for (const { date, session, alongsideLabels } of proposalAdditions(
+    preview,
+    plan,
+  )) {
+    const weekday = runWeekday(date);
+    if (!weekday || session.type !== "run") continue;
+    const runs = addedRuns.get(date) ?? [];
+    runs.push({
+      key: `a:${date}:${session.id}`,
+      date,
+      weekday,
+      run: session.run,
+      source: "dated",
+      timeline: runTimeline(session.run),
+      alongsideLabels,
+    });
+    addedRuns.set(date, runs);
+  }
+  const datedDates = [
+    ...new Set([...datedEntries.map(([date]) => date), ...addedRuns.keys()]),
+  ].sort((a, b) => a.localeCompare(b));
+  const datedCount =
+    datedEntries.length +
+    [...addedRuns.values()].reduce((count, runs) => count + runs.length, 0);
+  const lastDated = datedDates.at(-1);
 
   const weekly: ProposalWeeklyRunItem[] = [];
   for (const [index, weekday] of weekdays.entries()) {
@@ -934,14 +1110,7 @@ export function proposalRunSchedule(
     weekly.filter((item) => item.run !== undefined).map((item) => item.weekday),
   );
 
-  const byMonday = new Map<string, [string, StructuredRun][]>();
-  for (const entry of datedEntries) {
-    const monday = mondayOf(entry[0]);
-    const list = byMonday.get(monday) ?? [];
-    list.push(entry);
-    byMonday.set(monday, list);
-  }
-  const sortedMondays = [...byMonday.keys()].sort((a, b) => a.localeCompare(b));
+  const sortedMondays = [...new Set(datedDates.map(mondayOf))];
   const firstMonday = sortedMondays[0];
   const lastMonday = sortedMondays[sortedMondays.length - 1];
 
@@ -962,12 +1131,6 @@ export function proposalRunSchedule(
       const date = addDays(monday, index);
       const dayPlan = scheduled(preview, date);
       const datedRun = plan.datedRuns?.[date];
-      const title =
-        dayPlan.type === "strength"
-          ? (dayPlan.routine?.name ?? "Strength")
-          : dayPlan.type === "run"
-            ? (dayPlan.run?.name ?? "Easy run")
-            : "Rest";
       const runSource: ProposalWeekDay["runSource"] = datedRun
         ? "dated"
         : date >= today &&
@@ -983,15 +1146,16 @@ export function proposalRunSchedule(
         date,
         weekday,
         type: dayPlan.type,
-        title,
+        title: sessionName(dayPlan),
         ...(dayPlan.type === "run" && dayPlan.run ? { run: dayPlan.run } : {}),
         ...(runSource ? { runSource } : {}),
       };
     });
 
     const runs: ProposalWeekRun[] = days.flatMap((day, index) => {
+      const additions = addedRuns.get(day.date) ?? [];
       if (!day.run || (day.runSource !== "dated" && day.runSource !== "weekly"))
-        return [];
+        return additions;
       let replacesLabel: string | undefined;
       if (day.runSource === "dated") {
         const repeatingType = preview.schedule[index] ?? "rest";
@@ -1008,6 +1172,7 @@ export function proposalRunSchedule(
       }
       return [
         {
+          key: `d:${day.date}`,
           date: day.date,
           weekday: day.weekday,
           run: day.run,
@@ -1015,6 +1180,7 @@ export function proposalRunSchedule(
           timeline: runTimeline(day.run),
           ...(replacesLabel ? { replacesLabel } : {}),
         },
+        ...additions,
       ];
     });
 
@@ -1085,11 +1251,11 @@ export function proposalRunSchedule(
   }
 
   const datedRange =
-    datedEntries.length > 0 && firstMonday && lastMonday
+    datedDates[0] && lastDated && firstMonday && lastMonday
       ? {
-          start: datedEntries[0]![0],
-          end: datedEntries[datedEntries.length - 1]![0],
-          count: datedEntries.length,
+          start: datedDates[0],
+          end: lastDated,
+          count: datedCount,
           weekSpan:
             Math.round(daysBetweenDates(firstMonday, lastMonday) / 7) + 1,
         }
@@ -1097,7 +1263,7 @@ export function proposalRunSchedule(
 
   const activeWeekly = weekly.filter((item) => item.run !== undefined);
   const allWeeklyAfterBlock =
-    datedEntries.length > 0 &&
+    datedCount > 0 &&
     activeWeekly.length > 0 &&
     activeWeekly.every((item) => item.startsAfterBlock);
   const postBlockDates = activeWeekly
@@ -1107,17 +1273,13 @@ export function proposalRunSchedule(
   const handoffDate = postBlockDates[0];
 
   const mode: ProposalRunSchedule["mode"] =
-    datedEntries.length === 0 && weekly.length === 0
+    datedCount === 0 && weekly.length === 0
       ? "none"
-      : datedEntries.length === 0
+      : datedCount === 0
         ? "weekly-only"
-        : datedEntries.length <= 3 &&
-            weeks.length === 1 &&
-            activeWeekly.length > 0
+        : datedCount <= 3 && weeks.length === 1 && activeWeekly.length > 0
           ? "weekly-with-overrides"
-          : datedEntries.length <= 3 &&
-              weeks.length === 1 &&
-              weekly.length === 0
+          : datedCount <= 3 && weeks.length === 1 && weekly.length === 0
             ? "dated-compact"
             : "dated-block";
 

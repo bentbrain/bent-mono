@@ -13,6 +13,7 @@ import {
   localDate,
   mealNutrientValues,
   mealSchema,
+  multipleSessionsContract,
   nutrientTotals,
   nutrients,
   regularSchema,
@@ -858,6 +859,7 @@ export async function getTrainingPlan(owner: string) {
   const a = account(await loadRecords(owner));
   const pending = await pendingProposal(owner);
   const settings = a.settings;
+  const contract = await minimumAppContract();
   return {
     today: a.today,
     units: a.settings?.units ?? "kg",
@@ -905,7 +907,8 @@ export async function getTrainingPlan(owner: string) {
       : null,
     profileSaved: planningProfileSaved(),
     customExercisesSaved: customExercisesSaved(),
-    structuredRunsSaved: (await minimumAppContract()) >= runningContract,
+    structuredRunsSaved: contract >= runningContract,
+    additionalSessionsSaved: contract >= multipleSessionsContract,
     pendingProposal: pending ? proposalSummary(pending) : null,
   };
 }
@@ -941,6 +944,10 @@ export function proposePlan(
         );
       const plan = storePlan(proposal);
       const contract = await change.contract();
+      if (proposal.additionalSessions && contract < multipleSessionsContract)
+        throw new AgentError(
+          "Additional sessions are available when Fitness stores records contract 7.",
+        );
       if (
         (proposal.weeklyRuns || proposal.datedRuns) &&
         contract < runningContract

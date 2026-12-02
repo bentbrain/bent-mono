@@ -60,6 +60,7 @@ ${inTheBrowser}`;
    - Ask, one or two questions at a time, about their goal, training experience, the days a week and minutes a session they have, the equipment they can use, including dumbbell weights, and any injuries or movements to avoid.
    - Call \`fitness_list_exercises\` and build a plan from catalogue exercises that suit their answers. Catalogue exercises come with written steps and a tutorial video, and most with pictures, so use them wherever one fits.
    - When nothing in the catalogue fits and \`fitness_get_training_plan\` returns \`customExercisesSaved: true\`, write a custom exercise in the proposal's \`customExercises\`, with its equipment, load type, movement pattern, muscles, starting prescription, setup, steps and what to watch for. Set its \`movement\` to a code from \`customMovements\` in \`fitness_list_exercises\` when one fits. Fitness shows it as written by their assistant, with a link to search for a demonstration. Tell them which exercises you wrote.
+   - To add runs or strength sessions alongside the current plan on specific dates, check that the training plan returns \`additionalSessionsSaved: true\`. Use \`additionalSessions\` and omit \`schedule\` and \`routines\`. Each strength session includes its own routine and exercises.
    - Show them the plan. When they're happy with it, call \`fitness_propose_plan\` and give them the review link it returns, ${origin}/proposal, where they accept or dismiss it.
 `
     : "";

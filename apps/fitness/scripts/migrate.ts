@@ -5,7 +5,10 @@ import {
   relationName,
 } from "../src/server/db";
 import { fitnessTables } from "../src/server/tables";
-import { healthSessionTagColumn } from "../src/server/contract";
+import {
+  healthSessionTagColumn,
+  proposalDetailsColumn,
+} from "../src/server/contract";
 import {
   lockBusy,
   RaiseRefused,
@@ -84,10 +87,14 @@ export async function migrate(
         // with Fitness's schema.
         await tx.unsafe(template);
         const [schema] =
-          await tx`SELECT ${healthSessionTagColumn(tx)} AS ready`;
-        if (schema?.ready !== true)
+          await tx`SELECT ${healthSessionTagColumn(tx)} AS health_ready, ${proposalDetailsColumn(tx)} AS proposals_ready`;
+        if (schema?.health_ready !== true)
           throw new MigrationRefused(
             "Fitness's Health sample session column must allow a UUID or null.",
+          );
+        if (schema?.proposals_ready !== true)
+          throw new MigrationRefused(
+            "Fitness's proposal details column must allow JSONB or null.",
           );
         await target?.beforeCommit?.();
       });

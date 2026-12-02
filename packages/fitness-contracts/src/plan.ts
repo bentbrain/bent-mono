@@ -5,7 +5,12 @@
  */
 import { catalogueEntry, equipmentNames, missingEquipment } from "./catalogue";
 import type { CatalogueExercise } from "./catalogue";
-import { customExercisePrefix, sessionMinutes, settingsSchema } from "./domain";
+import {
+  customExercisePrefix,
+  scheduled,
+  sessionMinutes,
+  settingsSchema,
+} from "./domain";
 import type { Exercise, Routine, Settings } from "./domain";
 
 export type PlanIssue = { path: string; message: string };
@@ -31,6 +36,7 @@ export type KnownExercise = Pick<Exercise, "id" | "mode" | "side"> & {
 export function checkPlan(
   candidate: unknown,
   custom: readonly KnownExercise[] = [],
+  { checkRepeating = true } = {},
 ): PlanCheck {
   const parsed = settingsSchema.safeParse(candidate);
   if (!parsed.success)
@@ -53,7 +59,7 @@ export function checkPlan(
   );
   const routineIds = new Set<string>();
 
-  const checkRoutine = (routine: Routine, at: string) => {
+  const checkRoutine = (routine: Routine, at: string, intro = false) => {
     const seen = new Set<string>();
     routine.exercises.forEach((exercise, e) => {
       const here = `${at}.exercises.${e}`;
@@ -117,7 +123,7 @@ export function checkPlan(
       }
     });
     if (settings.sessionMinutes !== undefined) {
-      const minutes = sessionMinutes(routine, false);
+      const minutes = sessionMinutes(routine, intro);
       if (minutes > settings.sessionMinutes + 10)
         warnings.push({
           path: at,
@@ -126,32 +132,39 @@ export function checkPlan(
     }
   };
 
-  settings.routines.forEach((routine, r) => {
-    const at = `routines.${r}`;
-    if (routineIds.has(routine.id))
-      errors.push({
-        path: `${at}.id`,
-        message: `${routine.name}: give each routine its own id.`,
-      });
-    routineIds.add(routine.id);
-    checkRoutine(routine, at);
-  });
+  if (checkRepeating)
+    settings.routines.forEach((routine, r) => {
+      const at = `routines.${r}`;
+      if (routineIds.has(routine.id))
+        errors.push({
+          path: `${at}.id`,
+          message: `${routine.name}: give each routine its own id.`,
+        });
+      routineIds.add(routine.id);
+      checkRoutine(routine, at);
+    });
   for (const [date, plan] of Object.entries(settings.dayPlans ?? {}))
     if (plan.routine) checkRoutine(plan.routine, `dayPlans.${date}.routine`);
-  for (const [date, sessions] of Object.entries(settings.extraSessions ?? {}))
+  for (const [date, sessions] of Object.entries(settings.extraSessions ?? {})) {
+    const { intro } = scheduled(settings, date);
     for (const [index, session] of sessions.entries())
       if (session.type === "strength")
-        checkRoutine(session.routine, `extraSessions.${date}.${index}.routine`);
+        checkRoutine(
+          session.routine,
+          `extraSessions.${date}.${index}.routine`,
+          intro,
+        );
+  }
 
   const strengthDays = settings.schedule.filter(
     (day) => day === "strength",
   ).length;
-  if (strengthDays === 0)
+  if (checkRepeating && strengthDays === 0)
     warnings.push({
       path: "schedule",
       message: "The repeating week has no strength days.",
     });
-  else if (settings.routines.length > strengthDays * 2)
+  else if (checkRepeating && settings.routines.length > strengthDays * 2)
     warnings.push({
       path: "routines",
       message: `${settings.routines.length} routines take turns over ${strengthDays} strength ${strengthDays === 1 ? "day" : "days"} a week, so each comes round less than once a fortnight.`,

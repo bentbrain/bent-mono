@@ -173,6 +173,7 @@ export function instructions(access: AgentAccess) {
           ]
         : []),
       "A proposal changes nothing until the user accepts it in Fitness. Tell them what the plan contains and any warnings it returned, and give them the review link.",
+      "To add runs or strength exercises on specific dates and keep existing sessions, use additionalSessions in fitness_propose_plan and omit schedule and routines. Check additionalSessionsSaved in fitness_get_training_plan first.",
     );
   if (access.write || access.targets || access.plan)
     lines.push(
@@ -421,7 +422,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Get the training plan",
         description:
-          "Returns the user's goal, repeating week from Monday, routines with their exercises, dumbbell weights, custom exercises, planning profile, structured runs and any plan proposal waiting for review. structuredRunsSaved says whether Fitness can save run steps. profileSaved says whether fitness_propose_plan accepts a planning profile, and customExercisesSaved whether it accepts custom exercises.",
+          "Returns the user's training plan, dated additions and any pending proposal. additionalSessionsSaved says whether fitness_propose_plan can add sessions alongside the existing plan. structuredRunsSaved, profileSaved and customExercisesSaved describe the other fields Fitness can save.",
         inputSchema: {},
         annotations: read,
       },
@@ -448,7 +449,8 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
             ? "Each exercise names a catalogue id from fitness_list_exercises, or a custom exercise id, with its sets, rep range or seconds for timed exercises, and rest. When no catalogue exercise fits, write one in customExercises with an id such as custom-cable-face-pull and use that id in the routines. Set its movement to a code from customMovements when one fits. A custom exercise the catalogue already has is refused. Accepting saves the custom exercises the plan uses with it."
             : "Each exercise names a catalogue id from fitness_list_exercises with its sets, rep range or seconds for timed exercises, and rest.",
           "Use weeklyRuns for structured sessions on recurring run days, and datedRuns for sessions on specific dates. Each run has a name and ordered steps with a time or distance target and optional pace range. Use the owner's goal to design the sessions. Check structuredRunsSaved in fitness_get_training_plan first.",
-          "Omit schedule and routines for a running-only proposal. It keeps existing strength routines and dated overrides. Each supplied date adds or replaces that run. weeklyRuns replaces the prior weekly run steps when supplied. A proposal with routines or a repeating week resets future dated strength, easy run and rest overrides. A new proposal replaces one still waiting.",
+          "To keep the existing plan and add activity on specific dates, omit schedule and routines and use additionalSessions. Each date contains an array of sessions. A run has type run and a run object. A strength session has type strength and a routine with a name and exercises. Use additionalSessions for any mix of types on the same day, or several of the same type. Check additionalSessionsSaved first.",
+          "Use datedRuns only to set the regular session on those dates. weeklyRuns sets the weekly run steps when supplied. A proposal with routines or a repeating week resets future dated strength, easy run and rest overrides. A new proposal replaces one still waiting.",
         ].join(" "),
         inputSchema: proposalInput,
         annotations: add,

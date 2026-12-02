@@ -13,20 +13,31 @@ import {
   decideProposal,
   loadRecords,
   pendingProposal,
+  proposalServed,
   saveRecord,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
+import { ReaderOutdated } from "../src/server/contract-errors";
 import { storeContractForTests } from "./stored-contract";
 import { exportResponse } from "../src/server/export";
 import {
   addDays,
   defaultSettings,
   localDate,
+  mondayOf,
+  scheduledSessions,
   settingsId,
 } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { storedExercises } from "@bent/fitness-contracts";
+import {
+  proposalAdditions,
+  planProposalRecordSchema,
+  proposalPageVersion,
+  proposalRunSchedule,
+  reviewPlan,
+} from "@bent/fitness-contracts/proposal";
 import type { StructuredRun } from "@bent/fitness-contracts/running";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -35,11 +46,19 @@ if (process.env.CI && !configured)
 if (configured)
   process.env.DATABASE_URL = process.env.FITNESS_TEST_DATABASE_URL;
 const owners = Array.from(
-  { length: 7 },
+  { length: 8 },
   () => "integration:" + crypto.randomUUID(),
 );
-const [planner, newcomer, decider, dismisser, profiler, refused, writer] =
-  owners as [string, string, string, string, string, string, string];
+const [
+  planner,
+  newcomer,
+  decider,
+  dismisser,
+  profiler,
+  refused,
+  writer,
+  additive,
+] = owners as [string, string, string, string, string, string, string, string];
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 const yesterday = addDays(today, -1);
@@ -63,7 +82,15 @@ function settings(): Settings {
 beforeAll(async () => {
   if (!configured) return;
   await applySchema(database());
-  for (const owner of [planner, decider, dismisser, profiler, refused, writer])
+  for (const owner of [
+    planner,
+    decider,
+    dismisser,
+    profiler,
+    refused,
+    writer,
+    additive,
+  ])
     await saveRecord(owner, {
       operationId: crypto.randomUUID(),
       id: settingsId,
@@ -870,6 +897,137 @@ test.skipIf(!configured)(
       await expect(accept(planner, hidden.proposal.id)).rejects.toThrow(
         "started workout or recorded run",
       );
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "the connector proposes repeated runs and new lifting exercises alongside the existing plan",
+  async () => {
+    const { call, failure } = await connect(additive);
+    const monday = mondayOf(addDays(today, 7));
+    const tuesday = addDays(monday, 1);
+    const friday = addDays(monday, 4);
+    const run = {
+      type: "run",
+      run: {
+        name: "Easy strides",
+        steps: [{ name: "Jog", metric: "time", target: 600 }],
+      },
+    };
+    const strength = {
+      type: "strength",
+      routine: {
+        name: "Extra lifting",
+        exercises: [{ id: "row", sets: 2, min: 10, max: 12 }],
+      },
+    };
+    const input = {
+      requestId: key(),
+      summary: "Add runs and lifting to the existing week.",
+      additionalSessions: {
+        [monday]: [run, run],
+        [tuesday]: [strength],
+        [friday]: [run, strength],
+      },
+    };
+    const capability = z.object({ additionalSessionsSaved: z.boolean() });
+    await storeContractForTests(6);
+    try {
+      expect(await call("fitness_get_training_plan", {}, capability)).toEqual({
+        additionalSessionsSaved: false,
+      });
+      expect(await failure("fitness_propose_plan", input)).toContain(
+        "records contract 7",
+      );
+      await storeContractForTests(7);
+      expect(await call("fitness_get_training_plan", {}, capability)).toEqual({
+        additionalSessionsSaved: true,
+      });
+      const before = await settingsOf(additive);
+      const result = await call("fitness_propose_plan", input, proposed);
+      expect(await call("fitness_propose_plan", input, proposed)).toEqual(
+        result,
+      );
+      expect(await settingsOf(additive)).toEqual(before);
+      const pending = await pendingProposal(additive);
+      if (!pending || before?.data.kind !== "settings")
+        throw new Error("Expected a proposal and settings.");
+      const [legacyRow] =
+        await database()`SELECT plan FROM fitness_plan_proposals WHERE owner_id=${additive} AND id=${result.proposal.id}`;
+      expect(legacyRow?.plan).toEqual({ summary: input.summary });
+      expect(
+        reviewPlan(before.data, { summary: input.summary }, today).ok,
+      ).toBe(false);
+      await expect(proposalServed(additive, 7)).rejects.toThrow(ReaderOutdated);
+      await expect(
+        decideProposal(
+          additive,
+          result.proposal.id,
+          { status: "accepted", reviewedRevision: before.revision },
+          7,
+        ),
+      ).rejects.toThrow(ReaderOutdated);
+      expect(await settingsOf(additive)).toEqual(before);
+      expect(
+        (await proposalServed(additive, 7, proposalPageVersion)).proposal,
+      ).toEqual(pending);
+      const review = reviewPlan(before.data, pending.plan, today);
+      if (!review.ok) throw new Error(JSON.stringify(review.errors));
+      const added = proposalAdditions(review.settings, pending.plan);
+      expect(
+        added.find(({ date }) => date === tuesday)?.alongsideLabels,
+      ).toEqual(["Easy run"]);
+      const runs = proposalRunSchedule(
+        before.data,
+        pending.plan,
+        today,
+        review.settings,
+      ).weeks.flatMap((week) => week.runs);
+      expect(runs).toHaveLength(3);
+      expect(new Set(runs.map(({ key }) => key)).size).toBe(3);
+      expect(
+        runs.every((run) => run.alongsideLabels?.length && !run.replacesLabel),
+      ).toBe(true);
+
+      await decideProposal(
+        additive,
+        result.proposal.id,
+        { status: "accepted", reviewedRevision: before.revision },
+        7,
+        proposalPageVersion,
+      );
+      const after = await settingsOf(additive);
+      expect(after?.data).toEqual(review.settings);
+      if (after?.data.kind !== "settings")
+        throw new Error("Expected settings.");
+      expect(after.data.routines).toEqual(before.data.routines);
+      expect(after.data.schedule).toEqual(before.data.schedule);
+      expect(after.data.dayPlans).toEqual(before.data.dayPlans);
+      expect(
+        scheduledSessions(after.data, monday).map(({ type }) => type),
+      ).toEqual(["strength", "run", "run"]);
+      expect(
+        scheduledSessions(after.data, tuesday).map(({ type }) => type),
+      ).toEqual(["run", "strength"]);
+      expect(
+        scheduledSessions(after.data, friday).map(({ type }) => type),
+      ).toEqual(["strength", "run", "strength"]);
+      expect(after.data.extraSessions?.[tuesday]?.[0]).toMatchObject({
+        type: "strength",
+        routine: {
+          name: "Extra lifting",
+          exercises: [{ id: "row", name: "Supported one-arm row", sets: 2 }],
+        },
+      });
+      const exported = z
+        .object({ planProposals: z.array(planProposalRecordSchema) })
+        .parse(await (await exportResponse(additive)).json());
+      expect(exported.planProposals).toEqual([
+        expect.objectContaining({ status: "accepted", plan: pending.plan }),
+      ]);
     } finally {
       await storeContractForTests(4);
     }

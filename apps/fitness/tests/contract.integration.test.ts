@@ -242,6 +242,20 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "/api/contract requires the proposal details migration before release",
+  async () => {
+    const sql = database();
+    await sql`ALTER TABLE fitness_plan_proposals RENAME COLUMN plan_details TO old_details_column`;
+    try {
+      expect((await handleContractStatus()).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE fitness_plan_proposals RENAME COLUMN old_details_column TO plan_details`;
+    }
+    expect((await handleContractStatus()).status).toBe(200);
+  },
+);
+
+test.skipIf(!configured)(
   "/api/contract requires the demand and MCP connection migrations before release",
   async () => {
     const sql = database();

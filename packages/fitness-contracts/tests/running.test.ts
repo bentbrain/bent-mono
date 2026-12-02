@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { requiredContract } from "../src/app";
 import {
   defaultSettings,
+  maximumExtraSessions,
   scheduled,
   settingsId,
   settingsSchema,
@@ -45,6 +46,86 @@ const intervals = structuredRunSchema.parse({
   ],
 });
 const tempo = { ...intervals, name: "Tempo run" };
+
+test("extra proposals keep dated strength and existing additions and check the combined limit", () => {
+  const routine = settings.routines[0]!;
+  const existing = {
+    type: "run",
+    id: "00000000-0000-4000-8000-000000000001",
+    run: tempo,
+  } as const;
+  const current = settingsSchema.parse({
+    ...settings,
+    dayPlans: { [monday]: { type: "strength", routine } },
+    extraSessions: { [monday]: [existing] },
+  });
+  const plan = storePlan({
+    summary: "Keep the strength session and add strides.",
+    additionalSessions: { [monday]: [{ type: "run", run: intervals }] },
+  });
+  const checked = reviewPlan(current, plan, monday);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  expect(checked.settings.dayPlans).toEqual(current.dayPlans);
+  expect(checked.settings.extraSessions?.[monday]?.[0]).toEqual(existing);
+  expect(
+    proposalRunSchedule(current, plan, monday, checked.settings).weeks[0]
+      ?.runs[0],
+  ).toMatchObject({
+    alongsideLabels: [routine.name, tempo.name],
+    run: intervals,
+  });
+  expect(reviewPlan(current, plan, tuesday)).toMatchObject({
+    ok: false,
+    errors: [
+      {
+        path: `additionalSessions.${monday}`,
+        message: "Choose today or a future date.",
+      },
+    ],
+  });
+  const tooMany = storePlan({
+    summary: "Too many additions for one date.",
+    additionalSessions: {
+      [monday]: Array.from({ length: maximumExtraSessions }, () => ({
+        type: "run",
+        run: intervals,
+      })),
+    },
+  });
+  expect(reviewPlan(current, tooMany, monday)).toMatchObject({
+    ok: false,
+    errors: [{ path: `additionalSessions.${monday}` }],
+  });
+});
+
+test("duration warnings use the dated strength session's effective sets", () => {
+  const fullSetsDate = "2026-12-21";
+  const plan = storePlan({
+    summary: "Train rows now and after the introduction.",
+    additionalSessions: Object.fromEntries(
+      [monday, fullSetsDate].map((date) => [
+        date,
+        [
+          {
+            type: "strength",
+            routine: {
+              name: "Rows",
+              exercises: [{ id: "row", sets: 5, min: 10, max: 12, rest: 300 }],
+            },
+          },
+        ],
+      ]),
+    ),
+  });
+  const checked = reviewPlan({ ...settings, sessionMinutes: 15 }, plan, monday);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  expect(checked.warnings).toEqual([
+    {
+      path: `extraSessions.${fullSetsDate}.0.routine`,
+      message: "Rows takes about 35 minutes, longer than the 15 available.",
+    },
+  ]);
+});
 
 test("the editors round-trip ordered steps, including target pace", () => {
   const draft = runDraft(intervals);
