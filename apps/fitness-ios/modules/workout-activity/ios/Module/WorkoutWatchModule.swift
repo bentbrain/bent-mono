@@ -104,7 +104,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
       if var fields = snapshotFields(json) {
         let strippedRun = fields.removeValue(forKey: "runningOptions") != nil
         let strippedHistory = fields.removeValue(forKey: "allFinishedWorkoutIds") != nil
-        if (strippedRun || strippedHistory),
+        if strippedRun || strippedHistory,
           let data = try? JSONSerialization.data(withJSONObject: fields),
           let message = String(data: data, encoding: .utf8) {
           outgoing = message

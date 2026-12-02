@@ -130,10 +130,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
               let scope = fields["scope"] as? String
               let matched = workoutId != nil && scope != nil
               Task { @MainActor in
-                let freshness: SnapshotFreshness =
-                  matched && self?.freshnessEpoch == epoch ? .confirmed : .cached
-                self?.apply(packet, freshness: freshness)
-                if let workoutId, let scope {
+                let confirmed = matched && self?.freshnessEpoch == epoch
+                self?.apply(packet, freshness: confirmed ? .confirmed : .cached)
+                if confirmed, let workoutId, let scope {
                   continuation.resume(returning: (workoutId, scope))
                 } else {
                   continuation.resume(returning: nil)
