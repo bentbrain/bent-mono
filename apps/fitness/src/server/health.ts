@@ -362,7 +362,8 @@ async function decide(
       moved.set(sample, link);
       links.set(sample, link);
     }
-    if (link && linked?.revision !== link.revision) continue;
+    const edited = link && linked?.revision !== link.revision;
+    if (edited && available) continue;
     const slot = `${run.date}:${id}`;
     const metrics = runMetrics(run.date, run.minutes, run.distanceKm);
     const matchesMetrics = (data: { minutes: number; distanceKm: number }) =>
@@ -459,7 +460,12 @@ async function decide(
       });
       if (!saved) throw new Error("Expected the saved run.");
       live.set(saved.id, saved);
-      const replacement = { ...link, revision: saved.revision };
+      // Keep the prior revision for an owner-edited run so later metadata
+      // cannot turn this classification update into permission to merge it.
+      const replacement = {
+        ...link,
+        revision: edited ? link.revision : saved.revision,
+      };
       links.set(sample, replacement);
       moved.set(sample, replacement);
     }

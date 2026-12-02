@@ -3249,6 +3249,7 @@ describe("device import", () => {
     "keeps a Watch run for a removed session out of the regular plan",
     async () => {
       const days = [
+        { date: "2026-10-30", initial: "edited" },
         { date: "2026-11-06", initial: "tagged" },
         { date: "2026-11-13", initial: "untagged" },
         { date: "2026-11-20", initial: "matched" },
@@ -3260,7 +3261,7 @@ describe("device import", () => {
       try {
         await applySchema(database());
         await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
-        const settings = defaultSettings("2026-11-01", timezone);
+        const settings = defaultSettings("2026-10-30", timezone);
         const regular = {
           ...settings,
           schedule: settings.schedule.map((type, index) =>
@@ -3322,13 +3323,37 @@ describe("device import", () => {
               outcomes: [{ code: manualId ? "matched_existing" : "new" }],
             });
           }
+          let importedRevision: number | undefined;
+          if (initial === "edited" || manualId) {
+            const previous = (await loadRecords(owner)).find(
+              ({ data }) => data.kind === "run" && data.date === date,
+            );
+            if (previous?.data.kind !== "run")
+              throw new Error("Expected the earlier run.");
+            importedRevision = previous.revision;
+            const edited = await saveRecord(owner, {
+              operationId: crypto.randomUUID(),
+              id: previous.id,
+              revision: previous.revision,
+              data: {
+                ...previous.data,
+                notes: manualId ? "Edited legacy notes" : "Edited Watch notes",
+              },
+            });
+            expect(edited.status).toBe("saved");
+          }
           const body = {
             data: { workouts: [{ ...sample, planSessionId: extraId }] },
           };
           const synced = await post(key, body);
           expect(await synced.json()).toMatchObject({
             outcomes: [
-              { code: initial === "untagged" ? "already_imported" : "new" },
+              {
+                code:
+                  initial === "untagged" || initial === "edited"
+                    ? "already_imported"
+                    : "new",
+              },
             ],
           });
           const replay = await post(key, { data: { workouts: [sample] } });
@@ -3349,9 +3374,20 @@ describe("device import", () => {
             date,
             distanceKm: 5,
             minutes: 48,
-            notes: "Apple Health",
+            notes: initial === "edited" ? "Edited Watch notes" : "Apple Health",
             unplanned: true,
           });
+          if (manualId)
+            expect(
+              results.find(({ id }) => id === manualId)?.data,
+            ).toMatchObject({ notes: "Edited legacy notes", minutes: 25 });
+          if (initial === "edited") {
+            const sampleId = "run:" + new Date(sample.start).toISOString();
+            const links = await store.changeHealth(owner, (change) =>
+              change.links([sampleId]),
+            );
+            expect(links.get(sampleId)?.revision).toBe(importedRevision);
+          }
         }
       } finally {
         await separate.drop();
