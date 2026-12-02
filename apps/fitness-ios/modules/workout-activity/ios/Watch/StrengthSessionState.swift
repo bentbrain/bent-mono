@@ -311,10 +311,13 @@ struct StrengthSessionState: Equatable, Sendable {
   func recoveredStoppedDecision(
     for observation: StrengthSnapshotObservation?,
     checkpointDecision: StrengthTerminalDecision?,
-    fromPendingFinish: Bool = false
+    fromPendingFinish: Bool = false,
+    checkpointSuppressRestart: Bool = false
   ) -> StoppedRecoveryDecision? {
     if let checkpointDecision {
-      return StoppedRecoveryDecision(save: checkpointDecision == .save, suppressRestart: false)
+      let shouldSuppress =
+        checkpointSuppressRestart || (activeWorkoutId != nil && suppressedWorkoutId == activeWorkoutId)
+      return StoppedRecoveryDecision(save: checkpointDecision == .save, suppressRestart: shouldSuppress)
     }
     guard let observation, observation.freshness != .cached else { return nil }
     if observation.scope == nil {

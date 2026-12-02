@@ -22,6 +22,7 @@ private struct StrengthCheckpoint: Codable {
   let scope: String
   let terminalDecision: StrengthTerminalDecision?
   let fromPendingFinish: Bool?
+  let suppressRestart: Bool?
 }
 
 /// Records a strength workout in Apple Health on Apple Watch so heart rate and
@@ -174,7 +175,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         workoutId: workoutId,
         scope: scope,
         decision: save ? .save : .discard,
-        fromPendingFinish: pending.fromPendingFinish
+        fromPendingFinish: pending.fromPendingFinish,
+        suppressRestart: suppressRestart
       )
       if suppressRestart {
         state.suppress(workoutId: workoutId)
@@ -224,7 +226,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       if let outcome = state.recoveredStoppedDecision(
         for: observation,
         checkpointDecision: saved?.terminalDecision,
-        fromPendingFinish: fromFinish
+        fromPendingFinish: fromFinish,
+        checkpointSuppressRestart: saved?.suppressRestart == true
       ) {
         await finalizeStoppedRecovery(live, at: endDate, save: outcome.save, suppressRestart: outcome.suppressRestart)
       } else {
@@ -241,6 +244,8 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     collecting = true
     recording = workout.state == .running || workout.state == .paused
     if let decision = saved?.terminalDecision {
+      suppressOnEnd = saved?.suppressRestart == true ||
+        (state.activeWorkoutId != nil && state.suppressedWorkoutId == state.activeWorkoutId)
       endSession(save: decision == .save)
     }
   }
@@ -400,7 +405,9 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     ending = true
     shouldSaveOnEnd = save
     if let workoutId = state.activeWorkoutId, let scope = state.activeScope {
-      saveCheckpoint(workoutId: workoutId, scope: scope, decision: save ? .save : .discard)
+      saveCheckpoint(
+        workoutId: workoutId, scope: scope, decision: save ? .save : .discard, suppressRestart: suppressOnEnd
+      )
     }
     if collecting {
       saving = save
@@ -648,7 +655,8 @@ private extension StrengthWorkout {
     workoutId: String,
     scope: String,
     decision: StrengthTerminalDecision? = nil,
-    fromPendingFinish: Bool = false
+    fromPendingFinish: Bool = false,
+    suppressRestart: Bool = false
   ) {
     guard let startedAt, var url = checkpointURL else { return }
     let value = StrengthCheckpoint(
@@ -656,7 +664,8 @@ private extension StrengthWorkout {
       workoutId: workoutId,
       scope: scope,
       terminalDecision: decision,
-      fromPendingFinish: fromPendingFinish ? true : nil
+      fromPendingFinish: fromPendingFinish ? true : nil,
+      suppressRestart: suppressRestart ? true : nil
     )
     guard let data = try? JSONEncoder().encode(value) else { return }
     do {

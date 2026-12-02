@@ -432,4 +432,34 @@ final class StrengthSessionStateTests: XCTestCase {
       StoppedRecoveryDecision(save: false, suppressRestart: false)
     )
   }
+
+  func testCheckpointReplayPreservesManualDiscardSuppressionWhileWorkoutActive() {
+    var state = StrengthSessionState(suppressedWorkoutId: workout1)
+    state.markRecovered(workoutId: workout1, scope: scopeA)
+    let liveActive = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: workout1, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
+    )
+
+    let fromCheckpointFlag = state.recoveredStoppedDecision(
+      for: liveActive, checkpointDecision: .discard, fromPendingFinish: false, checkpointSuppressRestart: true
+    )
+    XCTAssertEqual(fromCheckpointFlag, StoppedRecoveryDecision(save: false, suppressRestart: true))
+
+    let fromPersistedSuppression = state.recoveredStoppedDecision(
+      for: liveActive, checkpointDecision: .discard, fromPendingFinish: false, checkpointSuppressRestart: false
+    )
+    XCTAssertEqual(fromPersistedSuppression, StoppedRecoveryDecision(save: false, suppressRestart: true))
+
+    state.markEnded(suppressCurrent: true)
+    XCTAssertEqual(state.action(for: liveActive, isForeground: true, sessionBusy: false), .none)
+
+    var pendingFinishState = StrengthSessionState()
+    pendingFinishState.markRecovered(workoutId: workout1, scope: scopeA)
+    XCTAssertEqual(
+      pendingFinishState.recoveredStoppedDecision(
+        for: liveActive, checkpointDecision: .discard, fromPendingFinish: true, checkpointSuppressRestart: false
+      ),
+      StoppedRecoveryDecision(save: false, suppressRestart: false)
+    )
+  }
 }
