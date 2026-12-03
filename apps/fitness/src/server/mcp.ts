@@ -32,10 +32,19 @@ import {
   undoLastAddition,
 } from "./agent";
 import { equipmentTypes, muscles } from "@bent/fitness-contracts/catalogue";
-import { nutrientInfo } from "@bent/fitness-contracts/domain";
+import {
+  mealDetailsContract,
+  nutrientInfo,
+  nutritionProvenanceSchema,
+  servingGramsSchema,
+} from "@bent/fitness-contracts/domain";
 import { planProposalSchema } from "@bent/fitness-contracts/proposal";
 import { StoreRuleError } from "./store";
-import { ContractAhead, ContractUnavailable } from "./contract";
+import {
+  ContractAhead,
+  ContractUnavailable,
+  minimumAppContract,
+} from "./contract";
 import { mcpResource } from "./config";
 import type { AgentAccess, AgentConnection } from "./auth";
 
@@ -93,7 +102,11 @@ const mealNutrients = {
   fat: grams("Fat", nutrientInfo.fat.mealMax).optional(),
   fibre: grams("Fibre", nutrientInfo.fibre.mealMax).optional(),
 };
-const manualMeal = z.strictObject({ ...mealInput, ...mealNutrients });
+const manualMeal = z.strictObject({
+  ...mealInput,
+  ...mealNutrients,
+  nutrition: nutritionProvenanceSchema.optional(),
+});
 const loggedMealReference = z.strictObject({
   loggedMealId: id,
   revision: revision.optional(),
@@ -102,6 +115,9 @@ const savedMealReference = z
   .strictObject({
     savedMealId: id,
     revision: revision.optional(),
+    grams: servingGramsSchema
+      .optional()
+      .describe("Grams eaten when the saved meal has a serving weight."),
     quantity: z
       .number()
       .positive()
@@ -118,14 +134,17 @@ const savedMealReference = z
       ),
   })
   .refine(
-    ({ quantity, portion }) => quantity === undefined || portion === undefined,
-    "Use quantity or portion.",
+    ({ quantity, portion, grams }) =>
+      [quantity, portion, grams].filter((value) => value !== undefined)
+        .length <= 1,
+    "Use one of quantity, portion or grams.",
   );
 /** In an update, null removes a nutrient's value. */
 const nutrientChanges = {
   carbs: mealNutrients.carbs.unwrap().nullable().optional(),
   fat: mealNutrients.fat.unwrap().nullable().optional(),
   fibre: mealNutrients.fibre.unwrap().nullable().optional(),
+  nutrition: nutritionProvenanceSchema.nullable().optional(),
 };
 const tracking = (nutrient: keyof typeof nutrientInfo) => {
   const { label, target } = nutrientInfo[nutrient];
@@ -147,6 +166,8 @@ const tracking = (nutrient: keyof typeof nutrientInfo) => {
 const savedMealInput = {
   ...mealInput,
   ...mealNutrients,
+  nutrition: nutritionProvenanceSchema.optional(),
+  servingGrams: servingGramsSchema.optional(),
   name: mealInput.name.describe("Saved meal name, e.g. 'Usual breakfast'"),
 };
 
@@ -161,7 +182,7 @@ const add = {
   openWorldHint: false,
 };
 const replace = { ...add, destructiveHint: true };
-const schemaVersion = "1.1.0";
+const schemaVersion = "1.2.0";
 
 function reply(value: Record<string, unknown>): CallToolResult {
   return {
@@ -263,8 +284,9 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       annotations: read,
     },
     () =>
-      reply({
+      run(async () => ({
         schemaVersion,
+        mealDetailsSaved: (await minimumAppContract()) >= mealDetailsContract,
         guide: new URL(
           "/llms.txt",
           mcpResource() ?? "https://fitness.bent.build",
@@ -275,7 +297,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           targets: access.targets,
           plan: access.plan,
         },
-      }),
+      })),
   );
 
   if (access.read) {
@@ -556,6 +578,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           id: id.describe("Saved meal ID"),
           revision,
           name: savedMealInput.name.optional(),
+          servingGrams: servingGramsSchema.nullable().optional(),
           calories: mealInput.calories.optional(),
           protein: mealInput.protein.optional(),
           ...nutrientChanges,

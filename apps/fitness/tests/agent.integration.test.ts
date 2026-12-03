@@ -1965,7 +1965,7 @@ test.skipIf(!configured)(
     });
     expect(summary.food).not.toHaveProperty("meals");
     expect(await call("fitness_help", {}, anything)).toMatchObject({
-      schemaVersion: "1.1.0",
+      schemaVersion: "1.2.0",
     });
     const results = await call(
       "fitness_get_trends",
@@ -2165,5 +2165,85 @@ test.skipIf(!configured)(
     expect(
       (await call("fitness_get_day", { date }, day)).food.meals,
     ).toHaveLength(2);
+  },
+);
+
+test.skipIf(!configured)(
+  "records nutrition sources and scales saved portions after contract qualification",
+  async () => {
+    const { call, failure } = await connect(
+      summariesOwner,
+      full,
+      "test:provenance",
+    );
+    const nutrition = { source: "label", confidence: "high" };
+    const template = {
+      name: "Plain yoghurt",
+      calories: 130,
+      protein: 13,
+      servingGrams: 130,
+      nutrition,
+    };
+    const save = { requestId: key(), savedMeals: [template] };
+    expect(await failure("fitness_add_saved_meals", save)).toContain(
+      "can't read yet",
+    );
+    expect(await call("fitness_help", {}, anything)).toMatchObject({
+      mealDetailsSaved: false,
+    });
+    await storeContractForTests(8);
+    try {
+      expect(await call("fitness_help", {}, anything)).toMatchObject({
+        mealDetailsSaved: true,
+      });
+      const result = await call("fitness_add_saved_meals", save, savedAdded);
+      const saved = result.added[0];
+      if (!saved) throw new Error("Expected a saved portion.");
+      expect(
+        await call(
+          "fitness_search_meals",
+          { query: "yoghurt", source: "saved" },
+          anything,
+        ),
+      ).toMatchObject({
+        meals: [{ id: saved.id, servingGrams: 130, nutrition }],
+      });
+      const date = addDays(today, -11);
+      const logged = await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ savedMealId: saved.id, grams: 140 }],
+        },
+        added.extend({ added: z.array(anything) }),
+      );
+      expect(logged.added).toMatchObject([
+        { calories: 140, protein: 14, nutrition },
+      ]);
+      const record = entry.parse(logged.added[0]);
+      const changed = await call(
+        "fitness_update_meal",
+        {
+          requestId: key(),
+          id: record.id,
+          revision: record.revision,
+          calories: 180,
+        },
+        anything,
+      );
+      expect(changed.updated).not.toHaveProperty("nutrition");
+      expect(
+        await call(
+          "fitness_search_meals",
+          { query: "yoghurt", source: "saved" },
+          anything,
+        ),
+      ).toMatchObject({
+        meals: [{ id: saved.id, servingGrams: 130, nutrition }],
+      });
+    } finally {
+      await storeContractForTests(4);
+    }
   },
 );

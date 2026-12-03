@@ -43,6 +43,7 @@ import type {
   Entity,
   Mutation,
   Nutrient,
+  NutritionProvenance,
   RecordEntry,
   Settings,
 } from "@bent/fitness-contracts/domain";
@@ -125,6 +126,7 @@ function mealView(record: RecordEntry) {
     name: record.data.name,
     calories: record.data.calories,
     protein: record.data.protein,
+    ...(record.data.nutrition ? { nutrition: record.data.nutrition } : {}),
     ...mealNutrientValues(record.data),
   };
 }
@@ -568,6 +570,10 @@ function savedMealView(record: RecordEntry) {
     name: record.data.name,
     calories: record.data.calories,
     protein: record.data.protein,
+    ...(record.data.nutrition ? { nutrition: record.data.nutrition } : {}),
+    ...(record.data.servingGrams !== undefined
+      ? { servingGrams: record.data.servingGrams }
+      : {}),
     ...mealNutrientValues(record.data),
   };
 }
@@ -1097,11 +1103,14 @@ type MealInput = {
   name: string;
   calories: number;
   protein: number;
+  nutrition?: NutritionProvenance;
 } & Partial<Record<Nutrient, number>>;
+type SavedMealInput = MealInput & { servingGrams?: number };
 type SavedMealReference = {
   savedMealId: string;
   revision?: number;
   quantity?: number;
+  grams?: number;
   portion?: { grams: number; servingGrams: number };
 };
 type LoggedMealReference = { loggedMealId: string; revision?: number };
@@ -1110,6 +1119,7 @@ type MealChange = {
   name?: string;
   calories?: number;
   protein?: number;
+  nutrition?: NutritionProvenance | null;
 } & Partial<Record<Nutrient, number | null>>;
 
 /** Matches the app: a saved meal with the same name, calories, protein and nutrients is a duplicate. */
@@ -1146,7 +1156,10 @@ function mealSaveSuggestions(
 }
 
 /** A meal or saved meal's data with `input`'s changes applied. */
-function changedMeal(data: Entity, input: MealChange) {
+function changedMeal(
+  data: Extract<Entity, { kind: "meal" | "regular" }>,
+  input: MealChange,
+) {
   const next: Record<string, unknown> = { ...data };
   for (const key of ["name", "calories", "protein"] as const)
     if (input[key] !== undefined) next[key] = input[key];
@@ -1155,6 +1168,14 @@ function changedMeal(data: Entity, input: MealChange) {
     if (value === null) delete next[n];
     else if (value !== undefined) next[n] = value;
   }
+  if (input.nutrition) next.nutrition = input.nutrition;
+  else if (
+    input.nutrition === null ||
+    next.calories !== data.calories ||
+    next.protein !== data.protein ||
+    nutrients.some((key) => next[key] !== data[key])
+  )
+    delete next.nutrition;
   return next;
 }
 
@@ -1207,9 +1228,18 @@ export function addMeals(
           throw new AgentError(
             "The saved meal changed. Read it again before logging.",
           );
-        const quantity = item.portion
-          ? item.portion.grams / item.portion.servingGrams
-          : (item.quantity ?? 1);
+        const portion =
+          item.grams === undefined
+            ? item.portion
+            : { grams: item.grams, servingGrams: source.data.servingGrams };
+        let quantity = item.quantity ?? 1;
+        if (portion) {
+          if (portion.servingGrams === undefined)
+            throw new AgentError(
+              "This saved meal has no serving weight. Supply both weights in portion or set its servingGrams.",
+            );
+          quantity = portion.grams / portion.servingGrams;
+        }
         const scale = (amount: number) =>
           quantity === 1 ? amount : round(amount * quantity);
         const { name, calories, protein } = source.data;
@@ -1217,6 +1247,7 @@ export function addMeals(
           name,
           calories: scale(calories),
           protein: scale(protein),
+          nutrition: source.data.nutrition,
         };
         for (const nutrient of nutrients) {
           const amount = source.data[nutrient];
@@ -1233,6 +1264,7 @@ export function addMeals(
             name: meal.name,
             calories: meal.calories,
             protein: meal.protein,
+            nutrition: meal.nutrition,
             ...mealNutrientValues(meal),
           }),
         ),
@@ -1521,7 +1553,7 @@ export function addSavedMeals(
   access: AgentConnection,
   input: {
     requestId: string;
-    savedMeals: MealInput[];
+    savedMeals: SavedMealInput[];
   },
 ) {
   // Skipping meals already saved would show a write-only connection which
@@ -1536,9 +1568,16 @@ export function addSavedMeals(
         name: meal.name,
         calories: meal.calories,
         protein: meal.protein,
+        nutrition: meal.nutrition,
+        servingGrams: meal.servingGrams,
         ...mealNutrientValues(meal),
       });
-      const match = [...existing, ...added].find((m) => sameMeal(m, data));
+      const match = [...existing, ...added].find(
+        (m) =>
+          sameMeal(m, data) &&
+          (data.servingGrams === undefined ||
+            m.servingGrams === data.servingGrams),
+      );
       if (match) {
         alreadySaved.push(match);
         continue;
@@ -1567,6 +1606,7 @@ export function updateSavedMeal(
     requestId: string;
     id: string;
     revision: number;
+    servingGrams?: number | null;
   } & MealChange,
 ) {
   return once(owner, access, "update_saved_meal", input, async (change) => {
@@ -1575,7 +1615,11 @@ export function updateSavedMeal(
     ]);
     if (record.data.kind !== "regular")
       throw new Error("Expected a saved meal.");
-    const data = parsed(regularSchema, changedMeal(record.data, input));
+    const next = changedMeal(record.data, input);
+    if (input.servingGrams === null) delete next.servingGrams;
+    else if (input.servingGrams !== undefined)
+      next.servingGrams = input.servingGrams;
+    const data = parsed(regularSchema, next);
     const saved = await change.save(changed(record, input.revision, data));
     return {
       full: { updated: saved ? savedMealView(saved) : null },

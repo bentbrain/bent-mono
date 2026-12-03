@@ -169,7 +169,7 @@ test.skipIf(!configured)(
   "a deployment refuses records when Fitness stores a newer contract than it understands",
   async () => {
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
-    await storeContractForTests(8);
+    await storeContractForTests(9);
     await expect(minimumAppContract()).rejects.toThrow(ContractAhead);
     // Pages and builds of every contract are asked to reload or update.
     for (const reader of [4, 5, 6])
@@ -809,7 +809,7 @@ test.skipIf(!configured)(
     await saveRecord(owner, change(0, defaultSettings("2026-11-01", timezone)));
     expect((await browserExport(owner)).status).toBe(200);
     try {
-      await storeContractForTests(8);
+      await storeContractForTests(9);
       const newer = await browserExport(owner);
       expect(newer.status).toBe(409);
       expect(newer.headers.get("cache-control")).toBe("no-store");
@@ -1783,21 +1783,21 @@ test.skipIf(!configured)(
   "a deployment that understands an earlier contract than the stored one answers 503",
   async () => {
     // As after a later raise this deployment doesn't understand.
-    await storeContractForTests(8);
+    await storeContractForTests(9);
     const reply = await handleContractStatus();
     expect(reply.status).toBe(503);
     expect(await reply.json()).toEqual({
       error:
         "This deployment doesn't understand the records contract Fitness stores.",
     });
-    const result = await raiseWith(raiseArgs("8"), real);
+    const result = await raiseWith(raiseArgs("9"), real);
     expect(result).toEqual({
       code: 1,
       calls: 1,
       lines: [
-        "Fitness stores records contract 8.",
+        "Fitness stores records contract 9.",
         "The stored contract is unchanged.",
-        ...ending(8, `${contractUrl} answered 503.`),
+        ...ending(9, `${contractUrl} answered 503.`),
       ],
     });
   },

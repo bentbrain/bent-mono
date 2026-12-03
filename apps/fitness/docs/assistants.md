@@ -79,6 +79,8 @@ With read and write access, call `fitness_search_meals` with `source: "saved"` t
 
 Fitness copies the saved name and scales calories, protein and all recorded nutrients. The grams in the saved serving come from the caller. You can mix saved meals and meals with manually entered nutrition in the same call.
 
+When `fitness_help` reports `mealDetailsSaved: true`, a saved meal can carry `servingGrams`. Pass `grams: 140` with its saved ID to log 140 g using the saved serving weight. Use `nutrition` to record a `source` of `label`, `database` or `estimate`, with optional `low`, `medium` or `high` confidence. Copies preserve the source. An edit to the nutrition clears its source unless the edit supplies a new one.
+
 Use `match: "similar"` when searching saved meals to match words in a different order and allow small typos. Choose the intended match before logging its ID. To repeat a logged meal, such as yesterday's breakfast, pass its `loggedMealId` and optional `revision` to `fitness_add_meals`. When a meal reaches three distinct logged days with the same name and nutrition, the receipt can suggest saving it.
 
 Use `fitness_undo_last_addition` with a new `requestId` to remove the latest addition batch from this connection. It removes all entries together when their revisions still match the original receipt.
