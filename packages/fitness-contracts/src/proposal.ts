@@ -587,19 +587,39 @@ export function reviewPlan(
         { checkRepeating: plan.routines !== undefined },
       )
     : undefined;
-  if (check && !check.ok) return check;
-  const warnings = check?.warnings ?? [];
+  // checkPlan names added sessions as the settings store them; the proposal
+  // calls them additionalSessions.
+  const named =
+    check &&
+    (check.ok
+      ? { ...check, warnings: check.warnings.map(proposalPath) }
+      : {
+          ...check,
+          errors: check.errors.map(proposalPath),
+          warnings: check.warnings.map(proposalPath),
+        });
+  if (named && !named.ok) return named;
+  const warnings = named?.warnings ?? [];
   const merged = settingsSchema.safeParse(candidate);
   if (!merged.success)
     return {
       ok: false,
-      errors: merged.error.issues.map((issue) => ({
-        path: issue.path.map(String).join("."),
-        message: issue.message,
-      })),
+      errors: merged.error.issues.map((issue) =>
+        proposalPath({
+          path: issue.path.map(String).join("."),
+          message: issue.message,
+        }),
+      ),
       warnings,
     };
   return { ok: true, settings: merged.data, warnings };
+}
+
+function proposalPath<T extends { path: string }>(result: T): T {
+  const [field, ...rest] = result.path.split(".");
+  return field === "extraSessions"
+    ? { ...result, path: ["additionalSessions", ...rest].join(".") }
+    : result;
 }
 
 const experienceNames = {

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { requiredContract } from "../src/app";
 import {
+  addDays,
   defaultSettings,
   maximumExtraSessions,
+  recordBodyLimit,
   scheduled,
   settingsId,
   settingsSchema,
@@ -98,6 +100,44 @@ test("extra proposals keep dated strength and existing additions and check the c
   });
 });
 
+test("a proposal too large to sync names its additional sessions", () => {
+  const long = structuredRunSchema.parse({
+    name: "L".repeat(80),
+    steps: Array.from({ length: 40 }, (_, index) => ({
+      name: `${index}`.padEnd(80, "s"),
+      metric: "time",
+      target: 60,
+    })),
+  });
+  const extraSessions: Record<string, object[]> = {};
+  const room = recordBodyLimit - 1024;
+  for (let day = 1; ; day++) {
+    const next = {
+      ...extraSessions,
+      [addDays(monday, -day)]: [
+        { id: crypto.randomUUID(), type: "run", run: long },
+      ],
+    };
+    if (JSON.stringify({ ...settings, extraSessions: next }).length > room)
+      break;
+    Object.assign(extraSessions, next);
+  }
+  const current = settingsSchema.parse({ ...settings, extraSessions });
+  const plan = storePlan({
+    summary: "Add long runs.",
+    additionalSessions: {
+      [monday]: Array.from({ length: maximumExtraSessions }, () => ({
+        type: "run",
+        run: long,
+      })),
+    },
+  });
+  expect(reviewPlan(current, plan, monday)).toMatchObject({
+    ok: false,
+    errors: [{ path: "additionalSessions" }],
+  });
+});
+
 test("duration warnings use the dated strength session's effective sets", () => {
   const fullSetsDate = "2026-12-21";
   const plan = storePlan({
@@ -121,7 +161,7 @@ test("duration warnings use the dated strength session's effective sets", () => 
   if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
   expect(checked.warnings).toEqual([
     {
-      path: `extraSessions.${fullSetsDate}.0.routine`,
+      path: `additionalSessions.${fullSetsDate}.0.routine`,
       message: "Rows takes about 35 minutes, longer than the 15 available.",
     },
   ]);
