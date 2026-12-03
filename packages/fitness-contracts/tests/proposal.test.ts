@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  createWorkout,
   defaultSettings,
   maximumExtraSessions,
   plannedSession,
@@ -7,7 +8,7 @@ import {
   scheduledSessions,
   settingsSchema,
 } from "../src/domain";
-import type { Settings } from "../src/domain";
+import type { Entity, RecordEntry, Settings } from "../src/domain";
 import {
   planChanges,
   planningProfile,
@@ -411,4 +412,57 @@ test("a new repeating week keeps the regular session on dates with added session
   expect(
     [full, edited].map((date) => scheduledSessions(check.settings, date)),
   ).toEqual(before);
+});
+
+test("a new repeating week keeps a dated plan a corrected workout moved onto", () => {
+  const base = defaultSettings("2026-11-02", "UTC");
+  const routine = base.routines[0];
+  if (!routine) throw Error("Expected a routine");
+  // Thursday is a rest day in the repeating week.
+  const thursday = "2026-12-03";
+  const settings: Settings = {
+    ...base,
+    dayPlans: { [thursday]: { type: "strength", routine } },
+  };
+  const workout = {
+    ...createWorkout(settings, routine, "2026-11-29", false, []),
+    finishedAt: "2026-11-29T09:00:00.000Z",
+  };
+  const entry = (data: Entity, id: string): RecordEntry => ({
+    id,
+    revision: 1,
+    data,
+    updatedAt: "2026-11-30T08:00:00.000Z",
+  });
+  const records = [
+    entry(workout, "00000000-0000-4000-8000-000000000901"),
+    entry(
+      {
+        kind: "workoutCorrection",
+        workoutId: "00000000-0000-4000-8000-000000000901",
+        replacement: { ...workout, date: thursday },
+        reason: "Wrong day",
+      },
+      "00000000-0000-4000-8000-000000000902",
+    ),
+  ];
+  const check = reviewPlan(settings, storePlan(proposal, ids), today, records);
+  if (!check.ok) throw new Error(JSON.stringify(check.errors));
+  expect(check.settings.dayPlans?.[thursday]).toEqual(
+    settings.dayPlans?.[thursday],
+  );
+  const run = {
+    name: "Easy",
+    steps: [{ name: "Easy", metric: "time" as const, target: 1200 }],
+  };
+  const dated = reviewPlan(
+    settings,
+    storePlan(
+      { summary: "A run on Thursday.", datedRuns: { [thursday]: run } },
+      ids,
+    ),
+    today,
+    records,
+  );
+  expect(dated.ok).toBe(false);
 });

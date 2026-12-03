@@ -282,15 +282,24 @@ export function planProgress({
 // Reorganising a week
 
 /**
- * Whether a workout or run was recorded or started on the day, including a
- * workout whose correction moved it there or away from it.
+ * The days with a recorded or started workout or run, including the day a
+ * workout correction moved a result to. The original record keeps the day
+ * it moved from.
  */
-function activeDay(day: string, records: RecordEntry[]) {
-  return records.some(
-    ({ data }) =>
-      ((data.kind === "workout" || data.kind === "run") && data.date === day) ||
-      (data.kind === "workoutCorrection" && data.replacement?.date === day),
+export function activityDates(records: readonly RecordEntry[]) {
+  return new Set(
+    records.flatMap(({ data }) =>
+      data.kind === "workout" || data.kind === "run"
+        ? [data.date]
+        : data.kind === "workoutCorrection" && data.replacement
+          ? [data.replacement.date]
+          : [],
+    ),
   );
+}
+
+function activeDay(day: string, records: RecordEntry[]) {
+  return activityDates(records).has(day);
 }
 
 /** Past days and days with a recorded or started session stay fixed. */

@@ -45,7 +45,7 @@ import {
   weekdays,
 } from "./running";
 import type { RunTimeline, StructuredRun } from "./running";
-import { sessionName } from "./week";
+import { activityDates, sessionName } from "./week";
 
 const label = z.string().trim().min(1).max(160);
 const proposedCustomExerciseSchema = customExerciseSchema.safeExtend({
@@ -481,13 +481,7 @@ export function reviewPlan(
     });
   // Planning-only connections can propose dates without learning which ones
   // already have activity. The owner's review and acceptance check those dates.
-  const occupied = new Set(
-    checkActivity
-      ? records.flatMap(({ data }) =>
-          data.kind === "workout" || data.kind === "run" ? [data.date] : [],
-        )
-      : [],
-  );
+  const occupied = checkActivity ? activityDates(records) : new Set<string>();
   const dated = Object.entries(plan.datedRuns ?? {});
   for (const [date] of dated) {
     if (date < today || occupied.has(date))
