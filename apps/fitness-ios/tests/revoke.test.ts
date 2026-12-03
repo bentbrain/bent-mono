@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { revokeToken } from "../src/account/revoke";
+import type { RevokeRequest } from "../src/account/revoke";
 
 function clerk(status: number) {
   const requests: { url: string; body: string }[] = [];
-  const request = (async (url: string, init?: RequestInit) => {
-    requests.push({ url, body: String(init?.body) });
+  const request: RevokeRequest = async (url, init) => {
+    requests.push({ url, body: init.body });
     return new Response(status === 200 ? "" : JSON.stringify({ error: "temporarily_unavailable" }), { status });
-  }) as typeof fetch;
+  };
   return { request, requests };
 }
 

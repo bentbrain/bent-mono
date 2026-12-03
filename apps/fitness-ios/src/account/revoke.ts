@@ -3,8 +3,14 @@
  * the token is revoked, or was already invalid; any other answer rejects, so
  * the caller keeps the token to ask again.
  */
+/** The part of `fetch` that revocation uses. */
+export type RevokeRequest = (
+  url: string,
+  init: { method: "POST"; headers: Record<string, string>; body: string },
+) => Promise<{ ok: boolean; status: number }>;
+
 export async function revokeToken(
-  request: typeof fetch,
+  request: RevokeRequest,
   endpoint: string,
   clientId: string,
   token: string,

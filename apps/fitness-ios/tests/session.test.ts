@@ -399,7 +399,9 @@ function keychainRefusingDeletes(initial: Record<string, string>) {
 
 /** Clerk while this iPhone is offline: refreshes and revocations fail until `online`. */
 function offlineClerk() {
-  const control = { online: false, revoked: [] as string[], refreshed: [] as string[] };
+  const revoked: string[] = [];
+  const refreshed: string[] = [];
+  const control = { online: false, revoked, refreshed };
   const oauth: OAuthClient = {
     authorize: async () => ({ accessToken: "new-access", refreshToken: "new-refresh", expiresAt: null }),
     refresh: async (token) => {
@@ -1309,6 +1311,129 @@ describe("keeping a token to revoke before it's overwritten", () => {
     await relaunched.restore();
     expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
     expect(keychain.values.get(keys.refresh)).toBe("token-b");
+  });
+
+  test("a record confirmed at launch keeps the token when it can't be written or read again", async () => {
+    const { oauth } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b", [revokeKeys.next]: "token-a" });
+    keychain.faults.read.add(revokeKeys.list);
+    keychain.faults.remove = false;
+    let reads = 0;
+    const record: SignOutRecord = {
+      pending: () => {
+        if (++reads > 1) throw new Error("database unavailable");
+        return true;
+      },
+      set: () => {
+        throw new Error("database unavailable");
+      },
+      clear: () => undefined,
+    };
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(keychain.values.get(keys.refresh)).toBe("token-b");
+  });
+
+  test("a token kept to revoke never opens the account, even without the record", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b" });
+    // Only the saved sign-in can't be changed, and SQLite can't be written.
+    keychain.faults.write.add(keys.refresh);
+    const record: SignOutRecord = {
+      pending: () => false,
+      set: () => {
+        throw new Error("database unavailable");
+      },
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(keychain.values.get(keys.refresh)).toBe("token-b");
+    expect(keychain.values.get(revokeKeys.list)).toBe(JSON.stringify(["token-b"]));
+
+    const offline = new Session(oauth, keychain.store, Date.now, record);
+    await offline.restore();
+    expect(offline.getState()).toEqual({ status: "signOutUnfinished" });
+
+    // Clerk revokes it at the next launch, and the kept copy stays while the
+    // Keychain still holds the token.
+    control.online = true;
+    const online = new Session(oauth, keychain.store, Date.now, record);
+    await online.restore();
+    expect(online.getState()).toEqual({ status: "signOutUnfinished" });
+    await settledRevocations();
+    expect(control.revoked).toContain("token-b");
+    expect(keychain.values.get(revokeKeys.list)).toBe(JSON.stringify(["token-b"]));
+    control.online = false;
+    const later = new Session(oauth, keychain.store, Date.now, record);
+    await later.restore();
+    expect(later.getState()).toEqual({ status: "signOutUnfinished" });
+
+    keychain.heal();
+    control.online = true;
+    expect(await later.finishSignOut()).toBe(true);
+    await settledRevocations();
+    expect(keychain.values.size).toBe(0);
+  });
+
+  test("a token already kept on its own needs no new write before it's deleted", async () => {
+    const { oauth } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b", [revokeKeys.next]: "token-b" });
+    keychain.faults.write.add(revokeKeys.list);
+    keychain.faults.write.add(revokeKeys.next);
+    keychain.faults.remove = false;
+    const record = memorySignOutRecord();
+    await record.set();
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.has(keys.refresh)).toBe(false);
+    expect(keychain.values.get(revokeKeys.next)).toBe("token-b");
+  });
+
+  test("a token a refresh returns after sign-out is kept to revoke at a later launch", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const refreshing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const online = { value: false };
+    const revoked: string[] = [];
+    const oauth: OAuthClient = {
+      authorize: async () => ({ accessToken: "a", refreshToken: "r", expiresAt: null }),
+      refresh: async () => {
+        entered();
+        await gate;
+        return { accessToken: "late-access", refreshToken: "late-refresh", expiresAt: null };
+      },
+      revoke: async (token) => {
+        if (!online.value) throw new TypeError("Network request failed");
+        revoked.push(token);
+      },
+    };
+    const secrets = memorySecrets({ [keys.refresh]: "saved" });
+    const session = new Session(oauth, secrets.store);
+    await session.restore();
+    const pending = session.token();
+    await refreshing;
+    await session.signOut();
+    release();
+    await expect(pending).rejects.toBeInstanceOf(SessionExpired);
+    await settledRevocations();
+    expect(new Set(JSON.parse(secrets.values.get(revokeKeys.list) ?? "[]"))).toEqual(
+      new Set(["saved", "late-refresh"]),
+    );
+    online.value = true;
+    await new Session(oauth, secrets.store).restore();
+    await settledRevocations();
+    expect(new Set(revoked)).toEqual(new Set(["saved", "late-refresh"]));
+    expect(secrets.values.size).toBe(0);
   });
 
   test("signing in waits while the token an unfinished sign-out left can't be kept", async () => {
