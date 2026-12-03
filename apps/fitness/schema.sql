@@ -90,7 +90,7 @@ BEGIN
       USING ERRCODE = 'FC003';
   END IF;
   IF NEW.database_id IS DISTINCT FROM OLD.database_id THEN
-    RAISE EXCEPTION 'The database''s identity in fitness_records_contract never changes.'
+    RAISE EXCEPTION 'Fitness''s database identity never changes.'
       USING ERRCODE = 'FC003';
   END IF;
   RETURN NEW;
