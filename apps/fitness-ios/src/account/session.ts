@@ -97,6 +97,11 @@ const keys = {
    * ask Clerk again to revoke it until Clerk confirms.
    */
   revoke: "fitness.account.revoke.v1",
+  /**
+   * One more such token, kept on its own when the list can't be read or
+   * written, and moved to the list once it can.
+   */
+  revokeNext: "fitness.account.revoke-next.v1",
 };
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
@@ -238,7 +243,15 @@ export class Session {
    * only then clears the record. Runs in the credential queue.
    */
   private async discardLeftover() {
-    const previous = await this.leftToken();
+    const saved = await this.secrets.get(keys.refresh).then(
+      (value) => value,
+      () => undefined,
+    );
+    const previous = saved && !isMarker(saved) ? saved : null;
+    // The left token is replaced below, so it's kept to revoke first, and
+    // the sign-in waits while it can't be read or kept.
+    if (saved === undefined || (previous && !(await this.stage(previous))))
+      throw new Error("Sign-in didn't finish. Try again.");
     if (previous) this.revokeLater(previous);
     await this.revokeKept();
     try {
@@ -255,10 +268,54 @@ export class Session {
     return this.secrets.set(keys.refresh, signedOutToken).catch(() => this.secrets.set(keys.refresh, refusedToken));
   }
 
-  /** Asks Clerk again to revoke each token kept from an earlier sign-out. */
+  /**
+   * Asks Clerk again to revoke each token kept from an earlier sign-out, and
+   * moves a token kept on its own into the list once the list can take it.
+   * Runs in the credential queue.
+   */
   private async revokeKept() {
+    const next = await this.secrets.get(keys.revokeNext).catch(() => null);
+    if (
+      next &&
+      (await this.keep(next).then(
+        () => true,
+        () => false,
+      ))
+    )
+      await this.secrets.remove(keys.revokeNext).catch(() => undefined);
     const kept = await this.kept().catch(() => []);
-    for (const token of kept) this.revokeLater(token);
+    for (const token of new Set(next ? [...kept, next] : kept)) this.revokeLater(token);
+  }
+
+  /**
+   * Keeps `token` to revoke, in the list or, when the list can't take it, in
+   * its own entry while that's free. Returns whether it's kept. Runs in the
+   * credential queue.
+   */
+  private async stage(token: string) {
+    if (
+      await this.keep(token).then(
+        () => true,
+        () => false,
+      )
+    )
+      return true;
+    const next = await this.secrets.get(keys.revokeNext).then(
+      (value) => value,
+      () => undefined,
+    );
+    if (next !== null && next !== token) return false;
+    return this.secrets.set(keys.revokeNext, token).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** Forgets `token` once Clerk has revoked it. Runs in the credential queue. */
+  private async forget(token: string) {
+    await this.keep(token, false).catch(() => undefined);
+    if ((await this.secrets.get(keys.revokeNext).catch(() => null)) === token)
+      await this.secrets.remove(keys.revokeNext).catch(() => undefined);
   }
 
   /** The tokens kept to revoke. Rejects when the Keychain can't be read. Runs in the credential queue. */
@@ -402,12 +459,6 @@ export class Session {
     return pending;
   }
 
-  /** The refresh token an unfinished sign-out left, to revoke, if it can be read. */
-  private async leftToken() {
-    const saved = await this.secrets.get(keys.refresh).catch(() => null);
-    return saved && !isMarker(saved) ? saved : null;
-  }
-
   /**
    * Deletes the saved sign-in. Runs in the credential queue. The sign-out
    * record is written first and cleared only once the refresh token is gone.
@@ -416,17 +467,26 @@ export class Session {
   private async removeSignIn(): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
     // stays closed. If it can't be written, deleting the token may still work.
-    await attempt(() => this.signOuts.set()).catch(() => undefined);
-    const token = await this.leftToken();
+    const recorded = await attempt(() => this.signOuts.set()).then(
+      () => true,
+      () => false,
+    );
+    const saved = await this.secrets.get(keys.refresh).then(
+      (value) => value,
+      () => undefined,
+    );
+    const token = saved && !isMarker(saved) ? saved : null;
     try {
       await this.secrets.remove(keys.refresh);
     } catch {
       this.leftover = true;
-      // The token is overwritten, even when it couldn't be read, so neither
-      // a relaunch nor an older build, which doesn't read the record, can
-      // use it. It's kept under its own key to ask Clerk again to revoke it.
-      if (token) await this.keep(token).catch(() => undefined);
-      await this.overwriteToken().catch(() => undefined);
+      // The token is kept to ask Clerk again to revoke it, then overwritten,
+      // so neither a relaunch nor an older build, which doesn't read the
+      // record, can use it. A token that can't be read or kept stays as the
+      // only copy until a later attempt keeps it, while the record keeps
+      // this build signed out. Without the record, it's overwritten anyway.
+      const kept = token ? await this.stage(token) : saved !== undefined;
+      if (kept || !recorded) await this.overwriteToken().catch(() => undefined);
       await this.revokeKept();
       return { token, removed: false };
     }
@@ -469,7 +529,7 @@ export class Session {
    */
   private revokeLater(token: string) {
     void this.oauth.revoke(token).then(
-      () => this.exclusive(() => this.keep(token, false).catch(() => undefined)),
+      () => this.exclusive(() => this.forget(token)),
       () => undefined,
     );
   }
