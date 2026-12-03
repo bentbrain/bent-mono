@@ -460,7 +460,8 @@ test.skipIf(!configured)(
     try {
       // Grant only the privileges documented for records and deletion.
       await admin`GRANT USAGE ON SCHEMA ${admin(schema)} TO ${admin(role)}`;
-      await admin`GRANT SELECT, UPDATE ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT INSERT, UPDATE ON fitness_health_samples TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_accounts, fitness_records, fitness_operations, fitness_plan_proposals TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT ON fitness_account_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${admin(role)}`;
@@ -545,7 +546,8 @@ test.skipIf(!configured)(
     try {
       // The documented grants, made while Fitness stores contract 4.
       await admin`GRANT USAGE ON SCHEMA ${admin(schema)} TO ${admin(role)}`;
-      await admin`GRANT SELECT, UPDATE ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO ${admin(role)}`;
+      await admin`GRANT INSERT, UPDATE ON fitness_health_samples TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_accounts, fitness_records, fitness_operations, fitness_plan_proposals TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT ON fitness_account_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${admin(role)}`;
