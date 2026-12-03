@@ -233,7 +233,7 @@ struct StoppedRecoveryDecision: Equatable, Sendable {
 enum StrengthSessionAction: Equatable, Sendable {
   case none
   case start(workoutId: String, scope: String)
-  case end(save: Bool)
+  case end(save: Bool, suppressRestart: Bool = false)
   case stopAndAwaitConfirmation
   case resolveDisposition(workoutId: String)
 }
@@ -245,9 +245,46 @@ struct StrengthSessionState: Equatable, Sendable {
   private(set) var activeWorkoutId: String?
   private(set) var activeScope: String?
   private(set) var suppressedWorkoutId: String?
+  /// Workouts whose recording was saved when the iPhone's sign-in ended. None
+  /// of them starts recording again by itself, whatever account signs in
+  /// meanwhile; Record to Apple Health or a confirmed finish removes one.
+  /// IDs are kept in lower case and compared without case, since a workout
+  /// started on the Watch can come back from Fitness in lower case.
+  private(set) var keptAtSignOut: [String]
+  static let keptAtSignOutLimit = 20
 
-  init(suppressedWorkoutId: String? = nil) {
+  init(suppressedWorkoutId: String? = nil, keptAtSignOut: [String] = []) {
     self.suppressedWorkoutId = suppressedWorkoutId
+    self.keptAtSignOut = Array(keptAtSignOut.map { $0.lowercased() }.suffix(Self.keptAtSignOutLimit))
+  }
+
+  /// Records that `workoutId`'s recording was saved because the sign-in ended.
+  mutating func keepAtSignOut(_ workoutId: String) {
+    let workoutId = workoutId.lowercased()
+    keptAtSignOut.removeAll { $0 == workoutId }
+    keptAtSignOut.append(workoutId)
+    keptAtSignOut = Array(keptAtSignOut.suffix(Self.keptAtSignOutLimit))
+  }
+
+  /// Stops the active workout from starting again by itself once its stopped
+  /// recording is saved or discarded. A recording stopped because the iPhone
+  /// signed out or changed account stays stopped until Record to Apple Health.
+  mutating func suppressAfterRecovery(observation: StrengthSnapshotObservation?) {
+    guard let activeWorkoutId else { return }
+    suppressedWorkoutId = activeWorkoutId
+    // A recording recovered without its sign-in has no scope to compare.
+    if observation?.scope == nil || observation?.scope != activeScope { keepAtSignOut(activeWorkoutId) }
+  }
+
+  /// Called when the recording stops to ask what to do with it, and with each
+  /// snapshot while it waits. Once a confirmed snapshot shows another sign-in,
+  /// the workout is kept from starting again by itself, whatever the person
+  /// chooses and whichever sign-in returns first.
+  mutating func noteStop(observation: StrengthSnapshotObservation?) {
+    guard let activeWorkoutId, let observation, observation.freshness == .confirmed,
+      observation.scope != activeScope
+    else { return }
+    keepAtSignOut(activeWorkoutId)
   }
 
   mutating func markStarted(workoutId: String, scope: String) {
@@ -282,13 +319,19 @@ struct StrengthSessionState: Equatable, Sendable {
     if suppressedWorkoutId == workoutId {
       suppressedWorkoutId = nil
     }
+    keptAtSignOut.removeAll { $0 == workoutId.lowercased() }
   }
 
   /// Refreshes the active scope after an iPhone restart for the same workout,
   /// and clears manual-stop suppression only on confirmed live transitions.
   mutating func syncIdentity(from observation: StrengthSnapshotObservation?) {
+    if let observation, observation.freshness == .confirmed, observation.isCloudLoaded,
+      let finished = observation.finishedWorkoutIds {
+      let done = Set(finished.map { $0.lowercased() })
+      let pending = Set(observation.pendingWorkoutIds.map { $0.lowercased() })
+      keptAtSignOut.removeAll { done.contains($0) && !pending.contains($0) }
+    }
     if let suppressed = suppressedWorkoutId, let observation, observation.freshness == .confirmed {
-      let signedOut = observation.scope == nil
       let suppressedPending = observation.pendingWorkoutIds.contains(suppressed)
       let startedOther =
         observation.isCloudLoaded && !suppressedPending
@@ -296,7 +339,9 @@ struct StrengthSessionState: Equatable, Sendable {
       let confirmedFinished =
         observation.isCloudLoaded && !suppressedPending
         && observation.finishedWorkoutIds?.contains(suppressed) == true
-      if signedOut || startedOther || confirmedFinished {
+      // A sign-out keeps the suppression: a recording saved when the sign-in
+      // ended doesn't start again by itself when the same workout returns.
+      if startedOther || confirmedFinished {
         suppressedWorkoutId = nil
       }
     }
@@ -347,7 +392,10 @@ struct StrengthSessionState: Equatable, Sendable {
       }
       // Never end or discard an active or recovered session from a cached launch context.
       guard observation.freshness != .cached else { return .none }
-      guard observation.scope != nil else { return .end(save: false) }
+      // The iPhone's sign-in ended. The Apple Health recording holds no
+      // Fitness account data, so it is saved rather than thrown away, and
+      // isn't restarted by itself if the same workout comes back.
+      guard observation.scope != nil else { return .end(save: true, suppressRestart: true) }
       if let activeWorkoutId {
         if observation.workoutId == activeWorkoutId {
           return .none
@@ -358,6 +406,9 @@ struct StrengthSessionState: Equatable, Sendable {
         guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
           return .resolveDisposition(workoutId: activeWorkoutId)
         }
+        // A workout missing from another sign-in's records may belong to
+        // another account, so the person chooses instead of a discard.
+        if !save && observation.scope != activeScope { return .stopAndAwaitConfirmation }
         return .end(save: save)
       }
       // A recovered session without a known workout ID never attaches to another
@@ -371,7 +422,8 @@ struct StrengthSessionState: Equatable, Sendable {
       let scope = observation.scope,
       let workoutId = observation.workoutId,
       !observation.pendingWorkoutIds.contains(workoutId),
-      workoutId != suppressedWorkoutId
+      workoutId != suppressedWorkoutId,
+      !keptAtSignOut.contains(workoutId.lowercased())
     else { return .none }
     return .start(workoutId: workoutId, scope: scope)
   }
@@ -412,7 +464,10 @@ struct StrengthSessionState: Equatable, Sendable {
     }
     guard let observation, observation.freshness != .cached else { return nil }
     if observation.scope == nil {
-      return StoppedRecoveryDecision(save: false, suppressRestart: false)
+      // Signed out: keep the recording. A finish or discard still waiting on
+      // the iPhone can't be checked now, so it waits for the next sign-in or
+      // for the person to choose on the Watch.
+      return fromPendingFinish ? nil : StoppedRecoveryDecision(save: true, suppressRestart: true)
     }
     guard observation.isReady, observation.isCloudLoaded else { return nil }
     if let activeWorkoutId {
@@ -420,9 +475,9 @@ struct StrengthSessionState: Equatable, Sendable {
         return nil
       }
       if observation.workoutId != activeWorkoutId {
-        guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation) else {
-          return nil
-        }
+        guard let save = shouldSaveEndedWorkout(activeWorkoutId, observation: observation),
+          save || observation.scope == activeScope
+        else { return nil }
         return StoppedRecoveryDecision(save: save, suppressRestart: false)
       }
       if fromPendingFinish {
@@ -448,5 +503,24 @@ struct StrengthSessionState: Equatable, Sendable {
       observation.checkedDisposition?.workoutId != activeWorkoutId
     else { return false }
     return true
+  }
+}
+
+extension StrengthSessionState {
+  private static let suppressedKey = "build.bent.fitness.suppressedStrengthWorkoutId"
+  private static let keptAtSignOutKey = "build.bent.fitness.strengthWorkoutsKeptAtSignOut"
+
+  /// The restart suppression this Watch saved.
+  static func saved(in defaults: UserDefaults = .standard) -> StrengthSessionState {
+    StrengthSessionState(
+      suppressedWorkoutId: defaults.string(forKey: suppressedKey),
+      keptAtSignOut: defaults.stringArray(forKey: keptAtSignOutKey) ?? []
+    )
+  }
+
+  /// Saves the restart suppression, so it outlasts the Watch app.
+  func save(in defaults: UserDefaults = .standard) {
+    defaults.set(suppressedWorkoutId, forKey: Self.suppressedKey)
+    defaults.set(keptAtSignOut, forKey: Self.keptAtSignOutKey)
   }
 }

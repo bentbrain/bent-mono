@@ -262,7 +262,10 @@ private struct WorkoutView: View {
       .accessibilityElement(children: .combine)
     } else if strength.awaitingConfirmation {
       VStack(alignment: .leading, spacing: 6) {
-        Text("Waiting for iPhone to confirm workout…")
+        // Only a confirmed snapshot without a scope says the iPhone is signed out.
+        Text(phone.snapshotFreshness == .confirmed && phone.snapshot != nil && phone.snapshot?.scope == nil
+          ? "Sign in on iPhone to confirm this workout, or choose now."
+          : "Waiting for iPhone to confirm workout…")
           .font(.caption2)
           .foregroundStyle(.secondary)
         Button("Save to Apple Health") { strength.resolvePendingNow(save: true) }
