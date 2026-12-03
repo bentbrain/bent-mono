@@ -31,9 +31,25 @@ type WorkoutActivityNative = {
   end(workoutId: string | null): Promise<void>;
   /** The workouts with an activity showing. */
   showing(): string[];
-  /** Replaces the pending timer alert. Resolves false when iOS won't show it. */
-  scheduleAlert(title: string, body: string, at: number): Promise<boolean>;
+  /**
+   * Replaces the pending timer alert, unless iOS won't show it. `cancelled`
+   * lists the ends of rests and holds ended before their time, whose alerts go
+   * even if their time has come or they've shown.
+   */
+  scheduleAlert(title: string, body: string, at: number, workoutId: string, cancelled: number[]): void;
   cancelAlert(): void;
+  /**
+   * Cancels timer alerts still to come, and removes ones shown for other
+   * workouts. Alerts of this workout whose time has come stay, apart from the
+   * ones for `cancelled`, the ends of rests and holds ended before their time.
+   */
+  resetAlerts(workoutId: string, cancelled: number[]): void;
+  /** Whether the workout logger is on screen. Timer alerts show in the app only when it isn't. */
+  setLoggerShowing(showing: boolean): void;
+  /** Whether a timer alert can show as a banner while the app is open. */
+  bannersShow(): Promise<boolean>;
+  /** Whether iOS showed the timer alert for this workout and time as a banner while the app was open. */
+  alertShownAsBanner(workoutId: string, at: number): boolean;
 };
 
 /** The daily workout reminders. Times are milliseconds since 1970. */

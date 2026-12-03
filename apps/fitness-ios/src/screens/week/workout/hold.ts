@@ -28,6 +28,9 @@ export type Hold = {
   right: number | null;
 };
 
+/** How a workout's last hold ended: the end of the whole hold, and whether it ran to it. */
+export type HoldEnd = { end: number; ranOut: boolean };
+
 export type HoldPhase =
   | { kind: "ready"; side: Side; endsAt: number }
   | { kind: "hold"; side: Side; startedAt: number; endsAt: number }

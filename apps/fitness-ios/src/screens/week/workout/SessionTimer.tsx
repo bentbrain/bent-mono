@@ -44,16 +44,23 @@ function useNow(restUntil: number | null) {
 /**
  * Elapsed session time and the rest timer. Both count from times saved
  * with the workout, so they keep counting across screens, app switches and
- * restarts. When a rest ends while the logger is open, or the app returns
- * after it ended, the iPhone gives a haptic and VoiceOver announces the
- * next set.
+ * restarts. When a rest ends while the logger is on screen, or the app
+ * returns to it after the rest ended, the iPhone gives a haptic and
+ * VoiceOver announces the next set. With the logger behind another tab,
+ * the rest's notification gives the cue instead.
  */
 export function SessionTimer({
   workout,
   error,
   onRest,
+  bannerCovers = () => false,
 }: {
   workout: Workout;
+  /**
+   * Whether a notification banner gives the cue for a rest ending at this
+   * time, so the logger doesn't give its own.
+   */
+  bannerCovers?: (at: number) => boolean;
   /** A message when the last rest change could not be saved. */
   error?: string;
   /** Saves a new rest deadline, or null to stop the rest. */
@@ -67,16 +74,20 @@ export function SessionTimer({
   const [endedDeadline, setEndedDeadline] = useState<number | null>(null);
   const next = progress.next;
   const announcement = useRef(restAnnouncement(next));
+  const covers = useRef(bannerCovers);
   useLayoutEffect(() => {
     announcement.current = restAnnouncement(next);
+    covers.current = bannerCovers;
   });
   useEffect(() => {
     if (rest > 0) runningDeadline.current = workout.restUntil;
     else if (workout.restUntil !== null && runningDeadline.current === workout.restUntil) {
       runningDeadline.current = null;
       setEndedDeadline(workout.restUntil);
-      haptic("success");
-      AccessibilityInfo.announceForAccessibility(announcement.current);
+      if (!covers.current(workout.restUntil)) {
+        haptic("success");
+        AccessibilityInfo.announceForAccessibility(announcement.current);
+      }
     }
   }, [rest, workout.restUntil]);
   const restDone = restDoneShowing(endedDeadline, workout.restUntil, now);
@@ -168,7 +179,8 @@ export function RestControls({
 }: {
   workout: Workout;
   restOverride: number | null;
-  onRest: (restUntil: number) => void;
+  /** Starts a rest ending at `restUntil`, tapped at `at`. */
+  onRest: (restUntil: number, at: number) => void;
   onRestLength: (seconds: number | null) => void;
 }) {
   const prescribedRest = suggestedRest(workout);
@@ -232,7 +244,10 @@ export function RestControls({
             icon="play.fill"
             fullWidth
             testID="start-rest"
-            onPress={() => onRest(Date.now() + restDuration * 1000)}
+            onPress={() => {
+              const at = Date.now();
+              onRest(at + restDuration * 1000, at);
+            }}
           />
           <AppText textRole="footnote" tone="muted">
             Applies to sets marked Done in this workout on this device. Rest starts when you mark a set Done.

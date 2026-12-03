@@ -7,6 +7,7 @@ import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { cn, shape } from "../../../ui/typography";
 import {
+  holdEndsAt,
   holdFinishedAt,
   holdPhase,
   holdResult,
@@ -16,7 +17,7 @@ import {
   phaseTitle,
   startHold,
 } from "./hold";
-import type { Hold, HoldPhase } from "./hold";
+import type { Hold, HoldEnd, HoldPhase } from "./hold";
 import type { SetEntry } from "./session";
 
 /*
@@ -25,6 +26,8 @@ import type { SetEntry } from "./session";
  * if it ended meanwhile. They are kept in memory only.
  */
 const holds = new Map<string, Hold>();
+/** How each workout's last hold ended, so its alert can follow that outcome. */
+const ended = new Map<string, HoldEnd>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 export const subscribeToHolds = (listener: () => void) => {
@@ -32,16 +35,35 @@ export const subscribeToHolds = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 export const workoutHold = (workoutId: string) => holds.get(workoutId) ?? null;
+export const endedHold = (workoutId: string) => ended.get(workoutId) ?? null;
 
-function storeHold(workoutId: string, hold: Hold | null) {
+/** Stores the workout's hold. Removing one notes whether it ran to its end. */
+function storeHold(workoutId: string, hold: Hold | null, ranOut = false) {
+  const previous = holds.get(workoutId);
   if (hold) holds.set(workoutId, hold);
-  else holds.delete(workoutId);
+  else {
+    holds.delete(workoutId);
+    if (previous) ended.set(workoutId, { end: holdEndsAt(previous), ranOut });
+  }
   notify();
+}
+
+/** Whether a hold removed now has run to its end. */
+const ranOutNow = (hold: Hold) => Date.now() >= holdEndsAt(hold);
+
+/**
+ * Forgets the workout's hold, for example after its set was handled on
+ * another device. It ran out if its end has passed.
+ */
+export function forgetHold(workoutId: string) {
+  const hold = holds.get(workoutId);
+  if (hold) storeHold(workoutId, null, ranOutNow(hold));
 }
 
 /** Forgets every hold, for example when the account's session ends. */
 export function clearHolds() {
   holds.clear();
+  ended.clear();
   notify();
 }
 
@@ -55,19 +77,25 @@ export function useHoldTimer({
   workout,
   record,
   onStart,
+  bannerCovers = () => false,
 }: {
   workoutId: string;
   workout: Workout;
   record: (hold: Hold, change: Partial<SetEntry>, at: number) => boolean;
   /** Called as a hold starts, for example to end a rest that is running. */
   onStart?: () => void;
+  /**
+   * Whether a notification banner gives the cue for a hold ending at this
+   * time, so the logger doesn't give its own.
+   */
+  bannerCovers?: (at: number) => boolean;
 }) {
   const hold = useSyncExternalStore(subscribeToHolds, () => workoutHold(workoutId));
-  const setHold = useCallback((next: Hold | null) => storeHold(workoutId, next), [workoutId]);
+  const setHold = useCallback((next: Hold | null, ranOut?: boolean) => storeHold(workoutId, next, ranOut), [workoutId]);
   const [now, setNow] = useState(() => Date.now());
-  const latest = useRef({ record, onStart, workout });
+  const latest = useRef({ record, onStart, workout, bannerCovers });
   useLayoutEffect(() => {
-    latest.current = { record, onStart, workout };
+    latest.current = { record, onStart, workout, bannerCovers };
   });
 
   useEffect(() => {
@@ -92,14 +120,16 @@ export function useHoldTimer({
     if (phase.kind === "done") {
       // A set handled elsewhere since the hold started keeps that result.
       if (!holdSetOpen(latest.current.workout, hold)) {
-        setHold(null);
+        setHold(null, true);
         return;
       }
       const at = holdFinishedAt(hold);
-      if (latest.current.record(hold, holdResult(hold, at) ?? {}, at)) haptic("success");
-      else haptic("error");
-      AccessibilityInfo.announceForAccessibility(phaseAnnouncement(hold, phase));
-      setHold(null);
+      const saved = latest.current.record(hold, holdResult(hold, at) ?? {}, at);
+      if (!saved || !latest.current.bannerCovers(holdEndsAt(hold))) {
+        haptic(saved ? "success" : "error");
+        AccessibilityInfo.announceForAccessibility(phaseAnnouncement(hold, phase));
+      }
+      setHold(null, true);
       return;
     }
     // A hold the logger reopens on shows its phase without a haptic.
@@ -131,16 +161,24 @@ export function useHoldTimer({
       return;
     }
     haptic("light");
-    setHold(null);
+    setHold(null, at >= holdEndsAt(hold));
   }, [hold, setHold]);
+
+  /** Ends the hold because its set was handled at `at`, which says whether it ran out. */
+  const end = useCallback(
+    (at: number) => {
+      if (hold) setHold(null, at >= holdEndsAt(hold));
+    },
+    [hold, setHold],
+  );
 
   // A hold whose set was handled elsewhere, for example on another device, ends.
   const open = hold ? holdSetOpen(workout, hold) : true;
   useEffect(() => {
-    if (hold && !open) setHold(null);
+    if (hold && !open) setHold(null, ranOutNow(hold));
   }, [hold, open, setHold]);
 
-  return { hold, phase: phase?.kind === "done" ? null : phase, now, start, stop };
+  return { hold, phase: phase?.kind === "done" ? null : phase, now, start, stop, end };
 }
 export type HoldTimer = ReturnType<typeof useHoldTimer>;
 
