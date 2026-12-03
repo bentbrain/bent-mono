@@ -13,7 +13,7 @@ import { cn } from "../utils";
  * link, so every button-shaped control matches.
  */
 export const buttonVariants = cva(
-  "bent-button inline-flex shrink-0 items-center justify-center gap-2 rounded-full border font-semibold whitespace-nowrap no-underline transition-colors select-none disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:shrink-0",
+  "bent-button inline-flex shrink-0 items-center justify-center gap-2 rounded-full border text-center font-semibold no-underline transition-colors select-none disabled:cursor-default disabled:opacity-45 data-disabled:cursor-default data-disabled:opacity-45 [&_svg]:shrink-0",
   {
     variants: {
       appearance: {

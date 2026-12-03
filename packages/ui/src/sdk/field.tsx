@@ -179,7 +179,7 @@ export function Segments({
           value={item.value}
           disabled={item.disabled}
           className={
-            "bent-segment min-h-10 flex-1 basis-0 cursor-pointer rounded-full px-3 py-2 text-[0.9375rem] font-semibold text-secondary-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground data-checked:shadow-[inset_0_0_0_1px_rgb(20_22_18/0.14)] data-disabled:cursor-default data-disabled:opacity-45 dark:data-checked:shadow-none"
+            "bent-segment min-h-10 flex-1 basis-0 cursor-pointer rounded-full px-3 py-2 text-[0.9375rem] font-semibold text-secondary-foreground transition-colors hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground data-checked:shadow-[inset_0_0_0_1.5px_var(--primary-border)] data-disabled:cursor-default data-disabled:opacity-45 dark:data-checked:shadow-none"
           }
         >
           {item.label}

@@ -162,10 +162,12 @@
     --shadow-lift: 0 8px 24px rgb(0 0 0 / 0.5);
   }
 
-  @media (min-width: 640px) {
+  /* Rem breakpoints match Tailwind's sm and lg, so the tab bar and its
+     clearance switch together at any browser font size. */
+  @media (min-width: 40rem) {
     --gutter: 24px;
   }
-  @media (min-width: 1024px) {
+  @media (min-width: 64rem) {
     --gutter: 32px;
     --header: 64px;
     --tabbar: 0px;

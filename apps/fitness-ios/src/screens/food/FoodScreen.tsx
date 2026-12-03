@@ -328,14 +328,14 @@ function Total({
       </AppText>
       {progress === null ? null : (
         <View
-          className={cn("overflow-hidden rounded-full bg-card-alt", compact ? "h-1.5" : "h-2")}
+          className={cn("overflow-hidden rounded-full bg-meter-track", compact ? "h-1.5" : "h-2")}
           accessibilityRole="progressbar"
           accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
         >
           <View
             className={cn(
               "h-full rounded-full",
-              tone === "missed" ? "bg-missed" : tone === "done" ? "bg-done" : "bg-primary",
+              tone === "missed" ? "bg-missed" : tone === "done" ? "bg-done" : "bg-meter-fill",
             )}
             style={{ width: `${progress * 100}%` }}
           />
