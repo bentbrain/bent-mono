@@ -425,7 +425,10 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     // The account's data on this iPhone is still deleted.
     expect(cleaned).toBe(true);
     expect(session.getState()).toEqual({ status: "signOutUnfinished" });
-    expect(keychain.values.get(keys.refresh)).toBe("saved");
+    // The token is overwritten, so an older build, which doesn't read the
+    // record, can't use it either; it's kept apart to revoke later.
+    expect(keychain.values.get(keys.refresh)).toBe("fitness.signed-out");
+    expect(keychain.values.get("fitness.account.revoke.v1")).toBe("saved");
     expect(await record.pending()).toBe(true);
     await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
     await settledRevocations();
@@ -449,7 +452,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(await relaunched.finishSignOut()).toBe(false);
     expect(keychain.control.attempts).toBe(attempts + 1);
     expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
-    expect(keychain.values.get(keys.refresh)).toBe("saved");
+    expect(keychain.values.get(keys.refresh)).toBe("fitness.signed-out");
   });
 
   test("a later retry deletes the sign-in, revokes it and shows the sign-in screen", async () => {
@@ -706,6 +709,42 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
     await settledRevocations();
     expect(control.revoked).toEqual([]);
+  });
+
+  test("with no saved sign-in, an unreadable record still shows the sign-in screen", async () => {
+    const { oauth } = offlineClerk();
+    const secrets = memorySecrets();
+    const record: SignOutRecord = {
+      pending: () => {
+        throw new Error("database unavailable");
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, secrets.store, Date.now, record);
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signedOut" });
+  });
+
+  test("a retry queued behind an opening restore leaves the account open", async () => {
+    const { oauth } = offlineClerk();
+    const memory = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    let reads = 0;
+    const store: SecretStore = {
+      ...memory.store,
+      get: async (key) => {
+        // Reads fail from the second restore on.
+        if (key === keys.refresh && ++reads > 2) throw new Error("The Keychain is locked.");
+        return memory.store.get(key);
+      },
+    };
+    const session = new Session(oauth, store, Date.now, memorySignOutRecord());
+    const first = session.restore();
+    const retry = session.restore();
+    await Promise.all([first, retry]);
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
   });
 
   test("a token that can't be read, deleted or recorded is still overwritten", async () => {

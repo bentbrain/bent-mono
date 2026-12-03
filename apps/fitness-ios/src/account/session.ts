@@ -79,8 +79,9 @@ type Restored =
   | { status: "signedIn"; owner: string | null; voice: string };
 
 /**
- * Written in place of the refresh token when the token can't be deleted and
- * the sign-out record can't be written either, so a relaunch never opens it.
+ * Written in place of the refresh token when the token can't be deleted, so
+ * neither a relaunch nor an older build opens the account. An older build
+ * reads it as a token, which Clerk refuses.
  */
 const signedOutToken = "fitness.signed-out";
 
@@ -88,6 +89,8 @@ const keys = {
   refresh: "fitness.account.refresh.v1",
   owner: "fitness.account.owner.v1",
   watchVoice: "fitness.account.watch-voice.v1",
+  /** A refresh token replaced by `signedOutToken`, kept to ask Clerk again to revoke it. */
+  revoke: "fitness.account.revoke.v1",
 };
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
@@ -152,9 +155,13 @@ export class Session {
    */
   async restore() {
     const generation = this.current;
-    const restored = await this.exclusive(async (): Promise<Restored> => {
+    // Retries queued while an earlier call was reading do nothing once the
+    // state has moved on from `loading`.
+    const opening = () => generation === this.current && this.state.status === "loading";
+    if (!opening()) return;
+    const restored = await this.exclusive(async (): Promise<Restored | null> => {
+      if (!opening()) return null;
       const pending = await this.signOutPending();
-      if (pending === null) return { status: "loading" };
       if (pending) {
         const { token, removed } = await this.removeSignIn();
         if (token) this.revokeLater(token);
@@ -162,13 +169,15 @@ export class Session {
       }
       const refresh = await this.secrets.get(keys.refresh).catch(() => undefined);
       if (refresh === undefined) return { status: "loading" };
+      if (!refresh || refresh === signedOutToken) return { status: "signedOut" };
+      // A saved sign-in whose sign-out record can't be read stays closed.
+      if (pending === null) return { status: "loading" };
       const owner = await this.secrets.get(keys.owner).catch(() => null);
-      if (!refresh || refresh === signedOutToken || generation !== this.current) return { status: "signedOut" };
       const voice = await this.secrets.get(keys.watchVoice).catch(() => null);
       this.stored = generation;
       return { status: "signedIn", owner, voice: voice ?? (await this.newVoiceScope()) };
     });
-    if (generation !== this.current) return;
+    if (!restored || !opening()) return;
     this.voiceScope = restored.status === "signedIn" ? restored.voice : null;
     this.set(
       restored.status === "signedIn" ? { status: "signedIn", owner: restored.owner } : { status: restored.status },
@@ -222,8 +231,8 @@ export class Session {
    * only then clears the record. Runs in the credential queue.
    */
   private async discardLeftover() {
-    const previous = await this.secrets.get(keys.refresh).catch(() => null);
-    if (previous && previous !== signedOutToken) this.revokeLater(previous);
+    const previous = await this.leftToken();
+    if (previous) this.revokeLater(previous);
     try {
       await this.secrets.remove(keys.refresh).catch(() => this.secrets.set(keys.refresh, signedOutToken));
       await attempt(() => this.signOuts.clear());
@@ -231,6 +240,7 @@ export class Session {
       throw new Error("Sign-in didn't finish. Try again.");
     }
     this.leftover = false;
+    await this.secrets.remove(keys.revoke).catch(() => undefined);
   }
 
   /** Records the account Fitness reported for the sign-in of `generation`. */
@@ -348,6 +358,12 @@ export class Session {
     return pending;
   }
 
+  /** The refresh token an unfinished sign-out left, to revoke, if it can be read. */
+  private async leftToken() {
+    const saved = await this.secrets.get(keys.refresh).catch(() => null);
+    return saved === signedOutToken ? await this.secrets.get(keys.revoke).catch(() => null) : saved;
+  }
+
   /**
    * Deletes the saved sign-in. Runs in the credential queue. The sign-out
    * record is written first and cleared only once the refresh token is gone.
@@ -356,24 +372,23 @@ export class Session {
   private async removeSignIn(): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
     // stays closed. If it can't be written, deleting the token may still work.
-    const recorded = await attempt(() => this.signOuts.set()).then(
-      () => true,
-      () => false,
-    );
-    const saved = await this.secrets.get(keys.refresh).catch(() => null);
-    const token = saved === signedOutToken ? null : saved;
+    await attempt(() => this.signOuts.set()).catch(() => undefined);
+    const token = await this.leftToken();
     try {
       await this.secrets.remove(keys.refresh);
     } catch {
       this.leftover = true;
-      // Without the record, the token is overwritten so a relaunch can't use
-      // it, even when it couldn't be read.
-      if (!recorded) await this.secrets.set(keys.refresh, signedOutToken).catch(() => undefined);
+      // The token is overwritten, even when it couldn't be read, so neither
+      // a relaunch nor an older build, which doesn't read the record, can
+      // use it. It's kept under its own key to ask Clerk again to revoke it.
+      if (token) await this.secrets.set(keys.revoke, token).catch(() => undefined);
+      await this.secrets.set(keys.refresh, signedOutToken).catch(() => undefined);
       return { token, removed: false };
     }
     this.leftover = false;
     await this.secrets.remove(keys.owner).catch(() => undefined);
     await this.secrets.remove(keys.watchVoice).catch(() => undefined);
+    await this.secrets.remove(keys.revoke).catch(() => undefined);
     // A record left after the token is gone stops nothing; the next attempt clears it.
     await attempt(() => this.signOuts.clear()).catch(() => undefined);
     return { token, removed: true };
