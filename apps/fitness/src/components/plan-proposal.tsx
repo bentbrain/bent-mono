@@ -465,6 +465,14 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
   const hasAddedRuns = schedule.weeks.some((week) =>
     week.runs.some((item) => item.alongsideLabels !== undefined),
   );
+  // Runs the plan already has beside a day's session stay alongside it.
+  const keptBeside = schedule.weeks.some(
+    (week) =>
+      week.runs.some((item) => item.additional) ||
+      week.openRuns.some((item) => item.additional),
+  )
+    ? ", and runs added beside a session stay alongside it."
+    : " so nothing doubles up.";
 
   const calendarItems = useMemo(() => {
     const map = new Map<
@@ -1021,7 +1029,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                 </strong>{" "}
                 {hasAddedRuns
                   ? "Your repeating weekly runs begin."
-                  : "your repeating weekly runs take over automatically. Dated runs above replace these on their dates so nothing doubles up."}
+                  : `your repeating weekly runs take over automatically. Dated runs above replace these on their dates${keptBeside}`}
               </p>
             ) : (
               <p className="m-0">
@@ -1030,7 +1038,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                 </strong>{" "}
                 {hasAddedRuns
                   ? "Check the notes on each dated run to see how it fits."
-                  : "dated runs above replace these on their dates so nothing doubles up."}
+                  : `dated runs above replace these on their dates${keptBeside}`}
               </p>
             )}
           </div>
