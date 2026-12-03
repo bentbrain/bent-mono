@@ -842,6 +842,15 @@ describe("daily plan status", () => {
     );
     expect(unmatchedResults(info)).toEqual([]);
     expect(unmatchedRecordedText(info, sunday, sunday)).toBeNull();
+    // View results opens History at the day's first result.
+    expect(info.resultId).toBe(info.done?.sessions?.[0]?.recordId);
+    expect(info.resultId).toBeDefined();
+    // A workout started on the rest day keeps the card that names the activity.
+    const draft = createWorkout(settings, routineA, sunday, true, []);
+    expect(dayCards(info, sunday, draft)).toEqual([info]);
+    const empty = dayInfo(settings, new Map(), sunday, sunday);
+    expect(empty.resultId).toBeUndefined();
+    expect(dayCards(empty, sunday, draft)).toEqual([]);
   });
 
   test("an Apple Health run leaves Strength B planned until the workout is finished", () => {

@@ -127,7 +127,11 @@ export function dayInfo(
           ? "missed"
           : "planned";
   const status = activeRest ? "Activity recorded" : sessionStatus[state];
-  return { plan, name, state, status, done, sessions, resultId: undefined };
+  // A rest day's results open History at the first of them.
+  const resultId: string | undefined = activeRest
+    ? done?.sessions?.[0]?.recordId
+    : undefined;
+  return { plan, name, state, status, done, sessions, resultId };
 }
 
 const sessionStatus = {
@@ -137,7 +141,11 @@ const sessionStatus = {
   planned: "Planned",
 };
 
-/** Card information for each session, including the rest card when the date is empty. */
+/**
+ * Card information for each session, including the rest card when the date
+ * is empty. A workout in progress replaces its session's card, and a rest
+ * day keeps its card while it names recorded activity.
+ */
 export function dayCards(
   info: ReturnType<typeof dayInfo>,
   day: string,
@@ -145,6 +153,7 @@ export function dayCards(
 ) {
   if (active?.kind !== "workout" || active.date !== day)
     return info.sessions.length ? info.sessions : [info];
+  if (!info.sessions.length) return info.state === "done" ? [info] : [];
   return info.sessions.filter(
     ({ plan }) =>
       plan.type !== "strength" ||
