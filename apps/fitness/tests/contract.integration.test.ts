@@ -1445,7 +1445,7 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "schema.sql replaces placeholders that took the current tables' columns once, and they still refuse earlier code",
+  "schema.sql frees the columns placeholders from earlier releases pinned, keeping their privileges, and they still refuse earlier code",
   async () => {
     const columns = async (tx: postgres.TransactionSql, view: string) =>
       (
@@ -1453,13 +1453,15 @@ test.skipIf(!configured)(
           WHERE table_schema = current_schema() AND table_name = ${view}
           ORDER BY ordinal_position`
       ).map((row) => String(row.column_name));
-    const refuser = async (tx: postgres.TransactionSql, view: string) => {
+    const reader = async (tx: postgres.TransactionSql, view: string) => {
       const [row] = await tx`
         SELECT p.oid::int AS oid, p.prorettype::regtype::text AS returns
         FROM pg_proc p
-        WHERE p.oid = to_regprocedure(${view + "_refuse()"})`;
+        WHERE p.oid = to_regprocedure(${view + "_rows()"})`;
       return row;
     };
+    const role = () =>
+      "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
     await rolledBack(async (tx) => {
       // The placeholders as main created them before this release.
       for (const base of [
@@ -1475,38 +1477,72 @@ test.skipIf(!configured)(
               CREATE VIEW ${base}_c5 AS SELECT * FROM ${base}_c5_refuse();
               CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON ${base}_c5
                 FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
-      // A role earlier code runs as, granted reads of one placeholder,
-      // a refuser closed to PUBLIC and an owner without TRIGGER on
-      // another placeholder: replacing them keeps all of it.
-      const legacy =
-        "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
+      // Roles earlier code runs as: one granted reads of a placeholder,
+      // one granted a column of another whose refuser is closed to PUBLIC,
+      // one granting reads it holds with grant option, and one with reads
+      // but no EXECUTE on the refuser. The owner lacks TRIGGER on one view.
+      const [legacy, column, grantor, grantee, extra] = [
+        role(),
+        role(),
+        role(),
+        role(),
+        role(),
+      ];
+      const schema = suiteSchema();
       await tx.unsafe(`
-            CREATE ROLE ${legacy};
-            GRANT USAGE ON SCHEMA ${suiteSchema()} TO ${legacy};
+            CREATE ROLE ${legacy}; CREATE ROLE ${column}; CREATE ROLE ${grantor};
+            CREATE ROLE ${grantee}; CREATE ROLE ${extra};
+            GRANT USAGE ON SCHEMA ${schema} TO ${legacy}, ${column}, ${grantor}, ${grantee}, ${extra};
             GRANT SELECT, INSERT ON fitness_records_c5 TO ${legacy};
             GRANT EXECUTE ON FUNCTION fitness_records_c5_refuse() TO ${legacy};
             REVOKE EXECUTE ON FUNCTION fitness_operations_c5_refuse() FROM PUBLIC;
-            REVOKE TRIGGER ON fitness_plan_proposals_c5 FROM CURRENT_USER;`);
+            GRANT SELECT (owner_id) ON fitness_operations_c5 TO ${column};
+            GRANT EXECUTE ON FUNCTION fitness_operations_c5_refuse() TO ${column};
+            GRANT SELECT ON fitness_operations_c5 TO ${extra};
+            GRANT SELECT ON fitness_plan_proposals_c5 TO ${grantor} WITH GRANT OPTION;
+            SET LOCAL ROLE ${grantor};
+            GRANT SELECT ON fitness_plan_proposals_c5 TO ${grantee};
+            RESET ROLE;
+            REVOKE TRIGGER ON fitness_plan_proposals_c5 FROM CURRENT_USER;
+            -- Default privileges granted after the placeholders were made.
+            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT EXECUTE ON FUNCTIONS TO ${extra};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO ${extra};`);
       const privileges = async () =>
         tx`
-              SELECT c.relname AS name, c.relowner::regrole::text AS owner,
-                (SELECT coalesce(array_agg(a.grantee::text || ':' || a.privilege_type || ':' || a.is_grantable ORDER BY 1), '{}')
-                  FROM aclexplode(c.relacl) a) AS acl,
-                c.relacl IS NULL AS defaults
+              SELECT c.relname AS name, c.oid::int AS oid, c.relowner::regrole::text AS owner,
+                c.relacl::text[] AS acl,
+                (SELECT array_agg(a.attname || '=' || coalesce(a.attacl::text, '') ORDER BY a.attnum)
+                  FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0) AS columns
               FROM pg_class c
               WHERE c.relnamespace = current_schema()::regnamespace
                 AND c.relname ~ '_c5$'
               UNION ALL
-              SELECT p.proname, p.proowner::regrole::text,
-                (SELECT coalesce(array_agg(a.grantee::text || ':' || a.privilege_type || ':' || a.is_grantable ORDER BY 1), '{}')
-                  FROM aclexplode(p.proacl) a),
-                p.proacl IS NULL
+              SELECT p.proname, p.oid::int, p.proowner::regrole::text, p.proacl::text[], NULL
               FROM pg_proc p
               WHERE p.pronamespace = current_schema()::regnamespace
                 AND p.proname ~ '_c5_refuse$'
               ORDER BY 1`;
+      const as = (name: string, statement: string) =>
+        outcome(
+          tx.savepoint(async (inner) => {
+            await inner.unsafe(`SET LOCAL ROLE ${name}`);
+            await inner.unsafe(statement);
+          }),
+        );
+      const access = async () => ({
+        legacy: await as(legacy, "SELECT * FROM fitness_records_c5"),
+        column: await as(column, "SELECT owner_id FROM fitness_operations_c5"),
+        extra: await as(extra, "SELECT * FROM fitness_operations_c5"),
+        grantee: await as(grantee, "SELECT * FROM fitness_plan_proposals_c5"),
+      });
       const granted = await privileges();
-      expect(granted.filter((row) => !row.defaults)).toHaveLength(4);
+      const allowed = await access();
+      expect(allowed).toEqual({
+        legacy: contractGuardState,
+        column: contractGuardState,
+        extra: "42501",
+        grantee: contractGuardState,
+      });
       expect(
         await outcome(
           tx.savepoint((inner) =>
@@ -1517,19 +1553,12 @@ test.skipIf(!configured)(
         ),
       ).toBe("2BP01");
       await applySchema(tx);
+      // The views and refusers are the same objects, with the same owners,
+      // grants, grantors and column grants, and refuse the same roles.
       expect(await privileges()).toEqual(granted);
-      // The legacy role is still refused by the placeholder, not by a
-      // missing grant.
-      expect(
-        await outcome(
-          tx.savepoint(async (inner) => {
-            await inner.unsafe(`SET LOCAL ROLE ${legacy}`);
-            await inner.unsafe("SELECT * FROM fitness_records_c5");
-          }),
-        ),
-      ).toBe(contractGuardState);
-      const replaced = await refuser(tx, "fitness_records_c5");
-      expect(replaced?.returns).toBe("record");
+      expect(await access()).toEqual(allowed);
+      const repointed = await reader(tx, "fitness_records_c5");
+      expect(repointed?.returns).toBe("record");
       expect(await columns(tx, "fitness_records_c5")).toEqual([
         "owner_id",
         "id",
@@ -1556,10 +1585,11 @@ test.skipIf(!configured)(
         "created_at",
         "decided_at",
       ]);
-      // Applying it again keeps the replacements.
+      // Applying it again changes nothing.
       await applySchema(tx);
-      expect((await refuser(tx, "fitness_records_c5"))?.oid).toBe(
-        replaced?.oid,
+      expect(await privileges()).toEqual(granted);
+      expect((await reader(tx, "fitness_records_c5"))?.oid).toBe(
+        repointed?.oid,
       );
       for (const statement of [
         "SELECT * FROM fitness_records_c5",
@@ -1571,15 +1601,21 @@ test.skipIf(!configured)(
         expect(
           await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
         ).toBe(contractGuardState);
-      expect(
-        await outcome(
-          tx.savepoint((inner) =>
-            inner.unsafe(
-              "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
-            ),
-          ),
-        ),
-      ).toBe("done");
+      for (const statement of [
+        "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+        "ALTER TABLE fitness_operations ALTER COLUMN fingerprint TYPE varchar(100)",
+        "ALTER TABLE fitness_plan_proposals RENAME COLUMN plan_details TO details",
+      ])
+        expect(
+          await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+        ).toBe("done");
+      // Revoking the grant option still takes back the grants made with it.
+      await tx.unsafe(
+        `REVOKE GRANT OPTION FOR SELECT ON fitness_plan_proposals_c5 FROM ${grantor} CASCADE`,
+      );
+      expect(await as(grantee, "SELECT * FROM fitness_plan_proposals_c5")).toBe(
+        "42501",
+      );
     });
   },
 );

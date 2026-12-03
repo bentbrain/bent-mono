@@ -454,7 +454,7 @@ async function canRaise(pool: Pool, retry: RaiseRetry = {}) {
             SELECT 1 FROM pg_proc p
             WHERE p.pronamespace = n.oid
               AND (p.proname IN ('fitness_contract_floor', 'fitness_reserve_renamed', 'fitness_refuse_renamed')
-                OR p.proname ~ '^fitness_(records|operations|plan_proposals)_c[0-9]+_refuse$')
+                OR p.proname ~ '^fitness_(records|operations|plan_proposals)_c[0-9]+_(refuse|rows)$')
               AND (NOT pg_has_role(current_user, p.proowner, 'USAGE')
                 OR NOT has_function_privilege(current_user, p.oid, 'EXECUTE'))
           ) AS granted
