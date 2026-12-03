@@ -259,7 +259,7 @@ describe("workout Live Activity", () => {
     expect(ready?.alert).toEqual({
       at: s(55),
       title: "Hold done",
-      body: "Side plank, set 1. Open the workout to record it.",
+      body: "Side plank, set 1.",
     });
     expect(activityContent("w1", w, hold, "kg", s(6))?.state).toMatchObject({
       phase: "hold",
@@ -277,7 +277,10 @@ describe("workout Live Activity", () => {
       title: "Hold right",
       timerEnd: s(55),
     });
-    expect(activityContent("w1", w, hold, "kg", s(56))?.state.phase).toBe("lift");
+    // Once it ends unrecorded, it shows "Hold done" and keeps its alert until the logger records it.
+    const done = activityContent("w1", w, hold, "kg", s(56));
+    expect(done?.state).toMatchObject({ phase: "hold", title: "Hold done", timerEnd: s(55), finalEnd: s(55) });
+    expect(done?.alert).toEqual(ready?.alert);
     // A hold held once shows its single target.
     const plank = startHold(w, 0, 0, { seconds: 30, right: null }, t0);
     if (!plank) throw new Error("No hold");

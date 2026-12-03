@@ -15,7 +15,6 @@ import { ReorganiseWeek } from "./ReorganiseWeek";
 import { WeekBoard } from "./WeekBoard";
 import { WeekTotals } from "./WeekTotals";
 import { useStartWorkout } from "./useStartWorkout";
-import { useEndFinishedActivities } from "./workout/useWorkoutActivity";
 
 /** The week planner: the chosen day's session, the week board and its totals. */
 export function WeekScreen() {
@@ -25,8 +24,6 @@ export function WeekScreen() {
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
   const [refreshing, setRefreshing] = useState(false);
-  // A workout finished or discarded elsewhere ends its Live Activity.
-  useEndFinishedActivities(sync.records, sync.loaded);
   return (
     <TabScreen
       title="Your week"

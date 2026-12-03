@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 import { useKeepAwake } from "expo-keep-awake";
 import { useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
@@ -17,13 +18,13 @@ import { setKeys, workoutRestKey } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
 import { RestControls, SessionTimer } from "./SessionTimer";
 import { applySetChange, finishChange, parseRestOverride, sessionProgress } from "./session";
-import { endWorkoutActivity, useWorkoutActivity } from "./useWorkoutActivity";
+import { endWorkoutActivity, alertQueued, useLoggerShowing, useTimerBanners } from "./useWorkoutActivity";
 import { useWorkoutInputs } from "./useWorkoutInputs";
 
 /**
  * The logger for a workout in progress: timers, every exercise and set,
- * notes, finishing and discarding. The screen stays awake while it is open,
- * and a Live Activity shows the current set and any rest or hold.
+ * notes, finishing and discarding. The screen stays awake while it is open.
+ * The account keeps the Live Activity in step with the workout.
  */
 export function WorkoutEditor({
   entry,
@@ -41,6 +42,13 @@ export function WorkoutEditor({
   onDiscard: () => void;
 }) {
   useKeepAwake("bent-fitness-workout");
+  // Behind another tab the logger stays mounted. A timer notification gives
+  // the cue at the end of a rest or hold instead of the logger only when iOS
+  // shows it as a banner and the alert for that time was added.
+  const focused = useIsFocused();
+  useLoggerShowing(focused);
+  const banners = useTimerBanners(focused);
+  const bannerCovers = (at: number) => !focused && banners && alertQueued(entry.id, at);
   const workout = entry.data;
   // Saves name the revision this editor last showed, plus its own saves
   // since. If another device changed or finished the workout first, the save
@@ -114,6 +122,7 @@ export function WorkoutEditor({
   const hold = useHoldTimer({
     workoutId: entry.id,
     workout,
+    bannerCovers,
     record: (held, change, at) =>
       inputs.commit({
         keys: setKeys(held.exerciseIndex, held.setIndex),
@@ -130,7 +139,6 @@ export function WorkoutEditor({
       if (workout.restUntil !== null && workout.restUntil > Date.now()) setRest(null);
     },
   });
-  useWorkoutActivity({ workoutId: entry.id, workout, hold: hold.hold, units: settings.units });
 
   function finish() {
     if (inputs.commit({ change: finishChange(new Date()) })) {
@@ -176,6 +184,7 @@ export function WorkoutEditor({
           workout={workout}
           error={inputs.message?.place === "timer" ? inputs.message.text : undefined}
           onRest={setRest}
+          bannerCovers={bannerCovers}
         />
       </View>
 
