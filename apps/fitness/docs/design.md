@@ -102,13 +102,14 @@ Headings follow one hierarchy on every screen. `h1`, `h2` and `h3` take the firs
 | Role          | Tailwind class       | Size                           | Weight | iPhone role  |
 | ------------- | -------------------- | ------------------------------ | ------ | ------------ |
 | Page title    | `text-page-title`    | 28 to 36px, by screen width    | 800    | `largeTitle` |
+| Hero          | `text-hero`          | 26 to 32px, by screen width    | 800    | `title`      |
 | Section title | `text-section-title` | 20px                           | 700    | `title`      |
 | Card title    | `text-card-title`    | 17px                           | 650    | `headline`   |
 | Body          | `text-body`          | 16px, line height 1.5          | 400    | `body`       |
 | Meta          | `text-meta`          | 13px                           | 500    | `label`      |
 | Eyebrow       | `text-eyebrow`       | 12px, uppercase, wide tracking | 700    | `caption`    |
 
-Meta text uses `text-muted-foreground`. Numbers that change in place use `tabular-nums`.
+Meta text uses `text-muted-foreground`. Numbers that change in place use `tabular-nums`. The hero size names the session an ink hero card leads with, such as today's workout.
 
 ## Spacing and layout
 
@@ -121,7 +122,20 @@ Spacing uses Tailwind's 4px scale. Keep to these steps:
 
 The page gutter is `px-gutter`: 16px on phones, 24px from 640px and 32px from 1024px. Page content sits in a container `max-w-page` (68rem) wide. Long text keeps to `max-w-prose`, about 65 characters.
 
-The app shell, in `src/components/app.tsx`, has an ink header with the wordmark, save status, Settings and the account menu. On phones the four main sections sit in an ink tab bar at the bottom. From 1024px they move to an ink sidebar 15rem wide (`--width-sidebar`), and the header grows from 56px to 64px. The active section is volt. The header, tab bar and page padding respect the device's safe areas. `--header` and `--tabbar` hold their heights for sticky elements.
+The app shell, in `src/components/app.tsx`, has an ink header with the text wordmark, save status, Settings and the account menu. Ket appears at most once on a screen: in the page title on signed-in screens, or in the one panel that reacts to the moment, such as the workout timer or a finished workout. On phones the four main sections sit in an ink tab bar at the bottom. From 1024px they move to an ink sidebar 15rem wide (`--width-sidebar`), and the header grows from 56px to 64px. The active section is volt. The header, tab bar and page padding respect the device's safe areas. `--header` and `--tabbar` hold their heights for sticky elements.
+
+## Screen layout
+
+Every signed-in screen follows the same frame, so skeletons and loaded screens line up:
+
+1. `Page` from `src/components/ui/page.tsx` is the screen's root. It's a grid with 32px (`gap-8`) between sections.
+2. `PageHeader` holds `PageTitle`: Ket at 68px, an optional eyebrow, the `h1` and a description, with actions beside it from 640px. A screen below another, such as a workout plan, puts a back link (`backLinkClass`) above its header.
+3. Sections follow, each a `Section` with a `SectionHeader` (`SectionTitle`, an optional description and an action at the end) and its content 12px below.
+4. From 1024px, screens with a summary use two columns: content on the left and a 20rem summary column on the right (`lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-x-8`). The header and full-width pieces span both with `lg:col-span-full`. Week puts its totals there.
+
+The lead item on a screen, such as the selected day's card on Week or the workout in progress, is an ink hero card (`Card tone="ink"`) with a volt eyebrow, the name in `text-hero`, facts as quiet chips and one volt primary button. The selected day on the week board is volt with ink text, and today's date sits in an `emphasis` circle. A screen below another, such as a workout or run plan, names its kind and date in an `emphasis` eyebrow above the title, for example "Workout plan · Fri 4 Dec 2026". A list's section title is an eyebrow (`text-eyebrow`, uppercase). Cards and grouped lists keep a hairline border in light and dark. Other cards use the default tone. Rows of like items, such as a routine's exercises, sit in one `ItemGroup` card with a line between rows rather than a card each. Figures use `StatLabel`, `StatValue` and `StatFigure` in a `<dl>`.
+
+A skeleton for a screen uses the same frame: a `PageHeader` placeholder, then one `Skeleton` per section with that section's height, in the same columns.
 
 ## Components
 
@@ -136,7 +150,9 @@ The parts available now:
 
 - **Button appearances.** `Button` takes `appearance` (`primary`, `outline`, `ghost`, `ink`) and `size` (`default`, `sm`, `icon`). Use `buttonVariants()` on other UI SDK parts that look like buttons, such as a dialog's close part or a link. Keep one volt primary button in view at a time, for the screen's main action.
 - **Field looks.** `controlClass`, `selectTriggerClass`, `selectContentClass` and `selectItemClass` from `@bent/ui/sdk/field` style menu triggers and popups to match the fields.
-- **Presentation.** `src/components/ui` holds `Card` (with `tone="ink"` for hero panels and `tone="accent"` for tinted ones), `Badge`, `Alert`, `Skeleton`, and `Separator`, which wraps UI SDK's separator.
+- **Presentation.** `src/components/ui` holds `Card` (with `tone="ink"` for hero panels and `tone="accent"` for tinted ones, and `as` for its element), `Badge`, `Alert`, `Skeleton`, `Separator` (which wraps UI SDK's separator), `Page` and its header parts, `Section`, `ItemGroup` and `Item`, `Empty`, the `Stat` parts, `ProgressBar` and the `Sheet` parts, which style a UI SDK dialog as a sheet from the bottom on phones and centred from 640px.
+- **Ink surfaces.** Inside an ink card, `onInk` from `src/components/ui/tone.ts` turns outline buttons, meta text and chips light. `textLinkVariants` links turn volt there.
+- **Bars.** `ProgressBar` is a decorative bar for a fraction the text beside it already states: volt on the ink `meter-track`, with a lighter track inside an ink card. Use `Meter` when the bar is the only place a value shows.
 - **Icons** are the line icons in `src/components/icons.tsx`.
 
 ## Loading

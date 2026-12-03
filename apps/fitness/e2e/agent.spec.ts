@@ -1345,7 +1345,7 @@ test("an agent sees why an incomplete or stale correction cannot save", async ({
     await other.getByLabel(reason).fill("Saved from the other tab");
     await other.getByRole("button", { name: "Save correction" }).click();
     await expect(other.locator(".sync-state")).toHaveText("Saved");
-    await expect(page.locator(".edit-conflict")).toContainText(
+    await expect(page.locator("[data-slot=edit-conflict]")).toContainText(
       "Saved from the other tab",
     );
     await expect(

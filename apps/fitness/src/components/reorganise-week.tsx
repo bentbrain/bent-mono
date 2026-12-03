@@ -24,13 +24,21 @@ import type { WeekSlot } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
 import { ConfirmButton } from "./confirm";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogTitle,
-} from "@ui-sdk/react/dialog";
+import { Dialog } from "@ui-sdk/react/dialog";
 import { editStatus, seenTarget } from "./record-edit";
+import {
+  SheetBackdrop,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  sheetCloseClass,
+} from "./ui/sheet";
+import { textLinkVariants } from "./ui/text-link";
+
+/** The week board's quiet pill actions. */
+const pillClass =
+  "inline-flex min-h-9 items-center rounded-full px-3 text-meta font-semibold transition-colors disabled:opacity-40";
 
 /** The plan and week the sheet opened with. A save always targets this week. */
 type Origin = { settings: Settings; revision: number; days: string[] };
@@ -82,10 +90,13 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
     ? reorderPreview(origin.settings, origin.days, order)
     : "";
   return (
-    <div className="reorganise-week">
+    <div className="flex flex-wrap items-center gap-1">
       <Button
         ref={opener}
-        className="text-link"
+        className={cn(
+          pillClass,
+          "bg-accent text-accent-foreground hover:not-disabled:bg-accent-border",
+        )}
         disabled={!canReorganise(settings, movable)}
         onClick={() => {
           const latest = sync.latest(settingsId);
@@ -106,7 +117,10 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         Reorganise week
       </Button>
       <ConfirmButton
-        className="text-link"
+        className={cn(
+          pillClass,
+          "text-secondary-foreground hover:not-disabled:bg-muted",
+        )}
         disabled={!canResetWeek(settings, days, sync.records)}
         question={{
           title: "Reset this week?",
@@ -138,7 +152,12 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
       >
         Reset week to repeating plan
       </ConfirmButton>
-      <p role="status">{notice}</p>
+      <p
+        role="status"
+        className="m-0 basis-full text-meta text-done-soft-foreground empty:basis-0"
+      >
+        {notice}
+      </p>
       <Dialog
         open={open}
         // A press outside keeps the arrangement; Close and Escape end it.
@@ -155,25 +174,24 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
           else close();
         }}
       >
-        <DialogBackdrop className="sheet-backdrop" />
-        <DialogContent
-          className="sheet"
+        <SheetBackdrop />
+        <SheetContent
           // The sheet renders outside the screen, so it carries its own privacy marks.
           data-feedback-private
           data-feedback-redact
           finalFocus={() => opener.current}
         >
-          <div className="sheet-body">
-            <div className="sheet-head">
-              <DialogTitle>Reorganise week</DialogTitle>
-              <Button
-                className="icon-button"
-                aria-label="Close reorganisation"
-                onClick={close}
-              >
-                <Icon name="close" />
-              </Button>
-            </div>
+          <SheetHeader>
+            <SheetTitle>Reorganise week</SheetTitle>
+            <Button
+              className={sheetCloseClass}
+              aria-label="Close reorganisation"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </Button>
+          </SheetHeader>
+          <SheetBody>
             {origin && (
               <WeekOrder
                 slots={weekSlots(
@@ -202,11 +220,12 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
                 }}
               />
             )}
-            <p className="visually-hidden" aria-live="polite">
+            <p className="sr-only" aria-live="polite">
               {announcement}
             </p>
             <form
-              className="reorganise-actions"
+              data-slot="reorganise-actions"
+              className="grid gap-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!origin || dragActive) return;
@@ -233,8 +252,19 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
                   );
               }}
             >
-              {error && <p role="alert">{error}</p>}
-              <p className="move-preview" aria-live="polite">
+              {error && (
+                <p
+                  role="alert"
+                  className="m-0 font-semibold text-missed-soft-foreground"
+                >
+                  {error}
+                </p>
+              )}
+              <p
+                data-slot="move-preview"
+                className="m-0 rounded-md bg-accent px-3.5 py-3 text-[0.9375rem] text-accent-foreground"
+                aria-live="polite"
+              >
                 {preview || "No changes yet."}
               </p>
               <Button
@@ -246,12 +276,13 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
               </Button>
             </form>
             <Button
+              className={textLinkVariants({ kind: "standalone" })}
               render={<Link to="/schedule" search={{}} onClick={close} />}
             >
               Edit the repeating schedule →
             </Button>
-          </div>
-        </DialogContent>
+          </SheetBody>
+        </SheetContent>
       </Dialog>
     </div>
   );
@@ -464,7 +495,8 @@ function WeekOrder({
     const active = drag.current;
     if (active?.pointer !== event.pointerId) return;
     drag.current = undefined;
-    const sheet = list.current?.closest(".sheet");
+    // UI SDK names the sheet's panel `dialog-content`.
+    const sheet = list.current?.closest('[data-slot="dialog-content"]');
     const under = document.elementFromPoint(event.clientX, event.clientY);
     // The backdrop is outside the sheet.
     const dropped =
@@ -488,15 +520,22 @@ function WeekOrder({
 
   const pickedSlot = slots.find((slot) => slot.source === picked);
   return (
-    <section className="week-order" aria-labelledby="week-order-title">
-      <h3 id="week-order-title" className="section-label">
+    <section
+      data-slot="week-order"
+      className="grid gap-2"
+      aria-labelledby="week-order-title"
+    >
+      <h3 id="week-order-title" className="m-0 text-card-title">
         {title}
       </h3>
       <ol
         ref={list}
         // Rows move during a drag; the sheet's scroll follows the pointer,
         // not the row the browser would otherwise keep in place.
-        className={cn("[overflow-anchor:none]", dragging && "is-dragging")}
+        className={cn(
+          "m-0 grid list-none auto-rows-fr grid-cols-1 overflow-hidden rounded-md border border-border bg-card p-0 [overflow-anchor:none]",
+          dragging && "cursor-grabbing select-none",
+        )}
         onPointerMove={pointerMove}
         onPointerUp={pointerEnd}
         onPointerCancel={pointerEnd}
@@ -508,25 +547,27 @@ function WeekOrder({
         {slots.map((slot, index) => (
           <li
             key={slot.source}
-            className={[
-              slot.locked && "is-locked",
-              (dragging ?? picked) === slot.source && "is-lifted",
-            ]
-              .filter(Boolean)
-              .join(" ")}
+            data-locked={slot.locked || undefined}
+            data-lifted={(dragging ?? picked) === slot.source || undefined}
+            className="group flex min-h-13 items-center gap-3 border-t border-transparent bg-card py-0 pr-1 pl-3.5 not-first:border-border data-lifted:relative data-lifted:rounded-sm data-lifted:bg-accent data-lifted:shadow-lift"
           >
-            <span className="week-order-day">{rowDay(slot.day)}</span>
-            <span className="week-order-session">
+            <span className="min-w-15 text-sm font-semibold text-muted-foreground tabular-nums">
+              {rowDay(slot.day)}
+            </span>
+            <span
+              data-slot="week-order-session"
+              className="min-w-0 flex-1 text-foreground wrap-anywhere group-data-locked:text-muted-foreground"
+            >
               {slot.session}
-              {slot.locked && <span className="visually-hidden">, fixed</span>}
+              {slot.locked && <span className="sr-only">, fixed</span>}
             </span>
             {slot.locked ? (
-              <span className="week-order-lock">
+              <span className="grid size-11 flex-none place-items-center text-muted-foreground">
                 <Icon name="lock" size={16} />
               </span>
             ) : (
               <Button
-                className="week-order-handle"
+                className="grid size-11 flex-none cursor-grab touch-none place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:-outline-offset-2"
                 ref={(element: HTMLButtonElement | null) => {
                   if (element) handles.current.set(slot.source, element);
                   else handles.current.delete(slot.source);
@@ -564,7 +605,10 @@ function WeekOrder({
           </li>
         ))}
       </ol>
-      <p id="week-order-help" className="week-order-help">
+      <p
+        id="week-order-help"
+        className="m-0 px-1 text-meta text-muted-foreground"
+      >
         Drag a session by its handle to another day. You can also select a
         handle and then the handle of the day to move it to, or use the up and
         down arrow keys. The sessions in between shift to make room. Past days
