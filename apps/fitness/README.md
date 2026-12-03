@@ -31,7 +31,7 @@ bun run dev
 
 [`.env.example`](.env.example) lists every setting. Invitation-only access uses `FITNESS_ALLOWED_EMAILS` to match each account's verified primary email. With `FITNESS_PUBLIC_SIGNUP=enabled`, any Clerk account with a verified primary email can use Fitness. Keep development and production databases and Clerk applications separate.
 
-Shared schemas, domain rules and exercise guides live in `@bent/fitness-contracts`, which the iPhone app also uses. Every control is a [UI SDK](https://ui-sdk.dev) part, from the `@bent/ui/sdk/*` entries or `@ui-sdk/react`, so browser agents can see and use it. `bun run lint` refuses raw `button`, `input`, `select`, `textarea`, `details`, `summary`, `dialog`, `progress` and `meter` elements and Base UI imports under `src`, and names the part to use instead. `e2e/agent.spec.ts` checks that every control on each screen is named and that an agent's step reaches it by its name, or by its region and name, such as `Main navigation > Week`. Give a new control a name whose words don't appear in another control's name on the same screen, or put it in a named `PageRegion`. Any user-visible change needs the matching change in the iPhone app; see `.agents/skills/fitness-platform-parity`.
+Shared schemas, domain rules and exercise guides live in `@bent/fitness-contracts`, which the iPhone app also uses. Every control is a [UI SDK](https://ui-sdk.dev) part, from the `@bent/ui/sdk/*` entries or `@ui-sdk/react`, so browser agents can see and use it. `bun run lint` refuses raw `button`, `input`, `select`, `textarea`, `details`, `summary`, `dialog`, `progress` and `meter` elements and Base UI or Radix imports under `src`, and names the part to use instead. `e2e/agent.spec.ts` checks that every control on each screen is named and that an agent's step reaches it by its name, or by its region and name, such as `Main navigation > Week`. Give a new control a name whose words don't appear in another control's name on the same screen, or put it in a named `PageRegion`. Any user-visible change needs the matching change in the iPhone app; see `.agents/skills/fitness-platform-parity`.
 
 ## iPhone beta
 
@@ -55,6 +55,7 @@ Or send the assistant to `https://fitness.bent.build/llms.txt`, which explains h
 
 ## Reference
 
+- [docs/design.md](docs/design.md): the Chalk & Volt palette, light and dark mode, type and spacing scales, and which components to use. The iPhone app shares it.
 - [docs/assistants.md](docs/assistants.md): the MCP server, scopes, Clerk setup, plan proposals and browser agents.
 - [docs/app-api.md](docs/app-api.md): `/api/app`, which the iPhone app uses.
 - [docs/apple-health.md](docs/apple-health.md): Health import, device keys, enrolling iPhones and the Apple Shortcut.

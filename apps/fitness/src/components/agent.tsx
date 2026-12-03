@@ -20,6 +20,7 @@ import {
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
 import { useRouterState } from "@tanstack/react-router";
+import { buttonVariants } from "@bent/ui/sdk/button";
 import { approvalWords, withoutTargets } from "./confirm";
 import type { Sync } from "../sync";
 
@@ -445,11 +446,13 @@ export function AgentBridge({
               {state.payload?.action}
             </AlertDialogDescription>
             <div className="agent-confirm-actions">
-              <AlertDialogClose className="bent-button bent-button--outline">
+              <AlertDialogClose
+                className={buttonVariants({ appearance: "outline" })}
+              >
                 Not now
               </AlertDialogClose>
               <AlertDialogClose
-                className="bent-button bent-button--primary"
+                className={buttonVariants({ appearance: "primary" })}
                 value="confirm"
               >
                 Allow

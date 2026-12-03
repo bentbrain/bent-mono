@@ -31,7 +31,7 @@ export function Disclosure({
 }: DisclosureProps) {
   return (
     <Collapsible {...props} className={cn("bent-disclosure", className)}>
-      <CollapsibleTrigger className="bent-disclosure-trigger">
+      <CollapsibleTrigger className="bent-disclosure-trigger flex min-h-11 w-full cursor-pointer items-center gap-2 py-2.5 text-start font-semibold text-inherit before:flex-none before:border-y-[5px] before:border-l-8 before:border-y-transparent before:border-l-current before:transition-transform before:content-[''] data-open:before:rotate-90">
         {summary}
       </CollapsibleTrigger>
       <CollapsiblePanel className="bent-disclosure-panel" hiddenUntilFound>

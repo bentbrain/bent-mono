@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { cn } from "@bent/ui/utils";
+import { useAppearance, useThemePreference } from "../theme";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
 import type {
   KetAppearance,
@@ -29,29 +31,51 @@ const assets: Record<KetAppearance, Record<KetExpression, string>> = {
   },
 };
 
-/** Decorative artwork. The surrounding labels carry the state and action. */
+/**
+ * Decorative artwork. The surrounding labels carry the state and action.
+ * Ket follows the page's light or dark appearance unless `appearance` sets
+ * one, as on the ink header.
+ */
 export function Ket({
   expression = "default",
   size = 28,
   motion = false,
   continuous = false,
-  appearance = "light",
+  appearance: fixed,
+  className,
 }: {
   expression?: KetExpression;
   size?: number;
   motion?: boolean;
   continuous?: boolean;
   appearance?: KetAppearance;
+  className?: string;
 }) {
-  const image = (
+  const theme = useThemePreference();
+  const shown = useAppearance();
+  const set = fixed ?? (theme === "system" ? undefined : theme);
+  const appearance = set ?? shown;
+  const img = (
     <img
-      className="ket"
+      className={cn("ket inline-block flex-none align-middle", className)}
       data-ket={expression}
-      src={assets[appearance][expression]}
+      src={assets[set ?? "light"][expression]}
       width={size}
       height={size}
       alt=""
     />
+  );
+  // Following the device, the browser picks the artwork before the page runs.
+  const image = set ? (
+    img
+  ) : (
+    <picture className="contents">
+      <source
+        media="(prefers-color-scheme: dark)"
+        srcSet={assets.dark[expression]}
+      />
+      {img}
+    </picture>
   );
   return motion ? (
     <LiveKet
@@ -169,7 +193,10 @@ function LiveKet({
   }, [expression, continuous, appearance]);
 
   return (
-    <span className="ket-live" style={{ width: size, height: size }}>
+    <span
+      className="ket-live relative inline-flex flex-none [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:size-full [&>canvas]:touch-pan-y"
+      style={{ width: size, height: size }}
+    >
       <span hidden={ready}>{children}</span>
       <canvas
         ref={canvas}

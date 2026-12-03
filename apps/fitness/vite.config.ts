@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
 import type { Plugin } from "vite";
 
@@ -40,6 +41,7 @@ export default defineConfig({
     }),
     nitro(),
     react(),
+    tailwindcss(),
     serverOnlyModules(),
   ],
   server: { port: 3025 },

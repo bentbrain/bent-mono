@@ -3,7 +3,7 @@ import SwiftUI
 import WatchKit
 
 private let watchAccent = Color(red: 0.784, green: 0.961, blue: 0.231)
-private let watchPrimaryInk = Color(red: 0.067, green: 0.075, blue: 0.055)
+private let watchPrimaryInk = Color(red: 0.078, green: 0.086, blue: 0.071)
 
 @main
 struct FitnessWatchApp: App {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useLocation } from "@tanstack/react-router";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import { TextField } from "./fields";
 import {
   correctionReplacement,
@@ -231,7 +231,7 @@ export function History() {
               {record.data.notes && <p>{record.data.notes}</p>}
               <div className="row history-actions">
                 <Button
-                  className="bent-button bent-button--outline"
+                  className={buttonVariants({ appearance: "outline" })}
                   render={
                     <Link
                       to="/run"
