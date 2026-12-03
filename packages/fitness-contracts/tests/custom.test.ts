@@ -259,6 +259,38 @@ describe("catalogue links", () => {
     expect(catalogueMatch({ ...goblet, side: true })).toBeUndefined();
     expect(catalogueMatch(highRow)).toBeUndefined();
   });
+  test("common names match the dumbbell entry for dumbbells and the barbell entry for a barbell", () => {
+    const dumbbells = {
+      equipment: ["dumbbells" as const, "flat-bench" as const],
+      mode: "reps" as const,
+      side: false,
+      load: "dumbbell" as const,
+    };
+    const barbell = {
+      ...dumbbells,
+      equipment: [
+        "barbell" as const,
+        "flat-bench" as const,
+        "squat-rack" as const,
+      ],
+      load: "barbell" as const,
+    };
+    for (const [name, dumbbell] of [
+      ["Romanian deadlift", "rdl"],
+      ["RDL", "rdl"],
+      ["Bench press", "bench"],
+    ] as const) {
+      expect(catalogueMatch({ ...dumbbells, name })?.id).toBe(dumbbell);
+      expect(catalogueMatch({ ...barbell, name })?.load).toBe("barbell");
+    }
+    expect(
+      catalogueMatch({
+        ...dumbbells,
+        name: "Shoulder press",
+        equipment: ["dumbbells", "adjustable-bench"],
+      })?.id,
+    ).toBe("press");
+  });
   test("a leg press by its general name doesn't match the seated machine", () => {
     // A 45-degree sled leg press uses the same equipment type and load.
     const sled = {

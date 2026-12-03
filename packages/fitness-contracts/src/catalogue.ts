@@ -160,7 +160,7 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "bench",
     name: "Flat dumbbell bench press",
-    aliases: ["Dumbbell bench press", "Flat dumbbell press"],
+    aliases: ["Dumbbell bench press", "Flat dumbbell press", "Bench press"],
     equipment: ["dumbbells", "flat-bench"],
     load: "dumbbell",
     pattern: "horizontal-push",
@@ -191,7 +191,12 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "rdl",
     name: "Dumbbell Romanian deadlift",
-    aliases: ["Romanian deadlift with dumbbells", "Dumbbell RDL"],
+    aliases: [
+      "Romanian deadlift with dumbbells",
+      "Dumbbell RDL",
+      "Romanian deadlift",
+      "RDL",
+    ],
     equipment: ["dumbbells"],
     load: "dumbbell",
     pattern: "hinge",
@@ -260,7 +265,11 @@ export const catalogue: CatalogueExercise[] = [
   entry({
     id: "press",
     name: "Seated dumbbell shoulder press",
-    aliases: ["Seated dumbbell press"],
+    aliases: [
+      "Seated dumbbell press",
+      "Dumbbell shoulder press",
+      "Shoulder press",
+    ],
     equipment: ["dumbbells", "adjustable-bench"],
     load: "dumbbell",
     pattern: "vertical-push",
