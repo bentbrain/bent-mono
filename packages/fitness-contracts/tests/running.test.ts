@@ -269,6 +269,13 @@ test("the planned halfway distance can be set for a mixed run or inferred for di
   expect(parseRunPlan(draft.name, draft.steps, "5.0004").error).toContain(
     "three decimal",
   );
+  // Decimal keypads in many regions type a comma.
+  expect(
+    parseRunPlan(draft.name, draft.steps, "5,5").run?.distanceGoalMetres,
+  ).toBe(5500);
+  expect(
+    parseRunPlan(draft.name, draft.steps, ".5").run?.distanceGoalMetres,
+  ).toBe(500);
   const distanceOnly = {
     ...intervals,
     steps: intervals.steps.filter((step) => step.metric === "distance"),
@@ -587,6 +594,41 @@ test("runTimeline compresses 2-rep intervals and preserves exact metre and short
   expect(timeline.segments[1]?.repeatLabel).toBe("Rep 1 of 2");
   expect(timeline.segments[2]?.repeatLabel).toBe("After rep 1");
   expect(timeline.segments[3]?.repeatLabel).toBe("Rep 2 of 2");
+
+  // An easier step around a harder one is a warm-up and cool-down.
+  const sandwich = runTimeline(
+    structuredRunSchema.parse({
+      name: "Tempo",
+      steps: [
+        { name: "Easy", metric: "distance", target: 1000 },
+        { name: "Tempo", metric: "distance", target: 3000 },
+        { name: "Easy", metric: "distance", target: 1000 },
+      ],
+    }),
+  );
+  expect(sandwich.formula).toBe("Easy 1 km → Tempo 3 km → Easy 1 km");
+  expect(sandwich.segments.map((segment) => segment.repeatLabel)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+
+  // Two hill repeats with a jog back between them keep their rep labels.
+  const hills = runTimeline(
+    structuredRunSchema.parse({
+      name: "Hills",
+      steps: [
+        { name: "Hill", metric: "distance", target: 400 },
+        { name: "Jog back", metric: "time", target: 120 },
+        { name: "Hill", metric: "distance", target: 400 },
+      ],
+    }),
+  );
+  expect(hills.segments.map((segment) => segment.repeatLabel)).toEqual([
+    "Rep 1 of 2",
+    "After rep 1",
+    "Rep 2 of 2",
+  ]);
 
   const exactMetres = structuredRunSchema.parse({
     name: "Exact targets",

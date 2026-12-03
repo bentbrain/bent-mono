@@ -237,10 +237,7 @@ export function parseRunPlan(
     parsed.push(result.data);
   }
   const km = distance.trim();
-  const distanceGoalMetres =
-    km && /^\d+(?:\.\d{1,3})?$/.test(km)
-      ? Math.round(Number(km) * 1000)
-      : undefined;
+  const distanceGoalMetres = distanceMetres(km);
   if (
     km &&
     !structuredRunSchema.shape.distanceGoalMetres
@@ -367,6 +364,17 @@ function classifyRunStepZone(
     return "recovery";
   }
   return "other";
+}
+
+/**
+ * Metres in a typed kilometre distance with up to three decimal places.
+ * A comma works as the decimal mark, as decimal keypads type it.
+ */
+function distanceMetres(km: string) {
+  const value = km.replace(",", ".");
+  return /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(value)
+    ? Math.round(Number(value) * 1000)
+    : undefined;
 }
 
 function sameRunStep(a: RunStep, b: RunStep) {
@@ -507,12 +515,16 @@ function compressRunSteps(steps: readonly RunStep[]): CompressedBlock[] {
       }
 
       // Common interval pattern: N × A separated by (N - 1) × B (no trailing B),
-      // including N = 2 (A → B → A) when A and B differ.
+      // including N = 2 (A → B → A) unless A is easier than B. An easier A
+      // around a harder B is a warm-up, main block and cool-down.
       const trailingPrimary =
         len === 2 &&
         !sameRunStep(pattern[0]!, pattern[1]!) &&
         i + count * 2 < steps.length &&
-        sameRunStep(pattern[0]!, steps[i + count * 2]!);
+        sameRunStep(pattern[0]!, steps[i + count * 2]!) &&
+        (count > 1 ||
+          zoneIntensity[classifyRunStepZone(pattern[0]!, steps)] >=
+            zoneIntensity[classifyRunStepZone(pattern[1]!, steps)]);
       if (trailingPrimary) {
         const totalReps = count + 1;
         const consumed = count * 2 + 1;
@@ -746,11 +758,7 @@ export function runTimelineFromDraft(
     }
   }
   if (!valid.length) return null;
-  const km = distance.trim();
-  const parsedDist =
-    km && /^\d+(?:\.\d{1,3})?$/.test(km)
-      ? Math.round(Number(km) * 1000)
-      : undefined;
+  const parsedDist = distanceMetres(distance.trim());
   const distanceGoalMetres =
     parsedDist !== undefined && parsedDist > 0 && parsedDist <= 500000
       ? parsedDist
