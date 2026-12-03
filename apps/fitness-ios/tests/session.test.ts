@@ -427,7 +427,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(session.getState()).toEqual({ status: "signOutUnfinished" });
     // The token is overwritten, so an older build, which doesn't read the
     // record, can't use it either; it's kept apart to revoke later.
-    expect(keychain.values.get(keys.refresh)).toBe("fitness.signed-out");
+    expect(keychain.values.get(keys.refresh)).toBe("");
     expect(keychain.values.get("fitness.account.revoke.v1")).toBe("saved");
     expect(await record.pending()).toBe(true);
     await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
@@ -452,7 +452,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(await relaunched.finishSignOut()).toBe(false);
     expect(keychain.control.attempts).toBe(attempts + 1);
     expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
-    expect(keychain.values.get(keys.refresh)).toBe("fitness.signed-out");
+    expect(keychain.values.get(keys.refresh)).toBe("");
   });
 
   test("a later retry deletes the sign-in, revokes it and shows the sign-in screen", async () => {
@@ -477,6 +477,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
       status: "signedOut",
       message: expect.stringContaining("could not be removed"),
     });
+    // The copy kept to revoke goes once Clerk confirms.
+    await settledRevocations();
     expect(keychain.values.size).toBe(0);
     expect(await record.pending()).toBe(false);
     await settledRevocations();
@@ -530,6 +532,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     const relaunched = new Session(oauth, keychain.store, Date.now, record);
     await relaunched.restore();
     expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    // The copy kept to revoke goes once Clerk confirms.
+    await settledRevocations();
     expect(keychain.values.size).toBe(0);
     await settledRevocations();
     expect(control.revoked).toEqual(["saved"]);
@@ -553,7 +557,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     keychain.control.failing = false;
     expect(await session.finishSignOut()).toBe(true);
     expect(session.getState()).toEqual({ status: "signedOut" });
-    expect(keychain.values.size).toBe(0);
+    // Clerk can't be reached, so only the copy kept to revoke stays.
+    expect([...keychain.values.keys()]).toEqual(["fitness.account.revoke.v1"]);
   });
 
   test("a relaunch stays closed when neither the record nor the deletion can be written", async () => {
@@ -573,7 +578,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(control.refreshed).toEqual([]);
     keychain.control.failing = false;
     expect(await relaunched.finishSignOut()).toBe(true);
-    expect(keychain.values.size).toBe(0);
+    // Clerk can't be reached, so only the copy kept to revoke stays.
+    expect([...keychain.values.keys()]).toEqual(["fitness.account.revoke.v1"]);
   });
 
   test("a record that can be read on a second try opens the account", async () => {
@@ -709,6 +715,74 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
     await settledRevocations();
     expect(control.revoked).toEqual([]);
+  });
+
+  test("an older build reads the overwritten sign-in as signed out, offline too", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    await new Session(oauth, keychain.store, Date.now, memorySignOutRecord()).signOut();
+    // Older builds open the account for any nonempty refresh token, before contacting Clerk.
+    const olderBuildOpens = (token: string | undefined) => Boolean(token);
+    expect(olderBuildOpens(keychain.values.get(keys.refresh))).toBe(false);
+    expect(control.refreshed).toEqual([]);
+  });
+
+  test("a Keychain that won't keep an empty value gets a token Clerk refuses", async () => {
+    const { oauth } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved" });
+    const store: SecretStore = {
+      ...keychain.store,
+      set: async (key, value) => {
+        if (value === "") throw new Error("The Keychain refused an empty item.");
+        return keychain.store.set(key, value);
+      },
+    };
+    const record = memorySignOutRecord();
+    await new Session(oauth, store, Date.now, record).signOut();
+    expect(keychain.values.get(keys.refresh)).toBe("fitness.signed-out");
+    const relaunched = new Session(oauth, store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+  });
+
+  test("a retry stopped before Clerk confirmed still revokes the kept token at the next launch", async () => {
+    const { oauth, control } = offlineClerk();
+    // The overwritten token was deleted, and the app stopped before Clerk answered.
+    const secrets = memorySecrets({ "fitness.account.revoke.v1": "saved" });
+    const record = memorySignOutRecord();
+    await record.set();
+    control.online = true;
+    const relaunched = new Session(oauth, secrets.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    await settledRevocations();
+    expect(control.revoked).toEqual(["saved"]);
+    expect(secrets.values.size).toBe(0);
+  });
+
+  test("an overwritten token found at launch is deleted even when the record can't be read", async () => {
+    const { oauth } = offlineClerk();
+    const memory = memorySecrets({ [keys.refresh]: "" });
+    let reads = 0;
+    const store: SecretStore = {
+      ...memory.store,
+      get: async (key) => {
+        // The first Keychain read fails.
+        if (key === keys.refresh && ++reads === 1) throw new Error("The Keychain is busy.");
+        return memory.store.get(key);
+      },
+    };
+    const record: SignOutRecord = {
+      pending: () => {
+        throw new Error("database unavailable");
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, store, Date.now, record);
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    expect(memory.values.has(keys.refresh)).toBe(false);
   });
 
   test("with no saved sign-in, an unreadable record still shows the sign-in screen", async () => {
