@@ -55,7 +55,7 @@ const accessNames = ["read", "write", "targets", "plan"] as const;
  * releases kept them, so a request one grant saved is never repeated by
  * another grant or by an earlier release.
  */
-export function oauthConnection(clientId: string, access: AgentAccess) {
+export function grantConnection(clientId: string, access: AgentAccess) {
   const granted = accessNames.filter((name) => access[name]);
   return {
     connectionId: `oauth_access:${JSON.stringify([clientId, granted])}`,
@@ -441,7 +441,7 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
   const connection: AgentConnection = {
     ...access,
     ...(bearer.tokenType === "oauth_token"
-      ? oauthConnection(id, access)
+      ? grantConnection(id, access)
       : { connectionId: `api_key:${id}` }),
   };
   return { owner, access: connection };

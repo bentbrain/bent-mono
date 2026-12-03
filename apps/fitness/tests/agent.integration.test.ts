@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { database } from "../src/server/db";
-import { agentAccess, oauthConnection } from "../src/server/auth";
+import { agentAccess, grantConnection } from "../src/server/auth";
 import type { AgentAccess, AgentConnection } from "../src/server/auth";
 import { createFitnessMcpServer, instructions } from "../src/server/mcp";
 import { advertisedScopes } from "../src/server/mcp-http";
@@ -2244,8 +2244,8 @@ function connectionReceipt(connectionId: string, requestId: string) {
 
 test("an OAuth connection is its application with the access it was granted", () => {
   const writeOnly = { read: false, write: true, targets: false, plan: false };
-  const both = oauthConnection("client_identity", full);
-  const writer = oauthConnection("client_identity", writeOnly);
+  const both = grantConnection("client_identity", full);
+  const writer = grantConnection("client_identity", writeOnly);
   expect(both).toEqual({
     connectionId: 'oauth_access:["client_identity",["read","write","targets"]]',
     requestScope: "oauth_token:client_identity",
@@ -2254,14 +2254,14 @@ test("an OAuth connection is its application with the access it was granted", ()
     'oauth_access:["client_identity",["write"]]',
   );
   expect(writer.requestScope).toBe(both.requestScope);
-  expect(oauthConnection("client_identity", writeOnly)).toEqual(writer);
+  expect(grantConnection("client_identity", writeOnly)).toEqual(writer);
   // No client ID names another client's connection, or one an earlier
   // release named oauth_token:<client ID>.
   const url = "https://client.example/metadata";
-  expect(oauthConnection(url, writeOnly).connectionId).not.toBe(
-    oauthConnection(`${url}:write`, writeOnly).connectionId,
+  expect(grantConnection(url, writeOnly).connectionId).not.toBe(
+    grantConnection(`${url}:write`, writeOnly).connectionId,
   );
-  expect(oauthConnection(url, writeOnly).connectionId).not.toMatch(
+  expect(grantConnection(url, writeOnly).connectionId).not.toMatch(
     /^oauth_token:/,
   );
 });
@@ -2272,11 +2272,11 @@ test.skipIf(!configured)(
     const writeOnly = { read: false, write: true, targets: false, plan: false };
     const readWrite = await connect(identityOwner, {
       ...full,
-      ...oauthConnection("client_identity", full),
+      ...grantConnection("client_identity", full),
     });
     const writer = await connect(identityOwner, {
       ...writeOnly,
-      ...oauthConnection("client_identity", writeOnly),
+      ...grantConnection("client_identity", writeOnly),
     });
     const receipt = z.object({ added: z.array(entry) });
     const date = addDays(today, -1);
@@ -2314,7 +2314,7 @@ test.skipIf(!configured)(
     if (!ownMeal) throw new Error("Expected a meal.");
     const reconnected = await connect(identityOwner, {
       ...writeOnly,
-      ...oauthConnection("client_identity", writeOnly),
+      ...grantConnection("client_identity", writeOnly),
     });
     await reconnected.call(
       "fitness_update_meal",
@@ -2366,7 +2366,7 @@ test.skipIf(!configured)(
     const planner = await connect(identityOwner, {
       ...full,
       plan: true,
-      ...oauthConnection("client_identity", { ...full, plan: true }),
+      ...grantConnection("client_identity", { ...full, plan: true }),
     });
     for (const grant of [readWrite, planner])
       expect(
