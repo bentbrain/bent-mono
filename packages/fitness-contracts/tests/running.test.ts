@@ -906,3 +906,72 @@ test("a dated run replacing a moved session names that session", () => {
   ).weeks[0]?.runs.find((run) => run.date === wednesday);
   expect(item?.replacesLabel).toBe(routine.name);
 });
+
+test("proposalRunSchedule counts repeating runs the proposal leaves alone and sizes bars by one measure", () => {
+  const easyTime = structuredRunSchema.parse({
+    name: "Easy 30",
+    steps: [{ name: "Easy", metric: "time", target: 1800 }],
+  });
+  const long5k = structuredRunSchema.parse({
+    name: "Steady 5K",
+    steps: [
+      {
+        name: "Steady",
+        metric: "distance",
+        target: 5000,
+        pace: { fast: 330, slow: 345 },
+      },
+    ],
+  });
+  const current = settingsSchema.parse({
+    ...settings,
+    weeklyRuns: { Tuesday: easyTime, Thursday: easyTime },
+  });
+  const dated = {
+    summary: "Two weeks of steady Saturdays.",
+    datedRuns: { "2026-12-05": long5k, "2026-12-12": long5k },
+  };
+  const totals = (plan: ReturnType<typeof storePlan>) => {
+    const checked = reviewPlan(current, plan, monday);
+    if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+    return proposalRunSchedule(current, plan, monday, checked.settings);
+  };
+  const silent = totals(storePlan(dated));
+  const resent = totals(
+    storePlan({
+      ...dated,
+      weeklyRuns: { Tuesday: easyTime, Thursday: easyTime },
+    }),
+  );
+  for (const view of [silent, resent]) {
+    expect(view.weeks[0]?.runs.map(({ date }) => date)).toEqual([
+      "2026-12-01",
+      "2026-12-03",
+      "2026-12-05",
+    ]);
+    expect(view.weeks[0]?.totalSeconds).toBe(
+      resent.weeks[0]?.totalSeconds ?? -1,
+    );
+  }
+  expect(silent.weeks[0]?.runs.map(({ source }) => source)).toEqual([
+    "existing",
+    "existing",
+    "dated",
+  ]);
+  // Times for every run, so a 30-minute run and a 5 km run share one scale.
+  expect(silent.barMeasure).toBe("seconds");
+  const [easy, , steady] = silent.weeks[0]?.runs ?? [];
+  expect(easy?.barValue).toBe(1800);
+  expect(steady?.barValue).toBe(
+    steady?.timeline.rawEstimatedSeconds ?? steady?.timeline.estimatedSeconds,
+  );
+  expect(silent.barMax).toBe(
+    Math.max(...silent.weeks.flatMap((w) => w.runs.map((r) => r.barValue!))),
+  );
+  // Runs on dates before today stay out of the week.
+  const later = proposalRunSchedule(current, storePlan(dated), "2026-12-02");
+  expect(later.weeks[0]?.runs.map(({ date }) => date)).toEqual([
+    "2026-12-03",
+    "2026-12-05",
+  ]);
+});
