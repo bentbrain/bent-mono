@@ -10,6 +10,7 @@ import {
   formNutrients,
   formatDate,
   formatShortDate,
+  matchesSavedMeal,
   mealEntryError,
   mealFromSaved,
   mealNutrientValues,
@@ -22,7 +23,6 @@ import {
   regularSchema,
   retainedNutrition,
   roundedTargetRemaining,
-  sameNutrients,
   totals,
   trackedNutrients,
 } from "@bent/fitness-contracts/domain";
@@ -153,10 +153,7 @@ export function Nutrition({
     const duplicate = sync.records.some(
       (record) =>
         record.data.kind === "regular" &&
-        record.data.name.toLowerCase() === result.data.name.toLowerCase() &&
-        record.data.calories === result.data.calories &&
-        record.data.protein === result.data.protein &&
-        sameNutrients(record.data, result.data),
+        matchesSavedMeal(record.data, result.data),
     );
     if (data.get("regular") && !duplicate)
       sync.put(

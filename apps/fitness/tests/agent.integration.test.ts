@@ -2043,6 +2043,7 @@ test.skipIf(!configured)(
     const date = mondayOf(addDays(today, -14));
     const target = { fast: 360, slow: 420 };
     const beforeStart = addDays(date, -7);
+    const addedSession = key();
     const duplicateDay = addDays(date, 1);
     const fastBoundaryDay = addDays(date, 2);
     const slowBoundaryDay = addDays(date, 3);
@@ -2076,6 +2077,9 @@ test.skipIf(!configured)(
         data: {
           ...stored,
           startDate: date,
+          extraSessions: {
+            [beforeStart]: [{ id: addedSession, type: "run", run: plan.run }],
+          },
           dayPlans: Object.fromEntries(
             [
               date,
@@ -2092,6 +2096,13 @@ test.skipIf(!configured)(
         plan: true,
       });
       const limited = await connect(summariesOwner, { ...full, plan: false });
+      expect(
+        await call(
+          "fitness_list_schedule",
+          { from: beforeStart, to: beforeStart },
+          anything,
+        ),
+      ).toMatchObject({ sessions: [{ id: addedSession, status: "missed" }] });
       expect(await limited.tools()).not.toContain("fitness_review_runs");
       const input = {
         planSessionId: regularSessionId,
@@ -2142,6 +2153,24 @@ test.skipIf(!configured)(
         runs: [],
         easyRunsTooFast: 0,
       });
+      const datedRun = await call(
+        "fitness_log_run",
+        {
+          ...input,
+          requestId: key(),
+          date: beforeStart,
+          planSessionId: addedSession,
+        },
+        anything,
+      );
+      expect(datedRun.run).toMatchObject({ planSessionId: addedSession });
+      expect(
+        await call(
+          "fitness_list_schedule",
+          { from: beforeStart, to: beforeStart },
+          anything,
+        ),
+      ).toMatchObject({ sessions: [{ id: addedSession, status: "done" }] });
 
       const lower = await call(
         "fitness_log_run",

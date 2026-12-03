@@ -1265,6 +1265,29 @@ export function sameNutrients(a: MealValues, b: MealValues) {
   return nutrients.every((nutrient) => a[nutrient] === b[nutrient]);
 }
 
+type NamedMeal = MealNutrition & { name: string; servingGrams?: number };
+
+export function sameMealAmounts(a: NamedMeal, b: NamedMeal) {
+  return (
+    a.name.toLowerCase() === b.name.toLowerCase() &&
+    a.calories === b.calories &&
+    a.protein === b.protein &&
+    sameNutrients(a, b)
+  );
+}
+
+/** Explicit serving weights and sources distinguish saved meals with the same amounts. */
+export function matchesSavedMeal(saved: NamedMeal, meal: NamedMeal) {
+  return (
+    sameMealAmounts(saved, meal) &&
+    (meal.servingGrams === undefined ||
+      saved.servingGrams === meal.servingGrams) &&
+    (meal.nutrition === undefined ||
+      (saved.nutrition?.source === meal.nutrition.source &&
+        saved.nutrition.confidence === meal.nutrition.confidence))
+  );
+}
+
 /** Keep the nutrition source while the recorded nutrition still matches it. */
 export function retainedNutrition(
   previous: MealNutrition | undefined,

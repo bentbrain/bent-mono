@@ -147,6 +147,16 @@ describe("saved meals", () => {
     expect(hasRegular(records, { name: "Yoghurt and berries", calories: 250, protein: 20, carbs: 30 })).toBe(false);
   });
 
+  test("keeps a sourced meal distinct from a template with the same amounts", () => {
+    const name = "Yoghurt and berries";
+    const nutrition = { source: "label" as const, confidence: "high" as const };
+    const meal = { kind: "meal" as const, date: day, name, calories: 250, protein: 20, nutrition };
+    expect(hasRegular(records, meal)).toBe(false);
+    const saved = regularFor(meal);
+    expect(saved.nutrition).toEqual(nutrition);
+    expect(hasRegular([...records, record(saved)], meal)).toBe(true);
+  });
+
   test("convert between meals and saved meals", () => {
     const meal = { kind: "meal" as const, date: day, name: "Toast", calories: 300, protein: 9 };
     expect(regularFor(meal)).toEqual({ kind: "regular", name: "Toast", calories: 300, protein: 9 });

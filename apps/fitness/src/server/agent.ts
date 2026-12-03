@@ -15,6 +15,7 @@ import {
   loadTypeOf,
   loadWording,
   localDate,
+  matchesSavedMeal,
   mealNutrientValues,
   mealSchema,
   mondayOf,
@@ -30,6 +31,7 @@ import {
   scheduledSessionsFromStart,
   sessionResults,
   sameData,
+  sameMealAmounts,
   settingsId,
   settingsSchema,
   toKg,
@@ -913,7 +915,8 @@ export async function listSchedule(
   const activity = completedActivity(a.records);
   const rows = Array.from({ length: span }, (_, offset) => {
     const date = addDays(from, offset);
-    return dayInfo(settings, activity, date, a.today).sessions.flatMap(
+    const plans = scheduledSessionsFromStart(settings, date);
+    return dayInfo(settings, activity, date, a.today, plans).sessions.flatMap(
       ({ plan, state, name }, index) => {
         if ((type && plan.type !== type) || (status && state !== status))
           return [];
@@ -1123,15 +1126,6 @@ type MealChange = {
 } & Partial<Record<Nutrient, number | null>>;
 
 /** Matches the app: a saved meal with the same name, calories, protein and nutrients is a duplicate. */
-function sameMeal(a: MealInput, b: MealInput) {
-  return (
-    a.name.toLowerCase() === b.name.toLowerCase() &&
-    a.calories === b.calories &&
-    a.protein === b.protein &&
-    nutrients.every((n) => a[n] === b[n])
-  );
-}
-
 function mealSaveSuggestions(
   a: Account,
   date: string,
@@ -1140,13 +1134,18 @@ function mealSaveSuggestions(
   const addedIds = new Set(added.map(({ id }) => id));
   const suggestions: { mealId: string; loggedDays: number }[] = [];
   for (const [index, meal] of added.entries()) {
-    if (added.slice(0, index).some((earlier) => sameMeal(earlier, meal)))
+    if (added.slice(0, index).some((earlier) => sameMealAmounts(earlier, meal)))
       continue;
     const dates = new Set<string>();
     let alreadySaved = false;
     for (const { id, data } of a.records) {
-      if (data.kind === "regular" && sameMeal(data, meal)) alreadySaved = true;
-      if (data.kind === "meal" && !addedIds.has(id) && sameMeal(data, meal))
+      if (data.kind === "regular" && sameMealAmounts(data, meal))
+        alreadySaved = true;
+      if (
+        data.kind === "meal" &&
+        !addedIds.has(id) &&
+        sameMealAmounts(data, meal)
+      )
         dates.add(data.date);
     }
     if (!alreadySaved && dates.size === 2 && !dates.has(date))
@@ -1595,14 +1594,8 @@ export function addSavedMeals(
         servingGrams: meal.servingGrams,
         ...mealNutrientValues(meal),
       });
-      const match = [...existing, ...added].find(
-        (m) =>
-          sameMeal(m, data) &&
-          (data.servingGrams === undefined ||
-            m.servingGrams === data.servingGrams) &&
-          (data.nutrition === undefined ||
-            (m.nutrition?.source === data.nutrition.source &&
-              m.nutrition.confidence === data.nutrition.confidence)),
+      const match = [...existing, ...added].find((meal) =>
+        matchesSavedMeal(meal, data),
       );
       if (match) {
         alreadySaved.push(match);
