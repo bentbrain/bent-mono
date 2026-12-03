@@ -242,9 +242,7 @@ test("renders the light or dark appearance on the server from the Appearance coo
   expect(light.html).toMatch(/<html lang="en" class="light">/);
   expect(light.color).toBe("rgb(244, 244, 240)");
   // Anything else follows the device.
-  expect((await background("dark", "sepia")).html).toMatch(
-    /<html lang="en">/,
-  );
+  expect((await background("dark", "sepia")).html).toMatch(/<html lang="en">/);
 });
 
 test("keeps iPhone sync routes closed without provider configuration", async ({

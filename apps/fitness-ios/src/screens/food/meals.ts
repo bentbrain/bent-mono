@@ -192,7 +192,6 @@ export function daySummary(
   };
 }
 
-
 function progress(value: number, target: number) {
   return target > 0 ? Math.min(value, target) / target : 0;
 }

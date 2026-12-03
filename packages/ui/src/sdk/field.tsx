@@ -127,10 +127,7 @@ export function Select({
       <SelectTrigger className={cn(selectTriggerClass, className)}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent
-        {...contentProps}
-        className={selectContentClass}
-      >
+      <SelectContent {...contentProps} className={selectContentClass}>
         {items.map((item) => (
           <SelectItem
             key={item.value}
