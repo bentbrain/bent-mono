@@ -124,6 +124,11 @@ export class Session {
    * which holds even when the sign-out record couldn't be written.
    */
   private leftover = false;
+  /**
+   * Tokens Clerk issued that the app doesn't keep and couldn't keep to
+   * revoke yet. Each launch or retry tries to keep and revoke them again.
+   */
+  private unkept = new Set<string>();
   /** The generation whose sign-in saved, or restored, the current token. */
   private stored = -1;
 
@@ -172,17 +177,16 @@ export class Session {
     if (!opening()) return;
     const restored = await this.exclusive(async (): Promise<Restored | null> => {
       if (!opening()) return null;
-      const pending = await this.signOutPending();
-      const refresh = pending ? null : await this.secrets.get(keys.refresh).catch(() => undefined);
-      if (pending || isMarker(refresh)) {
-        const { token, removed } = await this.removeSignIn(true);
+      const { pending, recorded, saved: refresh } = await this.inspect();
+      if (pending) {
+        const { token, removed } = await this.removeSignIn(recorded);
         if (token) this.revokeLater(token);
         return { status: removed ? "signedOut" : "signOutUnfinished" };
       }
       await this.revokeKept();
       if (refresh === undefined) return { status: "loading" };
       if (!refresh) return { status: "signedOut" };
-      // A saved sign-in whose sign-out record can't be read stays closed.
+      // A saved sign-in that can't be ruled out as signed out stays closed.
       if (pending === null) return { status: "loading" };
       const owner = await this.secrets.get(keys.owner).catch(() => null);
       const voice = await this.secrets.get(keys.watchVoice).catch(() => null);
@@ -211,8 +215,7 @@ export class Session {
     const refreshToken = tokens.refreshToken;
     const voice = await this.exclusive(async () => {
       if (generation !== this.current) {
-        await this.stage(refreshToken);
-        this.revokeLater(refreshToken);
+        await this.discard(refreshToken);
         throw new SessionExpired();
       }
       try {
@@ -224,8 +227,7 @@ export class Session {
         await this.secrets.set(keys.refresh, refreshToken);
       } catch (error) {
         // The Keychain didn't keep the new sign-in, so nothing can use it.
-        await this.stage(refreshToken);
-        this.revokeLater(refreshToken);
+        await this.discard(refreshToken);
         throw error;
       }
       this.stored = generation;
@@ -277,6 +279,7 @@ export class Session {
    * Runs in the credential queue.
    */
   private async revokeKept(except: string | null = null) {
+    for (const token of this.unkept) if (await this.stage(token)) this.unkept.delete(token);
     const next = await this.secrets.get(keys.revokeNext).catch(() => null);
     if (
       next &&
@@ -287,7 +290,8 @@ export class Session {
     )
       await this.secrets.remove(keys.revokeNext).catch(() => undefined);
     const kept = await this.kept().catch(() => []);
-    for (const token of new Set(next ? [...kept, next] : kept)) if (token !== except) this.revokeLater(token);
+    for (const token of new Set([...kept, ...(next ? [next] : []), ...this.unkept]))
+      if (token !== except) this.revokeLater(token);
   }
 
   /**
@@ -316,6 +320,17 @@ export class Session {
   }
 
   /**
+   * Keeps a token Clerk issued that the app doesn't keep, to revoke, and
+   * asks Clerk to revoke it now. While it can't be kept in the Keychain,
+   * this process keeps it and tries again at each launch or retry. Runs in
+   * the credential queue.
+   */
+  private async discard(token: string) {
+    if (!(await this.stage(token))) this.unkept.add(token);
+    this.revokeLater(token);
+  }
+
+  /**
    * Forgets `token` once Clerk has revoked it, unless the Keychain still
    * holds it as the saved sign-in, where the kept copy shows it was signed
    * out. Runs in the credential queue.
@@ -325,6 +340,7 @@ export class Session {
       (value) => value,
       () => undefined,
     );
+    this.unkept.delete(token);
     if (saved === undefined || saved === token) return;
     await this.keep(token, false).catch(() => undefined);
     if ((await this.secrets.get(keys.revokeNext).catch(() => null)) === token)
@@ -421,13 +437,16 @@ export class Session {
         const rotated = tokens.refreshToken;
         await this.exclusive(async () => {
           if (generation !== this.current) {
-            if (rotated) {
-              await this.stage(rotated);
-              this.revokeLater(rotated);
-            }
+            if (rotated) await this.discard(rotated);
             throw new SessionExpired();
           }
-          if (rotated && rotated !== saved) await this.secrets.set(keys.refresh, rotated);
+          if (rotated && rotated !== saved)
+            await this.secrets.set(keys.refresh, rotated).catch(async (error: unknown) => {
+              // Nothing keeps the new token, so it's revoked, as it is when a
+              // sign-out began while it was being written.
+              await this.discard(rotated);
+              throw error;
+            });
         });
         if (generation !== this.current) throw new SessionExpired();
         this.access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
@@ -463,28 +482,47 @@ export class Session {
   }
 
   /**
-   * Whether a sign-out is unfinished, as it is when the record says so or the
-   * token was replaced by `signedOutToken`. The record is read up to three
-   * times; null means it still couldn't be read.
+   * Whether a sign-out is unfinished, as it is when the record says so, the
+   * token was replaced by `signedOutToken`, or the saved token is kept to
+   * revoke. The record is read up to three times. `pending` is null while a
+   * read that couldn't finish leaves it open; `recorded` says the record
+   * itself was read as set; `saved` is the saved token, undefined when it
+   * couldn't be read.
    */
-  private async signOutPending(): Promise<boolean | null> {
-    if (this.leftover) return true;
-    let pending: boolean | null = null;
-    for (let tries = 0; tries < 3 && pending === null; tries++)
-      pending = await attempt(() => this.signOuts.pending()).catch(() => null);
-    if (pending) return true;
-    const saved = await this.secrets.get(keys.refresh).catch(() => null);
-    if (isMarker(saved)) return true;
+  private async inspect(): Promise<{ pending: boolean | null; recorded: boolean; saved: string | null | undefined }> {
+    let record: boolean | null = null;
+    for (let tries = 0; tries < 3 && record === null; tries++)
+      record = await attempt(() => this.signOuts.pending()).catch(() => null);
+    const recorded = record === true;
+    const saved = await this.secrets.get(keys.refresh).then(
+      (value) => value,
+      () => undefined,
+    );
+    if (this.leftover || recorded || isMarker(saved)) return { pending: true, recorded, saved };
+    if (saved === undefined) return { pending: null, recorded, saved };
     // A token kept to revoke was signed out, even when the record couldn't be written.
-    if (saved && (await this.isKept(saved))) return true;
-    return pending;
+    const kept = saved ? await this.isKept(saved) : false;
+    if (kept !== false) return { pending: kept, recorded, saved };
+    return { pending: record, recorded, saved };
   }
 
-  /** Whether `token` is kept to revoke, in the list or on its own. */
-  private async isKept(token: string) {
-    if ((await this.secrets.get(keys.revokeNext).catch(() => null)) === token) return true;
-    const kept = await this.kept().catch((): string[] => []);
-    return kept.includes(token);
+  private async signOutPending() {
+    return (await this.inspect()).pending;
+  }
+
+  /** Whether `token` is kept to revoke, in the list or on its own; null when that can't be read. */
+  private async isKept(token: string): Promise<boolean | null> {
+    const next = await this.secrets.get(keys.revokeNext).then(
+      (value) => value,
+      () => undefined,
+    );
+    if (next === token) return true;
+    const kept = await this.kept().then(
+      (list) => list,
+      () => undefined,
+    );
+    if (kept?.includes(token)) return true;
+    return next === undefined || kept === undefined ? null : false;
   }
 
   /**
@@ -494,19 +532,19 @@ export class Session {
    */
   private async removeSignIn(confirmed = false): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
-    // stays closed. A record the caller confirmed, or one set earlier, counts
-    // when it can't be written again, and so does one that can't be read.
-    // Only a record read as absent lets deleting the token go ahead anyway.
-    const recorded =
-      confirmed ||
-      (await attempt(() => this.signOuts.set()).then(
-        () => true,
-        () =>
-          attempt(() => this.signOuts.pending()).then(
-            (pending) => pending,
-            () => true,
-          ),
-      ));
+    // stays closed. It's written on every attempt. When it can't be, a
+    // record the caller read as set, or one read as set now, counts, and so
+    // does one that can't be read. Only a record read as absent lets
+    // deleting the token go ahead anyway.
+    const recorded = await attempt(() => this.signOuts.set()).then(
+      () => true,
+      () =>
+        confirmed ||
+        attempt(() => this.signOuts.pending()).then(
+          (pending) => pending,
+          () => true,
+        ),
+    );
     const saved = await this.secrets.get(keys.refresh).then(
       (value) => value,
       () => undefined,
@@ -553,7 +591,10 @@ export class Session {
   async finishSignOut() {
     const { token, removed } = await this.exclusive(async () => {
       // A sign-in that saved its token since this retry was asked for is current.
-      if (this.stored !== this.current && (await this.signOutPending()) === true) return this.removeSignIn(true);
+      if (this.stored !== this.current) {
+        const { pending, recorded } = await this.inspect();
+        if (pending === true) return this.removeSignIn(recorded);
+      }
       await this.revokeKept();
       return { token: null, removed: true };
     });
