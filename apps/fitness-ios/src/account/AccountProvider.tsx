@@ -7,7 +7,7 @@ import type { Entity, Settings } from "@bent/fitness-contracts/domain";
 import { clerkOAuth, keychainStore, oauthSettings } from "../auth";
 import { ApiError, createApi } from "../data/api";
 import type { Api } from "../data/api";
-import { drafts, sqliteStorage } from "../data/storage";
+import { drafts, signOutRecord, sqliteStorage } from "../data/storage";
 import { RejectedChange, SyncEngine } from "../data/sync-engine";
 import { clearWatch, connectWatch, setWatchVoiceScope } from "../data/watch-connection";
 import { widget } from "../data/widget";
@@ -24,11 +24,17 @@ const settings = oauthSettings();
 const unconfigured: OAuthClient = {
   authorize: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
   refresh: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
-  revoke: () => Promise.resolve(),
+  // Nothing reached Clerk, so a token kept to revoke stays for a build that can.
+  revoke: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
 };
 
 /** The one session for this app process. */
-export const session = new Session(settings ? clerkOAuth(settings) : unconfigured, keychainStore);
+export const session = new Session(
+  settings ? clerkOAuth(settings) : unconfigured,
+  keychainStore,
+  Date.now,
+  signOutRecord,
+);
 export const api = createApi(fitnessOrigin, session);
 
 // The moment the session closes, by signing out, at launch while signed out
@@ -36,7 +42,7 @@ export const api = createApi(fitnessOrigin, session);
 // snapshots still waiting and shows the signed-out snapshot.
 session.subscribe(() => {
   const { status } = session.getState();
-  if (status === "signingOut" || status === "signedOut") {
+  if (status === "signingOut" || status === "signOutUnfinished" || status === "signedOut") {
     setWatchVoiceScope(null);
     clearWatch();
     void widget.signOut(session.generation());

@@ -9,6 +9,7 @@ import {
 import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
+import type { SignOutRecord } from "../account/session";
 
 type Value = string | number | null;
 const rowSchema = z.object({ item: z.string() });
@@ -413,6 +414,21 @@ export function tableStorage(db: () => Database): SyncStorage {
 
 const draftRow = z.object({ key: z.string(), value: z.string() });
 const valueRow = z.object({ value: z.string() });
+
+const signOutKey = "sign-out-unfinished";
+
+/**
+ * Set while a sign-out's refresh token may still be in the Keychain. It's a
+ * device value, so deleting an account's rows at sign-out keeps it.
+ */
+export function tableSignOutRecord(db: () => Database): SignOutRecord {
+  return {
+    pending: () => db().getFirstSync("SELECT value FROM device WHERE key = ?", signOutKey) !== null,
+    set: () =>
+      void db().runSync("INSERT INTO device (key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING", signOutKey),
+    clear: () => void db().runSync("DELETE FROM device WHERE key = ?", signOutKey),
+  };
+}
 
 /** Small values kept on this iPhone for one account, such as typed workout fields. */
 export function tableDrafts(db: () => Database) {

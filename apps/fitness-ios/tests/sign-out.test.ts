@@ -4,9 +4,15 @@ import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
 import type { RecordEntry } from "@bent/fitness-contracts/domain";
 import { Session } from "../src/account/session";
 import type { OAuthClient, SecretStore } from "../src/account/session";
-import { accountErrorSignOutNote, signOutAndForget, signOutFromAccountError } from "../src/account/sign-out";
+import {
+  accountErrorSignOutNote,
+  signOutAndForget,
+  signOutFromAccountError,
+  signOutRetryFailedNote,
+  signOutUnfinishedNote,
+} from "../src/account/sign-out";
 import type { DeviceCleanup } from "../src/account/sign-out";
-import { forgetAccountIn, openTables, tableDrafts, tableStorage } from "../src/data/tables";
+import { forgetAccountIn, openTables, tableDrafts, tableSignOutRecord, tableStorage } from "../src/data/tables";
 import type { Database } from "../src/data/tables";
 import type { Pending } from "../src/data/sync-engine";
 
@@ -153,6 +159,62 @@ describe("signing out", () => {
       message:
         "You're signed out, but some of your data on this iPhone could not be removed. Sign in and out again to remove it.",
     });
+  });
+
+  test("from Settings, when the Keychain refuses, the account's data is deleted and the record outlasts it", async () => {
+    const { db, kept } = device();
+    const values = new Map([
+      [keys.refresh, "saved"],
+      [keys.owner, "user_a"],
+    ]);
+    let failing = true;
+    const secrets: SecretStore = {
+      get: async (key) => values.get(key) ?? null,
+      set: async (key, value) => void values.set(key, value),
+      remove: async (key) => {
+        if (failing) throw new Error("The Keychain could not delete the item.");
+        values.delete(key);
+      },
+    };
+    const record = tableSignOutRecord(() => db);
+    const session = new Session(oauth, secrets, () => 1_000_000, record);
+    await session.restore();
+    const { cleanup } = cleanupOf(db);
+    expect(await signOutAndForget(session, "user_a", cleanup)).toBe(true);
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(kept().snapshots).toEqual(["user_b"]);
+    expect(record.pending()).toBe(true);
+
+    // The record is in the database, so a relaunch doesn't open the account.
+    const relaunched = new Session(
+      oauth,
+      secrets,
+      () => 1_000_000,
+      tableSignOutRecord(() => db),
+    );
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    failing = false;
+    expect(await relaunched.finishSignOut()).toBe(true);
+    expect(relaunched.getState()).toEqual({ status: "signedOut" });
+    expect(values.size).toBe(0);
+    expect(record.pending()).toBe(false);
+    expect(kept().device).toEqual([{ key: "reminders" }]);
+  });
+
+  test("the unfinished sign-out screen says the account stays closed and offers Try again", async () => {
+    expect(signOutUnfinishedNote).toBe(
+      "Fitness couldn't remove your sign-in from this iPhone, so your account stays closed until it can. The app tries again each time you open it.",
+    );
+    expect(signOutRetryFailedNote).toBe("Your sign-in is still on this iPhone. Try again in a moment.");
+    const app = await Bun.file(new URL("../src/App.tsx", import.meta.url)).text();
+    expect(app).toContain('case "signOutUnfinished":\n      return <SignOutUnfinished />;');
+    const screen = app.slice(app.indexOf("function SignOutUnfinished()"), app.indexOf("function SignedIn()"));
+    expect(screen).toContain("Sign-out didn't finish");
+    expect(screen).toContain("{signOutUnfinishedNote}");
+    expect(screen).toContain("await session.finishSignOut()");
+    // Coming back to the foreground while signed out tries again.
+    expect(app).toContain("void session.finishSignOut();");
   });
 
   test("a different account signing in after a sign-in ended doesn't see the previous one's data", () => {
