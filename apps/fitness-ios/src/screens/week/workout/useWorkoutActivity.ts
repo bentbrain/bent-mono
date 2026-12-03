@@ -1,35 +1,55 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
-import type { RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { WorkoutActivity } from "../../../../modules/workout-activity";
-import { activityContent, sameActivity } from "./activity";
-import type { ActivityContent } from "./activity";
-import type { Hold } from "./hold";
-import { clearHolds } from "./HoldTimer";
+import { activeWorkout } from "../logic";
+import { activityContent, activitySync, serialActivities } from "./activity";
+import { holdSetOpen } from "./hold";
+import { clearHolds, endedHold, forgetHold, subscribeToHolds, workoutHold } from "./HoldTimer";
 
 const ignore = () => undefined;
 
+/** Every start, update and end of the workout Live Activity, one at a time. */
+const activities = WorkoutActivity ? serialActivities(WorkoutActivity) : null;
+
 /**
- * Keeps the workout's Live Activity and timer alert in step with the logger
- * while it is open. The activity stays after the logger closes, since the
- * workout is still in progress; finishing or discarding ends it.
+ * Keeps the Live Activity and timer alert in step with the workout in
+ * progress while the account is open, wherever its sets are handled: in the
+ * logger, on the Apple Watch or on another device. Finishing or discarding
+ * the workout ends them, and so does the end of the sign-in. Activities for
+ * workouts that are no longer in progress, such as ones finished on another
+ * device, end once the records have loaded.
  */
 export function useWorkoutActivity({
-  workoutId,
-  workout,
-  hold,
+  records,
+  ready,
+  loaded,
   units,
 }: {
-  workoutId: string;
-  workout: Workout;
-  hold: Hold | null;
-  units: Settings["units"];
+  records: RecordEntry[];
+  ready: boolean;
+  loaded: boolean;
+  units: Settings["units"] | undefined;
 }) {
+  const active = ready ? activeWorkout(records) : undefined;
+  const workoutId = active?.id ?? null;
+  const stored = useSyncExternalStore(subscribeToHolds, () => (workoutId ? workoutHold(workoutId) : null));
+  const ended = useSyncExternalStore(subscribeToHolds, () => (workoutId ? endedHold(workoutId) : null));
+  // A set handled elsewhere since its hold started keeps that result.
+  const hold = stored && active?.data.kind === "workout" && holdSetOpen(active.data, stored) ? stored : null;
+  // Until that hold is forgotten, with whether it ran out, its alert waits.
+  const forgetting = stored !== null && hold === null;
+  useEffect(() => {
+    if (stored && !hold && workoutId) forgetHold(workoutId);
+  }, [stored, hold, workoutId]);
   // Content changes at the end of each rest and hold phase, so the clock
   // moves to each of those moments and when the app returns. The activity
   // goes stale only at the end of a whole hold, which can be later.
   const [now, setNow] = useState(() => Date.now());
-  const content = activityContent(workoutId, workout, hold, units, now);
+  const content =
+    active && active.data.kind === "workout" && units
+      ? activityContent(active.id, active.data, hold, units, now, ended)
+      : null;
   const boundary = content?.state.timerEnd ?? null;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
@@ -45,37 +65,86 @@ export function useWorkoutActivity({
   useEffect(() => {
     // A new rest, hold or set changes the content without moving the clock.
     setNow(Date.now());
-  }, [workout, hold]);
+  }, [active?.data, hold]);
 
-  const shown = useRef<ActivityContent | null>(null);
-  const alert = useRef<string | null>(null);
+  const sync = useMemo(() => {
+    const native = WorkoutActivity;
+    if (!native || !activities) return null;
+    return activitySync({
+      show: activities.show,
+      end: activities.end,
+      scheduleAlert: (title, body, at, workoutId, cancelled) =>
+        native.scheduleAlert(title, body, at, workoutId, cancelled),
+      cancelAlert: () => native.cancelAlert(),
+      resetAlerts: (workoutId, cancelled) => native.resetAlerts(workoutId, cancelled),
+    });
+  }, []);
   useEffect(() => {
-    if (!WorkoutActivity || sameActivity(shown.current, content)) return;
-    shown.current = content;
-    if (content)
-      void WorkoutActivity.show({
-        workoutId: content.workoutId,
-        workoutName: content.workoutName,
-        startedAt: content.startedAt,
-        state: content.state,
-        staleAt: content.staleAt,
-      }).catch(ignore);
-    else void WorkoutActivity.end(workoutId).catch(ignore);
-
-    const next = content?.alert ?? null;
-    const key = next ? JSON.stringify(next) : null;
-    if (key === alert.current) return;
-    alert.current = key;
-    if (next) void WorkoutActivity.scheduleAlert(next.title, next.body, next.at).catch(ignore);
-    else WorkoutActivity.cancelAlert();
+    // Until the account's records are read, the workout in progress isn't known.
+    if (ready && !forgetting) sync?.(content);
   });
+  useEndFinishedActivities(records, loaded);
+}
+
+let loggers = 0;
+
+/**
+ * Tells iOS while the workout logger is on screen. It gives its own haptic
+ * when a rest or hold ends, so the timer alert shows in the app only on
+ * other screens.
+ */
+export function useLoggerShowing(showing: boolean) {
+  useEffect(() => {
+    if (!showing || !WorkoutActivity) return;
+    const native = WorkoutActivity;
+    if (loggers++ === 0) native.setLoggerShowing(true);
+    return () => {
+      if (--loggers === 0) native.setLoggerShowing(false);
+    };
+  }, [showing]);
+}
+
+/**
+ * Whether a timer alert can show as a banner while the app is open. It's
+ * read again when `again` changes and each time the app comes to the
+ * foreground, as after the permission prompt; false until it's known.
+ */
+export function useTimerBanners(again: unknown) {
+  const [shows, setShows] = useState(false);
+  useEffect(() => {
+    if (!WorkoutActivity) return;
+    const native = WorkoutActivity;
+    let current = true;
+    const read = () =>
+      void native.bannersShow().then((value) => {
+        if (current) setShows(value);
+      }, ignore);
+    read();
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") read();
+    });
+    return () => {
+      current = false;
+      subscription.remove();
+    };
+  }, [again]);
+  return shows;
+}
+
+/** Whether iOS showed the timer alert for this workout and time as a banner while the app was open. */
+export function alertShownAsBanner(workoutId: string, at: number) {
+  try {
+    return WorkoutActivity?.alertShownAsBanner(workoutId, at) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 /** Ends the Live Activity and timer alert, for finishing or discarding a workout. */
 export function endWorkoutActivity(workoutId: string) {
-  if (!WorkoutActivity) return;
+  if (!WorkoutActivity || !activities) return;
   WorkoutActivity.cancelAlert();
-  void WorkoutActivity.end(workoutId).catch(ignore);
+  void activities.end(workoutId).catch(ignore);
 }
 
 /**
@@ -84,20 +153,24 @@ export function endWorkoutActivity(workoutId: string) {
  */
 export function endAllWorkoutActivities() {
   clearHolds();
-  if (!WorkoutActivity) return;
+  if (!WorkoutActivity || !activities) return;
   WorkoutActivity.cancelAlert();
-  void WorkoutActivity.end(null).catch(ignore);
+  void activities.end(null).catch(ignore);
 }
 
 /**
  * Ends Live Activities for workouts that are no longer in progress, for
  * example ones finished or discarded on another device.
  */
-export function useEndFinishedActivities(records: RecordEntry[], loaded: boolean) {
+function useEndFinishedActivities(records: RecordEntry[], loaded: boolean) {
   useEffect(() => {
-    if (!WorkoutActivity || !loaded) return;
+    if (!WorkoutActivity || !activities || !loaded) return;
+    // IDs compare without case, as a workout started on the Watch can come
+    // back from Fitness in lower case.
     const open = new Set(
-      records.flatMap((record) => (record.data.kind === "workout" && !record.data.finishedAt ? [record.id] : [])),
+      records.flatMap((record) =>
+        record.data.kind === "workout" && !record.data.finishedAt ? [record.id.toLowerCase()] : [],
+      ),
     );
     let showing: string[];
     try {
@@ -105,8 +178,8 @@ export function useEndFinishedActivities(records: RecordEntry[], loaded: boolean
     } catch {
       return;
     }
-    const finished = showing.filter((id) => !open.has(id));
-    if (finished.length === showing.length && finished.length) WorkoutActivity.cancelAlert();
-    for (const id of finished) void WorkoutActivity.end(id).catch(ignore);
+    // The timer alert follows the workout in progress, in `activitySync`.
+    const finished = showing.filter((id) => !open.has(id.toLowerCase()));
+    for (const id of finished) void activities.end(id).catch(ignore);
   }, [records, loaded]);
 }

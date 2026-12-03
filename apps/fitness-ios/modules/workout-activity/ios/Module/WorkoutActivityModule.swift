@@ -49,14 +49,16 @@ public final class WorkoutActivityModule: Module {
     }
 
     // Starts the activity for this workout, or updates the one already
-    // showing. Activities for other workouts end.
+    // showing. Activities for other workouts end. Workout IDs compare without
+    // case: a workout an older build started on the Watch keeps its activity
+    // when Fitness returns its ID in lower case.
     AsyncFunction("show") { (record: ActivityContentRecord) async throws in
       let state = ActivityContent(state: record.state.content, staleDate: record.staleAt.map(date))
       var current: Activity<WorkoutActivityAttributes>?
       for activity in Activity<WorkoutActivityAttributes>.activities {
         // A stale activity, one whose countdown passed its end, is updated in place.
         let live = activity.activityState == .active || activity.activityState == .stale
-        if activity.attributes.workoutId == record.workoutId && current == nil && live {
+        if activity.attributes.workoutId.lowercased() == record.workoutId.lowercased() && current == nil && live {
           current = activity
         } else {
           await activity.end(nil, dismissalPolicy: .immediate)
@@ -75,7 +77,7 @@ public final class WorkoutActivityModule: Module {
     // Ends every workout activity, or only the one for `workoutId`.
     AsyncFunction("end") { (workoutId: String?) async in
       for activity in Activity<WorkoutActivityAttributes>.activities
-      where workoutId == nil || activity.attributes.workoutId == workoutId {
+      where workoutId == nil || activity.attributes.workoutId.lowercased() == workoutId?.lowercased() {
         await activity.end(nil, dismissalPolicy: .immediate)
       }
     }
@@ -88,41 +90,51 @@ public final class WorkoutActivityModule: Module {
     }
 
     // Replaces the pending timer alert. iOS asks for permission the first
-    // time; without it, nothing is scheduled. iOS shows no banner while the
-    // app is open, where the logger gives its own haptic. Each schedule or
-    // cancel starts a new generation, and an alert whose generation was
-    // replaced while it waited for permission removes itself.
-    AsyncFunction("scheduleAlert") { (title: String, body: String, at: Double) async -> Bool in
-      let generation = TimerAlerts.next()
-      let center = UNUserNotificationCenter.current()
-      await TimerAlerts.remove(through: generation - 1)
-      guard date(at).timeIntervalSinceNow >= 1 else { return false }
-      let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-      // The permission prompt can take a while, so the time left is read again.
-      let remaining = date(at).timeIntervalSinceNow
-      guard granted, remaining >= 1, TimerAlerts.isCurrent(generation) else { return false }
-      let content = UNMutableNotificationContent()
-      content.title = title
-      content.body = body
-      content.sound = .default
-      let identifier = TimerAlerts.identifier(generation)
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false)
-      do {
-        try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
-      } catch {
-        return false
-      }
-      // A newer schedule or a cancel arrived while this one was being added.
-      guard TimerAlerts.isCurrent(generation) else {
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        return false
-      }
-      return true
+    // time; without it, nothing is scheduled. Each schedule or cancel takes a
+    // new generation and joins the queue of lookups, adds and removals as
+    // it's called, so they run in the order JavaScript asked. The add joins
+    // the queue after the permission prompt, and only while its generation
+    // is current. An alert already scheduled or shown for the same workout,
+    // wording and time, as after a relaunch, is kept, and so are alerts shown
+    // for this workout.
+    // `cancelled` lists the ends of rests and holds ended before their time,
+    // whose alerts go even if their time has come or they've shown.
+    Function("scheduleAlert") { (title: String, body: String, at: Double, workoutId: String, cancelled: [Double]) in
+      TimerAlerts.schedule(title: title, body: body, at: at, workoutId: workoutId, cancelling: cancelled)
     }
 
     Function("cancelAlert") {
       let generation = TimerAlerts.next()
-      Task { await TimerAlerts.remove(through: generation) }
+      TimerAlerts.enqueue { await TimerAlerts.remove(through: generation) }
+    }
+
+    // Cancels timer alerts still to come, and removes ones shown for workouts
+    // other than `workoutId`, as when a rest is skipped or another workout starts.
+    // Alerts of this workout whose time has come stay to go off, apart from the
+    // ones for `cancelled`, the ends of rests and holds ended before their time.
+    Function("resetAlerts") { (workoutId: String, cancelled: [Double]) in
+      let generation = TimerAlerts.next()
+      let requested = Date()
+      TimerAlerts.enqueue {
+        await TimerAlerts.remove(
+          through: generation, keepingShownFor: workoutId, dueBy: requested, cancelling: cancelled)
+      }
+    }
+
+    // Whether iOS showed the timer alert for this workout and time as a
+    // banner while the app was open, so it gave the cue instead of the logger.
+    Function("alertShownAsBanner") { (workoutId: String, at: Double) -> Bool in
+      TimerAlerts.isShownAsBanner(workoutId: workoutId, at: at)
+    }
+
+    Function("setLoggerShowing") { (showing: Bool) in
+      TimerAlerts.setLoggerShowing(showing)
+    }
+
+    // Whether a timer alert shows as a banner while the app is open: iOS
+    // allows the app's notifications and shows them as banners or alerts.
+    AsyncFunction("bannersShow") { () async -> Bool in
+      await TimerAlerts.bannersShow()
     }
   }
 }
@@ -135,6 +147,7 @@ enum TimerAlerts {
   // Starts from the clock, so generations keep rising across launches and
   // alerts left from an earlier launch are older than any new one.
   private static var generation = Int(Date().timeIntervalSince1970 * 1000)
+  private static var loggerShowing = false
 
   /// Starts a new generation and returns it.
   static func next() -> Int {
@@ -152,17 +165,160 @@ enum TimerAlerts {
 
   static func identifier(_ value: Int) -> String { "\(prefix)\(value)" }
 
+  static func bannersShow() async -> Bool {
+    let settings = await UNUserNotificationCenter.current().notificationSettings()
+    let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .ephemeral
+    return allowed && settings.alertSetting == .enabled && settings.alertStyle != .none
+  }
+
+  /// Schedules a timer alert, as `scheduleAlert` describes.
+  static func schedule(title: String, body: String, at: Double, workoutId: String, cancelling: [Double] = []) {
+    let generation = TimerAlerts.next()
+    let requested = Date()
+    let lookup = TimerAlerts.enqueue {
+      let same = await TimerAlerts.existing(title: title, body: body, at: at, workoutId: workoutId)
+      await TimerAlerts.remove(
+        through: generation - 1, except: same, keepingShownFor: workoutId, dueBy: requested, cancelling: cancelling)
+      return same != nil
+    }
+    Task {
+      guard await !lookup.value, TimerAlerts.isCurrent(generation), date(at).timeIntervalSinceNow >= 1 else { return }
+      let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+      guard granted else { return }
+      await TimerAlerts.enqueue {
+        // The permission prompt can take a while, so the time left is read again.
+        let remaining = date(at).timeIntervalSinceNow
+        guard remaining >= 1, TimerAlerts.isCurrent(generation) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.userInfo = ["at": at, "workoutId": workoutId]
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false)
+        let identifier = TimerAlerts.identifier(generation)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+        _ = try? await UNUserNotificationCenter.current().add(request)
+      }.value
+    }
+  }
+
+  /// Whether the workout logger is on screen, where it gives its own haptic
+  /// at the end of a rest or hold.
+  static func setLoggerShowing(_ showing: Bool) {
+    lock.lock()
+    defer { lock.unlock() }
+    loggerShowing = showing
+  }
+
+  /// Whether a timer alert shows while the app is open: only when the
+  /// logger isn't on screen.
+  static func showsInApp(_ identifier: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return identifier.hasPrefix(prefix) && !loggerShowing
+  }
+
+  private static var queue: Task<Void, Never>?
+
+  /// Runs `work` after every lookup and removal asked for before it, so an
+  /// older removal never lands after a newer schedule kept an alert.
+  @discardableResult
+  static func enqueue<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> Task<T, Never> {
+    lock.lock()
+    defer { lock.unlock() }
+    let previous = queue
+    let task = Task {
+      await previous?.value
+      return await work()
+    }
+    queue = Task { _ = await task.value }
+    return task
+  }
+
   /// Removes pending and delivered timer alerts from generations up to
-  /// `last`. A slow removal never touches an alert a later call scheduled.
-  static func remove(through last: Int) async {
+  /// `last`, apart from `kept` and, with `workoutId`, ones shown for that
+  /// workout or due by `dueBy`. That workout's alerts for the ends in
+  /// `cancelling`, rests and holds ended before their time, go even when due
+  /// or shown. A slow removal never touches an alert a later call scheduled.
+  static func remove(
+    through last: Int, except kept: String? = nil, keepingShownFor workoutId: String? = nil, dueBy: Date = Date(),
+    cancelling: [Double] = []
+  ) async {
     let center = UNUserNotificationCenter.current()
-    let pending = await center.pendingNotificationRequests().map(\.identifier)
-    let delivered = await center.deliveredNotifications().map(\.request.identifier)
     let ours = { (id: String) -> Bool in
-      guard id.hasPrefix(prefix), let value = Int(id.dropFirst(prefix.count)) else { return false }
+      guard id != kept, id.hasPrefix(prefix), let value = Int(id.dropFirst(prefix.count)) else { return false }
       return value <= last
     }
-    center.removePendingNotificationRequests(withIdentifiers: pending.filter(ours))
-    center.removeDeliveredNotifications(withIdentifiers: delivered.filter(ours))
+    // An alert of the workout whose shown alerts stay, for a timer ended early.
+    let cancelled = { (request: UNNotificationRequest) -> Bool in
+      guard let workoutId, TimerAlerts.same(request.content.userInfo["workoutId"], workoutId),
+        let at = request.content.userInfo["at"] as? Double
+      else { return false }
+      return cancelling.contains(at)
+    }
+    let removable = { (request: UNNotificationRequest) -> Bool in
+      ours(request.identifier)
+        && (workoutId == nil || !TimerAlerts.same(request.content.userInfo["workoutId"], workoutId)
+          || cancelled(request))
+    }
+    // An alert of the workout whose shown alerts stay, whose time has come
+    // but which iOS hasn't shown yet, is about to go off, so it stays too.
+    let due = { (request: UNNotificationRequest) -> Bool in
+      guard let workoutId, TimerAlerts.same(request.content.userInfo["workoutId"], workoutId),
+        let at = request.content.userInfo["at"] as? Double, !cancelled(request)
+      else { return false }
+      // Judged at the time the change was asked, so a skip asked before the
+      // alert's time still removes it.
+      return date(at) <= dueBy
+    }
+    // Pending alerts go first. One that goes off meanwhile is no longer
+    // pending, so it's removed with the shown ones too, unless it belongs to
+    // the workout whose shown alerts stay.
+    let pending = await center.pendingNotificationRequests().filter { ours($0.identifier) && !due($0) }
+    center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier))
+    let shown = await center.deliveredNotifications().map(\.request).filter(removable)
+    let removed = shown + pending.filter(removable)
+    center.removeDeliveredNotifications(withIdentifiers: removed.map(\.identifier))
+  }
+
+  /// The latest timer alerts iOS showed as a banner while the app was open.
+  private static var bannered: [(workoutId: String, at: Double)] = []
+
+  /// Notes a timer alert iOS is showing as a banner while the app is open.
+  static func shownAsBanner(_ request: UNNotificationRequest) {
+    guard request.identifier.hasPrefix(prefix), let workoutId = request.content.userInfo["workoutId"] as? String,
+      let at = request.content.userInfo["at"] as? Double
+    else { return }
+    lock.lock()
+    defer { lock.unlock() }
+    bannered.append((workoutId.lowercased(), at))
+    if bannered.count > 20 { bannered.removeFirst(bannered.count - 20) }
+  }
+
+  /// Whether iOS showed the alert for this workout and time as a banner.
+  static func isShownAsBanner(workoutId: String, at: Double) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return bannered.contains { $0.workoutId == workoutId.lowercased() && $0.at == at }
+  }
+
+  /// Whether an alert's workout is `workoutId`. IDs compare without case,
+  /// since a workout started on the Watch can come back from Fitness in
+  /// lower case.
+  static func same(_ value: Any?, _ workoutId: String?) -> Bool {
+    guard let value = value as? String, let workoutId else { return false }
+    return value.lowercased() == workoutId.lowercased()
+  }
+
+  /// A timer alert, pending or shown, for this workout with this wording and time.
+  static func existing(title: String, body: String, at: Double, workoutId: String) async -> String? {
+    let center = UNUserNotificationCenter.current()
+    let pending = await center.pendingNotificationRequests()
+    let shown = await center.deliveredNotifications().map(\.request)
+    return (pending + shown).first { request in
+      let info = request.content.userInfo
+      return request.identifier.hasPrefix(prefix) && request.content.title == title && request.content.body == body
+        && info["at"] as? Double == at && TimerAlerts.same(info["workoutId"], workoutId)
+    }?.identifier
   }
 }

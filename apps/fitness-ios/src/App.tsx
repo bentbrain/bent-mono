@@ -23,7 +23,7 @@ import { KeyboardDoneBar } from "./ui/KeyboardDoneBar";
 import { Notice } from "./ui/Layout";
 import { Ket } from "./ui/Ket";
 import { AppText } from "./ui/Text";
-import { endAllWorkoutActivities } from "./screens/week/workout/useWorkoutActivity";
+import { endAllWorkoutActivities, useWorkoutActivity } from "./screens/week/workout/useWorkoutActivity";
 import { reminders } from "./data/reminders";
 import { widget } from "./data/widget";
 
@@ -199,6 +199,9 @@ function SignOutUnfinished() {
 function SignedIn() {
   const { owner, sync, settings } = useAccount();
   const [showAssistant, setShowAssistant] = useState(false);
+  // The Live Activity follows the workout in progress on every screen, so
+  // sets handled on the Apple Watch update it too.
+  useWorkoutActivity({ records: sync.records, ready: sync.ready, loaded: sync.loaded, units: settings?.units });
   if (!sync.ready || (!settings && !sync.loaded && sync.online)) {
     if (sync.error || !sync.online)
       return (

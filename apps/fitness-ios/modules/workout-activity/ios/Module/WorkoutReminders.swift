@@ -193,9 +193,9 @@ enum ReminderTaps {
 }
 
 /// Decides how notifications show while the app is open and handles taps.
-/// Timer alerts show nothing while the app is open, where the logger gives
-/// its own haptic. Reminders show as a banner. Tapping a reminder opens the
-/// Week tab at its day.
+/// Timer alerts show nothing while the logger is on screen, where it gives
+/// its own haptic, and show as a banner on other screens. Reminders show as a
+/// banner. Tapping a reminder opens the Week tab at its day.
 final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate {
   static let shared = NotificationResponder()
 
@@ -203,7 +203,11 @@ final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    completionHandler(WorkoutReminders.isReminder(notification.request.identifier) ? [.banner, .list, .sound] : [])
+    let identifier = notification.request.identifier
+    let shows = WorkoutReminders.isReminder(identifier) || TimerAlerts.showsInApp(identifier)
+    // The logger leaves the cue to a timer alert only once iOS shows it here.
+    if shows { TimerAlerts.shownAsBanner(notification.request) }
+    completionHandler(shows ? [.banner, .list, .sound] : [])
   }
 
   func userNotificationCenter(

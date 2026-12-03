@@ -15,6 +15,7 @@ import type { HoldTimer } from "./HoldTimer";
 import { targetLabel, targetSeconds } from "./hold";
 import { fieldKey, setInputs, setKeys } from "./inputs";
 import type { SetInput } from "./inputs";
+import { noteRestReplaced } from "./activity";
 import { applySetChange, currentExercise } from "./session";
 import type { SetEntry } from "./session";
 import type { WorkoutInputs } from "./useWorkoutInputs";
@@ -144,13 +145,26 @@ function ExerciseCard({
   const fields = setInputs(p, settings.units);
 
   function act(si: number, change: Partial<SetEntry>) {
-    return inputs.commit({
+    const at = Date.now();
+    let replaced: number | null = null;
+    const saved = inputs.commit({
       keys: setKeys(ei, si),
       dropInvalid: change.skipped === true,
       place: `${ei}:${si}`,
-      change: (value) =>
-        applySetChange(value, ei, si, change, { startRest, now: Date.now(), restSeconds: restOverride }),
+      change: (value) => {
+        const next = applySetChange(value, ei, si, change, { startRest, now: at, restSeconds: restOverride });
+        replaced = next.restUntil !== value.restUntil ? value.restUntil : null;
+        return next;
+      },
     });
+    if (saved) {
+      // A new rest ends one still running early, and its alert with it.
+      noteRestReplaced(replaced, at);
+      // A hold on this set ends when the set is handled, as of the tap.
+      if (hold?.hold?.exerciseIndex === ei && hold.hold.setIndex === si && (change.done || change.skipped))
+        hold.end(at);
+    }
+    return saved;
   }
 
   return (
