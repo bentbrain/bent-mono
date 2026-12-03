@@ -39,8 +39,11 @@ const { contractGuardState, guardedTables } =
   await import("../src/server/tables");
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
-const { forgetContractForTests, storeContractForTests } =
-  await import("./stored-contract");
+const {
+  forgetContractForTests,
+  rewriteContractForTests,
+  storeContractForTests,
+} = await import("./stored-contract");
 const { github, run, sha } = await import("./raise-fakes");
 // Fitness from before records contract 5, as main had it: its own store,
 // database pool and schema.
@@ -1403,6 +1406,340 @@ test.skipIf(!configured)(
   },
 );
 
+/**
+ * Runs `work` in a transaction that rolls back once it has run, so its
+ * changes stay out of other tests. Errors from `work` are thrown as they are.
+ */
+async function rolledBack(
+  work: (tx: postgres.TransactionSql) => Promise<void>,
+) {
+  const rollBack = new Error("Rolled back after the checks.");
+  try {
+    await database().begin(async (tx) => {
+      await work(tx);
+      throw rollBack;
+    });
+  } catch (error) {
+    if (error !== rollBack) throw error;
+  }
+}
+
+test.skipIf(!configured)(
+  "the placeholders leave the records, receipts and proposals tables' columns free to change",
+  async () => {
+    for (const statement of [
+      "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+      "ALTER TABLE fitness_records RENAME COLUMN updated_at TO changed_at",
+      "ALTER TABLE fitness_operations ALTER COLUMN fingerprint TYPE varchar(100)",
+      "ALTER TABLE fitness_plan_proposals ALTER COLUMN plan_details TYPE json",
+      "ALTER TABLE fitness_plan_proposals DROP COLUMN custom_exercise_movements",
+    ])
+      await rolledBack(async (tx) => {
+        await tx`SELECT fitness_reserve_renamed(7)`;
+        await tx.unsafe(statement);
+        // A raise reserves its target's names after such a change.
+        await tx`SELECT fitness_reserve_renamed(8)`;
+        await applySchema(tx);
+      });
+  },
+);
+
+test.skipIf(!configured)(
+  "schema.sql frees the columns placeholders from earlier releases pinned, keeping their privileges, and they still refuse earlier code",
+  async () => {
+    const columns = async (tx: postgres.TransactionSql, view: string) =>
+      (
+        await tx`SELECT column_name FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = ${view}
+          ORDER BY ordinal_position`
+      ).map((row) => String(row.column_name));
+    const searchPaths = async (tx: postgres.TransactionSql) =>
+      (
+        await tx`SELECT p.proconfig FROM pg_proc p
+          WHERE p.pronamespace = current_schema()::regnamespace
+            AND p.proname ~ '_c5_refuse$'`
+      ).map((row) => row.proconfig);
+    const role = () =>
+      "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
+    await rolledBack(async (tx) => {
+      // The placeholders as main created them before this release.
+      for (const base of [
+        "fitness_records",
+        "fitness_operations",
+        "fitness_plan_proposals",
+      ])
+        await tx.unsafe(`
+              DROP VIEW ${base}_c5;
+              DROP FUNCTION ${base}_c5_refuse();
+              CREATE FUNCTION ${base}_c5_refuse() RETURNS SETOF ${base} LANGUAGE plpgsql
+                AS $read$ BEGIN RAISE EXCEPTION 'Earlier placeholder' USING ERRCODE = 'FC001'; END $read$;
+              CREATE VIEW ${base}_c5 AS SELECT * FROM ${base}_c5_refuse();
+              CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON ${base}_c5
+                FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
+      // A placeholder someone customised with a view option and a column
+      // collation keeps both.
+      await tx.unsafe(`
+            ALTER VIEW fitness_plan_proposals_c5 SET (security_barrier = true);
+            DROP VIEW fitness_operations_c5;
+            CREATE VIEW fitness_operations_c5 AS
+              SELECT owner_id COLLATE "C" AS owner_id, id, fingerprint, result, created_at
+              FROM fitness_operations_c5_refuse();
+            CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON fitness_operations_c5
+              FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
+      // Roles earlier code runs as: one granted reads of a placeholder,
+      // one granted a column of another whose refuser is closed to PUBLIC,
+      // one granting reads it holds with grant option, one with reads but
+      // no EXECUTE on the refuser, and one reading through a view in its
+      // own schema. The owner lacks TRIGGER on one view.
+      const [legacy, column, grantor, grantee, extra, forwarder] = [
+        role(),
+        role(),
+        role(),
+        role(),
+        role(),
+        role(),
+      ];
+      const schema = suiteSchema();
+      await tx.unsafe(`
+            CREATE ROLE ${legacy}; CREATE ROLE ${column}; CREATE ROLE ${grantor};
+            CREATE ROLE ${grantee}; CREATE ROLE ${extra}; CREATE ROLE ${forwarder};
+            CREATE SCHEMA ${forwarder};
+            CREATE TABLE ${forwarder}.empty (id text);
+            CREATE VIEW ${forwarder}.records AS SELECT * FROM fitness_records_c5;
+            GRANT USAGE ON SCHEMA ${forwarder} TO ${forwarder};
+            GRANT SELECT ON ${forwarder}.records TO ${forwarder};
+            GRANT USAGE ON SCHEMA ${schema} TO ${legacy}, ${column}, ${grantor}, ${grantee}, ${extra};
+            GRANT SELECT, INSERT ON fitness_records_c5 TO ${legacy};
+            GRANT EXECUTE ON FUNCTION fitness_records_c5_refuse() TO ${legacy};
+            REVOKE EXECUTE ON FUNCTION fitness_operations_c5_refuse() FROM PUBLIC;
+            GRANT SELECT (owner_id) ON fitness_operations_c5 TO ${column};
+            GRANT EXECUTE ON FUNCTION fitness_operations_c5_refuse() TO ${column};
+            GRANT SELECT ON fitness_operations_c5 TO ${extra};
+            GRANT SELECT ON fitness_plan_proposals_c5 TO ${grantor} WITH GRANT OPTION;
+            SET LOCAL ROLE ${grantor};
+            GRANT SELECT ON fitness_plan_proposals_c5 TO ${grantee};
+            RESET ROLE;
+            REVOKE TRIGGER ON fitness_plan_proposals_c5 FROM CURRENT_USER;
+            -- Default privileges granted after the placeholders were made.
+            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT EXECUTE ON FUNCTIONS TO ${extra};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO ${extra};
+            ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`);
+      const privileges = async () =>
+        tx`
+              SELECT c.relname AS name, c.oid::int AS oid, c.relowner::regrole::text AS owner,
+                c.relacl::text[] AS acl, c.reloptions AS options,
+                (SELECT array_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attcollation::regcollation::text || '=' || coalesce(a.attacl::text, '') ORDER BY a.attnum)
+                  FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0) AS columns
+              FROM pg_class c
+              WHERE c.relnamespace = current_schema()::regnamespace
+                AND c.relname ~ '_c5$'
+              UNION ALL
+              SELECT p.proname, p.oid::int, p.proowner::regrole::text, p.proacl::text[], NULL, NULL
+              FROM pg_proc p
+              WHERE p.pronamespace = current_schema()::regnamespace
+                AND p.proname ~ '_c5_refuse$'
+              ORDER BY 1`;
+      const as = (name: string, statement: string) =>
+        outcome(
+          tx.savepoint(async (inner) => {
+            await inner.unsafe(`SET LOCAL ROLE ${name}`);
+            await inner.unsafe(statement);
+          }),
+        );
+      const access = async () => ({
+        legacy: await as(legacy, "SELECT * FROM fitness_records_c5"),
+        column: await as(column, "SELECT owner_id FROM fitness_operations_c5"),
+        extra: await as(extra, "SELECT * FROM fitness_operations_c5"),
+        filtered: await as(
+          extra,
+          "SELECT * FROM fitness_operations_c5 WHERE owner_id = 'x'",
+        ),
+        grantee: await as(grantee, "SELECT * FROM fitness_plan_proposals_c5"),
+        forwarder: await as(forwarder, `SELECT * FROM ${forwarder}.records`),
+        forwarded: await as(
+          forwarder,
+          `SELECT * FROM ${forwarder}.records WHERE owner_id = 'x'`,
+        ),
+      });
+      // Joins with an empty table the planner hasn't analysed end the same
+      // way before and after, and reach the refuser on uncustomised views.
+      const joins = async () => {
+        const ended: unknown[] = [];
+        for (const statement of [
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_records_c5`,
+          `SELECT * FROM ${forwarder}.empty CROSS JOIN fitness_records_c5 LIMIT 1`,
+          `SELECT EXISTS (SELECT 1 FROM ${forwarder}.empty CROSS JOIN fitness_records_c5)`,
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_operations_c5`,
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_plan_proposals_c5`,
+        ])
+          ended.push(
+            await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+          );
+        return ended;
+      };
+      const joined = await joins();
+      expect(joined.slice(0, 3)).toEqual(Array(3).fill(contractGuardState));
+      const granted = await privileges();
+      const allowed = await access();
+      expect(allowed).toEqual({
+        legacy: contractGuardState,
+        column: contractGuardState,
+        extra: "42501",
+        filtered: "42501",
+        grantee: contractGuardState,
+        forwarder: contractGuardState,
+        forwarded: contractGuardState,
+      });
+      expect(
+        await outcome(
+          tx.savepoint((inner) =>
+            inner.unsafe(
+              "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+            ),
+          ),
+        ),
+      ).toBe("2BP01");
+      await applySchema(tx);
+      // The views and refusers are the same objects, with the same owners,
+      // grants, grantors and column grants, and refuse the same roles.
+      expect(await privileges()).toEqual(granted);
+      expect(await access()).toEqual(allowed);
+      expect(await joins()).toEqual(joined);
+      expect(await searchPaths(tx)).toEqual(
+        Array(3).fill(["search_path=pg_catalog, pg_temp"]),
+      );
+      expect(await columns(tx, "fitness_records_c5")).toEqual([
+        "owner_id",
+        "id",
+        "revision",
+        "data",
+        "mcp_connection",
+        "deleted",
+        "updated_at",
+      ]);
+      expect(await columns(tx, "fitness_operations_c5")).toEqual([
+        "owner_id",
+        "id",
+        "fingerprint",
+        "result",
+        "created_at",
+      ]);
+      expect(await columns(tx, "fitness_plan_proposals_c5")).toEqual([
+        "owner_id",
+        "id",
+        "status",
+        "plan",
+        "plan_details",
+        "custom_exercise_movements",
+        "created_at",
+        "decided_at",
+      ]);
+      // Applying it again changes nothing.
+      await applySchema(tx);
+      expect(await privileges()).toEqual(granted);
+      expect(await access()).toEqual(allowed);
+      for (const statement of [
+        "SELECT * FROM fitness_records_c5",
+        "SELECT owner_id, data FROM fitness_records_c5",
+        // A filter on the placeholder's columns still reaches the refuser.
+        "SELECT * FROM fitness_records_c5 WHERE owner_id = 'x'",
+        "SELECT count(*) FROM fitness_operations_c5 WHERE id IS NOT NULL",
+        "UPDATE fitness_operations_c5 SET result = '{}' WHERE owner_id = 'x'",
+        "DELETE FROM fitness_plan_proposals_c5 WHERE owner_id = 'x'",
+        `INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('x',gen_random_uuid(),1,'{}')`,
+        "UPDATE fitness_operations_c5 SET result = '{}'",
+        "DELETE FROM fitness_plan_proposals_c5",
+      ])
+        expect(
+          await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+        ).toBe(contractGuardState);
+      for (const statement of [
+        "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+        "ALTER TABLE fitness_operations ALTER COLUMN fingerprint TYPE varchar(100)",
+        "ALTER TABLE fitness_plan_proposals RENAME COLUMN plan_details TO details",
+      ])
+        expect(
+          await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+        ).toBe("done");
+      // Revoking the grant option still takes back the grants made with it.
+      await tx.unsafe(
+        `REVOKE GRANT OPTION FOR SELECT ON fitness_plan_proposals_c5 FROM ${grantor} CASCADE`,
+      );
+      expect(await as(grantee, "SELECT * FROM fitness_plan_proposals_c5")).toBe(
+        "42501",
+      );
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "the stored contract only rises and the database's identity never changes, whatever UPDATE grants the role holds",
+  async () => {
+    const runtime = await roleWith(runtimeGrants);
+    const stored = async () => {
+      const [row] =
+        await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
+      return row;
+    };
+    try {
+      const before = await stored();
+      for (const sql of [database(), runtime.sql]) {
+        expect(
+          await outcome(
+            sql`UPDATE fitness_records_contract SET contract = 3 WHERE singleton`,
+          ),
+        ).toBe("FC003");
+        expect(
+          await outcome(
+            sql`UPDATE fitness_records_contract SET database_id = gen_random_uuid() WHERE singleton`,
+          ),
+        ).toBe("FC003");
+      }
+      // The table's owner, which can insert, meets the trigger in an upsert.
+      expect(
+        await outcome(
+          database()`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 1)
+            ON CONFLICT (singleton) DO UPDATE SET contract = EXCLUDED.contract`,
+        ),
+      ).toBe("FC003");
+      expect(await stored()).toEqual(before);
+      // Changes that keep both still go through, as a raise's do.
+      expect(
+        await outcome(
+          database()`UPDATE fitness_records_contract SET raise_nonce = gen_random_uuid(), contract = contract + 1 WHERE singleton`,
+        ),
+      ).toBe("done");
+      expect(await stored()).toEqual({ ...before, contract: 5 });
+    } finally {
+      await runtime.end();
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "every function schema.sql defines searches pg_catalog first",
+  async () => {
+    await rolledBack(async (tx) => {
+      // Earlier schema.sql files that other tests apply set other paths.
+      await applySchema(tx);
+      await tx`SELECT fitness_reserve_renamed(6)`;
+      const rows = await tx`
+            SELECT p.proname AS name, p.proconfig AS config
+            FROM pg_proc p
+            WHERE p.pronamespace = current_schema()::regnamespace
+              AND p.proname LIKE 'fitness%'
+              AND p.proname <> 'fitness_contract_floor'
+            ORDER BY p.proname`;
+      expect(rows.length).toBeGreaterThan(8);
+      for (const row of rows)
+        expect({ name: row.name, config: row.config }).toEqual({
+          name: row.name,
+          config: ["search_path=pg_catalog, pg_temp"],
+        });
+    });
+  },
+);
+
 test.skipIf(!configured)(
   "without the stored contract's row every write is refused, and the migration stops instead of starting again at 4",
   async () => {
@@ -1705,7 +2042,11 @@ test.skipIf(!configured)(
     });
     try {
       await applySchema(original);
-      await original`UPDATE fitness_records_contract SET database_id=${await databaseId()}`;
+      const identity = await databaseId();
+      await rewriteContractForTests(
+        original,
+        (tx) => tx`UPDATE fitness_records_contract SET database_id=${identity}`,
+      );
       const production = async () => {
         setDatabaseForTests(original);
         try {
@@ -2231,8 +2572,13 @@ test.skipIf(!configured)(
     try {
       // A copy of the stored contract, identity included, in another schema
       // that production is configured to read.
-      await admin.unsafe(
-        `UPDATE ${shadow}.fitness_records_contract SET database_id = (SELECT database_id FROM ${suiteSchema()}.fitness_records_contract)`,
+      await rewriteContractForTests(
+        admin,
+        (tx) =>
+          tx.unsafe(
+            `UPDATE ${shadow}.fitness_records_contract SET database_id = (SELECT database_id FROM ${suiteSchema()}.fitness_records_contract)`,
+          ),
+        `${shadow}.fitness_records_contract`,
       );
       const production = async () => {
         setDatabaseForTests(isolated.pool(), shadow);
@@ -2352,7 +2698,8 @@ test.skipIf(!configured)(
         ]),
       );
       expect(await objectsIn(suiteSchema())).toEqual(suiteBefore);
-      // The deletion trigger's function keeps that search_path.
+      // The deletion trigger's function searches pg_catalog first, whatever
+      // the migration's search_path.
       const [config] = await admin`
         SELECT p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = ${fresh} AND p.proname = 'fitness_prevent_deleted_account_insert'`;
@@ -2361,9 +2708,7 @@ test.skipIf(!configured)(
         `SELECT contract FROM ${fresh}.fitness_records_contract`,
       );
       expect(fresh4?.contract).toBe(4);
-      expect(config?.proconfig).toEqual([
-        `search_path=${fresh}, pg_catalog, pg_temp`,
-      ]);
+      expect(config?.proconfig).toEqual(["search_path=pg_catalog, pg_temp"]);
       const refused = await migrate(missing);
       expect(refused.code).not.toBe(0);
       expect(refused.err).toContain(
