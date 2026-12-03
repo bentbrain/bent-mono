@@ -101,8 +101,8 @@ export function WorkoutEditor({
     }
   }
 
-  function setRest(restUntil: number | null) {
-    const at = Date.now();
+  /** Sets the rest's deadline, as tapped at `at`. */
+  function setRest(restUntil: number | null, at = Date.now()) {
     let replaced: number | null = null;
     const saved = inputs.commit({
       keys: [],

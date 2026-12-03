@@ -179,7 +179,8 @@ export function RestControls({
 }: {
   workout: Workout;
   restOverride: number | null;
-  onRest: (restUntil: number) => void;
+  /** Starts a rest ending at `restUntil`, tapped at `at`. */
+  onRest: (restUntil: number, at: number) => void;
   onRestLength: (seconds: number | null) => void;
 }) {
   const prescribedRest = suggestedRest(workout);
@@ -243,7 +244,10 @@ export function RestControls({
             icon="play.fill"
             fullWidth
             testID="start-rest"
-            onPress={() => onRest(Date.now() + restDuration * 1000)}
+            onPress={() => {
+              const at = Date.now();
+              onRest(at + restDuration * 1000, at);
+            }}
           />
           <AppText textRole="footnote" tone="muted">
             Applies to sets marked Done in this workout on this device. Rest starts when you mark a set Done.
