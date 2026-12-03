@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { useCSSVariable } from "uniwind";
-import { FitnessChart } from "../../modules/fitness-charts";
+import { View } from "react-native";
+import { useCSSVariable, withUniwind } from "uniwind";
+import { FitnessChart as NativeChart } from "../../modules/fitness-charts";
 import type { BarChartSpec, ChartColors, LineChartSpec } from "../../modules/fitness-charts";
 import { AppText } from "./Text";
 import { chartHint, selectionValue, stepSelection } from "./chartSelection";
@@ -21,6 +21,8 @@ export function useSelectionColors(): ChartColors {
     muted: useColor("--color-foreground-secondary"),
   };
 }
+
+const FitnessChart = withUniwind(NativeChart);
 
 const hidden = { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" } as const;
 
@@ -62,10 +64,11 @@ export function SelectableChart({
           setRequest((last) => ({ index: next ?? -1, id: last.id + 1 }));
         }}
         testID={testID}
+        // eslint-disable-next-line no-restricted-syntax -- each chart sets its own height in points.
         style={{ height }}
       >
         <FitnessChart
-          style={StyleSheet.absoluteFill}
+          className="absolute inset-0"
           {...hidden}
           chart={chart}
           selection={request}

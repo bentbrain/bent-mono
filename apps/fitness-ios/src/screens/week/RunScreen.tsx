@@ -17,7 +17,7 @@ import { Button } from "../../ui/Button";
 import { DateField, NumberField, TextField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
 import { Card, Notice, Screen } from "../../ui/Layout";
-import { AppText } from "../../ui/Text";
+import { AppText, Eyebrow } from "../../ui/Text";
 import { activeWorkout, editStatus, isDay, parseRun, runForm, runSummary } from "./logic";
 import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
@@ -153,11 +153,11 @@ export function RunScreen({
 
   return (
     <Screen testID="screen-run">
-      <View className="gap-1 px-1">
-        <AppText textRole="footnote" weight="medium" tone="muted">
+      <View className="gap-1.5">
+        <Eyebrow tone="primary">
           {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
-        </AppText>
-        <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
+        </Eyebrow>
+        <AppText textRole="largeTitle" weight="heavy" accessibilityRole="header">
           {run ? "Run" : ((addSession ? undefined : plan.run?.name) ?? (editPlan || addSession ? "Run" : "Easy run"))}
         </AppText>
         {!run && plan.type === "run" && !plan.run && !editingPlan ? (

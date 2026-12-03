@@ -74,7 +74,7 @@ export function HealthOutsideAccount() {
               icon="xmark"
               label="Close"
               tone="secondary"
-              size={34}
+              size="md"
               onPress={() => setOpen(false)}
               testID="close-health-outside"
             />

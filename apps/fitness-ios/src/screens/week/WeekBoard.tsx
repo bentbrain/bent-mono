@@ -5,36 +5,53 @@ import { IconButton } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
-import { cn, shape } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import type { DayState } from "./logic";
 import { weekDays } from "@bent/fitness-contracts/week";
 import { boardLabel, dayInfo } from "./logic";
 
 const surfaces: Record<DayState, string> = {
-  done: "bg-done-soft",
-  missed: "bg-missed-soft",
-  planned: "bg-card-alt",
-  rest: "bg-transparent",
+  done: "border-done-border bg-done-soft",
+  missed: "border-missed-border bg-missed-soft",
+  planned: "border-border bg-card-alt",
+  rest: "border-transparent bg-transparent",
 };
 
-/** The round marker under each day: a tick, a dash, a ring or a dot. */
-function StateMark({ state, size = 18 }: { state: DayState; size?: number }) {
+const markSizes = { default: "size-[18px]", small: "size-3" } as const;
+
+/**
+ * The round marker under each day: a tick, a dash, a ring or a dot. On the
+ * selected day the cell is volt, so the ring and dot take ink.
+ */
+function StateMark({
+  state,
+  size = "default",
+  onVolt = false,
+}: {
+  state: DayState;
+  size?: keyof typeof markSizes;
+  onVolt?: boolean;
+}) {
   if (state === "rest")
-    return <View className="size-1.5 rounded-full bg-border-strong" style={{ marginVertical: (size - 6) / 2 }} />;
+    return (
+      <View className={cn("items-center justify-center", markSizes[size])}>
+        <View className={cn("size-1.5 rounded-full", onVolt ? "bg-volt-foreground" : "bg-border-strong")} />
+      </View>
+    );
   return (
     <View
       className={cn(
         "items-center justify-center rounded-full",
+        markSizes[size],
         state === "done" && "bg-done",
         state === "missed" && "bg-missed",
-        state === "planned" && "border-2 border-primary bg-card",
+        state === "planned" && cn("border-2", onVolt ? "border-volt-foreground" : "border-primary"),
       )}
-      style={{ width: size, height: size }}
     >
       {state === "done" ? (
-        <Symbol name="checkmark" size={size * 0.55} weight="bold" tintColorClassName="accent-on-done" />
+        <Symbol name="checkmark" size={size === "small" ? 7 : 10} weight="bold" tintColorClassName="accent-on-done" />
       ) : state === "missed" ? (
-        <Symbol name="minus" size={size * 0.55} weight="bold" tintColorClassName="accent-on-missed" />
+        <Symbol name="minus" size={size === "small" ? 7 : 10} weight="bold" tintColorClassName="accent-on-missed" />
       ) : null}
     </View>
   );
@@ -50,17 +67,17 @@ export function WeekBoard({ monday }: { monday: string }) {
         <IconButton
           icon="chevron.left"
           label="Previous week"
-          size={34}
+          size="md"
           onPress={() => setDate(addDays(date, -7))}
           testID="week-previous"
         />
-        <AppText textRole="footnote" weight="semibold" tone="secondary" accessibilityRole="header">
+        <AppText textRole="headline" weight="bold" accessibilityRole="header" numeric>
           {formatShortDate(monday)} – {formatShortDate(addDays(monday, 6))}
         </AppText>
         <IconButton
           icon="chevron.right"
           label="Next week"
-          size={34}
+          size="md"
           onPress={() => setDate(addDays(date, 7))}
           testID="week-next"
         />
@@ -86,21 +103,29 @@ export function WeekBoard({ monday }: { monday: string }) {
                 setDate(day);
               }}
               className={cn(
-                "min-h-28 min-w-0 flex-1 items-center gap-1 border-[1.5px] border-transparent px-0.5 pb-2.5 pt-2 active:opacity-70",
-                surfaces[info.state],
-                selected && "border-primary bg-card",
+                "min-h-28 min-w-0 flex-1 items-center gap-1 rounded-control border px-0.5 pb-2.5 pt-2 border-continuous active:opacity-70",
+                selected ? "border-volt bg-volt" : surfaces[info.state],
               )}
-              style={{ borderRadius: shape.control, borderCurve: "continuous" }}
             >
-              <AppText textRole="micro" weight="semibold" tone={isToday ? "primary" : "muted"} className="uppercase">
+              <AppText
+                textRole="micro"
+                weight="bold"
+                tone={selected ? "onVolt" : isToday ? "primary" : "muted"}
+                className="uppercase tracking-wide"
+              >
                 {weekday}
               </AppText>
-              <View className={cn("size-7 items-center justify-center rounded-full", isToday && "bg-primary")}>
+              <View
+                className={cn(
+                  "size-7 items-center justify-center rounded-full",
+                  isToday && (selected ? "bg-volt-foreground" : "bg-primary"),
+                )}
+              >
                 <AppText
                   textRole="body"
-                  weight="bold"
-                  tone={isToday ? "inverse" : "default"}
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  weight="heavy"
+                  tone={isToday ? (selected ? "volt" : "inverse") : selected ? "onVolt" : "default"}
+                  numeric
                 >
                   {Number(day.slice(8))}
                 </AppText>
@@ -109,7 +134,7 @@ export function WeekBoard({ monday }: { monday: string }) {
                 <AppText
                   textRole="micro"
                   weight="medium"
-                  tone={info.state === "rest" ? "muted" : "secondary"}
+                  tone={selected ? "onVolt" : info.state === "rest" ? "muted" : "secondary"}
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   minimumFontScale={0.8}
@@ -117,13 +142,13 @@ export function WeekBoard({ monday }: { monday: string }) {
                   {kind}
                 </AppText>
                 {detail ? (
-                  <AppText textRole="label" weight="bold" numberOfLines={1}>
+                  <AppText textRole="label" weight="bold" tone={selected ? "onVolt" : "default"} numberOfLines={1}>
                     {detail}
                   </AppText>
                 ) : null}
               </View>
               <View className="mt-auto">
-                <StateMark state={info.state} />
+                <StateMark state={info.state} onVolt={selected} />
               </View>
             </Pressable>
           );
@@ -143,7 +168,7 @@ export function WeekBoard({ monday }: { monday: string }) {
           ] as const
         ).map(([state, label]) => (
           <View key={state} className="flex-row items-center gap-1.5">
-            <StateMark state={state} size={12} />
+            <StateMark state={state} size="small" />
             <AppText textRole="caption" tone="muted">
               {label}
             </AppText>

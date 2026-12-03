@@ -194,6 +194,89 @@ final class ScreenTourTests: XCTestCase {
     }
   }
 
+  /// The Week tab and the screens it opens: the week, a strength day and
+  /// its plan, a run day and its run, and a workout with a rest and a hold
+  /// running, for checking layout in light and dark.
+  func testWeekTour() throws {
+    app.launch()
+    if element("sign-in").waitForExistence(timeout: 30) {
+      element("sign-in").tap()
+      // The account's first load shows the Week screen's skeleton.
+      let loading = element("screen-loading")
+      if loading.waitForExistence(timeout: 30) {
+        let shot = app.screenshot()
+        try? shot.pngRepresentation.write(to: folder.appendingPathComponent("week-00-loading.png"))
+      }
+    }
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
+    sleep(3)
+    capture("week-01-top")
+    if let panel = scrollTo(suffix: "day-panel") { reveal(panel) }
+    capture("week-02-today")
+    app.swipeUp()
+    capture("week-03-totals")
+    app.swipeDown(velocity: .fast)
+    app.swipeDown(velocity: .fast)
+
+    let days = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "week-day-"))
+    var sawPlan = false
+    var sawRun = false
+    for index in 0..<min(days.count, 7) where !(sawPlan && sawRun) {
+      let day = days.element(boundBy: index)
+      guard day.exists else { continue }
+      day.tap()
+      sleep(1)
+      if !sawRun, element("record-run").exists {
+        sawRun = true
+        capture("week-04-run-day")
+        tap("record-run")
+        capture("week-05-run")
+        app.swipeUp()
+        capture("week-06-run-form")
+        back()
+      } else if !sawPlan, element("view-plan").exists, !element("start-workout").exists {
+        sawPlan = true
+        capture("week-07-strength-day")
+        tap("view-plan")
+        capture("week-08-plan")
+        app.swipeUp()
+        capture("week-09-plan-exercises")
+        back()
+      }
+    }
+    tap("date-today", timeout: 2)
+    app.swipeUp()
+    guard tap("start-workout") || tap("resume-workout") else {
+      XCTFail("No workout to start.")
+      return
+    }
+    sleep(2)
+    capture("week-10-workout")
+    XCTAssertTrue(tap("set-0-0-done"), "The first set could not be marked Done.")
+    allowNotifications()
+    app.swipeDown(velocity: .fast)
+    capture("week-11-workout-rest")
+    app.swipeUp()
+    capture("week-12-workout-sets")
+    if tap("exercise-0-guide") {
+      capture("week-13-guide")
+      dismissSheet()
+    }
+    if let hold = scrollTo(suffix: "-start-hold") {
+      hold.tap()
+      allowNotifications()
+      sleep(6)
+      capture("week-14-hold")
+      if let stop = scrollTo(suffix: "-hold-stop") { stop.tap() }
+    }
+    if let discard = scrollTo(suffix: "discard-workout") {
+      capture("week-15-workout-end")
+      discard.tap()
+      let confirm = app.alerts.buttons["Discard draft"]
+      if confirm.waitForExistence(timeout: 5) { confirm.tap() }
+    }
+  }
+
   /// Turns a picker wheel towards `target`. A wheel can stop a row away
   /// from the value asked for, so it is read back and turned again.
   private func turn(_ wheel: XCUIElement, to target: String) {

@@ -266,22 +266,40 @@ export function workoutSessionLink(
     : undefined;
 }
 
-/** The recorded activity, including on days when the plan still needs doing. */
+/**
+ * Results recorded on the day that no planned session matched, such as an
+ * Apple Health run on a strength day or an extra unplanned workout.
+ */
+export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
+  const matched = new Set(info.sessions.map(({ resultId }) => resultId));
+  return (info.done?.sessions ?? []).filter(
+    ({ recordId }) => !matched.has(recordId),
+  );
+}
+
+/**
+ * The recorded activity, including on days when the plan still needs doing.
+ * On a date with several sessions, or with an unplanned run, it names only
+ * the results no session matched, since each session's card shows its own.
+ */
 export function recordedText(
   info: ReturnType<typeof dayInfo>,
   day: string,
   today: string,
 ) {
   const { done } = info;
-  if (
+  const several =
     info.sessions.length > 1 ||
     (info.sessions.length === 1 &&
-      done?.sessions?.some(({ unplanned }) => unplanned))
-  )
-    return null;
-  if (!done?.strength && !done?.run) return null;
-  const kind = done.strength
-    ? done.run
+      done?.sessions?.some(({ unplanned }) => unplanned));
+  const extra = several ? unmatchedResults(info) : [];
+  const strength = several
+    ? extra.some(({ type }) => type === "strength")
+    : done?.strength;
+  const run = several ? extra.some(({ type }) => type === "run") : done?.run;
+  if (!strength && !run) return null;
+  const kind = strength
+    ? run
       ? "Strength and run"
       : "Strength workout"
     : "Run";

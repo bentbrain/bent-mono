@@ -11,7 +11,7 @@ import { Field } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
 import { Notice } from "../../ui/Layout";
 import { AppText, AppTextInput } from "../../ui/Text";
-import { cn } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import {
   checkSettings,
   numberText,

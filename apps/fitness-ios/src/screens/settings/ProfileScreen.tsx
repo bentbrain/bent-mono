@@ -6,7 +6,7 @@ import { haptic } from "../../ui/haptics";
 import { Card, Screen, SectionTitle } from "../../ui/Layout";
 import { ListSection, ListToggleRow } from "../../ui/List";
 import { AppText } from "../../ui/Text";
-import { cn } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import { InputField, NumberInput, SaveBar, useDiscardGuard, useFieldFocus, useSettingsEditor } from "./parts";
 
 const timezones = ["Australia/Brisbane", "Australia/Sydney", "Europe/London", "America/New_York", "UTC"];

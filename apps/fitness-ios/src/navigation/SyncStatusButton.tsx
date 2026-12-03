@@ -7,7 +7,7 @@ import { haptic } from "../ui/haptics";
 import { Symbol } from "../ui/Symbol";
 import type { SFSymbol } from "../ui/Symbol";
 import { AppText } from "../ui/Text";
-import { cn } from "../ui/typography";
+import { cn } from "../ui/utils";
 
 type Status = { label: string; icon: SFSymbol | null; tone: "done" | "busy" | "warning" | "danger" };
 
@@ -69,7 +69,7 @@ export function SyncStatusButton() {
         {status.icon ? (
           <Symbol name={status.icon} size={13} weight="semibold" tintColorClassName={tints[status.tone]} />
         ) : (
-          <ActivityIndicator size="small" style={{ transform: [{ scale: 0.6 }] }} />
+          <ActivityIndicator size="small" className="scale-60" />
         )}
       </View>
       <AppText textRole="caption" weight="semibold" tone={texts[status.tone]}>

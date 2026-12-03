@@ -33,6 +33,7 @@ import {
   planWeek,
   movedWeekDays,
   recordedText,
+  unmatchedResults,
   removableDaySessions,
   removeDaySession,
   reorderPreview,
@@ -739,6 +740,67 @@ describe("daily plan status", () => {
     expect(recordedText(runOnly, "2026-11-24", "2026-11-24")).toBe(
       "Run recorded today.",
     );
+  });
+
+  test("recordedText names results no session matched on a two-session date", () => {
+    const extra: ExtraSession = {
+      id: "00000000-0000-4000-8000-000000000081",
+      type: "strength",
+      routine: routineB,
+    };
+    const twoSessions: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [extra] },
+    };
+    const healthRun = record({ ...run(monday), notes: "Apple Health" });
+    const info = dayInfo(
+      twoSessions,
+      completedActivity([healthRun]),
+      monday,
+      monday,
+    );
+    expect(info.sessions.map(({ state }) => state)).toEqual([
+      "planned",
+      "planned",
+    ]);
+    expect(recordedText(info, monday, monday)).toBe("Run recorded today.");
+    expect(unmatchedResults(info).map(({ recordId }) => recordId)).toEqual([
+      healthRun.id,
+    ]);
+
+    const workout = record({
+      ...finishedWorkout(monday, routineB),
+      planSessionId: extra.id,
+    });
+    const linked = dayInfo(
+      twoSessions,
+      completedActivity([workout]),
+      monday,
+      monday,
+    );
+    expect(linked.sessions.map(({ state }) => state)).toEqual([
+      "planned",
+      "done",
+    ]);
+    expect(recordedText(linked, monday, monday)).toBeNull();
+    expect(unmatchedResults(linked)).toEqual([]);
+  });
+
+  test("recordedText names an unplanned run on a one-session date", () => {
+    const unplanned = record({ ...run(monday), unplanned: true });
+    const info = dayInfo(
+      settings,
+      completedActivity([unplanned]),
+      monday,
+      "2026-11-24",
+    );
+    expect(info).toMatchObject({ name: "Strength A", state: "missed" });
+    expect(recordedText(info, monday, "2026-11-24")).toBe(
+      "Run recorded on Mon 23 Nov 2026.",
+    );
+    expect(unmatchedResults(info).map(({ recordId }) => recordId)).toEqual([
+      unplanned.id,
+    ]);
   });
 
   test("an Apple Health run leaves Strength B planned until the workout is finished", () => {

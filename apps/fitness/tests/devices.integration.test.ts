@@ -2695,7 +2695,8 @@ describe("device import", () => {
           { state: "planned" },
           { state: "planned" },
         ]);
-        expect(recordedText(week, date, date)).toBeNull();
+        // The unplanned run matched no session, so the day names it.
+        expect(recordedText(week, date, date)).toBe("Run recorded today.");
         const body = {
           data: {
             workouts: [
