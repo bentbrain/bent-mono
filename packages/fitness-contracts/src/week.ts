@@ -239,36 +239,38 @@ export function canReorganise(settings: Settings, movable: string[]) {
   );
 }
 
-/** Whether any day of the week has a date-specific plan. */
+/**
+ * Whether a day the week can still change has a date-specific plan. Past
+ * days and days with a recorded or started session stay as they are.
+ */
 export function canResetWeek(
   settings: Settings,
   days: string[],
-  records: RecordEntry[] = [],
+  today: string,
+  records: RecordEntry[],
 ) {
-  return days.some(
-    (day) =>
-      settings.dayPlans?.[day] ||
-      settings.extraSessions?.[day]?.some(
-        ({ id }) => !extraSessionLocked(settings, day, records, id),
-      ),
+  return movableDays(days, today, records).some(
+    (day) => settings.dayPlans?.[day] || settings.extraSessions?.[day]?.length,
   );
 }
 
-/** The settings with this week's date-specific plans removed. */
+/**
+ * The settings with the date-specific plans removed from the days in `days`
+ * that the week can still change. Past days and days with a recorded or
+ * started session keep every session, so recorded results keep the plan
+ * they completed.
+ */
 export function resetWeek(
   settings: Settings,
   days: string[],
-  records: RecordEntry[] = [],
+  today: string,
+  records: RecordEntry[],
 ): Settings {
+  const open = new Set(movableDays(days, today, records));
   const extraSessions = Object.fromEntries(
-    Object.entries(settings.extraSessions ?? {}).flatMap(([day, sessions]) => {
-      const kept = days.includes(day)
-        ? sessions.filter(({ id }) =>
-            extraSessionLocked(settings, day, records, id),
-          )
-        : sessions;
-      return kept.length ? [[day, kept]] : [];
-    }),
+    Object.entries(settings.extraSessions ?? {}).filter(
+      ([day]) => !open.has(day),
+    ),
   );
   return {
     ...settings,
@@ -276,9 +278,7 @@ export function resetWeek(
       ? extraSessions
       : undefined,
     dayPlans: Object.fromEntries(
-      Object.entries(settings.dayPlans ?? {}).filter(
-        ([day]) => !days.includes(day),
-      ),
+      Object.entries(settings.dayPlans ?? {}).filter(([day]) => !open.has(day)),
     ),
   };
 }
@@ -330,19 +330,22 @@ export function movedWeekDays(before: Settings, after: Settings) {
     extraSessions: afterExtras,
     ...afterSettings
   } = after;
-  if (!afterDays || !sameData(beforeSettings, afterSettings)) return [];
-  // Reset can remove overrides. A rearrangement sets the new dated plans.
-  const changed = Object.entries(afterDays).flatMap(([day, plan]) =>
-    !sameData(beforeDays?.[day], plan) &&
-    !samePlan(scheduled(before, day), scheduled(after, day))
-      ? [day]
-      : [],
+  if (!sameData(beforeSettings, afterSettings)) return [];
+  const dated = afterDays ?? {};
+  // A rearrangement sets the new dated plans. Reset and clearing a dated
+  // run remove them, which changes the day's session too.
+  const changed = [
+    ...new Set([...Object.keys(beforeDays ?? {}), ...Object.keys(dated)]),
+  ].filter(
+    (day) =>
+      !sameData(beforeDays?.[day], dated[day]) &&
+      !samePlan(scheduled(before, day), scheduled(after, day)),
   );
   // A reorganisation moves each day's whole list and writes an override
   // on both days. Reset clears those overrides while keeping recorded
   // sessions. IDs can recur on different dates, so match full lists.
-  const removed = changedExtras(beforeExtras, afterExtras, afterDays);
-  const added = changedExtras(afterExtras, beforeExtras, afterDays);
+  const removed = changedExtras(beforeExtras, afterExtras, dated);
+  const added = changedExtras(afterExtras, beforeExtras, dated);
   const changes = new Set(changed);
   const additionsById = new Map<string, typeof added>();
   for (const [day, sessions] of added) {

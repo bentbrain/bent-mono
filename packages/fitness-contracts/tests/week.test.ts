@@ -6,6 +6,7 @@ import {
   maximumExtraSessions,
   nextSession,
   regularSessionId,
+  reorganiseDays,
   scheduledSessions,
   settingsSchema,
   unplannedWorkoutSessionId,
@@ -489,9 +490,9 @@ describe("additional sessions on a date", () => {
       scheduledSessions(moved.settings, thursday).map(({ id }) => id),
     ).toEqual([undefined, strength.id, easy.id, secondRun.id]);
     expect(scheduledSessions(moved.settings, monday)).toEqual([]);
-    expect(scheduledSessions(resetWeek(moved.settings, days), monday)).toEqual(
-      scheduledSessions(settings, monday),
-    );
+    expect(
+      scheduledSessions(resetWeek(moved.settings, days, monday, []), monday),
+    ).toEqual(scheduledSessions(settings, monday));
   });
 });
 
@@ -969,10 +970,116 @@ describe("reorganising a week", () => {
         "2026-12-04": { type: "rest" as const, routine: null },
       },
     };
-    expect(canResetWeek(settings, days)).toBe(false);
-    expect(canResetWeek(moved, days)).toBe(true);
-    expect(resetWeek(moved, days).dayPlans).toEqual({
+    expect(canResetWeek(settings, days, today, [])).toBe(false);
+    expect(canResetWeek(moved, days, today, [])).toBe(true);
+    expect(resetWeek(moved, days, today, []).dayPlans).toEqual({
       "2026-12-04": { type: "rest", routine: null },
     });
+  });
+
+  test("reset keeps every session on past days and days with activity", () => {
+    // Move Tuesday's run to Wednesday and add a run to Wednesday and Friday.
+    const added = { id: crypto.randomUUID(), type: "run" as const };
+    const other = { id: crypto.randomUUID(), type: "run" as const };
+    const planned: Settings = {
+      ...settings,
+      dayPlans: {
+        "2026-11-23": { type: "rest", routine: null },
+        "2026-11-25": { type: "run", routine: null },
+        "2026-11-27": { type: "rest", routine: null },
+      },
+      extraSessions: { "2026-11-25": [added], "2026-11-27": [other] },
+    };
+    // Wednesday has a started workout for nothing in particular.
+    const records = [
+      record(createWorkout(settings, routineA, "2026-11-25", true, [])),
+    ];
+    const reset = resetWeek(planned, days, today, records);
+    expect(reset.dayPlans).toEqual({
+      "2026-11-23": { type: "rest", routine: null },
+      "2026-11-25": { type: "run", routine: null },
+    });
+    expect(reset.extraSessions).toEqual({ "2026-11-25": [added] });
+    expect(canResetWeek(reset, days, today, records)).toBe(false);
+    // Only fixed days have dated plans, so there is nothing to reset.
+    const past = {
+      ...planned,
+      dayPlans: { "2026-11-23": { type: "rest" as const, routine: null } },
+      extraSessions: { "2026-11-25": [added] },
+    };
+    expect(canResetWeek(past, days, today, records)).toBe(false);
+  });
+
+  test("reset keeps a completed session in a full date's regular slot", () => {
+    const thursday = "2026-11-26";
+    const extras = Array.from({ length: maximumExtraSessions }, () => ({
+      id: crypto.randomUUID(),
+      type: "run" as const,
+    }));
+    const full: Settings = {
+      ...settings,
+      extraSessions: { [thursday]: extras },
+    };
+    const added = saveExtraSession(full, thursday, thursday, [], {
+      add: { id: crypto.randomUUID(), type: "strength", routine: routineA },
+    });
+    if ("error" in added) throw Error(added.error);
+    const workout = {
+      ...createWorkout(
+        added.settings,
+        routineA,
+        thursday,
+        true,
+        [],
+        regularSessionId,
+      ),
+      finishedAt: `${thursday}T09:00:00.000Z`,
+    };
+    const records = [record(workout)];
+    const reset = resetWeek(added.settings, days, thursday, records);
+    expect(reset.dayPlans?.[thursday]).toEqual(
+      added.settings.dayPlans?.[thursday],
+    );
+    expect(reset.extraSessions?.[thursday]).toEqual(extras);
+    const info = dayInfo(reset, completedActivity(records), thursday, thursday);
+    expect(
+      info.sessions.find(({ plan }) => plan.id === undefined)?.resultId,
+    ).toBe(records[0]!.id);
+  });
+
+  test("reset leaves a moved session that was done where it is", () => {
+    const tuesday = "2026-11-24";
+    // Monday's Strength A moved to Tuesday and done there, seen on Saturday.
+    const moved = reorganiseDays(settings, monday, tuesday, monday, []);
+    const records = [
+      record({ ...finishedWorkout(tuesday), planSessionId: regularSessionId }),
+    ];
+    const saturday = "2026-11-28";
+    expect(canResetWeek(moved, days, saturday, records)).toBe(false);
+    const reset = resetWeek(moved, days, saturday, records);
+    expect(reset).toEqual(moved);
+    expect(movedWeekDays(moved, reset)).toEqual([]);
+    expect(
+      dayInfo(reset, completedActivity(records), tuesday, saturday).state,
+    ).toBe("done");
+  });
+
+  test("removing a dated plan counts as a change to its day", () => {
+    const thursday = "2026-11-26";
+    const dated: Settings = {
+      ...settings,
+      dayPlans: { [thursday]: { type: "run", routine: null } },
+    };
+    const cleared = { ...dated, dayPlans: {} };
+    expect(movedWeekDays(dated, cleared)).toEqual([thursday]);
+    expect(movedWeekDays(dated, { ...dated, dayPlans: undefined })).toEqual([
+      thursday,
+    ]);
+    // A dated plan that matches the repeating week changes no session.
+    const same: Settings = {
+      ...settings,
+      dayPlans: { [thursday]: { type: "rest", routine: null } },
+    };
+    expect(movedWeekDays(same, { ...same, dayPlans: {} })).toEqual([]);
   });
 });

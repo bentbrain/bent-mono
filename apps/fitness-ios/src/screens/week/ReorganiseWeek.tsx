@@ -111,7 +111,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   function reset() {
     Alert.alert(
       "Reset this week?",
-      "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
+      "Reset this week to the repeating schedule? Past days and days with a started or recorded session stay as they are.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -120,7 +120,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
           onPress: () => {
             const latest = sync.latest(settingsId);
             if (latest.data?.kind !== "settings") return;
-            if (sync.put(resetWeek(latest.data, days, sync.getRecords()), settingsId, latest.revision)) {
+            if (sync.put(resetWeek(latest.data, days, today, sync.getRecords()), settingsId, latest.revision)) {
               haptic("success");
               setNotice("Week reset.");
             } else {
@@ -153,7 +153,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
           icon="arrow.counterclockwise"
           tone="plain"
           size="compact"
-          disabled={!canResetWeek(settings, days, sync.records)}
+          disabled={!canResetWeek(settings, days, today, sync.records)}
           onPress={reset}
           testID="reset-week"
         />

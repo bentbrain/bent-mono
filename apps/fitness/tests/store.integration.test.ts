@@ -262,7 +262,24 @@ test.skipIf(!configured)(
     expect((await write(ownerE, settingsId, 1, changedUnits)).status).toBe(
       "saved",
     );
-    const reset = { ...changedUnits, dayPlans: {} };
+    // Removing the dated plan from the day with the run would leave the run
+    // without the session it completed.
+    expect(
+      await write(ownerE, settingsId, 2, { ...changedUnits, dayPlans: {} }),
+    ).toMatchObject({
+      status: "conflict",
+      reason: "week_activity",
+      current: { id: settingsId, revision: 2, data: changedUnits },
+    });
+    const reset = resetWeek(
+      changedUnits,
+      [first, second],
+      today,
+      await loadRecords(ownerE),
+    );
+    expect(reset.dayPlans).toEqual({
+      [first]: { type: "run", routine: null },
+    });
     expect((await write(ownerE, settingsId, 2, reset)).status).toBe("saved");
   },
 );
@@ -393,12 +410,19 @@ test.skipIf(!configured)(
         status: "conflict",
         reason: "week_activity",
       });
+      // Monday is open and Tuesday has the run, so only Monday resets.
       const reset = resetWeek(
         settings,
         [first, second],
+        first,
         await loadRecords(ownerE),
       );
-      expect(reset.extraSessions).toEqual({ [second]: [extra] });
+      expect(reset.dayPlans).toEqual({
+        [second]: { type: "rest", routine: null },
+      });
+      expect(reset.extraSessions).toEqual({
+        [second]: settings.extraSessions?.[second] ?? [],
+      });
       expect(await write(ownerE, settingsId, 1, reset)).toMatchObject({
         status: "saved",
         record: { revision: 2, data: reset },
