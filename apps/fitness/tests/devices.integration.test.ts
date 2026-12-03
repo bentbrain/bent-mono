@@ -3090,6 +3090,114 @@ describe("device import", () => {
     },
   );
   test.skipIf(!configured)(
+    "gives a run the same result whether its Watch tag arrives before, with or after a closer sample",
+    async () => {
+      // Fridays, each with a scheduled run and an added run.
+      const orders = {
+        "2026-11-06": "before",
+        "2026-11-13": "together",
+        "2026-11-20": "after",
+      } as const;
+      const dates = Object.keys(orders) as (keyof typeof orders)[];
+      const separate = isolatedSchema("fitness_tag_order_import", {
+        database: true,
+      });
+      await separate.create();
+      try {
+        await applySchema(database());
+        await raiseStored(new Pool(separate.pool(), separate.schema), 7, null);
+        const settings = defaultSettings(dates[0] ?? "", timezone);
+        expect(
+          (
+            await saveRecord(owner, {
+              operationId: crypto.randomUUID(),
+              id: settingsId,
+              revision: 0,
+              data: {
+                ...settings,
+                schedule: settings.schedule.map((type, index) =>
+                  index === 4 ? "run" : type,
+                ),
+                extraSessions: Object.fromEntries(
+                  dates.map((date) => [
+                    date,
+                    [{ type: "run", id: crypto.randomUUID() }],
+                  ]),
+                ),
+              },
+            })
+          ).status,
+        ).toBe("saved");
+        const key = await deviceKey();
+        for (const [index, date] of dates.entries()) {
+          // A run logged in Fitness as unplanned, also recorded in Health.
+          expect(
+            (
+              await saveRecord(owner, {
+                operationId: crypto.randomUUID(),
+                id: crypto.randomUUID(),
+                revision: 0,
+                data: {
+                  kind: "run",
+                  date,
+                  distanceKm: 7,
+                  minutes: 40,
+                  notes: "",
+                  unplanned: true,
+                },
+              })
+            ).status,
+          ).toBe("saved");
+          const longer = {
+            ref: ref("r", 40 + index * 2),
+            name: "Running",
+            start: `${date}T06:00:00+10:00`,
+            duration: 42 * 60,
+            distance: { qty: 7.28, units: "km" },
+          };
+          const closer = {
+            ref: ref("r", 41 + index * 2),
+            name: "Running",
+            start: `${date}T17:00:00+10:00`,
+            duration: 40 * 60,
+            distance: { qty: 7, units: "km" },
+          };
+          const tagged = { ...longer, planSessionId: regularSessionId };
+          const batches = {
+            before: [[longer], [tagged], [closer]],
+            together: [[longer], [tagged, closer]],
+            after: [[longer], [closer], [tagged]],
+          }[orders[date]];
+          for (const workouts of batches)
+            expect((await post(key, { data: { workouts } })).status).toBe(200);
+          const runs = (await loadRecords(owner))
+            .map(({ data }) => data)
+            .filter((data) => data.kind === "run" && data.date === date);
+          expect(runs).toHaveLength(3);
+          expect(runs).toContainEqual({
+            kind: "run",
+            date,
+            distanceKm: 7.28,
+            minutes: 42,
+            notes: "Apple Health",
+            planSessionId: regularSessionId,
+          });
+          expect(runs).toContainEqual({
+            kind: "run",
+            date,
+            distanceKm: 7,
+            minutes: 40,
+            notes: "Apple Health",
+            unplanned: true,
+          });
+        }
+      } finally {
+        await separate.drop();
+        setDatabaseForTests(isolated.pool());
+      }
+    },
+  );
+  test.skipIf(!configured)(
     "rechecks a legacy distance match before assigning Watch session metadata",
     async () => {
       const cases = [
