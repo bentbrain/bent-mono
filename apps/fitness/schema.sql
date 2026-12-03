@@ -471,6 +471,12 @@ DECLARE
   version integer;
   name text;
   columns text;
+  view_owner text;
+  view_acl aclitem[];
+  function_owner text;
+  function_acl aclitem[];
+  granted record;
+  replaced boolean;
 BEGIN
   FOR version IN 5..greatest(upto, 5) LOOP
     FOREACH base IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals'] LOOP
@@ -484,13 +490,19 @@ BEGIN
           'owner_id text, id uuid, status text, plan jsonb, plan_details jsonb, custom_exercise_movements jsonb, created_at timestamptz, decided_at timestamptz'
       END;
       -- Earlier placeholders returned the current table's row type, which
-      -- pinned every column of it. Replace them once.
-      IF EXISTS (
-        SELECT 1 FROM pg_catalog.pg_proc p
-        JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
-        WHERE p.oid = pg_catalog.to_regprocedure('{{schema}}.' || pg_catalog.quote_ident(name || '_refuse') || '()')
-          AND t.typrelid <> 0
-      ) THEN
+      -- pinned every column of it. Replace them once, keeping each one's
+      -- owner and privileges.
+      view_owner := NULL;
+      SELECT p.proowner::regrole::text, p.proacl INTO function_owner, function_acl
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
+      WHERE p.oid = pg_catalog.to_regprocedure('{{schema}}.' || pg_catalog.quote_ident(name || '_refuse') || '()')
+        AND t.typrelid <> 0;
+      replaced := FOUND;
+      IF replaced THEN
+        SELECT c.relowner::regrole::text, c.relacl INTO view_owner, view_acl
+        FROM pg_catalog.pg_class c
+        WHERE c.oid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name));
         EXECUTE format('DROP VIEW IF EXISTS {{schema}}.%I', name);
         EXECUTE format('DROP FUNCTION {{schema}}.%I()', name || '_refuse');
       END IF;
@@ -504,6 +516,35 @@ BEGIN
         'CREATE OR REPLACE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON {{schema}}.%I FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_refuse_renamed()',
         name
       );
+      IF replaced THEN
+        EXECUTE format('ALTER FUNCTION {{schema}}.%I() OWNER TO %s', name || '_refuse', function_owner);
+        -- A NULL ACL holds the defaults, which the new objects have too.
+        IF function_acl IS NOT NULL THEN
+          EXECUTE format('REVOKE ALL ON FUNCTION {{schema}}.%I() FROM PUBLIC, %s', name || '_refuse', function_owner);
+          FOR granted IN SELECT * FROM pg_catalog.aclexplode(function_acl) LOOP
+            EXECUTE format(
+              'GRANT %s ON FUNCTION {{schema}}.%I() TO %s%s',
+              granted.privilege_type, name || '_refuse',
+              CASE WHEN granted.grantee = 0 THEN 'PUBLIC' ELSE granted.grantee::regrole::text END,
+              CASE WHEN granted.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+            );
+          END LOOP;
+        END IF;
+      END IF;
+      IF replaced AND view_owner IS NOT NULL THEN
+        EXECUTE format('ALTER VIEW {{schema}}.%I OWNER TO %s', name, view_owner);
+        IF view_acl IS NOT NULL THEN
+          EXECUTE format('REVOKE ALL ON {{schema}}.%I FROM PUBLIC, %s', name, view_owner);
+          FOR granted IN SELECT * FROM pg_catalog.aclexplode(view_acl) LOOP
+            EXECUTE format(
+              'GRANT %s ON {{schema}}.%I TO %s%s',
+              granted.privilege_type, name,
+              CASE WHEN granted.grantee = 0 THEN 'PUBLIC' ELSE granted.grantee::regrole::text END,
+              CASE WHEN granted.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+            );
+          END LOOP;
+        END IF;
+      END IF;
     END LOOP;
   END LOOP;
 END;

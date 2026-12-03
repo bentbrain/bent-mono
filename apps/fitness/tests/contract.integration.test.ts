@@ -43,8 +43,7 @@ const {
   forgetContractForTests,
   rewriteContractForTests,
   storeContractForTests,
-} =
-  await import("./stored-contract");
+} = await import("./stored-contract");
 const { github, run, sha } = await import("./raise-fakes");
 // Fitness from before records contract 5, as main had it: its own store,
 // database pool and schema.
@@ -1407,14 +1406,27 @@ test.skipIf(!configured)(
   },
 );
 
-/** Thrown to roll a test's transaction back once its checks have run. */
-const rolledBack = "rolled back";
-const rollBack = () => Object.assign(new Error(rolledBack), { code: rolledBack });
+/**
+ * Runs `work` in a transaction that rolls back once it has run, so its
+ * changes stay out of other tests. Errors from `work` are thrown as they are.
+ */
+async function rolledBack(
+  work: (tx: postgres.TransactionSql) => Promise<void>,
+) {
+  const rollBack = new Error("Rolled back after the checks.");
+  try {
+    await database().begin(async (tx) => {
+      await work(tx);
+      throw rollBack;
+    });
+  } catch (error) {
+    if (error !== rollBack) throw error;
+  }
+}
 
 test.skipIf(!configured)(
   "the placeholders leave the records, receipts and proposals tables' columns free to change",
   async () => {
-    const sql = database();
     for (const statement of [
       "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
       "ALTER TABLE fitness_records RENAME COLUMN updated_at TO changed_at",
@@ -1422,25 +1434,19 @@ test.skipIf(!configured)(
       "ALTER TABLE fitness_plan_proposals ALTER COLUMN plan_details TYPE json",
       "ALTER TABLE fitness_plan_proposals DROP COLUMN custom_exercise_movements",
     ])
-      expect(
-        await outcome(
-          sql.begin(async (tx) => {
-            await tx`SELECT fitness_reserve_renamed(7)`;
-            await tx.unsafe(statement);
-            // A raise reserves its target's names after such a change.
-            await tx`SELECT fitness_reserve_renamed(8)`;
-            await applySchema(tx);
-            throw rollBack();
-          }),
-        ),
-      ).toBe(rolledBack);
+      await rolledBack(async (tx) => {
+        await tx`SELECT fitness_reserve_renamed(7)`;
+        await tx.unsafe(statement);
+        // A raise reserves its target's names after such a change.
+        await tx`SELECT fitness_reserve_renamed(8)`;
+        await applySchema(tx);
+      });
   },
 );
 
 test.skipIf(!configured)(
   "schema.sql replaces placeholders that took the current tables' columns once, and they still refuse earlier code",
   async () => {
-    const sql = database();
     const columns = async (tx: postgres.TransactionSql, view: string) =>
       (
         await tx`SELECT column_name FROM information_schema.columns
@@ -1454,16 +1460,14 @@ test.skipIf(!configured)(
         WHERE p.oid = to_regprocedure(${view + "_refuse()"})`;
       return row;
     };
-    expect(
-      await outcome(
-        sql.begin(async (tx) => {
-          // The placeholders as main created them before this release.
-          for (const base of [
-            "fitness_records",
-            "fitness_operations",
-            "fitness_plan_proposals",
-          ])
-            await tx.unsafe(`
+    await rolledBack(async (tx) => {
+      // The placeholders as main created them before this release.
+      for (const base of [
+        "fitness_records",
+        "fitness_operations",
+        "fitness_plan_proposals",
+      ])
+        await tx.unsafe(`
               DROP VIEW ${base}_c5;
               DROP FUNCTION ${base}_c5_refuse();
               CREATE FUNCTION ${base}_c5_refuse() RETURNS SETOF ${base} LANGUAGE plpgsql
@@ -1471,72 +1475,112 @@ test.skipIf(!configured)(
               CREATE VIEW ${base}_c5 AS SELECT * FROM ${base}_c5_refuse();
               CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON ${base}_c5
                 FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
-          expect(
-            await outcome(
-              tx.savepoint((inner) =>
-                inner.unsafe(
-                  "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
-                ),
-              ),
+      // A role earlier code runs as, granted reads of one placeholder,
+      // a refuser closed to PUBLIC and an owner without TRIGGER on
+      // another placeholder: replacing them keeps all of it.
+      const legacy =
+        "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
+      await tx.unsafe(`
+            CREATE ROLE ${legacy};
+            GRANT USAGE ON SCHEMA ${suiteSchema()} TO ${legacy};
+            GRANT SELECT, INSERT ON fitness_records_c5 TO ${legacy};
+            GRANT EXECUTE ON FUNCTION fitness_records_c5_refuse() TO ${legacy};
+            REVOKE EXECUTE ON FUNCTION fitness_operations_c5_refuse() FROM PUBLIC;
+            REVOKE TRIGGER ON fitness_plan_proposals_c5 FROM CURRENT_USER;`);
+      const privileges = async () =>
+        tx`
+              SELECT c.relname AS name, c.relowner::regrole::text AS owner,
+                (SELECT coalesce(array_agg(a.grantee::text || ':' || a.privilege_type || ':' || a.is_grantable ORDER BY 1), '{}')
+                  FROM aclexplode(c.relacl) a) AS acl,
+                c.relacl IS NULL AS defaults
+              FROM pg_class c
+              WHERE c.relnamespace = current_schema()::regnamespace
+                AND c.relname ~ '_c5$'
+              UNION ALL
+              SELECT p.proname, p.proowner::regrole::text,
+                (SELECT coalesce(array_agg(a.grantee::text || ':' || a.privilege_type || ':' || a.is_grantable ORDER BY 1), '{}')
+                  FROM aclexplode(p.proacl) a),
+                p.proacl IS NULL
+              FROM pg_proc p
+              WHERE p.pronamespace = current_schema()::regnamespace
+                AND p.proname ~ '_c5_refuse$'
+              ORDER BY 1`;
+      const granted = await privileges();
+      expect(granted.filter((row) => !row.defaults)).toHaveLength(4);
+      expect(
+        await outcome(
+          tx.savepoint((inner) =>
+            inner.unsafe(
+              "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
             ),
-          ).toBe("2BP01");
-          await applySchema(tx);
-          const replaced = await refuser(tx, "fitness_records_c5");
-          expect(replaced?.returns).toBe("record");
-          expect(await columns(tx, "fitness_records_c5")).toEqual([
-            "owner_id",
-            "id",
-            "revision",
-            "data",
-            "mcp_connection",
-            "deleted",
-            "updated_at",
-          ]);
-          expect(await columns(tx, "fitness_operations_c5")).toEqual([
-            "owner_id",
-            "id",
-            "fingerprint",
-            "result",
-            "created_at",
-          ]);
-          expect(await columns(tx, "fitness_plan_proposals_c5")).toEqual([
-            "owner_id",
-            "id",
-            "status",
-            "plan",
-            "plan_details",
-            "custom_exercise_movements",
-            "created_at",
-            "decided_at",
-          ]);
-          // Applying it again keeps the replacements.
-          await applySchema(tx);
-          expect((await refuser(tx, "fitness_records_c5"))?.oid).toBe(
-            replaced?.oid,
-          );
-          for (const statement of [
-            "SELECT * FROM fitness_records_c5",
-            "SELECT owner_id, data FROM fitness_records_c5",
-            `INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('x',gen_random_uuid(),1,'{}')`,
-            "UPDATE fitness_operations_c5 SET result = '{}'",
-            "DELETE FROM fitness_plan_proposals_c5",
-          ])
-            expect(
-              await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
-            ).toBe(contractGuardState);
-          expect(
-            await outcome(
-              tx.savepoint((inner) =>
-                inner.unsafe(
-                  "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
-                ),
-              ),
+          ),
+        ),
+      ).toBe("2BP01");
+      await applySchema(tx);
+      expect(await privileges()).toEqual(granted);
+      // The legacy role is still refused by the placeholder, not by a
+      // missing grant.
+      expect(
+        await outcome(
+          tx.savepoint(async (inner) => {
+            await inner.unsafe(`SET LOCAL ROLE ${legacy}`);
+            await inner.unsafe("SELECT * FROM fitness_records_c5");
+          }),
+        ),
+      ).toBe(contractGuardState);
+      const replaced = await refuser(tx, "fitness_records_c5");
+      expect(replaced?.returns).toBe("record");
+      expect(await columns(tx, "fitness_records_c5")).toEqual([
+        "owner_id",
+        "id",
+        "revision",
+        "data",
+        "mcp_connection",
+        "deleted",
+        "updated_at",
+      ]);
+      expect(await columns(tx, "fitness_operations_c5")).toEqual([
+        "owner_id",
+        "id",
+        "fingerprint",
+        "result",
+        "created_at",
+      ]);
+      expect(await columns(tx, "fitness_plan_proposals_c5")).toEqual([
+        "owner_id",
+        "id",
+        "status",
+        "plan",
+        "plan_details",
+        "custom_exercise_movements",
+        "created_at",
+        "decided_at",
+      ]);
+      // Applying it again keeps the replacements.
+      await applySchema(tx);
+      expect((await refuser(tx, "fitness_records_c5"))?.oid).toBe(
+        replaced?.oid,
+      );
+      for (const statement of [
+        "SELECT * FROM fitness_records_c5",
+        "SELECT owner_id, data FROM fitness_records_c5",
+        `INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('x',gen_random_uuid(),1,'{}')`,
+        "UPDATE fitness_operations_c5 SET result = '{}'",
+        "DELETE FROM fitness_plan_proposals_c5",
+      ])
+        expect(
+          await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+        ).toBe(contractGuardState);
+      expect(
+        await outcome(
+          tx.savepoint((inner) =>
+            inner.unsafe(
+              "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
             ),
-          ).toBe("done");
-          throw rollBack();
-        }),
-      ),
-    ).toBe(rolledBack);
+          ),
+        ),
+      ).toBe("done");
+    });
   },
 );
 
@@ -1562,13 +1606,14 @@ test.skipIf(!configured)(
             sql`UPDATE fitness_records_contract SET database_id = gen_random_uuid() WHERE singleton`,
           ),
         ).toBe("FC003");
-        expect(
-          await outcome(
-            sql`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 1)
-              ON CONFLICT (singleton) DO UPDATE SET contract = EXCLUDED.contract`,
-          ),
-        ).not.toBe("done");
       }
+      // The table's owner, which can insert, meets the trigger in an upsert.
+      expect(
+        await outcome(
+          database()`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 1)
+            ON CONFLICT (singleton) DO UPDATE SET contract = EXCLUDED.contract`,
+        ),
+      ).toBe("FC003");
       expect(await stored()).toEqual(before);
       // Changes that keep both still go through, as a raise's do.
       expect(
@@ -1586,29 +1631,24 @@ test.skipIf(!configured)(
 test.skipIf(!configured)(
   "every function schema.sql defines searches pg_catalog first",
   async () => {
-    expect(
-      await outcome(
-        database().begin(async (tx) => {
-          // Earlier schema.sql files that other tests apply set other paths.
-          await applySchema(tx);
-          await tx`SELECT fitness_reserve_renamed(6)`;
-          const rows = await tx`
+    await rolledBack(async (tx) => {
+      // Earlier schema.sql files that other tests apply set other paths.
+      await applySchema(tx);
+      await tx`SELECT fitness_reserve_renamed(6)`;
+      const rows = await tx`
             SELECT p.proname AS name, p.proconfig AS config
             FROM pg_proc p
             WHERE p.pronamespace = current_schema()::regnamespace
               AND p.proname LIKE 'fitness%'
               AND p.proname <> 'fitness_contract_floor'
             ORDER BY p.proname`;
-          expect(rows.length).toBeGreaterThan(8);
-          for (const row of rows)
-            expect({ name: row.name, config: row.config }).toEqual({
-              name: row.name,
-              config: ["search_path=pg_catalog, pg_temp"],
-            });
-          throw rollBack();
-        }),
-      ),
-    ).toBe(rolledBack);
+      expect(rows.length).toBeGreaterThan(8);
+      for (const row of rows)
+        expect({ name: row.name, config: row.config }).toEqual({
+          name: row.name,
+          config: ["search_path=pg_catalog, pg_temp"],
+        });
+    });
   },
 );
 
