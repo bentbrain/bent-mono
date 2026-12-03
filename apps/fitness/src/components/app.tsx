@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  appearanceCopy,
+  themeChoices,
+} from "@bent/fitness-contracts/appearance";
+import {
   Link,
   Outlet,
   useLoaderData,
@@ -484,11 +488,6 @@ export function SettingsScreen() {
     </>
   );
 }
-const themeChoices = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 /** Light, dark or the device's choice, kept in this browser. */
 function AppearanceSetting() {
@@ -498,15 +497,14 @@ function AppearanceSetting() {
     <section aria-labelledby="appearance-heading" className="mt-8 grid gap-3">
       <div>
         <h2 id="appearance-heading" className="m-0 text-section-title">
-          Appearance
+          {appearanceCopy.title}
         </h2>
         <p className="m-0 text-meta text-muted-foreground">
-          System follows your device&apos;s light or dark setting. The choice
-          applies in this browser.
+          {appearanceCopy.note("in this browser")}
         </p>
       </div>
       <ChoiceField
-        label="Theme"
+        label={appearanceCopy.label}
         items={themeChoices}
         value={theme}
         onValueChange={(value) => {

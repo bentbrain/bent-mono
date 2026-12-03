@@ -194,6 +194,31 @@ final class ScreenTourTests: XCTestCase {
     }
   }
 
+  /// Settings → Appearance: Dark turns the app dark at once and again from
+  /// the first screen after a relaunch, and System follows the device.
+  func testAppearanceTour() throws {
+    app.launch()
+    if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
+    openTab("Settings")
+    if let section = scrollTo(suffix: "appearance") { reveal(section) }
+    capture("appearance-01-system")
+    let dark = app.buttons["Dark"].firstMatch
+    XCTAssertTrue(dark.waitForExistence(timeout: 5), app.debugDescription)
+    dark.tap()
+    capture("appearance-02-dark")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+    capture("appearance-03-dark-after-relaunch")
+    openTab("Settings")
+    if let section = scrollTo(suffix: "appearance") { reveal(section) }
+    let system = app.buttons["System"].firstMatch
+    XCTAssertTrue(system.waitForExistence(timeout: 5), app.debugDescription)
+    system.tap()
+    capture("appearance-04-system")
+  }
+
   /// The Week tab and the screens it opens: the week, a strength day and
   /// its plan, a run day and its run, and a workout with a rest and a hold
   /// running, for checking layout in light and dark.

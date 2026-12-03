@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./appearance": "./src/appearance.ts",
     "./domain": "./src/domain.ts",
     "./progress": "./src/progress.ts",
     "./guides": "./src/guides.ts",
