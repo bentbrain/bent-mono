@@ -95,16 +95,23 @@ test.skipIf(!configured)(
         save(ownerA, draft),
         save(ownerA, settings, settingsId, 1),
       ]);
-      expect(race.map(({ status }) => status).sort()).toEqual([
-        "conflict",
-        "saved",
-      ]);
+      // Either the workout starts first and the sessions stay, or the
+      // sessions go first and the workout is kept as unplanned.
       const live = await loadRecords(ownerA);
       const stored = live.find(({ id }) => id === settingsId)?.data;
       if (stored?.kind !== "settings") throw Error("Missing settings");
-      if (live.some(({ data }) => data.kind === "workout"))
+      const started = live.find(({ data }) => data.kind === "workout")?.data;
+      if (race[1]?.status === "saved") {
+        expect(race[0]?.status).toBe("saved");
+        expect(stored.extraSessions).toBeUndefined();
+        expect(started).toMatchObject({
+          planSessionId: unplannedWorkoutSessionId,
+        });
+      } else {
+        expect(race[0]?.status).toBe("saved");
         expect(stored.extraSessions?.[date]).toHaveLength(2);
-      else expect(stored.extraSessions).toBeUndefined();
+        expect(started).toMatchObject({ planSessionId });
+      }
 
       await save(ownerB, planned, settingsId);
       const run = {
@@ -182,12 +189,69 @@ test.skipIf(!configured)(
       expect((await save(ownerC, removed.settings, settingsId, 1)).status).toBe(
         "saved",
       );
-      expect(
-        await save(ownerC, { ...draft, planSessionId: regularSessionId }),
-      ).toMatchObject({
-        status: "conflict",
-        current: null,
+      // A workout started offline for the removed session reaches Fitness
+      // as its start, its sets and its finish. Each save keeps it, as
+      // unplanned.
+      const queuedId = crypto.randomUUID();
+      const queuedStart = { ...draft, planSessionId: regularSessionId };
+      const queuedSets = {
+        ...queuedStart,
+        exercises: queuedStart.exercises.map((exercise) => ({
+          ...exercise,
+          sets: exercise.sets.map((set) => ({ ...set, skipped: true })),
+        })),
+      };
+      expect(await save(ownerC, queuedStart, queuedId)).toMatchObject({
+        status: "saved",
+        record: { data: { planSessionId: unplannedWorkoutSessionId } },
       });
+      // Another device resets the week, which brings the session back.
+      // The workout's queued changes still name it, and it stays unplanned.
+      expect(await save(ownerC, sameDay, settingsId, 2)).toMatchObject({
+        status: "saved",
+      });
+      expect(await save(ownerC, queuedSets, queuedId, 1)).toMatchObject({
+        status: "saved",
+        record: { data: { planSessionId: unplannedWorkoutSessionId } },
+      });
+      expect(
+        await save(
+          ownerC,
+          { ...queuedSets, finishedAt: new Date().toISOString() },
+          queuedId,
+          2,
+        ),
+      ).toMatchObject({
+        status: "saved",
+        record: {
+          revision: 3,
+          data: { planSessionId: unplannedWorkoutSessionId },
+        },
+      });
+      expect((await save(ownerC, removed.settings, settingsId, 3)).status).toBe(
+        "saved",
+      );
+      // A finished result for the removed session stays, as unplanned.
+      const finishedId = crypto.randomUUID();
+      expect(
+        await save(
+          ownerC,
+          { ...completed, planSessionId: regularSessionId },
+          finishedId,
+        ),
+      ).toMatchObject({ status: "saved" });
+      const runId = crypto.randomUUID();
+      const gone = crypto.randomUUID();
+      expect(
+        await save(ownerC, { ...run, planSessionId: gone }, runId),
+      ).toMatchObject({ status: "saved" });
+      const kept = await loadRecords(ownerC);
+      expect(kept.find(({ id }) => id === finishedId)?.data).toMatchObject({
+        planSessionId: unplannedWorkoutSessionId,
+      });
+      const keptRun = kept.find(({ id }) => id === runId)?.data;
+      expect(keptRun).toMatchObject({ kind: "run", unplanned: true });
+      expect(keptRun).not.toHaveProperty("planSessionId");
       const refilled = saveExtraSession(
         removed.settings,
         date,
@@ -197,9 +261,33 @@ test.skipIf(!configured)(
       );
       if ("error" in refilled) throw Error(refilled.error);
       expect(
-        await save(ownerC, refilled.settings, settingsId, 2),
+        await save(ownerC, refilled.settings, settingsId, 4),
       ).toMatchObject({
         status: "saved",
+      });
+
+      // Another device can't change the steps of a run that has a result.
+      const resteppedRun = {
+        ...planned,
+        extraSessions: {
+          [date]: [
+            planned.extraSessions[date]![0]!,
+            {
+              id: runSessionId,
+              type: "run" as const,
+              run: {
+                name: "Tempo",
+                steps: [
+                  { name: "Tempo", metric: "distance" as const, target: 3000 },
+                ],
+              },
+            },
+          ],
+        },
+      };
+      expect(await save(ownerB, resteppedRun, settingsId, 1)).toMatchObject({
+        status: "conflict",
+        reason: "week_activity",
       });
 
       await save(ownerD, sameDay, settingsId);
@@ -211,6 +299,80 @@ test.skipIf(!configured)(
           reason: "week_activity",
         },
       );
+    } finally {
+      await isolated.drop();
+      setDatabaseForTests(normal);
+    }
+  },
+);
+test.skipIf(!configured)(
+  "a queued correction follows its workout once Fitness keeps it as unplanned",
+  async () => {
+    const normal = database();
+    const isolated = isolatedSchema("fitness_unplanned_correction", {
+      database: true,
+    });
+    await isolated.create();
+    try {
+      await applySchema(database());
+      await raiseStored(new Pool(isolated.pool(), isolated.schema), 7, null);
+      const date = localDate("UTC");
+      const settings = defaultSettings(date, "UTC");
+      const routine = settings.routines[0];
+      if (!routine) throw Error("Expected a routine");
+      const sessionId = crypto.randomUUID();
+      function save(data: Mutation["data"], id = crypto.randomUUID()) {
+        return saveRecord(ownerF, {
+          operationId: crypto.randomUUID(),
+          id,
+          revision: 0,
+          data,
+        });
+      }
+      await saveRecord(ownerF, {
+        operationId: crypto.randomUUID(),
+        id: settingsId,
+        revision: 0,
+        data: settings,
+      });
+      // The iPhone finished a workout for an added session that another
+      // device removed before the workout synced. The plan no longer has it.
+      const draft = createWorkout(
+        settings,
+        routine,
+        date,
+        false,
+        [],
+        sessionId,
+      );
+      const completed: Workout = {
+        ...draft,
+        finishedAt: new Date().toISOString(),
+        exercises: draft.exercises.map((exercise) => ({
+          ...exercise,
+          sets: exercise.sets.map((set) => ({ ...set, skipped: true })),
+        })),
+      };
+      const workoutId = crypto.randomUUID();
+      const stored = await save(completed, workoutId);
+      if (stored.status !== "saved") throw Error("Expected the workout");
+      expect(stored.record?.data).toMatchObject({
+        planSessionId: unplannedWorkoutSessionId,
+      });
+      // A correction queued against the workout as the iPhone showed it.
+      const corrected = await save({
+        kind: "workoutCorrection",
+        workoutId,
+        replacement: { ...completed, notes: "Felt strong." },
+        reason: "Edited in History.",
+      });
+      if (corrected.status !== "saved") throw Error("Expected the correction");
+      expect(corrected.record?.data).toMatchObject({
+        replacement: {
+          notes: "Felt strong.",
+          planSessionId: unplannedWorkoutSessionId,
+        },
+      });
     } finally {
       await isolated.drop();
       setDatabaseForTests(normal);

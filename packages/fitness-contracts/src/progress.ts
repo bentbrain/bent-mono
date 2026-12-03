@@ -7,6 +7,7 @@ import {
   sessionResults,
   trainingRecords,
   linkedExerciseId,
+  unplannedWorkoutSessionId,
 } from "./domain";
 import type { Exercise, RecordEntry, Settings, Workout } from "./domain";
 import type { LoadType } from "./catalogue";
@@ -40,10 +41,9 @@ export function weeklySummary(
     const days = Array.from({ length: 7 }, (_, offset) =>
       addDays(monday, offset),
     );
+    // A week with added sessions counts the sessions each result completes.
     const useMatchedResults = days.some(
-      (day) =>
-        settings.extraSessions?.[day]?.length ||
-        activity.get(day)?.sessions?.some(({ unplanned }) => unplanned),
+      (day) => settings.extraSessions?.[day]?.length,
     );
     const summary: WeekSummary = {
       monday,
@@ -51,6 +51,8 @@ export function weeklySummary(
       runs: { done: 0, planned: 0 },
     };
     const matched = { strength: 0, runs: 0 };
+    // Results recorded outside the plan, which don't count toward it.
+    const unplanned = { strength: 0, runs: 0 };
     for (const day of days) {
       const done = activity.get(day);
       const plans = scheduledSessionsFromStart(settings, day);
@@ -62,13 +64,21 @@ export function weeklySummary(
         summary[kind].planned++;
         if (results?.has(plan.id)) matched[kind]++;
       }
-      for (const result of done?.sessions ?? [])
-        summary[result.type === "strength" ? "strength" : "runs"].done++;
+      for (const result of done?.sessions ?? []) {
+        const kind = result.type === "strength" ? "strength" : "runs";
+        summary[kind].done++;
+        if (
+          result.unplanned ||
+          result.planSessionId === unplannedWorkoutSessionId
+        )
+          unplanned[kind]++;
+      }
     }
-    if (useMatchedResults) {
-      if (summary.strength.planned)
-        summary.strength.plannedDone = matched.strength;
-      if (summary.runs.planned) summary.runs.plannedDone = matched.runs;
+    for (const kind of ["strength", "runs"] as const) {
+      if (!summary[kind].planned) continue;
+      if (useMatchedResults) summary[kind].plannedDone = matched[kind];
+      else if (unplanned[kind])
+        summary[kind].plannedDone = summary[kind].done - unplanned[kind];
     }
     return summary;
   });

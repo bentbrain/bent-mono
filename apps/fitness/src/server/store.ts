@@ -12,6 +12,7 @@ import {
   correctionProblem,
   plannedSession,
   regularSessionId,
+  sameData,
   trainingRecords,
   unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
@@ -115,7 +116,9 @@ export async function saveRecord(
   const request = mutationSchema.parse(input);
   return transaction(async (sql) => {
     await lockAccount(sql, owner);
-    const result = await saveWithin(sql, owner, request, reader);
+    const result = await saveWithin(sql, owner, request, reader, {
+      queued: true,
+    });
     // The contract the reply's records belong to, from this transaction.
     return { ...result, contract: (await storedContract(sql)).minimum };
   });
@@ -1294,12 +1297,18 @@ async function planChangeInUse(
   previous: Settings,
   next: Settings,
 ) {
+  // An added session counts as changed when it's gone, changes type or, for
+  // a run, changes its steps. Strength routines change with exercise links
+  // across every date, so their contents aren't compared.
   const removed = new Map<string, Set<string>>(
     Object.entries(previous.extraSessions ?? {}).flatMap(([date, sessions]) => {
       const gone = sessions.filter(
         (session) =>
           !next.extraSessions?.[date]?.some(
-            ({ id, type }) => id === session.id && type === session.type,
+            (kept) =>
+              kept.id === session.id &&
+              kept.type === session.type &&
+              (kept.type !== "run" || sameData(kept, session)),
           ),
       );
       return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];
@@ -1325,13 +1334,36 @@ async function planChangeInUse(
   );
 }
 
+/** A workout or run with its plan link replaced by "unplanned". */
+function unplannedResult(data: Entity | null): Entity | null {
+  if (data?.kind === "workout")
+    return { ...data, planSessionId: unplannedWorkoutSessionId };
+  if (data?.kind === "run") {
+    const run = { ...data, unplanned: true as const };
+    delete run.planSessionId;
+    return run;
+  }
+  return null;
+}
+
+/** Whether a stored workout or run is unplanned activity. */
+function unplannedEntry(data: Entity) {
+  return data.kind === "workout"
+    ? data.planSessionId === unplannedWorkoutSessionId
+    : data.kind === "run" && data.unplanned === true;
+}
+
+/**
+ * Why a workout or run can't take its plan link: the session is gone or no
+ * longer matches ("session"), or another result already holds it ("result").
+ */
 async function planWriteConflict(
   sql: TransactionSql,
   owner: string,
   id: string,
   next: Entity | null,
   previous?: Entity,
-) {
+): Promise<"session" | "result" | false> {
   if ((next?.kind !== "run" && next?.kind !== "workout") || !next.planSessionId)
     return false;
   if (
@@ -1356,14 +1388,19 @@ async function planWriteConflict(
     slot.type !== type ||
     (next.kind === "workout" && slot.routine?.id !== next.routineId)
   )
-    return true;
-  return hasPlanResult(records, id, next);
+    return "session";
+  return hasPlanResult(records, id, next) ? "result" : false;
 }
+/**
+ * `queued` marks a change from the website's or iPhone app's queue, which
+ * may have been written before Fitness kept its workout or run as unplanned.
+ */
 async function saveWithin(
   sql: TransactionSql,
   owner: string,
   request: Mutation,
   reader?: number,
+  { queued = false } = {},
 ): Promise<SaveResult> {
   // The shared lock holds the minimum until this transaction commits.
   const { minimum } = await storedContract(sql);
@@ -1445,13 +1482,40 @@ async function saveWithin(
   }
   if (current?.data.kind === "workout" && current.data.finishedAt)
     throw new StoreRuleError("Completed workouts keep their original results.");
+  let data = request.data;
+  // Once Fitness keeps a workout or run as unplanned, changes a device
+  // queued while it still named the session stay unplanned, even if the
+  // session comes back. Neither app links unplanned activity to a session
+  // later; Health imports do, through their own saves.
   if (
-    await planWriteConflict(sql, owner, request.id, request.data, current?.data)
+    queued &&
+    current &&
+    data &&
+    unplannedEntry(current.data) &&
+    data.kind === current.data.kind &&
+    !unplannedEntry(data)
   )
-    return { status: "conflict", current };
+    data = unplannedResult(data);
+  const link = await planWriteConflict(
+    sql,
+    owner,
+    request.id,
+    data,
+    current?.data,
+  );
+  if (link) {
+    // A workout or run whose session was removed or changed on another
+    // device is kept as unplanned activity, since the device that records
+    // it can't put the session back. A second result for one session is
+    // more likely a repeat, so it stays a conflict.
+    const unlinked =
+      link === "session" && !current ? unplannedResult(data) : null;
+    if (!unlinked) return { status: "conflict", current };
+    data = unlinked;
+  }
   let original: Workout | null = null;
   if (request.data?.kind === "workoutCorrection") {
-    const correction = request.data;
+    let correction = request.data;
     if (
       current?.data.kind === "workoutCorrection" &&
       current.data.workoutId !== correction.workoutId
@@ -1467,6 +1531,23 @@ async function saveWithin(
         "Choose one of your completed workouts to correct.",
       );
     original = target;
+    // A correction a device queued before Fitness kept its workout as
+    // unplanned still names the session the workout had.
+    if (
+      queued &&
+      correction.replacement &&
+      target.planSessionId === unplannedWorkoutSessionId &&
+      correction.replacement.planSessionId !== unplannedWorkoutSessionId
+    ) {
+      correction = {
+        ...correction,
+        replacement: {
+          ...correction.replacement,
+          planSessionId: unplannedWorkoutSessionId,
+        },
+      };
+      data = correction;
+    }
     const problem = correction.replacement
       ? correctionProblem(target, correction.replacement)
       : null;
@@ -1520,7 +1601,6 @@ async function saveWithin(
       );
   }
   const nextRevision = revision + 1;
-  const data = request.data;
   const [saved] =
     await sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${request.id},${nextRevision},${sql.json(data)},${data === null}) ON CONFLICT(owner_id,id) DO UPDATE SET revision=EXCLUDED.revision,data=EXCLUDED.data,deleted=EXCLUDED.deleted,mcp_connection=NULL,updated_at=now() RETURNING id,revision,data,updated_at`;
   const result: SaveResult = {

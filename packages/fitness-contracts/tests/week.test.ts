@@ -8,6 +8,7 @@ import {
   regularSessionId,
   reorganiseDays,
   scheduledSessions,
+  sessionResults,
   settingsSchema,
   unplannedWorkoutSessionId,
 } from "../src/domain";
@@ -37,6 +38,7 @@ import {
   reorderPreview,
   reorderWeek,
   resetWeek,
+  runSessionLink,
   saveExtraSession,
   saveRunPlan,
   sessionCopy,
@@ -106,6 +108,49 @@ describe("additional sessions on a date", () => {
     ...settings,
     extraSessions: { [monday]: [strength, easy, secondRun] },
   };
+
+  test("a new run links to its session only while that session has no result", () => {
+    const tuesday = days[1]!;
+    const dated = {
+      ...settings,
+      extraSessions: { [tuesday]: [easy, secondRun] },
+    };
+    expect(runSessionLink(dated, tuesday, easy.id, [], 7)).toEqual({
+      planSessionId: easy.id,
+    });
+    expect(runSessionLink(dated, tuesday, undefined, [], 7)).toEqual({
+      planSessionId: regularSessionId,
+    });
+    expect(runSessionLink(dated, tuesday, undefined, [], 6)).toEqual({});
+    const recorded = [
+      record({ ...run(tuesday), planSessionId: easy.id }),
+      record({ ...run(tuesday), planSessionId: regularSessionId }),
+    ];
+    // A session with a result leaves the run unplanned, so it can't complete
+    // another session.
+    expect(runSessionLink(dated, tuesday, easy.id, recorded, 7)).toEqual({
+      unplanned: true,
+    });
+    expect(
+      runSessionLink(dated, tuesday, regularSessionId, recorded, 7),
+    ).toEqual({ unplanned: true });
+    expect(runSessionLink(dated, tuesday, easy.id, recorded, 6)).toEqual({});
+    expect(runSessionLink(dated, tuesday, secondRun.id, recorded, 7)).toEqual({
+      planSessionId: secondRun.id,
+    });
+    const onlyAdded = [record({ ...run(tuesday), planSessionId: easy.id })];
+    const link = runSessionLink(dated, tuesday, easy.id, onlyAdded, 7);
+    const activity = completedActivity([
+      ...onlyAdded,
+      record({ ...run(tuesday), ...link }),
+    ]).get(tuesday);
+    expect(
+      sessionResults(scheduledSessions(dated, tuesday), activity).has(
+        undefined,
+      ),
+    ).toBe(false);
+    expect(runSessionLink(dated, monday, undefined, [], 7)).toEqual({});
+  });
 
   test("day editing lets either unstarted session be removed from the date", () => {
     const initial = { ...settings, extraSessions: { [monday]: [easy] } };
@@ -191,6 +236,27 @@ describe("additional sessions on a date", () => {
     expect(dayCards(info, monday, { ...active, date: monday })).toEqual(
       info.sessions,
     );
+    // The active session's own card is the one that hides.
+    const both: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [strength] },
+    };
+    const day = dayInfo(both, new Map(), monday, monday);
+    const regular = createWorkout(
+      both,
+      routineA,
+      monday,
+      true,
+      [],
+      regularSessionId,
+    );
+    expect(dayCards(day, monday, regular).map(({ plan }) => plan.id)).toEqual([
+      strength.id,
+    ]);
+    const added = createWorkout(both, routineA, monday, true, [], strength.id);
+    expect(dayCards(day, monday, added).map(({ plan }) => plan.id)).toEqual([
+      undefined,
+    ]);
   });
 
   test("a regular plan link stays separate from another session with the same routine", () => {
@@ -376,6 +442,120 @@ describe("additional sessions on a date", () => {
       met: false,
       fraction: 0.25,
     });
+  });
+
+  test("unplanned workouts don't fill the weekly strength plan", () => {
+    const records = [
+      record({ ...finishedWorkout(monday), planSessionId: regularSessionId }),
+      record({
+        ...finishedWorkout(monday),
+        planSessionId: unplannedWorkoutSessionId,
+      }),
+      record({
+        ...finishedWorkout(monday),
+        planSessionId: unplannedWorkoutSessionId,
+      }),
+    ];
+    const summary = weeklySummary(settings, records, days[6]!, 1)[0];
+    expect(summary?.strength).toEqual({ done: 3, planned: 3, plannedDone: 1 });
+    expect(summary && planProgress(summary.strength)).toMatchObject({
+      met: false,
+    });
+  });
+
+  test("an unplanned workout leaves earlier strength progress unchanged", () => {
+    // One workout on Monday's plan and one older unlinked workout on Thursday.
+    const workouts = [
+      record({ ...finishedWorkout(monday), planSessionId: regularSessionId }),
+      record(finishedWorkout(days[3]!)),
+    ];
+    const before = weeklySummary(settings, workouts, days[6]!, 1)[0];
+    const after = weeklySummary(
+      settings,
+      [
+        ...workouts,
+        record({
+          ...finishedWorkout(days[3]!),
+          planSessionId: unplannedWorkoutSessionId,
+        }),
+      ],
+      days[6]!,
+      1,
+    )[0];
+    expect(before?.strength).toEqual({ done: 2, planned: 3 });
+    expect(after?.strength).toEqual({ done: 3, planned: 3, plannedDone: 2 });
+  });
+
+  test("a second run on a planned run day leaves strength progress unchanged", () => {
+    // Monday's planned workout, an unlinked Thursday workout and Tuesday's run.
+    const earlier = [
+      record({ ...finishedWorkout(monday), planSessionId: regularSessionId }),
+      record(finishedWorkout(days[3]!)),
+      record({ ...run(days[1]!), planSessionId: regularSessionId }),
+    ];
+    const link = runSessionLink(settings, days[1]!, undefined, earlier, 7);
+    expect(link).toEqual({ unplanned: true });
+    const before = weeklySummary(settings, earlier, days[6]!, 1)[0];
+    const after = weeklySummary(
+      settings,
+      [...earlier, record({ ...run(days[1]!), ...link })],
+      days[6]!,
+      1,
+    )[0];
+    expect(before?.strength).toEqual({ done: 2, planned: 3 });
+    expect(after?.strength).toEqual(before?.strength);
+    expect(after?.runs).toEqual({ done: 2, planned: 2, plannedDone: 1 });
+  });
+
+  test("a second run on a planned run day leaves run progress unchanged", () => {
+    // Tuesday's planned run and an unlinked run on Thursday, a rest day.
+    const earlier = [
+      record({ ...run(days[1]!), planSessionId: regularSessionId }),
+      record(run(days[3]!)),
+    ];
+    const link = runSessionLink(settings, days[1]!, undefined, earlier, 7);
+    expect(link).toEqual({ unplanned: true });
+    const before = weeklySummary(settings, earlier, days[6]!, 1)[0];
+    const after = weeklySummary(
+      settings,
+      [...earlier, record({ ...run(days[1]!), ...link })],
+      days[6]!,
+      1,
+    )[0];
+    expect(before?.runs).toEqual({ done: 2, planned: 2 });
+    expect(after?.runs).toEqual({ done: 3, planned: 2, plannedDone: 2 });
+  });
+
+  test("with an added strength session, runs on rest days leave the run plan open", () => {
+    const withStrength = {
+      ...settings,
+      extraSessions: { [days[0]!]: [strength] },
+    };
+    // Runs on Thursday and Sunday, both rest days.
+    const runs = [record(run(days[3]!)), record(run(days[6]!))];
+    const summary = weeklySummary(withStrength, runs, days[6]!, 1)[0];
+    expect(summary?.runs).toEqual({ done: 2, planned: 2, plannedDone: 0 });
+  });
+
+  test("an unplanned workout leaves the weekly run count unchanged", () => {
+    // Runs on Thursday and Sunday, both rest days.
+    const runs = [record(run(days[3]!)), record(run(days[6]!))];
+    const before = weeklySummary(settings, runs, days[6]!, 1)[0];
+    const after = weeklySummary(
+      settings,
+      [
+        ...runs,
+        record({
+          ...finishedWorkout(monday),
+          planSessionId: unplannedWorkoutSessionId,
+        }),
+      ],
+      days[6]!,
+      1,
+    )[0];
+    expect(before?.runs).toEqual({ done: 2, planned: 2 });
+    expect(after?.runs).toEqual(before?.runs);
+    expect(after?.strength).toEqual({ done: 1, planned: 3, plannedDone: 0 });
   });
 
   test("workout plans identify the specific completed result among copies of one routine", () => {
