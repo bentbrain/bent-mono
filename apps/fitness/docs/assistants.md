@@ -50,7 +50,7 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 
 - Use `fitness_get_day` with `view: "food-summary"` for meal names, intake and remaining targets. If protein is still due, the summary includes how many grams remain.
 - Use `fitness_get_trends` for 2 to 4 seven-day periods ending on `to` or today. Intake averages use days with meals. Weight averages use recorded weigh-ins. Training includes completed strength sets, run distance and run duration.
-- With read access, link a logged run to its planned run by passing the session's `id` from `fitness_list_schedule` as `planSessionId` in `fitness_log_run`. Linking needs `runLinksSaved: true` from `fitness_help`; until then Fitness refuses it and the run can be logged without the link.
+- With read access, link a logged run to its planned run by passing the session's `id` from `fitness_list_schedule` as `planSessionId` in `fitness_log_run`. Linking needs `runLinksSaved: true` from `fitness_help`; until then Fitness refuses it and the run can be logged without the link. Fitness also refuses a session that isn't a run on that date or already has a result.
 - Use `fitness_get_weekly_training` for planned and completed counts for the week containing `date`. With read and plan access, use `fitness_review_runs` to compare matched runs with their current pace targets. Plan access also includes pace comparisons in linked run receipts. A run needs a recorded distance and the same target pace range on every step for a comparison. The review counts faster runs whose planned names start with "Easy".
 
 Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. Schedule listings include the repeating plan from its start date and added sessions on their own dates. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
@@ -129,6 +129,10 @@ Each run has a `name` and ordered `steps`, each with a `name`, a `metric` of `ti
 - `datedRuns` adds or replaces individual runs on dates written as `YYYY-MM-DD`. Each date overrides that day's repeating plan. Choose today or a future date without a recorded run or started workout.
 
 The owner reviews the steps on the website before accepting. A running-only proposal keeps existing routines and unrelated dated plans. Accepted sessions appear in the week on the website and iPhone.
+
+### Additional sessions
+
+When `fitness_get_training_plan` returns `additionalSessionsSaved: true`, a proposal can add sessions alongside the current plan with `additionalSessions`. Leave out `schedule` and `routines`. Key each entry by a date written as `YYYY-MM-DD`, today or later, with a list of sessions: a run with `type: "run"` and its `run` steps, or a strength session with `type: "strength"` and its own `routine`. A date holds up to 7 added sessions, counting those already planned, and a proposal adds up to 180. Accepting keeps the repeating week, its routines and the sessions already planned on those dates. Warnings and errors name these sessions by their place in `additionalSessions`.
 
 ### Custom exercises
 
