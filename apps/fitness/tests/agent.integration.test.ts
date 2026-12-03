@@ -1040,19 +1040,17 @@ test.skipIf(!configured)(
       { requestId: key(), date, weight: 80, unit: "kg" },
       z.unknown(),
     );
-    const snack = z
-      .object({ added: z.array(entry) })
-      .parse(
-        await writer.call(
-          "fitness_add_meals",
-          {
-            requestId: key(),
-            date,
-            meals: [{ name: "Corrected snack", calories: 300, protein: 10 }],
-          },
-          z.unknown(),
-        ),
-      ).added[0];
+    const snack = z.object({ added: z.array(entry) }).parse(
+      await writer.call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ name: "Corrected snack", calories: 300, protein: 10 }],
+        },
+        z.unknown(),
+      ),
+    ).added[0];
     if (!snack) throw new Error("The snack was not added.");
     // The writer keeps the entries it changed last.
     expect(
@@ -1146,6 +1144,73 @@ test.skipIf(!configured)(
       const after = (await loadRecords(ownerB)).find((r) => r.id === record.id);
       expect(after?.data.kind === "weight" && after.data.kg).toBe(78.4);
     }
+  },
+);
+
+test.skipIf(!configured)(
+  "write tools refuse unknown fields and keep unchanged entries",
+  async () => {
+    const { call, failure } = await connect(ownerC);
+    const date = addDays(today, -14);
+    const lunch = (
+      await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ name: "Unknown field lunch", calories: 500, protein: 30 }],
+        },
+        added,
+      )
+    ).added[0];
+    if (!lunch) throw new Error("Expected a recorded meal.");
+    expect(
+      await failure("fitness_update_meal", {
+        requestId: key(),
+        id: lunch.id,
+        revision: lunch.revision,
+        fiber: 9,
+      }),
+    ).toContain("fiber");
+    expect(
+      await failure("fitness_add_saved_meals", {
+        requestId: key(),
+        savedMeals: [{ name: "Oats", calories: 300, protein: 10, fiber: 8 }],
+      }),
+    ).toContain("fiber");
+    expect(
+      await failure("fitness_update_food_targets", {
+        requestId: key(),
+        nutrients: { fibre: { track: true, goal: 30 } },
+      }),
+    ).toContain("goal");
+    // A misspelled date would otherwise log the meal today.
+    expect(
+      await failure("fitness_add_meals", {
+        requestId: key(),
+        day: date,
+        meals: [{ name: "Misdated lunch", calories: 400, protein: 20 }],
+      }),
+    ).toContain("day");
+    expect(
+      (await loadRecords(ownerC)).some(
+        (r) => r.data.kind === "meal" && r.data.name === "Misdated lunch",
+      ),
+    ).toBe(false);
+    expect(
+      await failure("fitness_undo_last_addition", {
+        requestId: key(),
+        batch: "latest",
+      }),
+    ).toContain("batch");
+    const unchanged = await call(
+      "fitness_update_meal",
+      { requestId: key(), id: lunch.id, revision: lunch.revision, protein: 30 },
+      updated,
+    );
+    expect(unchanged.updated.revision).toBe(lunch.revision);
+    const stored = (await loadRecords(ownerC)).find((r) => r.id === lunch.id);
+    expect(stored?.revision).toBe(lunch.revision);
   },
 );
 

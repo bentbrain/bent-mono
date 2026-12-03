@@ -150,7 +150,7 @@ const nutrientChanges = {
 const tracking = (nutrient: keyof typeof nutrientInfo) => {
   const { label, target } = nutrientInfo[nutrient];
   return z
-    .object({
+    .strictObject({
       track: z.boolean().describe(`Whether to track ${label.toLowerCase()}`),
       target: z
         .number()
@@ -489,7 +489,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Undo the last addition",
         description:
           "Removes this connection's latest batch of added meals, saved meals or a run if its entries are unchanged.",
-        inputSchema: { requestId },
+        inputSchema: z.strictObject({ requestId }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => undoLastAddition(owner, access, input)),
@@ -500,7 +500,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Add meals",
         description:
           "Logs meals and returns new entries. Read access enables saved or logged meal references and updated totals. Use verbose for the full list.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           date: date.optional(),
           response: z.literal("compact").optional(),
@@ -513,7 +513,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
             )
             .min(1)
             .max(30),
-        },
+        }),
         annotations: add,
       },
       (input) => run(() => addMeals(owner, access, input)),
@@ -525,7 +525,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Update a meal",
         description:
           "Changes a logged food entry's name, calories, protein, carbs, fat, fibre or date. Omitted fields keep their current values, and a null nutrient removes its value. Fails if the entry changed after it was read.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           id: id.describe("Meal ID"),
           revision,
@@ -534,7 +534,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           protein: mealInput.protein.optional(),
           ...nutrientChanges,
           date: z.iso.date().optional().describe("Move the entry to this date"),
-        },
+        }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => updateMeal(owner, access, input)),
@@ -546,14 +546,14 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Delete entries",
         description:
           "Removes meals, saved meals, runs or weigh-ins in a single change. Fails without removing anything if an entry changed after it was read. Strength workouts are managed in the app.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           entries: z
-            .array(z.object({ id, revision }))
+            .array(z.strictObject({ id, revision }))
             .min(1)
             .max(30)
             .describe("Entry IDs and their current revisions"),
-        },
+        }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => deleteEntries(owner, access, input)),
@@ -566,10 +566,10 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         description: access.read
           ? "Saves one or more meals with their calories, protein and nutrients, ready to log in one tap from the app's Food section. Skips a meal already saved with the same name, calories, protein and nutrients. To record food eaten on a day, use fitness_add_meals."
           : "Saves one or more meals with their calories, protein and nutrients, ready to log in one tap from the app's Food section. Saves each distinct meal in the request once. To record food eaten on a day, use fitness_add_meals.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
-          savedMeals: z.array(z.object(savedMealInput)).min(1).max(30),
-        },
+          savedMeals: z.array(z.strictObject(savedMealInput)).min(1).max(30),
+        }),
         annotations: add,
       },
       (input) => run(() => addSavedMeals(owner, access, input)),
@@ -581,7 +581,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Update a saved meal",
         description:
           "Changes a saved meal's name, calories, protein, carbs, fat or fibre. Omitted fields keep their current values, and a null nutrient removes its value. Meals already logged keep their values. Fails if the saved meal changed after it was read.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           id: id.describe("Saved meal ID"),
           revision,
@@ -590,7 +590,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           calories: mealInput.calories.optional(),
           protein: mealInput.protein.optional(),
           ...nutrientChanges,
-        },
+        }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => updateSavedMeal(owner, access, input)),
@@ -603,7 +603,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         description: access.read
           ? "Records bodyweight for a day, replacing that date’s value."
           : "Submits bodyweight for a day. Fitness keeps weigh-ins from other sources. Check Fitness to confirm a submission was saved.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           date: date.optional(),
           weight: z.number().positive(),
@@ -611,7 +611,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
             .enum(["kg", "lb"])
             .optional()
             .describe("Defaults to the account's units"),
-        },
+        }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => logWeight(owner, access, input)),
@@ -648,7 +648,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         title: "Update food targets",
         description:
           "Changes the daily calorie and protein targets, and which of carbs, fat and fibre the user tracks with their daily targets. Omitted values keep their current settings. Tracked nutrients show on the Food screen and in day totals.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           requestId,
           calories: z
             .number()
@@ -664,13 +664,13 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
             .optional()
             .describe("Daily protein target in grams"),
           nutrients: z
-            .object({
+            .strictObject({
               carbs: tracking("carbs"),
               fat: tracking("fat"),
               fibre: tracking("fibre"),
             })
             .optional(),
-        },
+        }),
         annotations: { ...replace, idempotentHint: true },
       },
       (input) => run(() => updateFoodTargets(owner, access, input)),
