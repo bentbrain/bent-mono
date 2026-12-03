@@ -48,8 +48,8 @@ type WorkoutActivityNative = {
   setLoggerShowing(showing: boolean): void;
   /** Whether a timer alert can show as a banner while the app is open. */
   bannersShow(): Promise<boolean>;
-  /** Whether a timer alert for this workout and time was added and hasn't been removed. */
-  alertQueued(workoutId: string, at: number): boolean;
+  /** Whether iOS showed the timer alert for this workout and time as a banner while the app was open. */
+  alertShownAsBanner(workoutId: string, at: number): boolean;
 };
 
 /** The daily workout reminders. Times are milliseconds since 1970. */

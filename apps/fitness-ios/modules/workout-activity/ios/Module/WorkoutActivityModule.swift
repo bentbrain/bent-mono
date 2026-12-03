@@ -121,10 +121,10 @@ public final class WorkoutActivityModule: Module {
       }
     }
 
-    // Whether a timer alert for this workout and time was added and hasn't
-    // been removed, so its banner can give the cue instead of the logger.
-    Function("alertQueued") { (workoutId: String, at: Double) -> Bool in
-      TimerAlerts.isQueued(workoutId: workoutId, at: at)
+    // Whether iOS showed the timer alert for this workout and time as a
+    // banner while the app was open, so it gave the cue instead of the logger.
+    Function("alertShownAsBanner") { (workoutId: String, at: Double) -> Bool in
+      TimerAlerts.isShownAsBanner(workoutId: workoutId, at: at)
     }
 
     Function("setLoggerShowing") { (showing: Bool) in
@@ -179,7 +179,6 @@ enum TimerAlerts {
       let same = await TimerAlerts.existing(title: title, body: body, at: at, workoutId: workoutId)
       await TimerAlerts.remove(
         through: generation - 1, except: same, keepingShownFor: workoutId, dueBy: requested, cancelling: cancelling)
-      if let same { TimerAlerts.noteQueued(same, workoutId: workoutId, at: at) }
       return same != nil
     }
     Task {
@@ -198,8 +197,7 @@ enum TimerAlerts {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false)
         let identifier = TimerAlerts.identifier(generation)
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-        guard (try? await UNUserNotificationCenter.current().add(request)) != nil else { return }
-        TimerAlerts.noteQueued(identifier, workoutId: workoutId, at: at)
+        _ = try? await UNUserNotificationCenter.current().add(request)
       }.value
     }
   }
@@ -281,34 +279,27 @@ enum TimerAlerts {
     let shown = await center.deliveredNotifications().map(\.request).filter(removable)
     let removed = shown + pending.filter(removable)
     center.removeDeliveredNotifications(withIdentifiers: removed.map(\.identifier))
-    forgetQueued(pending.map(\.identifier) + removed.map(\.identifier))
   }
 
-  /// Alerts added and not removed since, by identifier.
-  private static var queued: [String: (workoutId: String, at: Double)] = [:]
+  /// The latest timer alerts iOS showed as a banner while the app was open.
+  private static var bannered: [(workoutId: String, at: Double)] = []
 
-  static func noteQueued(_ identifier: String, workoutId: String, at: Double) {
+  /// Notes a timer alert iOS is showing as a banner while the app is open.
+  static func shownAsBanner(_ request: UNNotificationRequest) {
+    guard request.identifier.hasPrefix(prefix), let workoutId = request.content.userInfo["workoutId"] as? String,
+      let at = request.content.userInfo["at"] as? Double
+    else { return }
     lock.lock()
     defer { lock.unlock() }
-    queued[identifier] = (workoutId.lowercased(), at)
+    bannered.append((workoutId.lowercased(), at))
+    if bannered.count > 20 { bannered.removeFirst(bannered.count - 20) }
   }
 
-  /// A timer alert iOS showed without a banner no longer gives the cue.
-  static func shownWithoutBanner(_ identifier: String) {
-    forgetQueued([identifier])
-  }
-
-  private static func forgetQueued(_ identifiers: [String]) {
+  /// Whether iOS showed the alert for this workout and time as a banner.
+  static func isShownAsBanner(workoutId: String, at: Double) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    for identifier in identifiers { queued[identifier] = nil }
-  }
-
-  /// Whether an alert for this workout and time was added and not removed.
-  static func isQueued(workoutId: String, at: Double) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return queued.values.contains { $0.workoutId == workoutId.lowercased() && $0.at == at }
+    return bannered.contains { $0.workoutId == workoutId.lowercased() && $0.at == at }
   }
 
   /// Whether an alert's workout is `workoutId`. IDs compare without case,

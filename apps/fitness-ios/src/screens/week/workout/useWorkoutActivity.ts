@@ -131,10 +131,10 @@ export function useTimerBanners(again: unknown) {
   return shows;
 }
 
-/** Whether a timer alert for this workout and time is waiting to go off, or has gone off. */
-export function alertQueued(workoutId: string, at: number) {
+/** Whether iOS showed the timer alert for this workout and time as a banner while the app was open. */
+export function alertShownAsBanner(workoutId: string, at: number) {
   try {
-    return WorkoutActivity?.alertQueued(workoutId, at) ?? false;
+    return WorkoutActivity?.alertShownAsBanner(workoutId, at) ?? false;
   } catch {
     return false;
   }

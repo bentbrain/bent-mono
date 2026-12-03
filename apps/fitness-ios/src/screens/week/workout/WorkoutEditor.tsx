@@ -12,13 +12,14 @@ import { Notice, Screen, SectionTitle } from "../../../ui/Layout";
 import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { shape } from "../../../ui/typography";
+import { bannerGivesCue } from "./activity";
 import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
 import { setKeys, workoutRestKey } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
 import { RestControls, SessionTimer } from "./SessionTimer";
 import { applySetChange, finishChange, parseRestOverride, sessionProgress } from "./session";
-import { endWorkoutActivity, alertQueued, useLoggerShowing, useTimerBanners } from "./useWorkoutActivity";
+import { alertShownAsBanner, endWorkoutActivity, useLoggerShowing, useTimerBanners } from "./useWorkoutActivity";
 import { useWorkoutInputs } from "./useWorkoutInputs";
 
 /**
@@ -42,13 +43,11 @@ export function WorkoutEditor({
   onDiscard: () => void;
 }) {
   useKeepAwake("bent-fitness-workout");
-  // Behind another tab the logger stays mounted. A timer notification gives
-  // the cue at the end of a rest or hold instead of the logger only when iOS
-  // shows it as a banner and the alert for that time was added.
+  // Behind another tab the logger stays mounted; see `bannerGivesCue`.
   const focused = useIsFocused();
   useLoggerShowing(focused);
   const banners = useTimerBanners(focused);
-  const bannerCovers = (at: number) => !focused && banners && alertQueued(entry.id, at);
+  const bannerCovers = (at: number) => bannerGivesCue(focused, banners, alertShownAsBanner(entry.id, at));
   const workout = entry.data;
   // Saves name the revision this editor last showed, plus its own saves
   // since. If another device changed or finished the workout first, the save

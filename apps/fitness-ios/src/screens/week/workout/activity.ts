@@ -204,6 +204,16 @@ export type ActivityControls = {
 
 const ignore = () => undefined;
 
+/**
+ * Whether the logger leaves the cue at the end of a rest or hold to its timer
+ * alert: only behind another tab, with banners allowed, once iOS has shown
+ * that alert as a banner. Until iOS has, the logger gives the cue, so a tab
+ * switch around the end can't silence both.
+ */
+export function bannerGivesCue(focused: boolean, banners: boolean, shownAsBanner: boolean) {
+  return !focused && banners && shownAsBanner;
+}
+
 /** The rest or hold behind the last alert, by its end. */
 type Timer = { at: number; rest: boolean };
 

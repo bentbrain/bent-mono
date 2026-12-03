@@ -4,6 +4,7 @@ import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/doma
 import {
   activityContent,
   activitySync,
+  bannerGivesCue,
   noteRestReplaced,
   serialActivities,
 } from "../src/screens/week/workout/activity";
@@ -633,4 +634,32 @@ test("after a relaunch with a rest already run out, a skip from another device r
   // The cloud record, with the rest skipped elsewhere, arrives.
   sync(activityContent(workoutId, { ...workout, restUntil: null }, null, settings.units, now + 71_000));
   expect(calls.filter((call) => !call.startsWith("show"))).toEqual([`reset ${workoutId} cancelling 60000`]);
+});
+
+test("a tab switch around a timer's end leaves one cue, whichever of iOS and the logger handles it first", () => {
+  // What iOS has shown as a banner while the app is open, and the logger's cue.
+  const banners = new Set<string>();
+  const present = (loggerOnScreen: boolean) => {
+    if (!loggerOnScreen) banners.add("end");
+  };
+  const loggerCues = (onScreen: boolean) => !bannerGivesCue(onScreen, true, banners.has("end"));
+
+  // iOS first, with the logger on screen: no banner. The logger, now behind
+  // another tab, still gives the cue.
+  present(true);
+  expect(loggerCues(false)).toBe(true);
+
+  // The logger first, behind another tab, before iOS decides: it gives the
+  // cue. Back on the logger, iOS then shows no banner.
+  banners.clear();
+  expect(loggerCues(false)).toBe(true);
+  present(true);
+  expect(banners.size).toBe(0);
+
+  // iOS first, with the logger behind another tab: the banner gives the cue.
+  banners.clear();
+  present(false);
+  expect(loggerCues(false)).toBe(false);
+  // Without banners allowed, the logger gives it.
+  expect(bannerGivesCue(false, false, true)).toBe(false);
 });
