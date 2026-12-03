@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
+import { cn } from "@bent/ui/utils";
 import {
   formatDate,
   formatShortDate,
@@ -493,7 +494,9 @@ function WeekOrder({
       </h3>
       <ol
         ref={list}
-        className={dragging ? "is-dragging" : undefined}
+        // Rows move during a drag; the sheet's scroll follows the pointer,
+        // not the row the browser would otherwise keep in place.
+        className={cn("[overflow-anchor:none]", dragging && "is-dragging")}
         onPointerMove={pointerMove}
         onPointerUp={pointerEnd}
         onPointerCancel={pointerEnd}
