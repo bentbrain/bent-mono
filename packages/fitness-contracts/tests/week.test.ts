@@ -236,6 +236,27 @@ describe("additional sessions on a date", () => {
     expect(dayCards(info, monday, { ...active, date: monday })).toEqual(
       info.sessions,
     );
+    // The active session's own card is the one that hides.
+    const both: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [strength] },
+    };
+    const day = dayInfo(both, new Map(), monday, monday);
+    const regular = createWorkout(
+      both,
+      routineA,
+      monday,
+      true,
+      [],
+      regularSessionId,
+    );
+    expect(dayCards(day, monday, regular).map(({ plan }) => plan.id)).toEqual([
+      strength.id,
+    ]);
+    const added = createWorkout(both, routineA, monday, true, [], strength.id);
+    expect(dayCards(day, monday, added).map(({ plan }) => plan.id)).toEqual([
+      undefined,
+    ]);
   });
 
   test("a regular plan link stays separate from another session with the same routine", () => {
