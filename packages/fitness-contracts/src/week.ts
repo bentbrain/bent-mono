@@ -1,9 +1,11 @@
+import { z } from "zod";
 import {
   addDays,
   completedActivity,
   formatDate,
   formatShortDate,
   maximumExtraSessions,
+  multipleSessionsContract,
   plannedSession,
   regularSessionId,
   reorganiseDays,
@@ -22,6 +24,7 @@ import type {
   Entity,
   ExtraSession,
   RecordEntry,
+  Routine,
   ScheduledSession,
   Settings,
 } from "./domain";
@@ -165,6 +168,73 @@ export function workoutPlanResultId(
     )?.id;
   }
   return recordedWorkout(records, date, routineId)?.id;
+}
+
+/**
+ * The routine a workout plan page shows and whether it is an introduction
+ * session. A chosen session shows its own routine. Otherwise the page shows
+ * the requested routine, as the date plans it when it plans that routine,
+ * or the date's planned routine.
+ */
+export function planRoutine(
+  settings: Settings,
+  date: string,
+  routineId?: string,
+  sessionId?: string,
+): { routine: Routine; intro: boolean } | undefined {
+  if (!z.iso.date().safeParse(date).success) return undefined;
+  const planned = sessionId
+    ? plannedSession(settings, date, sessionId)
+    : scheduled(settings, date);
+  const routine = sessionId
+    ? planned?.type === "strength" &&
+      (!routineId || planned.routine?.id === routineId)
+      ? planned.routine
+      : undefined
+    : routineId
+      ? planned?.type === "strength" && planned.routine?.id === routineId
+        ? planned.routine
+        : settings.routines.find((item) => item.id === routineId)
+      : planned?.type === "strength"
+        ? planned.routine
+        : undefined;
+  return routine ? { routine, intro: planned?.intro ?? false } : undefined;
+}
+
+/**
+ * The planned session a workout started from the plan page for `date` links
+ * to, when it records `workoutDate`: the chosen session, or the date's
+ * regular session when it plans this routine. A workout recorded for
+ * another date, such as a future plan done today, or for a session that
+ * already has a result is unplanned. Older records contracts can store
+ * neither the regular session's link nor the unplanned mark.
+ */
+export function workoutSessionLink(
+  settings: Settings,
+  date: string,
+  workoutDate: string,
+  routineId: string,
+  sessionId: string | undefined,
+  records: RecordEntry[],
+  storedContract: number,
+) {
+  const multiple = storedContract >= multipleSessionsContract;
+  const recorded = workoutPlanResultId(
+    settings,
+    date,
+    routineId,
+    sessionId,
+    records,
+  );
+  if (recorded || workoutDate !== date)
+    return multiple ? unplannedWorkoutSessionId : undefined;
+  if (sessionId) return sessionId;
+  const regular = scheduled(settings, date);
+  return multiple &&
+    regular.type === "strength" &&
+    regular.routine?.id === routineId
+    ? regularSessionId
+    : undefined;
 }
 
 /** The recorded activity, including on days when the plan still needs doing. */

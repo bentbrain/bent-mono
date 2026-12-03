@@ -28,6 +28,7 @@ import {
   lockedDay,
   movableDays,
   planProgress,
+  planRoutine,
   planWeek,
   movedWeekDays,
   recordedText,
@@ -41,6 +42,7 @@ import {
   weekDays,
   weekSlots,
   workoutPlanResultId,
+  workoutSessionLink,
 } from "../src/week";
 
 // Synthetic plan: Monday 23 Nov 2026 starts a week of
@@ -1081,5 +1083,95 @@ describe("reorganising a week", () => {
       dayPlans: { [thursday]: { type: "rest", routine: null } },
     };
     expect(movedWeekDays(same, { ...same, dayPlans: {} })).toEqual([]);
+  });
+});
+
+describe("workout plan page", () => {
+  test("shows the requested routine or the day's plan", () => {
+    expect(planRoutine(settings, monday)?.routine.id).toBe(routineA.id);
+    expect(planRoutine(settings, monday)?.intro).toBe(true);
+    expect(planRoutine(settings, monday, routineB.id)?.routine.id).toBe(
+      routineB.id,
+    );
+    // Tuesday is a run day.
+    expect(planRoutine(settings, "2026-11-24")).toBeUndefined();
+    expect(planRoutine(settings, "2026-11-24", routineB.id)?.routine.id).toBe(
+      routineB.id,
+    );
+    expect(planRoutine(settings, "not-a-day", routineA.id)).toBeUndefined();
+    expect(
+      planRoutine(settings, monday, "00000000-0000-4000-8000-0000000000ff"),
+    ).toBeUndefined();
+  });
+
+  test("a chosen session shows only its own routine", () => {
+    expect(
+      planRoutine(settings, monday, routineA.id, regularSessionId)?.routine.id,
+    ).toBe(routineA.id);
+    expect(
+      planRoutine(settings, monday, routineB.id, regularSessionId),
+    ).toBeUndefined();
+    const added = {
+      id: crypto.randomUUID(),
+      type: "strength" as const,
+      routine: routineB,
+    };
+    const removed: Settings = {
+      ...settings,
+      dayPlans: { [monday]: { type: "rest", routine: null } },
+      extraSessions: { [monday]: [added] },
+    };
+    expect(
+      planRoutine(removed, monday, routineA.id, regularSessionId),
+    ).toBeUndefined();
+    expect(planRoutine(removed, monday, undefined, added.id)?.routine.id).toBe(
+      routineB.id,
+    );
+  });
+
+  test("links a new workout to the session it completes", () => {
+    const added = {
+      id: crypto.randomUUID(),
+      type: "strength" as const,
+      routine: routineB,
+    };
+    const multiple: Settings = {
+      ...settings,
+      extraSessions: { [monday]: [added] },
+    };
+    const link = (
+      routineId: string,
+      sessionId?: string,
+      records: RecordEntry[] = [],
+      contract = 7,
+      workoutDate = monday,
+    ) =>
+      workoutSessionLink(
+        multiple,
+        monday,
+        workoutDate,
+        routineId,
+        sessionId,
+        records,
+        contract,
+      );
+    expect(link(routineA.id)).toBe(regularSessionId);
+    expect(link(routineA.id, regularSessionId)).toBe(regularSessionId);
+    expect(link(routineB.id, added.id)).toBe(added.id);
+    // Another routine than the date's regular one is unlinked.
+    expect(link(routineB.id)).toBeUndefined();
+    // Contract 6 can't store the regular session's link.
+    expect(link(routineA.id, undefined, [], 6)).toBeUndefined();
+    // Done on another date, such as a future plan done today.
+    expect(link(routineA.id, undefined, [], 7, "2026-11-22")).toBe(
+      unplannedWorkoutSessionId,
+    );
+    expect(link(routineA.id, undefined, [], 6, "2026-11-22")).toBeUndefined();
+    // A session that already has a result.
+    const done = [
+      record({ ...finishedWorkout(monday), planSessionId: regularSessionId }),
+    ];
+    expect(link(routineA.id, undefined, done)).toBe(unplannedWorkoutSessionId);
+    expect(link(routineB.id, added.id, done)).toBe(added.id);
   });
 });

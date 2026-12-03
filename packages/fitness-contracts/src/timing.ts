@@ -1,5 +1,7 @@
 import type { Workout } from "./domain";
 
+type SetEntry = Workout["exercises"][number]["sets"][number];
+
 const defaultRestChoices = [30, 60, 90, 120, 180] as const;
 
 export function formatDuration(seconds: number) {
@@ -63,4 +65,42 @@ export function restChoices(workout: Workout, override?: number | null) {
       ...(override != null ? [clampRest(override)] : []),
     ]),
   ].sort((a, b) => a - b);
+}
+
+/**
+ * Applies a set action (Controlled, Done or Skip) to the workout as saved.
+ * Marking a set Done that wasn't done starts the exercise's rest, at the
+ * workout's chosen length when it has one, while the logger runs the rest
+ * timer.
+ */
+export function applySetChange(
+  workout: Workout,
+  exerciseIndex: number,
+  setIndex: number,
+  change: Partial<SetEntry>,
+  options: { startRest: boolean; now: number; restSeconds?: number | null },
+): Workout {
+  const exercise = workout.exercises[exerciseIndex];
+  const set = exercise?.sets[setIndex];
+  const startsRest =
+    options.startRest && change.done === true && set !== undefined && !set.done;
+  return {
+    ...workout,
+    restUntil:
+      startsRest && exercise
+        ? options.now +
+          restDurationForSet(exercise.prescription.rest, options.restSeconds) *
+            1000
+        : workout.restUntil,
+    exercises: workout.exercises.map((item, i) =>
+      i !== exerciseIndex
+        ? item
+        : {
+            ...item,
+            sets: item.sets.map((value, j) =>
+              j === setIndex ? { ...value, ...change } : value,
+            ),
+          },
+    ),
+  };
 }

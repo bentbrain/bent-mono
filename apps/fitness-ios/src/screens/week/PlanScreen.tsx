@@ -7,11 +7,7 @@ import {
   lastExercise,
   loadNote,
   loadWording,
-  multipleSessionsContract,
-  regularSessionId,
-  unplannedWorkoutSessionId,
   progression,
-  scheduledSessions,
   sessionMinutes,
   setResult,
 } from "@bent/fitness-contracts/domain";
@@ -22,8 +18,8 @@ import { ListSection } from "../../ui/List";
 import { AppText } from "../../ui/Text";
 import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
-import { workoutPlanResultId } from "@bent/fitness-contracts/week";
-import { planAction, planRoutine } from "./logic";
+import { planRoutine, workoutPlanResultId, workoutSessionLink } from "@bent/fitness-contracts/week";
+import { planAction } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { ExerciseHelp, Unavailable } from "./parts";
 import { useStartWorkout } from "./useStartWorkout";
@@ -39,18 +35,9 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
   if (!plan) return <Unavailable title="Plan unavailable" />;
   const { routine, intro } = plan;
   const { workoutDate, label, note } = planAction(settings, routine, date, today, intro);
-  const sessions = scheduledSessions(settings, date);
   const recordedId = workoutPlanResultId(settings, date, routine.id, sessionId, sync.records);
-  const independentWorkoutId = sync.storedContract >= multipleSessionsContract ? unplannedWorkoutSessionId : undefined;
-  const startSessionId =
-    recordedId || workoutDate !== date
-      ? independentWorkoutId
-      : (sessionId ??
-        (sync.storedContract >= multipleSessionsContract &&
-        sessions.some(({ id, type, routine: planned }) => !id && type === "strength" && planned?.id === routine.id)
-          ? regularSessionId
-          : undefined));
-
+  const link = (recordedFor: string) =>
+    workoutSessionLink(settings, date, recordedFor, routine.id, sessionId, sync.records, sync.storedContract);
   return (
     <Screen testID="screen-plan">
       <View className="gap-1 px-1">
@@ -114,7 +101,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
               label={starting ? "Opening workout…" : label}
               icon="play.fill"
               busy={starting}
-              onPress={() => start(routine, workoutDate, startSessionId)}
+              onPress={() => start(routine, workoutDate, link(workoutDate))}
               testID="plan-start-workout"
             />
             {date < today ? (
@@ -122,7 +109,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
                 label="Do this workout today"
                 tone="secondary"
                 disabled={starting}
-                onPress={() => start(routine, today, independentWorkoutId)}
+                onPress={() => start(routine, today, link(today))}
                 testID="plan-start-today"
               />
             ) : null}

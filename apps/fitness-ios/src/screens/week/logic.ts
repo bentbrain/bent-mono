@@ -7,7 +7,6 @@ import {
   runSchema,
   sameData,
   scheduled,
-  plannedSession,
   sessionMinutes,
 } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Routine, Settings, Workout } from "@bent/fitness-contracts/domain";
@@ -22,7 +21,7 @@ import { runText } from "../../logic/format";
  * `@bent/fitness-contracts/week`.
  */
 
-export { dayInfo } from "@bent/fitness-contracts/week";
+export { dayInfo, planRoutine } from "@bent/fitness-contracts/week";
 export type { DayState } from "@bent/fitness-contracts/week";
 
 /** Whether a value is a calendar day such as 2026-11-27. */
@@ -93,24 +92,6 @@ export function saveStatus(sync: { online: boolean; saving: boolean; error: stri
 }
 
 // The workout plan page
-
-/** The routine a plan page shows: the requested one, or the day's planned routine. */
-export function planRoutine(settings: Settings, date: string, routineId?: string, sessionId?: string) {
-  if (!isDay(date)) return undefined;
-  const planned = sessionId ? plannedSession(settings, date, sessionId) : scheduled(settings, date);
-  const routine: Routine | undefined = sessionId
-    ? planned?.type === "strength" && (!routineId || planned.routine?.id === routineId)
-      ? planned.routine
-      : undefined
-    : routineId
-      ? planned?.type === "strength" && planned.routine?.id === routineId
-        ? planned.routine
-        : settings.routines.find((item) => item.id === routineId)
-      : planned?.type === "strength"
-        ? planned.routine
-        : undefined;
-  return routine ? { routine, intro: planned?.intro ?? false } : undefined;
-}
 
 /** The plan page's main action and the note under it. */
 export function planAction(settings: Settings, routine: Routine, date: string, today: string, intro: boolean) {
