@@ -1199,3 +1199,52 @@ test("releases require Git builds of main to be off", async () => {
       },
     );
 });
+
+test("the restore after promotion turns assignment off within a minute of slow reads", async () => {
+  for (const readMs of [25_000, 45_000])
+    await trial(
+      "promote",
+      () => {},
+      async (f, options) => {
+        let promotedAt = null;
+        let patchedAt = null;
+        const result = await releaseVercel(options, {
+          ...f,
+          vercel: async (path, method = "GET", body, request = {}) => {
+            if (method === "PATCH") patchedAt = f.state.clock;
+            const reply = await f.vercel(path, method, body);
+            if (method === "POST") promotedAt = f.state.clock;
+            if (
+              promotedAt === null ||
+              patchedAt !== null ||
+              method !== "GET" ||
+              !path.startsWith("/v9/")
+            )
+              return reply;
+            // Each read stays pending and takes readMs, or fails when the
+            // caller's time limit runs out first.
+            const limit = request.timeoutMs ?? 30_000;
+            if (limit < readMs) {
+              f.state.clock += limit;
+              throw new Error("The operation was aborted due to timeout");
+            }
+            f.state.clock += readMs;
+            return {
+              ...reply,
+              lastAliasRequest: {
+                type: "promote",
+                jobStatus: "in-progress",
+                toDeploymentId: "dpl_candidate",
+              },
+            };
+          },
+        });
+        assert.equal(result.status, "accepted-readback-required");
+        assert.notEqual(patchedAt, null);
+        assert.ok(
+          patchedAt - promotedAt <= 60_000,
+          `restored ${patchedAt - promotedAt}ms after promotion`,
+        );
+      },
+    );
+});

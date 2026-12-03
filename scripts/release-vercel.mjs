@@ -640,10 +640,16 @@ export async function releaseVercel(
   // promotion, so after waiting up to a minute for the promotion's own alias
   // request to finish, assignment is turned off whatever a read shows.
   const restoreManualAssignment = async (handle) => {
+    // Each read and pause fits in the time left, so the update goes out
+    // within the minute.
     const deadline = now() + 60_000;
-    while (now() < deadline) {
+    const remaining = () => Math.max(0, deadline - now());
+    while (remaining() > 0) {
       const project = await vercel(
         `/v9/projects/${config.projectId}?rollbackInfo=true`,
+        "GET",
+        undefined,
+        { timeoutMs: remaining() },
       ).catch(() => null);
       const request = project?.lastAliasRequest;
       if (
@@ -651,7 +657,8 @@ export async function releaseVercel(
         !PENDING_ALIAS_STATUSES.has(request.jobStatus)
       )
         break;
-      await sleep(3_000);
+      const pause = Math.min(3_000, remaining());
+      if (pause > 0) await sleep(pause);
     }
     await handle.writeFile(
       JSON.stringify({ status: "auto-assignment-restore-intent" }) + "\n",
@@ -729,7 +736,12 @@ export async function releaseVercel(
   }
 }
 
-export async function vercelApi(path, method = "GET", body) {
+export async function vercelApi(
+  path,
+  method = "GET",
+  body,
+  { timeoutMs = 30_000 } = {},
+) {
   const token = process.env.VERCEL_TOKEN;
   const team = process.env.VERCEL_ORG_ID;
   if (!token || !id(team, "team") || !path.startsWith("/v"))
@@ -744,7 +756,7 @@ export async function vercelApi(path, method = "GET", body) {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, timeoutMs))),
     },
   );
   if (!response.ok)

@@ -2949,7 +2949,7 @@ test("the range also starts from each commit a production domain still serves", 
     assert.deepEqual(blank.posts, []);
   }
   // A domain Vercel confirms has no alias serves nothing.
-  const unassigned = mockReleaseHarness({ secondaryAliasDeploymentId: null });
+  const unassigned = mockReleaseHarness({ aliasDeploymentId: null });
   assert.equal(
     (await releaseVercelInCi(options, unassigned)).status,
     "promoted",
