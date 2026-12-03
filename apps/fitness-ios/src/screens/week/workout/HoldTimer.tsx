@@ -164,13 +164,21 @@ export function useHoldTimer({
     setHold(null, at >= holdEndsAt(hold));
   }, [hold, setHold]);
 
+  /** Ends the hold because its set was handled at `at`, which says whether it ran out. */
+  const end = useCallback(
+    (at: number) => {
+      if (hold) setHold(null, at >= holdEndsAt(hold));
+    },
+    [hold, setHold],
+  );
+
   // A hold whose set was handled elsewhere, for example on another device, ends.
   const open = hold ? holdSetOpen(workout, hold) : true;
   useEffect(() => {
     if (hold && !open) setHold(null, ranOutNow(hold));
   }, [hold, open, setHold]);
 
-  return { hold, phase: phase?.kind === "done" ? null : phase, now, start, stop };
+  return { hold, phase: phase?.kind === "done" ? null : phase, now, start, stop, end };
 }
 export type HoldTimer = ReturnType<typeof useHoldTimer>;
 

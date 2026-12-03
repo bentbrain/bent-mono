@@ -157,8 +157,13 @@ function ExerciseCard({
         return next;
       },
     });
-    // A new rest ends one still running early, and its alert with it.
-    if (saved) noteRestReplaced(replaced, at);
+    if (saved) {
+      // A new rest ends one still running early, and its alert with it.
+      noteRestReplaced(replaced, at);
+      // A hold on this set ends when the set is handled, as of the tap.
+      if (hold?.hold?.exerciseIndex === ei && hold.hold.setIndex === si && (change.done || change.skipped))
+        hold.end(at);
+    }
     return saved;
   }
 

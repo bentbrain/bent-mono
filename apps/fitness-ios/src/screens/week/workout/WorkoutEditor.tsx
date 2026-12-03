@@ -12,7 +12,7 @@ import { Notice, Screen, SectionTitle } from "../../../ui/Layout";
 import { AppText } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
 import { shape } from "../../../ui/typography";
-import { bannerGivesCue } from "./activity";
+import { bannerGivesCue, noteRestReplaced } from "./activity";
 import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
 import { setKeys, workoutRestKey } from "./inputs";
@@ -102,7 +102,18 @@ export function WorkoutEditor({
   }
 
   function setRest(restUntil: number | null) {
-    inputs.commit({ keys: [], change: (current) => ({ ...current, restUntil }), place: "timer" });
+    const at = Date.now();
+    let replaced: number | null = null;
+    const saved = inputs.commit({
+      keys: [],
+      change: (current) => {
+        replaced = current.restUntil !== restUntil ? current.restUntil : null;
+        return { ...current, restUntil };
+      },
+      place: "timer",
+    });
+    // A new rest ends one still running early, and its alert with it.
+    if (saved && restUntil !== null) noteRestReplaced(replaced, at);
   }
 
   function setRestLength(seconds: number | null) {
