@@ -42,7 +42,8 @@ const EARLIER_ENROLLMENTS = await Bun.file(
 ).text();
 const { completedActivity, defaultSettings, regularSessionId, settingsId } =
   await import("@bent/fitness-contracts/domain");
-const { dayInfo, recordedText, unmatchedRecordedText } = await import("@bent/fitness-contracts/week");
+const { dayInfo, recordedText, unmatchedRecordedText } =
+  await import("@bent/fitness-contracts/week");
 const { weeklySummary } = await import("@bent/fitness-contracts/progress");
 const { raiseStored } = await import("../scripts/contract-raise");
 const { storeContractForTests } = await import("./stored-contract");
