@@ -636,13 +636,22 @@ export async function releaseVercel(
   // Promoting out of an Instant Rollback can turn automatic production domain
   // assignment back on. Git builds of main are off, and every release refuses
   // to stage or promote while assignment is on, so this restores the setting
-  // for the next release rather than guarding this one.
-  const restoreManualAssignment = async (handle, { always = false } = {}) => {
-    if (!always) {
-      const promotedProject = await vercel(
+  // for the next release rather than guarding this one. A read can lag the
+  // promotion, so after waiting up to a minute for the promotion's own alias
+  // request to finish, assignment is turned off whatever a read shows.
+  const restoreManualAssignment = async (handle) => {
+    const deadline = now() + 60_000;
+    while (now() < deadline) {
+      const project = await vercel(
         `/v9/projects/${config.projectId}?rollbackInfo=true`,
-      );
-      if (promotedProject?.autoAssignCustomDomains === false) return;
+      ).catch(() => null);
+      const request = project?.lastAliasRequest;
+      if (
+        request?.toDeploymentId === deploymentId &&
+        !PENDING_ALIAS_STATUSES.has(request.jobStatus)
+      )
+        break;
+      await sleep(3_000);
     }
     await handle.writeFile(
       JSON.stringify({ status: "auto-assignment-restore-intent" }) + "\n",
@@ -662,22 +671,6 @@ export async function releaseVercel(
       JSON.stringify({ status: "auto-assignment-restored" }) + "\n",
     );
     await handle.sync();
-  };
-  const restoreAfterLostReply = async (handle) => {
-    const deadline = now() + 60_000;
-    while (now() < deadline) {
-      const project = await vercel(
-        `/v9/projects/${config.projectId}?rollbackInfo=true`,
-      ).catch(() => null);
-      const request = project?.lastAliasRequest;
-      if (
-        request?.toDeploymentId === deploymentId &&
-        !PENDING_ALIAS_STATUSES.has(request.jobStatus)
-      )
-        break;
-      await sleep(3_000);
-    }
-    await restoreManualAssignment(handle, { always: true });
   };
   const handle = await releaseJournal(journalPath);
   try {
@@ -714,11 +707,9 @@ export async function releaseVercel(
             "POST",
             {},
           ).catch(async (error) => {
-            // A promotion whose reply was lost may still have happened, and
-            // may still be assigning domains. Wait for its alias request to
-            // finish, then turn assignment off whatever a read shows. The
+            // A promotion whose reply was lost may still have happened. The
             // attempt stays unresolved for an operator either way.
-            await restoreAfterLostReply(handle).catch(() => {});
+            await restoreManualAssignment(handle).catch(() => {});
             throw error;
           });
     await handle.writeFile(

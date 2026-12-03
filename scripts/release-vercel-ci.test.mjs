@@ -2922,6 +2922,32 @@ test("the range also starts from each commit a production domain still serves", 
     },
   );
   assert.deepEqual(unreadable.posts, []);
+  // A successful alias reply must name a deployment: only a missing alias
+  // marks a domain unassigned, with or without a production target.
+  for (const liveProductionId of ["dpl_previous", null]) {
+    const blank = mockReleaseHarness({
+      liveProductionId,
+      aliasDeploymentId: "dpl_older",
+    });
+    await assert.rejects(
+      releaseVercelInCi(options, {
+        ...blank,
+        vercel: async (path, method, body) => {
+          const reply = await blank.vercel(path, method, body);
+          return path.startsWith("/v4/aliases/")
+            ? { ...reply, deploymentId: null }
+            : reply;
+        },
+      }),
+      {
+        code: "REVIEW_CHECK_FAILED",
+        message:
+          /production domain serves a deployment whose commit is unknown/,
+      },
+    );
+    assert.deepEqual(blank.rangeChecks, []);
+    assert.deepEqual(blank.posts, []);
+  }
   // A domain Vercel confirms has no alias serves nothing.
   const unassigned = mockReleaseHarness({ secondaryAliasDeploymentId: null });
   assert.equal(
@@ -3089,10 +3115,55 @@ test("a promotion that turns automatic domain assignment back on turns it off ag
     },
   ]);
 
-  // An ordinary promotion leaves the project alone.
-  const ordinary = mockReleaseHarness();
-  assert.equal((await releaseVercelInCi(options, ordinary)).status, "promoted");
-  assert.deepEqual(ordinary.patches, []);
+  // Every promotion waits for its own alias request, then turns assignment
+  // off even when reads lag and still show it off.
+  const lagging = mockReleaseHarness({
+    autoAssignAfterPromote: true,
+    promotePending: true,
+  });
+  const order = [];
+  let caughtUp = false;
+  assert.equal(
+    (
+      await releaseVercelInCi(options, {
+        ...lagging,
+        sleep: async (ms) => {
+          if (lagging.wasPromoted()) {
+            order.push("sleep");
+            caughtUp = true;
+          }
+          return lagging.sleep(ms);
+        },
+        vercel: async (path, method, body) => {
+          if (method === "PATCH")
+            order.push(caughtUp ? "patch" : "early-patch");
+          const reply = await lagging.vercel(path, method, body);
+          if (!lagging.wasPromoted() || !path.startsWith("/v9/projects/"))
+            return reply;
+          return caughtUp
+            ? {
+                ...reply,
+                lastAliasRequest: {
+                  ...reply.lastAliasRequest,
+                  jobStatus: "succeeded",
+                },
+              }
+            : {
+                ...reply,
+                autoAssignCustomDomains: false,
+                lastAliasRequest: {
+                  type: "promote",
+                  jobStatus: "succeeded",
+                  toDeploymentId: "dpl_previous",
+                },
+              };
+        },
+      })
+    ).status,
+    "promoted",
+  );
+  assert.deepEqual(order, ["sleep", "patch"]);
+  assert.equal(lagging.patches.length, 1);
 
   // A setting that stays on is never reported as a successful release.
   const stuck = mockReleaseHarness({

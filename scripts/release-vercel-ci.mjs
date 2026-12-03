@@ -1659,7 +1659,8 @@ async function readServedBindings(app, vercel) {
     let deploymentId;
     try {
       const record = await vercel(`/v4/aliases/${encodeURIComponent(domain)}`);
-      deploymentId = record?.deploymentId;
+      // Only a missing alias (HTTP 404) marks a domain unassigned.
+      deploymentId = record?.deploymentId ?? "";
     } catch (error) {
       if (error?.status !== 404)
         fail(

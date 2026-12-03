@@ -439,7 +439,12 @@ test("empty successful HTTP promotion acknowledgements preserve the accepted jou
               .map((line) => JSON.parse(line));
             assert.deepEqual(
               entries.map((entry) => entry.status),
-              ["intent-recorded-no-retry", "accepted-readback-required"],
+              [
+                "intent-recorded-no-retry",
+                "accepted-readback-required",
+                "auto-assignment-restore-intent",
+                "auto-assignment-restored",
+              ],
             );
             assert.deepEqual(entries[1].result, expected);
             await assert.rejects(
