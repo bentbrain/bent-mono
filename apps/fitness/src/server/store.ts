@@ -12,6 +12,7 @@ import {
   correctionProblem,
   plannedSession,
   regularSessionId,
+  sameData,
   trainingRecords,
   unplannedWorkoutSessionId,
 } from "@bent/fitness-contracts/domain";
@@ -1296,12 +1297,18 @@ async function planChangeInUse(
   previous: Settings,
   next: Settings,
 ) {
+  // An added session counts as changed when it's gone, changes type or, for
+  // a run, changes its steps. Strength routines change with exercise links
+  // across every date, so their contents aren't compared.
   const removed = new Map<string, Set<string>>(
     Object.entries(previous.extraSessions ?? {}).flatMap(([date, sessions]) => {
       const gone = sessions.filter(
         (session) =>
           !next.extraSessions?.[date]?.some(
-            ({ id, type }) => id === session.id && type === session.type,
+            (kept) =>
+              kept.id === session.id &&
+              kept.type === session.type &&
+              (kept.type !== "run" || sameData(kept, session)),
           ),
       );
       return gone.length ? [[date, new Set(gone.map(({ id }) => id))]] : [];

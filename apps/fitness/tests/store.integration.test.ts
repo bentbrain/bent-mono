@@ -266,6 +266,30 @@ test.skipIf(!configured)(
         status: "saved",
       });
 
+      // Another device can't change the steps of a run that has a result.
+      const resteppedRun = {
+        ...planned,
+        extraSessions: {
+          [date]: [
+            planned.extraSessions[date]![0]!,
+            {
+              id: runSessionId,
+              type: "run" as const,
+              run: {
+                name: "Tempo",
+                steps: [
+                  { name: "Tempo", metric: "distance" as const, target: 3000 },
+                ],
+              },
+            },
+          ],
+        },
+      };
+      expect(await save(ownerB, resteppedRun, settingsId, 1)).toMatchObject({
+        status: "conflict",
+        reason: "week_activity",
+      });
+
       await save(ownerD, sameDay, settingsId);
       await save(ownerD, { ...draft, planSessionId: regularSessionId });
       expect(await save(ownerD, removed.settings, settingsId, 1)).toMatchObject(
