@@ -10,12 +10,14 @@ import type {
   HealthImportReply,
 } from "@bent/fitness-contracts";
 import {
+  completedActivity,
   localDate,
   multipleSessionsContract,
   plannedSession,
   regularSessionId,
   runSchema,
   scheduledSessions,
+  sessionResults,
   settingsId,
   settingsSchema,
   weightSchema,
@@ -250,6 +252,31 @@ async function decide(
     settings?.kind === "settings" &&
     scheduledSessions(settings, date).filter(({ type }) => type === "run")
       .length > 1;
+  // A Health run without a session tag can complete only the regular run
+  // session, and only while that has no result, including one from a run
+  // earlier in this import. Like a run logged in Fitness, it is otherwise
+  // unplanned on a date with run sessions.
+  const runSessionsDone = (date: string) => {
+    if (!sessionsEnabled || settings?.kind !== "settings") return false;
+    const plans = scheduledSessions(settings, date);
+    const done = sessionResults(
+      plans,
+      completedActivity(
+        [...live.values()].filter(
+          ({ data }) => "date" in data && data.date === date,
+        ),
+      ).get(date),
+    );
+    for (const [sample, id] of sessionIds)
+      if (receivedRuns.get(sample)?.date === date)
+        done.set(id === regularSessionId ? undefined : id, sample);
+    const runs = plans.filter(({ type }) => type === "run");
+    return (
+      runs.length > 0 &&
+      (runs.every(({ id }) => id !== undefined) ||
+        runs.every(({ id }) => done.has(id)))
+    );
+  };
   type RunMetrics = { date: string; minutes: number; distanceKm: number };
   const taggedRuns = new Map<
     string,
@@ -521,11 +548,14 @@ async function decide(
             minutes: l.minutes,
             distanceKm: Math.round((l.distanceKm ?? 0) * 1000) / 1000,
             notes: "Apple Health",
-            ...(ambiguousRunDate(l.date) ? { unplanned: true } : {}),
+            ...(ambiguousRunDate(l.date) || runSessionsDone(l.date)
+              ? { unplanned: true }
+              : {}),
           }),
         ),
       );
       if (!saved) throw new Error("Expected the saved run.");
+      live.set(saved.id, saved);
       savedRuns++;
       displaced.add(l.sample);
       moved.set(l.sample, {
@@ -582,7 +612,10 @@ async function decide(
     }
     const planSessionId = sessionIds.get(sample);
     const unplanned =
-      !planSessionId && (taggedRuns.has(sample) || ambiguousRunDate(run.date));
+      !planSessionId &&
+      (taggedRuns.has(sample) ||
+        ambiguousRunDate(run.date) ||
+        runSessionsDone(run.date));
     const saved = await change.save(
       created(
         runSchema.parse({
@@ -597,6 +630,7 @@ async function decide(
       ),
     );
     if (!saved) throw new Error("Expected the saved run.");
+    live.set(saved.id, saved);
     savedRuns++;
     runs.push({ date: run.date, start: run.start, status: "added" });
     decisions.set(sample, { result: "added", code: "new" });

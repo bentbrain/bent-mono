@@ -8,6 +8,7 @@ import {
   regularSessionId,
   reorganiseDays,
   scheduledSessions,
+  sessionResults,
   settingsSchema,
   unplannedWorkoutSessionId,
 } from "../src/domain";
@@ -37,6 +38,7 @@ import {
   reorderPreview,
   reorderWeek,
   resetWeek,
+  runSessionLink,
   saveExtraSession,
   saveRunPlan,
   sessionCopy,
@@ -106,6 +108,49 @@ describe("additional sessions on a date", () => {
     ...settings,
     extraSessions: { [monday]: [strength, easy, secondRun] },
   };
+
+  test("a new run links to its session only while that session has no result", () => {
+    const tuesday = days[1]!;
+    const dated = {
+      ...settings,
+      extraSessions: { [tuesday]: [easy, secondRun] },
+    };
+    expect(runSessionLink(dated, tuesday, easy.id, [], 7)).toEqual({
+      planSessionId: easy.id,
+    });
+    expect(runSessionLink(dated, tuesday, undefined, [], 7)).toEqual({
+      planSessionId: regularSessionId,
+    });
+    expect(runSessionLink(dated, tuesday, undefined, [], 6)).toEqual({});
+    const recorded = [
+      record({ ...run(tuesday), planSessionId: easy.id }),
+      record({ ...run(tuesday), planSessionId: regularSessionId }),
+    ];
+    // A session with a result leaves the run unplanned, so it can't complete
+    // another session.
+    expect(runSessionLink(dated, tuesday, easy.id, recorded, 7)).toEqual({
+      unplanned: true,
+    });
+    expect(
+      runSessionLink(dated, tuesday, regularSessionId, recorded, 7),
+    ).toEqual({ unplanned: true });
+    expect(runSessionLink(dated, tuesday, easy.id, recorded, 6)).toEqual({});
+    expect(runSessionLink(dated, tuesday, secondRun.id, recorded, 7)).toEqual({
+      planSessionId: secondRun.id,
+    });
+    const onlyAdded = [record({ ...run(tuesday), planSessionId: easy.id })];
+    const link = runSessionLink(dated, tuesday, easy.id, onlyAdded, 7);
+    const activity = completedActivity([
+      ...onlyAdded,
+      record({ ...run(tuesday), ...link }),
+    ]).get(tuesday);
+    expect(
+      sessionResults(scheduledSessions(dated, tuesday), activity).has(
+        undefined,
+      ),
+    ).toBe(false);
+    expect(runSessionLink(dated, monday, undefined, [], 7)).toEqual({});
+  });
 
   test("day editing lets either unstarted session be removed from the date", () => {
     const initial = { ...settings, extraSessions: { [monday]: [easy] } };

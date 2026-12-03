@@ -23,7 +23,7 @@ import type { Opened, Run } from "./logic";
 import { useWeekNavigation } from "./navigation";
 import { Unavailable } from "./parts";
 import { runCopy, runningContract } from "@bent/fitness-contracts/running";
-import { extraSessionLocked, lockedDay, sessionCopy } from "@bent/fitness-contracts/week";
+import { extraSessionLocked, lockedDay, runSessionLink, sessionCopy } from "@bent/fitness-contracts/week";
 import { RunPlanEditor } from "./RunPlanEditor";
 import { RunStepsTimeline } from "./RunTimeline";
 
@@ -66,7 +66,7 @@ export function RunScreen({
     setOpeningWatch(true);
     setWatchStatus(undefined);
     try {
-      const delivered = await WorkoutWatch.startRun(day, selectedRunId);
+      const delivered = await WorkoutWatch.startRun(day, runLink.planSessionId);
       setWatchStatus(delivered ? "delivered" : "failed");
     } catch {
       setWatchStatus("failed");
@@ -84,11 +84,7 @@ export function RunScreen({
   const sessionDone = sessionResults(scheduledSessions(settings, day), completedActivity(sync.records).get(day)).has(
     datedSessionId,
   );
-  const selectedRunId =
-    datedSessionId ??
-    (plan.type === "run" && !sessionDone && sync.storedContract >= multipleSessionsContract
-      ? regularSessionId
-      : undefined);
+  const runLink = runSessionLink(settings, day, sessionId, sync.records, sync.storedContract);
   const canStart = !sessionDone && !activeWorkout(sync.records);
   const canEdit =
     !run &&
@@ -127,13 +123,18 @@ export function RunScreen({
         return;
       }
     }
-    const planSessionId = result.run.date === day ? (target ? target.data.planSessionId : selectedRunId) : undefined;
+    const link =
+      result.run.date !== day
+        ? { unplanned: target?.data.unplanned }
+        : target
+          ? { planSessionId: target.data.planSessionId, unplanned: target.data.unplanned }
+          : runLink;
     if (
       sync.put(
         {
           ...result.run,
-          ...(planSessionId ? { planSessionId } : {}),
-          ...(target?.data.unplanned ? { unplanned: true } : {}),
+          ...(link.planSessionId ? { planSessionId: link.planSessionId } : {}),
+          ...(link.unplanned ? { unplanned: true } : {}),
         },
         target?.id,
         target?.revision ?? 0,

@@ -36,6 +36,35 @@ import type {
 
 type Plan = ReturnType<typeof scheduled>;
 
+/**
+ * How a new run on `date` links to the plan: the chosen added session, or
+ * the date's regular run, while it has no result yet. Once the chosen
+ * session has a result, the run is unplanned, so it can't complete another
+ * session. Older records contracts can store neither the regular session's
+ * link nor the unplanned mark.
+ */
+export function runSessionLink(
+  settings: Settings,
+  date: string,
+  sessionId: string | undefined,
+  records: RecordEntry[],
+  storedContract: number,
+): { planSessionId?: string; unplanned?: true } {
+  const dated = sessionId === regularSessionId ? undefined : sessionId;
+  const plan = dated
+    ? plannedSession(settings, date, dated)
+    : scheduled(settings, date);
+  if (plan?.type !== "run") return {};
+  const multiple = storedContract >= multipleSessionsContract;
+  const done = sessionResults(
+    scheduledSessions(settings, date),
+    completedActivity(records).get(date),
+  ).has(dated);
+  if (done) return multiple ? { unplanned: true } : {};
+  if (dated) return { planSessionId: dated };
+  return multiple ? { planSessionId: regularSessionId } : {};
+}
+
 /** The seven days of the week starting on `monday`. */
 export function weekDays(monday: string) {
   return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
