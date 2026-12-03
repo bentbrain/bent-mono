@@ -144,6 +144,9 @@
   --text-3xl: 40px;
   --text-3xl--line-height: 44px;
 
+  /* Monospaced text, such as the queued changes in the sync details. */
+  --font-mono: Menlo;
+
   /* Corner radii: grouped lists, cards, controls such as fields and set rows. */
   --radius-group: 22px;
   --radius-card: 18px;

@@ -182,7 +182,7 @@ export function RestControls({
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
-    <View className="overflow-hidden rounded-group border border-border bg-grouped-card border-continuous">
+    <View className="border-border bg-grouped-card overflow-hidden rounded-group border border-continuous">
       <Pressable
         testID="rest-controls"
         accessibilityRole="button"
@@ -192,7 +192,7 @@ export function RestControls({
           haptic("selection");
           setControlsOpen((open) => !open);
         }}
-        className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-card-alt"
+        className="active:bg-card-alt min-h-12 flex-row items-center gap-3 px-4 py-3"
       >
         <Symbol name="timer" size={20} tintColorClassName="accent-icon" />
         <AppText className="flex-1">Rest controls</AppText>
@@ -205,7 +205,7 @@ export function RestControls({
       </Pressable>
       {controlsOpen ? (
         <View className="gap-3 px-4 pb-4">
-          <View className="h-px bg-separator" />
+          <View className="bg-separator h-px" />
           <View className="min-h-11 flex-row items-center justify-between gap-3">
             <AppText>Rest length</AppText>
             <Host matchContents testID="rest-length">

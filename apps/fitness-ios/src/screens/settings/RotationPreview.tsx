@@ -34,9 +34,9 @@ export function RotationPreview({ draft }: { draft: Settings }) {
               <View
                 key={day.day}
                 className={cn(
-                  "flex-row items-center gap-3 px-3 py-2 rounded-control border-continuous",
+                  "flex-row items-center gap-3 rounded-control px-3 py-2 border-continuous",
                   style.surface,
-                  day.day === today && "border border-border-strong",
+                  day.day === today && "border-border-strong border",
                 )}
                 accessible
                 accessibilityLabel={`${day.weekday}${day.day === today ? ", today" : ""}: ${day.title}`}

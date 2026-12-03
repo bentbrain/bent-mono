@@ -65,7 +65,7 @@ export function HealthOutsideAccount() {
         />
       </ListSection>
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
-        <SafeAreaView className="flex-1 bg-screen" edges={["top"]}>
+        <SafeAreaView className="bg-screen flex-1" edges={["top"]}>
           <View className="flex-row items-center justify-between px-4 py-2">
             <AppText textRole="headline" weight="bold" accessibilityRole="header">
               Apple Health

@@ -2,8 +2,8 @@ import HealthKit
 import SwiftUI
 import WatchKit
 
-private let watchAccent = Color(red: 0.784, green: 0.961, blue: 0.231)
-private let watchPrimaryInk = Color(red: 0.078, green: 0.086, blue: 0.071)
+private let watchAccent = FitnessPalette.volt
+private let watchPrimaryInk = FitnessPalette.voltForeground
 
 @main
 struct FitnessWatchApp: App {
@@ -248,7 +248,7 @@ private struct WorkoutView: View {
     if strength.recording {
       HStack(spacing: 4) {
         Image(systemName: "heart.fill")
-          .foregroundStyle(.red)
+          .foregroundStyle(FitnessPalette.heart)
         if let bpm = strength.heartRate {
           Text("\(bpm) bpm").monospacedDigit()
         } else {
@@ -429,7 +429,7 @@ private struct RunWorkoutView: View {
     } else {
       if let status = run.routeStatus {
         Text(status.rawValue).font(.caption2)
-          .foregroundStyle(status.guidance == nil ? Color.secondary : Color.orange)
+          .foregroundStyle(status.guidance == nil ? Color.secondary : FitnessPalette.missedDark)
           .accessibilityHint(status.guidance ?? "")
       }
       if run.step?.metric == .distance, run.seconds >= 15, run.metres == 0 {

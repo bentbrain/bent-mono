@@ -41,8 +41,8 @@ export function Screen({
     <ScrollView
       ref={scrollRef}
       testID={testID}
-      className="flex-1 bg-screen"
-      contentContainerClassName={cn("gap-8 px-4 pb-12 pt-3", className)}
+      className="bg-screen flex-1"
+      contentContainerClassName={cn("gap-8 px-4 pt-3 pb-12", className)}
       contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
@@ -80,9 +80,9 @@ export function Stack({ children, className, testID }: { children: ReactNode; cl
 const cardVariants = cva("gap-3 rounded-card p-4 border-continuous", {
   variants: {
     tone: {
-      default: "border border-border bg-card",
-      ink: "border border-ink-border bg-ink",
-      accent: "border border-primary-line bg-primary-soft",
+      default: "border-border bg-card border",
+      ink: "border-ink-border bg-ink border",
+      accent: "border-primary-line bg-primary-soft border",
       muted: "bg-card-alt",
     },
   },
@@ -198,7 +198,7 @@ export function EmptyState({
       {ket ? (
         <Ket expression={ket} motion size={104} />
       ) : (
-        <View className="mb-1 size-16 items-center justify-center rounded-full bg-primary-soft">
+        <View className="bg-primary-soft mb-1 size-16 items-center justify-center rounded-full">
           <Symbol name={icon} size={28} tintColorClassName="accent-primary" />
         </View>
       )}
@@ -273,6 +273,7 @@ const meterVariants = cva("h-2 overflow-hidden rounded-full", {
     tone: {
       default: "bg-meter-track",
       done: "bg-meter-track",
+      missed: "bg-meter-track",
       onInk: "bg-ink-foreground/15",
     },
   },
@@ -280,8 +281,9 @@ const meterVariants = cva("h-2 overflow-hidden rounded-full", {
 });
 
 /**
- * A bar showing a share of the work done: volt on an ink track, or green
- * for a met plan. Screen readers skip it; give the value in text beside it.
+ * A bar showing a share of the work done: volt on an ink track, green for
+ * a reached target and orange for one gone over. Screen readers skip it;
+ * give the value in text beside it.
  */
 export function Meter({
   fraction,
@@ -301,7 +303,10 @@ export function Meter({
       importantForAccessibility="no-hide-descendants"
     >
       <View
-        className={cn("h-full rounded-full", tone === "done" ? "bg-done" : "bg-meter-fill")}
+        className={cn(
+          "h-full rounded-full",
+          tone === "done" ? "bg-done" : tone === "missed" ? "bg-missed" : "bg-meter-fill",
+        )}
         // eslint-disable-next-line no-restricted-syntax -- the fill's width is the measured fraction.
         style={{ width: `${percent}%` }}
       />

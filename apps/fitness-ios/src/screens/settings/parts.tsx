@@ -1,5 +1,5 @@
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, View } from "react-native";
 import type { TextInputInstance, TextInputProps } from "react-native";
@@ -40,13 +40,14 @@ export function useSettingsEditor(extraDirty: (saved: Settings) => boolean = () 
   const [error, setError] = useState<FieldError | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved) || extraDirty(saved);
 
-  useEffect(() => {
+  // Follows a newer saved version only while nothing is edited.
+  const followSaved = useEffectEvent(() => {
     if (dirty || revision === originRevision) return;
     setDraft(settings);
     setSaved(settings);
     setOriginRevision(revision);
-    // Follows a newer saved version only while nothing is edited.
-  }, [revision, settings]);
+  });
+  useEffect(() => followSaved(), [revision, settings]);
 
   const update = useCallback((patch: Partial<Settings>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -180,14 +181,15 @@ export function NumberInput({
   className?: string;
 }) {
   const [text, setText] = useState(() => numberText(value));
-  useEffect(() => {
+  // Only a value changed from outside replaces the typed text.
+  const followValue = useEffectEvent((next: number | null) => {
     const typed = parseNumberText(text, optional);
     const same =
-      Object.is(typed, value) ||
-      (typeof typed === "number" && typeof value === "number" && Number.isNaN(typed) && Number.isNaN(value));
-    if (!same) setText(numberText(value));
-    // Only a value changed from outside replaces the typed text.
-  }, [value]);
+      Object.is(typed, next) ||
+      (typeof typed === "number" && typeof next === "number" && Number.isNaN(typed) && Number.isNaN(next));
+    if (!same) setText(numberText(next));
+  });
+  useEffect(() => followValue(value), [value]);
   return (
     <Field label={label} hint={hint} className={className}>
       <View className="flex-row items-center">
@@ -204,7 +206,7 @@ export function NumberInput({
           inputMode={integer ? "numeric" : "decimal"}
           selectTextOnFocus
           className={cn("flex-1", unit && "pr-14")}
-          style={{ fontVariant: ["tabular-nums"] }}
+          numeric
         />
         {unit ? (
           <AppText tone="muted" className="absolute right-3.5" pointerEvents="none">

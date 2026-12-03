@@ -48,7 +48,7 @@ export function WeekScreen() {
         <DateBar />
         <Card>
           <WeekBoard monday={monday} />
-          <View className="h-px bg-separator" />
+          <View className="bg-separator h-px" />
           <ReorganiseWeek key={monday} monday={monday} />
         </Card>
       </Stack>

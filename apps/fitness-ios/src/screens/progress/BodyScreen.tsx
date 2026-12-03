@@ -132,7 +132,7 @@ function Bodyweight() {
           Latest 7 weigh-ins · average
         </AppText>
         <View className="flex-row items-baseline gap-1.5">
-          <AppText textRole="display" weight="bold" style={{ fontVariant: ["tabular-nums"] }} testID="body-average">
+          <AppText textRole="display" weight="bold" numeric testID="body-average">
             {chart.average !== null ? roundedWeight(chart.average, units) : "—"}
           </AppText>
           <AppText tone="muted">{units}</AppText>
@@ -244,7 +244,7 @@ function Bodyweight() {
                 accessibilityHint="Shows this day"
                 trailing={
                   <View className="flex-row items-center gap-1">
-                    <AppText weight="semibold" style={{ fontVariant: ["tabular-nums"] }}>
+                    <AppText weight="semibold" numeric>
                       {displayLoad(weigh.kg, units)} {units}
                     </AppText>
                     <Button

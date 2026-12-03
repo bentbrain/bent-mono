@@ -13,6 +13,7 @@ const sourcePaths = [
   "RunWorkout.swift",
   "StrengthSessionState.swift",
   "StrengthWorkout.swift",
+  "../Shared/FitnessPalette.swift",
 ];
 const watchEntitlements = { "com.apple.developer.healthkit": true };
 

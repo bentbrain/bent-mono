@@ -88,9 +88,9 @@ const RootStack = createNativeStackNavigator({
 type RootParamList = StaticParamList<typeof RootStack>;
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
+  // eslint-disable-next-line @typescript-eslint/no-namespace -- React Navigation types its routes through this global namespace.
   namespace ReactNavigation {
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the interface takes its members from the root stack.
     interface RootParamList extends StaticParamList<typeof RootStack> {}
   }
 }

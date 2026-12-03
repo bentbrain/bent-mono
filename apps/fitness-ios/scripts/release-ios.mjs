@@ -186,7 +186,7 @@ async function privacyPage() {
 export function parseEnvList(text) {
   const variables = {};
   for (const line of text.split("\n")) {
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- strips the ANSI colour codes from command output.
     const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line.replace(/\u001b\[[0-9;]*m/g, "").trim());
     if (match) variables[match[1]] = match[2];
   }
@@ -581,7 +581,7 @@ export function checkXcodeLog(text) {
     fail(`The build output does not show the Xcode ${XCODE} check.`);
 }
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- matches the ANSI colour codes in command output.
 const ansi = /\u001b\[[0-9;]*m/g;
 
 /**

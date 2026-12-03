@@ -171,11 +171,11 @@ function ExerciseCard({
     <View
       testID={`exercise-${ei}`}
       className={cn(
-        "overflow-hidden rounded-card border bg-card border-continuous",
+        "bg-card overflow-hidden rounded-card border border-continuous",
         current ? "border-primary" : "border-border",
       )}
     >
-      {current ? <View className="h-1.5 bg-volt" /> : null}
+      {current ? <View className="bg-volt h-1.5" /> : null}
       <View className="gap-3 p-4">
         <View className="flex-row items-start gap-3">
           <ExerciseThumb id={p.id} width={72} />
@@ -210,7 +210,7 @@ function ExerciseCard({
           </AppText>
         ) : null}
         {advice ? (
-          <View className="flex-row gap-2 rounded-control border border-primary-line bg-primary-soft px-3 py-2 border-continuous">
+          <View className="border-primary-line bg-primary-soft flex-row gap-2 rounded-control border px-3 py-2 border-continuous">
             <Symbol name="lightbulb" size={15} tintColorClassName="accent-primary" />
             <AppText textRole="footnote" tone="primary" className="flex-1">
               {advice.text}
@@ -285,7 +285,7 @@ function SetRow({
       testID={testBase}
       className={cn(
         "gap-3 rounded-control border p-3 border-continuous",
-        set.done ? "border-done-border bg-done-soft" : "border-transparent bg-card-alt",
+        set.done ? "border-done-border bg-done-soft" : "bg-card-alt border-transparent",
       )}
     >
       <View className="flex-row items-center gap-2">

@@ -19,7 +19,7 @@ export function DateBar({ step = false }: { step?: boolean }) {
   const next = addDays(date, 1);
   return (
     <View
-      className="min-h-14 flex-row items-center gap-2 rounded-card border border-border bg-card px-2 py-2 border-continuous"
+      className="border-border bg-card min-h-14 flex-row items-center gap-2 rounded-card border px-2 py-2 border-continuous"
       testID="date-bar"
     >
       {step ? (

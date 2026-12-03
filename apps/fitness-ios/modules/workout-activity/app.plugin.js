@@ -18,6 +18,7 @@ const sources = [
   "Extension/WidgetKet.swift",
   "Shared/WorkoutActivityAttributes.swift",
   "Shared/TodaySnapshot.swift",
+  "Shared/FitnessPalette.swift",
 ];
 const ketExpressions = ["default", "nudge", "focus", "rest", "wink", "celebrate"];
 const ketResources = ketExpressions.flatMap((expression) => [

@@ -49,8 +49,8 @@ export function SignInScreen({ message }: { message?: string }) {
     }
   }
   return (
-    <SafeAreaView className="flex-1 bg-screen" testID="screen-sign-in">
-      <ScrollView contentContainerClassName="grow gap-8 px-6 pb-6 pt-12">
+    <SafeAreaView className="bg-screen flex-1" testID="screen-sign-in">
+      <ScrollView contentContainerClassName="grow gap-8 px-6 pt-12 pb-6">
         <View className="gap-2">
           <Ket motion size={148} />
           <AppText textRole="headline" weight="heavy" tone="primary">
@@ -63,7 +63,7 @@ export function SignInScreen({ message }: { message?: string }) {
         <View className="gap-5">
           {jobs.map((job) => (
             <View key={job.title} className="flex-row gap-4">
-              <View className="size-10 items-center justify-center rounded-xl bg-primary-soft">
+              <View className="bg-primary-soft size-10 items-center justify-center rounded-xl">
                 <Symbol name={job.icon} size={20} tintColorClassName="accent-primary" />
               </View>
               <View className="flex-1 gap-0.5">

@@ -78,7 +78,7 @@ export function Eyebrow({ className, tone = "muted", ...props }: Omit<AppTextPro
       textRole="caption"
       weight="bold"
       tone={tone}
-      className={cn("uppercase tracking-widest", className)}
+      className={cn("tracking-widest uppercase", className)}
       {...props}
     />
   );
@@ -113,7 +113,7 @@ export function AppTextInput({ className, ref, onFocus, onBlur, numeric, ...prop
         onBlur?.(event);
       }}
       className={cn(
-        "min-h-12 rounded-control border border-input-border bg-input px-3.5 py-3 text-base text-foreground border-continuous",
+        "border-input-border bg-input text-foreground min-h-12 rounded-control border px-3.5 py-3 text-base border-continuous",
         numeric && "tabular-nums",
         className,
       )}

@@ -195,7 +195,7 @@ function FindAccount() {
   }, [attempt]);
   if (!error) return <WeekSkeleton label="Opening your account" />;
   return (
-    <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-error">
+    <View className="bg-screen flex-1 justify-center gap-4 px-6" testID="screen-account-error">
       <Ket size={40} />
       <AppText textRole="title" weight="bold">
         Your account didn't open
@@ -226,7 +226,7 @@ function SignOutUnfinished() {
     setAttempts((n) => n + 1);
   }
   return (
-    <SafeAreaView className="flex-1 bg-screen" testID="screen-sign-out-unfinished">
+    <SafeAreaView className="bg-screen flex-1" testID="screen-sign-out-unfinished">
       <ScrollView contentContainerClassName="grow justify-center gap-4 px-6 py-6">
         <Ket size={40} />
         <AppText textRole="title" weight="bold">
@@ -253,7 +253,7 @@ function SignedIn() {
   if (!sync.ready || (!settings && !sync.loaded && sync.online)) {
     if (sync.error || !sync.online)
       return (
-        <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-sync-error">
+        <View className="bg-screen flex-1 justify-center gap-4 px-6" testID="screen-sync-error">
           <Ket size={40} />
           <AppText textRole="title" weight="bold">
             Opening your plan

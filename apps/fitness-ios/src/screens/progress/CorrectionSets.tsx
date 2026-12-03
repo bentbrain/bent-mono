@@ -61,7 +61,7 @@ function SetInput({
         inputMode={integer ? "numeric" : "decimal"}
         selectTextOnFocus
         className={cn("min-h-11 px-3 py-2.5", inputs.errors[key] && "border-danger-foreground")}
-        style={{ fontVariant: ["tabular-nums"] }}
+        numeric
         testID={`correction-${key.replaceAll(":", "-")}`}
       />
     </View>
@@ -79,7 +79,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
     return (
       <Card key={ei} testID={`correction-exercise-${ei}`}>
         <View className="flex-row items-start gap-3">
-          <AppText textRole="footnote" weight="bold" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          <AppText textRole="footnote" weight="bold" tone="muted" numeric>
             {String(ei + 1).padStart(2, "0")}
           </AppText>
           <View className="flex-1 gap-0.5">
@@ -107,7 +107,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
             <View
               key={si}
               className={cn(
-                "gap-3 p-3 rounded-control border-continuous",
+                "gap-3 rounded-control p-3 border-continuous",
                 set.done ? "bg-done-soft" : "bg-card-alt",
                 set.skipped && "opacity-60",
               )}
@@ -115,7 +115,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
             >
               <View className="flex-row items-end gap-2">
                 <View
-                  className="size-8 items-center justify-center rounded-full bg-card"
+                  className="bg-card size-8 items-center justify-center rounded-full"
                   accessibilityElementsHidden
                   importantForAccessibility="no-hide-descendants"
                 >
