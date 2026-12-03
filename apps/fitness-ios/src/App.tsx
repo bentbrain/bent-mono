@@ -76,6 +76,16 @@ function Root() {
   // again each time the app comes to the foreground while signed out, and
   // so is deleting a sign-in that an unfinished sign-out left.
   const closed = state.status === "signedOut" || state.status === "signingOut" || state.status === "signOutUnfinished";
+  // While signed in, tokens kept to revoke from an earlier sign-in are
+  // revoked again each time the app comes to the foreground.
+  const signedIn = state.status === "signedIn";
+  useEffect(() => {
+    if (!signedIn) return;
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") void session.retryRevocations();
+    });
+    return () => subscription.remove();
+  }, [signedIn]);
   useEffect(() => {
     if (!closed) return;
     endAllWorkoutActivities();

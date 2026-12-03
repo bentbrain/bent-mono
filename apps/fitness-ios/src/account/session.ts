@@ -239,6 +239,7 @@ export class Session {
     this.access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
     this.voiceScope = voice;
     this.set({ status: "signedIn", owner: null });
+    void this.retryRevocations();
   }
 
   /**
@@ -578,6 +579,16 @@ export class Session {
     await attempt(() => this.signOuts.clear()).catch(() => undefined);
     await this.revokeKept(token);
     return { token, removed: true };
+  }
+
+  /**
+   * Asks Clerk again to revoke each token kept to revoke, and keeps in the
+   * Keychain any this process holds, without touching the saved sign-in.
+   * The app calls this after a sign-in and each time it comes to the
+   * foreground while signed in.
+   */
+  retryRevocations() {
+    return this.exclusive(() => this.revokeKept());
   }
 
   /**

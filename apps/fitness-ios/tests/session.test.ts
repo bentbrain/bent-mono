@@ -1542,6 +1542,55 @@ describe("keeping a token to revoke before it's overwritten", () => {
     expect(keychain.values.has(revokeKeys.list)).toBe(false);
   });
 
+  test("a token held while signed in again is revoked when the app comes back", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const refreshing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const online = { value: false };
+    const revoked: string[] = [];
+    const oauth: OAuthClient = {
+      authorize: async () => ({ accessToken: "b-access", refreshToken: "b-refresh", expiresAt: null }),
+      refresh: async () => {
+        entered();
+        await gate;
+        return { accessToken: "late-access", refreshToken: "late-refresh", expiresAt: null };
+      },
+      revoke: async (token) => {
+        if (!online.value) throw new TypeError("Network request failed");
+        revoked.push(token);
+      },
+    };
+    const keychain = faultyKeychain({ [keys.refresh]: "saved" });
+    keychain.faults.remove = false;
+    const session = new Session(oauth, keychain.store, Date.now, memorySignOutRecord());
+    await session.restore();
+    const pending = session.token();
+    await refreshing;
+    await session.signOut();
+    await session.signIn();
+    // The old refresh returns while the Keychain won't keep it and Clerk is unreachable.
+    keychain.faults.write.add(revokeKeys.list);
+    keychain.faults.write.add(revokeKeys.next);
+    release();
+    await expect(pending).rejects.toBeInstanceOf(SessionExpired);
+    await settledRevocations();
+    expect(revoked).toEqual([]);
+
+    keychain.heal();
+    online.value = true;
+    await session.retryRevocations();
+    await settledRevocations();
+    expect(new Set(revoked)).toEqual(new Set(["saved", "late-refresh"]));
+    expect(session.getState()).toEqual({ status: "signedIn", owner: null });
+    expect(keychain.values.get(keys.refresh)).toBe("b-refresh");
+    expect(keychain.values.has(revokeKeys.list)).toBe(false);
+  });
+
   test("signing in waits while the token an unfinished sign-out left can't be kept", async () => {
     let issued = 0;
     // Clerk issues a new refresh token for each sign-in.
