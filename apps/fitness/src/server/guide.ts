@@ -74,7 +74,7 @@ ${inTheBrowser}`;
       : []),
     ...(planning
       ? [
-          "- `fitness:plan`: read the training plan and propose new plans for the person to accept.",
+          "- `fitness:plan`: read the training plan, with the run steps and routines of planned sessions, and propose new plans for the person to accept.",
         ]
       : []),
   ];
@@ -100,6 +100,7 @@ ${permissions.join("\n")}
 - Use a saved or logged meal ID to copy its nutrition into a new entry. Similar search returns candidates for saved meals.
 - Use weekly training for planned and completed sessions, trends for recorded weight and intake, and weekly run review for pace comparisons.
 - Undo can remove the latest unchanged addition batch from the same connection.
+- With read access, a logged run can link to its planned run when \`fitness_help\` reports \`runLinksSaved: true\`.
 
 Strength workouts are recorded in the Fitness app.
 ${inTheBrowser}`;
