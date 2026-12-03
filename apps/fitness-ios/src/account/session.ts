@@ -257,12 +257,13 @@ export class Session {
 
   /** Asks Clerk again to revoke each token kept from an earlier sign-out. */
   private async revokeKept() {
-    for (const token of await this.kept()) this.revokeLater(token);
+    const kept = await this.kept().catch(() => []);
+    for (const token of kept) this.revokeLater(token);
   }
 
-  /** The tokens kept to revoke. Runs in the credential queue. */
+  /** The tokens kept to revoke. Rejects when the Keychain can't be read. Runs in the credential queue. */
   private async kept(): Promise<string[]> {
-    const value = await this.secrets.get(keys.revoke).catch(() => null);
+    const value = await this.secrets.get(keys.revoke);
     if (!value) return [];
     try {
       const list: unknown = JSON.parse(value);
@@ -272,11 +273,17 @@ export class Session {
     }
   }
 
-  /** Keeps `token` to revoke, beside any kept already, or forgets it. Runs in the credential queue. */
+  /**
+   * Keeps `token` to revoke, beside every token kept already, or forgets it.
+   * The list is read once, and nothing is written when it can't be read.
+   * Runs in the credential queue.
+   */
   private async keep(token: string, keep = true) {
-    const list = (await this.kept()).filter((value) => value !== token);
+    const kept = await this.kept();
+    if (!keep && !kept.includes(token)) return;
+    const list = kept.filter((value) => value !== token);
     if (keep) list.push(token);
-    if (list.length) await this.secrets.set(keys.revoke, JSON.stringify(list.slice(-20)));
+    if (list.length) await this.secrets.set(keys.revoke, JSON.stringify(list));
     else await this.secrets.remove(keys.revoke);
   }
 
@@ -462,10 +469,7 @@ export class Session {
    */
   private revokeLater(token: string) {
     void this.oauth.revoke(token).then(
-      () =>
-        this.exclusive(async () => {
-          if ((await this.kept()).includes(token)) await this.keep(token, false).catch(() => undefined);
-        }),
+      () => this.exclusive(() => this.keep(token, false).catch(() => undefined)),
       () => undefined,
     );
   }

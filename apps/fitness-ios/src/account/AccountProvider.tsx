@@ -24,7 +24,8 @@ const settings = oauthSettings();
 const unconfigured: OAuthClient = {
   authorize: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
   refresh: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
-  revoke: () => Promise.resolve(),
+  // Nothing reached Clerk, so a token kept to revoke stays for a build that can.
+  revoke: () => Promise.reject(new Error("Sign-in is not set up in this build.")),
 };
 
 /** The one session for this app process. */
