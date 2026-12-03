@@ -669,9 +669,10 @@ export async function releaseVercel(
       const project = await vercel(
         `/v9/projects/${config.projectId}?rollbackInfo=true`,
       ).catch(() => null);
+      const request = project?.lastAliasRequest;
       if (
-        project &&
-        !PENDING_ALIAS_STATUSES.has(project.lastAliasRequest?.jobStatus)
+        request?.toDeploymentId === deploymentId &&
+        !PENDING_ALIAS_STATUSES.has(request.jobStatus)
       )
         break;
       await sleep(3_000);
@@ -756,8 +757,11 @@ export async function vercelApi(path, method = "GET", body) {
     },
   );
   if (!response.ok)
-    fail(
-      `Vercel request failed with HTTP ${response.status}; inspect any recorded release intent before retrying.`,
+    throw Object.assign(
+      new Error(
+        `Vercel request failed with HTTP ${response.status}; inspect any recorded release intent before retrying.`,
+      ),
+      { status: response.status },
     );
   if (response.status === 204) return {};
   const text = await response.text();

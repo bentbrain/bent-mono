@@ -90,6 +90,7 @@ function fixture(change = () => {}) {
     inventory: [{ uid: deployment.id, created: 10, state: "READY" }],
     posts: [],
     qualifications: 0,
+    clock: 0,
   };
   const quality = { sha, qualityRunId: 12, qualityAttempt: 1, pullRequest: 3 };
   const receipt = {
@@ -111,6 +112,13 @@ function fixture(change = () => {}) {
   const vercel = async (path, method = "GET", body) => {
     if (method === "POST") {
       state.posts.push({ path, body });
+      if (path.includes("/promote/"))
+        state.project.lastAliasRequest = {
+          type: "promote",
+          jobStatus: "succeeded",
+          toDeploymentId: path.split("/").at(-1),
+          requestedAt: state.posts.length,
+        };
       if (state.uncertain) throw new Error("timeout");
       return { accepted: true };
     }
@@ -163,6 +171,10 @@ function fixture(change = () => {}) {
     },
     checkout: async () => {
       if (state.dirty) throw new Error("dirty checkout");
+    },
+    now: () => state.clock,
+    sleep: async (ms) => {
+      state.clock += ms;
     },
   };
 }

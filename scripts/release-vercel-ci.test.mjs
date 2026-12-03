@@ -2890,17 +2890,48 @@ test("the range also starts from each commit a production domain still serves", 
 
   // A served deployment that isn't a verified production Git deployment of
   // the project stops the release.
-  for (const harness of [
-    mockReleaseHarness({ aliasDeploymentId: "not-a-deployment" }),
-    mockReleaseHarness({ aliasDeploymentId: null }),
-  ]) {
-    await assert.rejects(releaseVercelInCi(options, harness), {
+  const malformed = mockReleaseHarness({
+    aliasDeploymentId: "not-a-deployment",
+  });
+  await assert.rejects(releaseVercelInCi(options, malformed), {
+    code: "REVIEW_CHECK_FAILED",
+    message: /production domain serves a deployment whose commit is unknown/,
+  });
+  assert.deepEqual(malformed.rangeChecks, []);
+  assert.deepEqual(malformed.posts, []);
+  // A domain read that fails for any reason but a confirmed missing alias
+  // stops the release.
+  const unreadable = mockReleaseHarness();
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...unreadable,
+      vercel: async (path, method, body) => {
+        if (path.startsWith("/v4/aliases/"))
+          throw Object.assign(
+            new Error("Vercel request failed with HTTP 500"),
+            {
+              status: 500,
+            },
+          );
+        return unreadable.vercel(path, method, body);
+      },
+    }),
+    {
       code: "REVIEW_CHECK_FAILED",
-      message: /production domain serves a deployment whose commit is unknown/,
-    });
-    assert.deepEqual(harness.rangeChecks, []);
-    assert.deepEqual(harness.posts, []);
-  }
+      message: /production domain's deployment could not be read/,
+    },
+  );
+  assert.deepEqual(unreadable.posts, []);
+  // A domain Vercel confirms has no alias serves nothing.
+  const unassigned = mockReleaseHarness({ secondaryAliasDeploymentId: null });
+  assert.equal(
+    (await releaseVercelInCi(options, unassigned)).status,
+    "promoted",
+  );
+  assert.deepEqual(
+    unassigned.rangeChecks,
+    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+  );
   const foreign = mockReleaseHarness({ aliasDeploymentId: "dpl_older" });
   await assert.rejects(
     releaseVercelInCi(options, {
@@ -2915,6 +2946,44 @@ test("the range also starts from each commit a production domain still serves", 
     { code: "REVIEW_CHECK_FAILED" },
   );
   assert.deepEqual(foreign.posts, []);
+});
+
+test("without a production target, the range starts from each served deployment", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const served = mockReleaseHarness({
+    liveProductionId: null,
+    aliasDeploymentId: "dpl_older",
+  });
+  await releaseVercelInCi(options, served).catch(() => {});
+  assert.ok(served.rangeChecks.length > 0);
+  for (const check of served.rangeChecks)
+    assert.deepEqual(check, { app: "fitness", previous: prevSha, sha });
+});
+
+test("a production domain that moves during the build stops promotion", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const moved = mockReleaseHarness();
+  let staged = false;
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...moved,
+      vercel: async (path, method, body) => {
+        const reply = await moved.vercel(path, method, body);
+        if (method === "POST" && path === "/v13/deployments") staged = true;
+        return staged &&
+          !moved.wasPromoted() &&
+          path.startsWith("/v4/aliases/") &&
+          reply?.redirect === null
+          ? { ...reply, deploymentId: "dpl_older" }
+          : reply;
+      },
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: /production domain of fitness changed deployments/,
+    },
+  );
+  assert.equal(moved.wasPromoted(), false);
 });
 
 test("promotion reads main and Quality after walking the release range", async () => {
@@ -3077,18 +3146,18 @@ test("a promotion that turns automatic domain assignment back on turns it off ag
         const reply = await pending.vercel(path, method, body);
         if (!pending.wasPromoted() || !path.startsWith("/v9/projects/"))
           return reply;
-        // Every read lags behind and shows assignment off.
+        // Every read lags behind and shows assignment off, and until the
+        // promotion settles, the previous request.
         return {
           ...reply,
           autoAssignCustomDomains: false,
-          ...(settled
-            ? {
-                lastAliasRequest: {
-                  ...reply.lastAliasRequest,
-                  jobStatus: "succeeded",
-                },
-              }
-            : {}),
+          lastAliasRequest: settled
+            ? { ...reply.lastAliasRequest, jobStatus: "succeeded" }
+            : {
+                type: "promote",
+                jobStatus: "succeeded",
+                toDeploymentId: "dpl_previous",
+              },
         };
       },
     }),

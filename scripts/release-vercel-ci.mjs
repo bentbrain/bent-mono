@@ -1644,30 +1644,62 @@ function checkReleaseRangeWith(github, repoRoot) {
   };
 }
 
+// The deployment each configured production domain serves, or null for a
+// domain Vercel confirms has no alias. Any other failed read stops the
+// release.
+async function readServedBindings(app, vercel) {
+  const domains = Array.isArray(app.domains) ? app.domains : [];
+  if (domains.length === 0 || !domains.every((d) => isMatch(DOMAIN_HOST, d)))
+    fail(
+      "INVALID_CONFIG",
+      `Invalid production domains configured for ${app.name}.`,
+    );
+  const bindings = [];
+  for (const domain of domains) {
+    let deploymentId;
+    try {
+      const record = await vercel(`/v4/aliases/${encodeURIComponent(domain)}`);
+      deploymentId = record?.deploymentId;
+    } catch (error) {
+      if (error?.status !== 404)
+        fail(
+          "REVIEW_CHECK_FAILED",
+          "A production domain's deployment could not be read, so the pull requests this release adds cannot be checked.",
+        );
+      deploymentId = null;
+    }
+    if (deploymentId !== null && !isMatch(DEPLOYMENT_ID, deploymentId))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        "A production domain serves a deployment whose commit is unknown, so the pull requests this release adds cannot be checked.",
+      );
+    bindings.push({ domain, deploymentId });
+  }
+  return bindings;
+}
+
 // The commits the release replaces: live production's, plus each commit a
 // production domain still serves from another deployment, since promotion
 // moves every domain to the release. Each must be a verified production Git
-// deployment of the project.
+// deployment of the project. With no live production and no served domain,
+// the release is a first release and starts from null.
 async function servedReleaseStarts({
-  app,
+  bindings,
   project,
   liveProductionId,
   liveProductionSha,
   vercel,
 }) {
-  const starts = new Set([liveProductionSha]);
-  const aliases = await readProductionAliases(app, { vercel });
-  for (const { deploymentId } of aliases) {
-    if (deploymentId === liveProductionId) continue;
+  const starts = new Set(liveProductionId === null ? [] : [liveProductionSha]);
+  for (const { deploymentId } of bindings) {
+    if (deploymentId === null || deploymentId === liveProductionId) continue;
     let deployment = null;
-    if (isMatch(DEPLOYMENT_ID, deploymentId)) {
-      try {
-        deployment = await vercel(
-          `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
-        );
-      } catch {
-        deployment = null;
-      }
+    try {
+      deployment = await vercel(
+        `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
+      );
+    } catch {
+      deployment = null;
     }
     if (!isProductionGitDeployment(deployment, deploymentId, project))
       fail(
@@ -1676,7 +1708,7 @@ async function servedReleaseStarts({
       );
     starts.add(deployment.gitSource.sha);
   }
-  return [...starts];
+  return starts.size === 0 ? [null] : [...starts];
 }
 
 // Checks the pull requests between each commit the release replaces and the
@@ -1841,16 +1873,14 @@ async function runCheckPhase(
 
     // Every pull request merged since the commits production serves, or the
     // release commit's own for a first release.
-    const rangeStarts =
-      liveProductionId === null
-        ? [null]
-        : await servedReleaseStarts({
-            app,
-            project,
-            liveProductionId,
-            liveProductionSha,
-            vercel,
-          });
+    const servedBindings = await readServedBindings(app, vercel);
+    const rangeStarts = await servedReleaseStarts({
+      bindings: servedBindings,
+      project,
+      liveProductionId,
+      liveProductionSha,
+      vercel,
+    });
     await checkPullRequestsInRange({
       app,
       starts: rangeStarts,
@@ -1876,6 +1906,7 @@ async function runCheckPhase(
       previousProductionId: liveProductionId,
       previousProductionSha: liveProductionSha,
       rangeStarts,
+      servedBindings,
       // Staging and promotion refuse if production's alias history moves on.
       aliasRequest: project?.lastAliasRequest ?? null,
       ...(resumableCandidateId
@@ -2220,6 +2251,13 @@ async function runPromotePhase(
   // requests since live production are checked first, so main and Quality
   // stay the last GitHub reads before promotion.
   const qualifyRelease = async (commit) => {
+    // A domain moved since the check would bring commits the range missed.
+    const bindings = await readServedBindings(app, vercel);
+    if (JSON.stringify(bindings) !== JSON.stringify(state.servedBindings))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        `A production domain of ${app.name} changed deployments during the release. Run the release again.`,
+      );
     await checkPullRequestsInRange({
       app,
       starts: state.rangeStarts,
