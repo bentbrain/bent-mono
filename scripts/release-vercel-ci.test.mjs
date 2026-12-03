@@ -2974,6 +2974,163 @@ test("the range also starts from each commit a production domain still serves", 
   assert.deepEqual(foreign.posts, []);
 });
 
+test("the range covers every production domain of the Vercel project", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const newer = "5".repeat(40);
+  const domainsPath = `/v9/projects/${projectConfig.projectId}/domains?`;
+  const bothStarts = Array(3)
+    .fill([
+      { app: "fitness", previous: newer, sha },
+      { app: "fitness", previous: prevSha, sha },
+    ])
+    .flat();
+
+  // A production domain deployments.json doesn't list still serves an older
+  // deployment, and promotion would move it too.
+  const unlisted = mockReleaseHarness({
+    liveProductionSha: newer,
+    extraDomains: ["older.example.bent.build"],
+    extraAliasDeploymentId: "dpl_older",
+  });
+  assert.equal((await releaseVercelInCi(options, unlisted)).status, "promoted");
+  assert.deepEqual(unlisted.rangeChecks, bothStarts);
+
+  // The same domain on a later page of the project's domains.
+  const paged = mockReleaseHarness({
+    liveProductionSha: newer,
+    extraDomains: ["older.example.bent.build"],
+    extraAliasDeploymentId: "dpl_older",
+  });
+  const pageQueries = [];
+  assert.equal(
+    (
+      await releaseVercelInCi(options, {
+        ...paged,
+        vercel: async (path, method, body) => {
+          const reply = await paged.vercel(path, method, body);
+          if (!path.startsWith(domainsPath)) return reply;
+          const until = new URLSearchParams(path.slice(domainsPath.length)).get(
+            "until",
+          );
+          pageQueries.push(until);
+          const [first, ...rest] = reply.domains;
+          return until === null
+            ? { domains: [first], pagination: { count: 1, next: 1700 } }
+            : { domains: rest, pagination: { count: rest.length, next: null } };
+        },
+      })
+    ).status,
+    "promoted",
+  );
+  assert.deepEqual(paged.rangeChecks, bothStarts);
+  assert.ok(pageQueries.includes("1700"));
+
+  // Branch and custom-environment domains don't receive production.
+  const branch = mockReleaseHarness();
+  assert.equal(
+    (
+      await releaseVercelInCi(options, {
+        ...branch,
+        vercel: async (path, method, body) => {
+          if (path.startsWith("/v4/aliases/preview.example.bent.build"))
+            throw Object.assign(new Error("HTTP 500"), { status: 500 });
+          const reply = await branch.vercel(path, method, body);
+          return path.startsWith(domainsPath)
+            ? {
+                ...reply,
+                domains: [
+                  ...reply.domains,
+                  { name: "preview.example.bent.build", gitBranch: "preview" },
+                  {
+                    name: "staging.example.bent.build",
+                    customEnvironmentId: "env_fixture",
+                  },
+                ],
+              }
+            : reply;
+        },
+      })
+    ).status,
+    "promoted",
+  );
+
+  // A listed domain missing from Vercel, an unreadable domain list, or a
+  // page that never ends stops the release before staging.
+  for (const [reply, message] of [
+    [
+      { domains: [], pagination: { next: null } },
+      /missing from its Vercel project/,
+    ],
+    [null, /production domains could not be read/],
+    [
+      { domains: [{ name: "fitness.bent.build" }], pagination: { next: 1700 } },
+      /production domains could not be read/,
+    ],
+    [{ pagination: { next: null } }, /production domains could not be read/],
+  ]) {
+    const refused = mockReleaseHarness();
+    await assert.rejects(
+      releaseVercelInCi(options, {
+        ...refused,
+        vercel: async (path, method, body) => {
+          if (!path.startsWith(domainsPath))
+            return refused.vercel(path, method, body);
+          if (reply === null) throw new Error("network reset");
+          return typeof reply === "function" ? reply() : structuredClone(reply);
+        },
+      }),
+      { code: "REVIEW_CHECK_FAILED", message },
+    );
+    assert.deepEqual(refused.rangeChecks, []);
+    assert.deepEqual(refused.posts, []);
+  }
+
+  // Pages that keep coming past the page limit stop the release too.
+  let cursor = 1700;
+  const endless = mockReleaseHarness();
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...endless,
+      vercel: async (path, method, body) =>
+        path.startsWith(domainsPath)
+          ? {
+              domains: [{ name: "fitness.bent.build" }],
+              pagination: { next: cursor++ },
+            }
+          : endless.vercel(path, method, body),
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: /production domains could not be read/,
+    },
+  );
+  assert.deepEqual(endless.posts, []);
+
+  // A production domain added while the candidate builds stops promotion.
+  const added = mockReleaseHarness();
+  let staged = false;
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...added,
+      vercel: async (path, method, body) => {
+        if (method === "POST" && path === "/v13/deployments") staged = true;
+        const reply = await added.vercel(path, method, body);
+        return staged && path.startsWith(domainsPath)
+          ? {
+              ...reply,
+              domains: [...reply.domains, { name: "older.example.bent.build" }],
+            }
+          : reply;
+      },
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: /production domains of fitness changed during the release/,
+    },
+  );
+  assert.equal(added.wasPromoted(), false);
+});
+
 test("without a production target, the range starts from each served deployment", async () => {
   const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
   const served = mockReleaseHarness({
@@ -3006,7 +3163,7 @@ test("a production domain that moves during the build stops promotion", async ()
     }),
     {
       code: "REVIEW_CHECK_FAILED",
-      message: /production domain of fitness changed deployments/,
+      message: /production domains of fitness changed during the release/,
     },
   );
   assert.equal(moved.wasPromoted(), false);

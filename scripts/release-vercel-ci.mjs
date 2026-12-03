@@ -1644,15 +1644,59 @@ function checkReleaseRangeWith(github, repoRoot) {
   };
 }
 
-// The deployment each configured production domain serves, or null for a
-// domain Vercel confirms has no alias. Any other failed read stops the
-// release.
-async function readServedBindings(app, vercel) {
-  const domains = Array.isArray(app.domains) ? app.domains : [];
-  if (domains.length === 0 || !domains.every((d) => isMatch(DOMAIN_HOST, d)))
+const DOMAIN_PAGE_LIMIT = 20;
+
+// Every production domain of the Vercel project, following pagination.
+// Promotion moves all of them, including ones deployments.json doesn't list.
+async function readProjectProductionDomains(projectId, vercel) {
+  const unreadable = () =>
+    fail(
+      "REVIEW_CHECK_FAILED",
+      "The project's production domains could not be read, so the pull requests this release adds cannot be checked.",
+    );
+  const names = new Set();
+  let until = null;
+  for (let page = 0; page < DOMAIN_PAGE_LIMIT; page++) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (until !== null) query.set("until", String(until));
+    let reply;
+    try {
+      reply = await vercel(`/v9/projects/${projectId}/domains?${query}`);
+    } catch {
+      unreadable();
+    }
+    if (!Array.isArray(reply?.domains)) unreadable();
+    for (const domain of reply.domains) {
+      if (!isMatch(DOMAIN_HOST, domain?.name)) unreadable();
+      if (!domain.gitBranch && !domain.customEnvironmentId)
+        names.add(domain.name);
+    }
+    const next = reply.pagination?.next ?? null;
+    if (next === null) return [...names].sort();
+    if (!Number.isSafeInteger(next) || next === until) unreadable();
+    until = next;
+  }
+  return unreadable();
+}
+
+// The deployment each production domain of the project serves, or null for a
+// domain Vercel confirms has no alias. Every domain deployments.json lists
+// must be one of them. Any other failed read stops the release.
+async function readServedBindings(app, projectId, vercel) {
+  const configured = Array.isArray(app.domains) ? app.domains : [];
+  if (
+    configured.length === 0 ||
+    !configured.every((d) => isMatch(DOMAIN_HOST, d))
+  )
     fail(
       "INVALID_CONFIG",
       `Invalid production domains configured for ${app.name}.`,
+    );
+  const domains = await readProjectProductionDomains(projectId, vercel);
+  if (!configured.every((domain) => domains.includes(domain)))
+    fail(
+      "REVIEW_CHECK_FAILED",
+      `A production domain listed for ${app.name} in deployments.json is missing from its Vercel project.`,
     );
   const bindings = [];
   for (const domain of domains) {
@@ -1874,7 +1918,11 @@ async function runCheckPhase(
 
     // Every pull request merged since the commits production serves, or the
     // release commit's own for a first release.
-    const servedBindings = await readServedBindings(app, vercel);
+    const servedBindings = await readServedBindings(
+      app,
+      projectConfig.projectId,
+      vercel,
+    );
     const rangeStarts = await servedReleaseStarts({
       bindings: servedBindings,
       project,
@@ -2252,12 +2300,17 @@ async function runPromotePhase(
   // requests since live production are checked first, so main and Quality
   // stay the last GitHub reads before promotion.
   const qualifyRelease = async (commit) => {
-    // A domain moved since the check would bring commits the range missed.
-    const bindings = await readServedBindings(app, vercel);
+    // A domain added or moved since the check would bring commits the range
+    // missed.
+    const bindings = await readServedBindings(
+      app,
+      projectConfig.projectId,
+      vercel,
+    );
     if (JSON.stringify(bindings) !== JSON.stringify(state.servedBindings))
       fail(
         "REVIEW_CHECK_FAILED",
-        `A production domain of ${app.name} changed deployments during the release. Run the release again.`,
+        `The production domains of ${app.name} changed during the release. Run the release again.`,
       );
     await checkPullRequestsInRange({
       app,
