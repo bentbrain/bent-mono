@@ -356,6 +356,19 @@ test("accepts a bare API key in the Authorization header, as Clerk does", async 
   });
 });
 
+test("names an OAuth connection by its application and the access it was granted", async () => {
+  const token = await accessToken(served, { scp: ["fitness:write"] });
+  const { access } = await auth.requireAgentOwner(bearer(token));
+  expect(access).toMatchObject({
+    read: false,
+    write: true,
+    targets: false,
+    plan: false,
+    connectionId: `oauth_access:${JSON.stringify([iosClient, ["write"]])}`,
+    requestScope: `oauth_token:${iosClient}`,
+  });
+});
+
 test("calls a create rejected only on Clerk's own validation errors", () => {
   const reply = (status: number, data: unknown[]) =>
     new ClerkAPIResponseError(`Clerk responded ${status}`, {

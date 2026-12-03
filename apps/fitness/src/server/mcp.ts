@@ -34,6 +34,7 @@ import {
 import { equipmentTypes, muscles } from "@bent/fitness-contracts/catalogue";
 import {
   mealDetailsContract,
+  multipleSessionsContract,
   nutrientInfo,
   nutritionProvenanceSchema,
   servingGramsSchema,
@@ -284,20 +285,24 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       annotations: read,
     },
     () =>
-      run(async () => ({
-        schemaVersion,
-        mealDetailsSaved: (await minimumAppContract()) >= mealDetailsContract,
-        guide: new URL(
-          "/llms.txt",
-          mcpResource() ?? "https://fitness.bent.build",
-        ).href,
-        permissions: {
-          read: access.read,
-          write: access.write,
-          targets: access.targets,
-          plan: access.plan,
-        },
-      })),
+      run(async () => {
+        const contract = await minimumAppContract();
+        return {
+          schemaVersion,
+          mealDetailsSaved: contract >= mealDetailsContract,
+          runLinksSaved: contract >= multipleSessionsContract,
+          guide: new URL(
+            "/llms.txt",
+            mcpResource() ?? "https://fitness.bent.build",
+          ).href,
+          permissions: {
+            read: access.read,
+            write: access.write,
+            targets: access.targets,
+            plan: access.plan,
+          },
+        };
+      }),
   );
 
   if (access.read) {
@@ -624,7 +629,11 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           minutes: z.number().positive().max(1440),
           distanceKm: z.number().nonnegative().max(500),
           notes: z.string().max(2000).optional(),
-          planSessionId: (access.read ? id : z.never()).optional(),
+          planSessionId: (access.read ? id : z.never())
+            .optional()
+            .describe(
+              "A planned run's id from fitness_list_schedule on the same date. Linking needs runLinksSaved: true in fitness_help.",
+            ),
         }),
         annotations: add,
       },

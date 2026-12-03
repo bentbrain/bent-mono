@@ -570,6 +570,12 @@ export async function changeOnce(
   receipt: {
     id: string;
     fingerprint: string;
+    /**
+     * The fingerprint the same change had before `fingerprint`'s form, and
+     * whether a receipt with it may answer the retry. Otherwise the retry
+     * fails without its result.
+     */
+    earlier?: { fingerprint: string; replay: boolean };
     legacy?: { id: string; fingerprints: string[] };
   },
   work: (change: AccountChange) => Promise<object>,
@@ -581,10 +587,13 @@ export async function changeOnce(
     const [previous] =
       await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
     if (previous) {
-      if (previous.fingerprint !== receipt.fingerprint)
+      const earlier = previous.fingerprint === receipt.earlier?.fingerprint;
+      if (previous.fingerprint !== receipt.fingerprint && !earlier)
         throw new StoreRuleError(
           "This request ID was already used for a different change. Use a new request ID.",
         );
+      if (earlier && !receipt.earlier?.replay)
+        throw new StoreRuleError(savedEarlier);
       return storedResult.parse(previous.result);
     }
     if (receipt.legacy) {
@@ -594,10 +603,7 @@ export async function changeOnce(
         SELECT 1 FROM ${t.operations}
         WHERE owner_id=${owner} AND id=${receipt.legacy.id}
           AND fingerprint = ANY(${receipt.legacy.fingerprints}::text[])`;
-      if (accepted)
-        throw new StoreRuleError(
-          "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",
-        );
+      if (accepted) throw new StoreRuleError(savedEarlier);
     }
     const result = storedResult.parse(
       JSON.parse(JSON.stringify(await work(accountChange(sql, owner, agent)))),
@@ -607,6 +613,8 @@ export async function changeOnce(
   });
 }
 const storedResult = z.record(z.string(), z.json());
+const savedEarlier =
+  "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.";
 /** The account timezone, from its settings. */
 export async function accountTimezone(owner: string, sql?: TransactionSql) {
   return within(sql, async (tx) => {
