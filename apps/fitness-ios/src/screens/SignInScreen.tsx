@@ -5,7 +5,7 @@ import { deletionHandoffs } from "../data/storage";
 import { useSetupAvailability } from "../account/setup";
 import { Ket } from "../ui/Ket";
 import { useEffect, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, AppState, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { fitnessOrigin, session, signInConfigured } from "../account/AccountProvider";
 import { SignInCancelled } from "../logic/connect";
@@ -145,8 +145,15 @@ export function PendingDeletions({
       }
     };
     const unsubscribe = deletionHandoffs.subscribe(refresh);
+    // A list that couldn't be read is read again when the app returns.
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") refresh();
+    });
     refresh();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      subscription.remove();
+    };
   }, []);
 
   async function recoverDeletion(deletion: DeletionHandoff, clearOnly: boolean) {

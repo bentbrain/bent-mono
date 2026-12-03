@@ -75,7 +75,8 @@ export type AccountState =
 
 /** What `restore()` found, read in the credential queue. */
 type Restored =
-  { status: "signedOut" | "signOutUnfinished" } | { status: "signedIn"; owner: string | null; voice: string };
+  | { status: "loading" | "signedOut" | "signOutUnfinished" }
+  | { status: "signedIn"; owner: string | null; voice: string };
 
 /**
  * Written in place of the refresh token when the token can't be deleted and
@@ -145,12 +146,16 @@ export class Session {
 
   /**
    * Reads the saved sign-in. When a sign-out hasn't finished, it deletes the
-   * saved sign-in instead of opening it.
+   * saved sign-in instead of opening it. While the sign-out record can't be
+   * read, the state stays `loading` and nothing is deleted; the app calls
+   * this again until the record can be read.
    */
   async restore() {
     const generation = this.current;
     const restored = await this.exclusive(async (): Promise<Restored> => {
-      if (await this.signOutPending()) {
+      const pending = await this.signOutPending();
+      if (pending === null) return { status: "loading" };
+      if (pending) {
         const { token, removed } = await this.removeSignIn();
         if (token) this.revokeLater(token);
         return { status: removed ? "signedOut" : "signOutUnfinished" };
@@ -187,7 +192,8 @@ export class Session {
         this.revokeLater(refreshToken);
         throw new SessionExpired();
       }
-      const pending = await this.signOutPending();
+      // A record that can't be read counts as an unfinished sign-out here.
+      const pending = (await this.signOutPending()) !== false;
       // A token an unfinished sign-out left is revoked before it's replaced.
       const previous = pending ? await this.secrets.get(keys.refresh).catch(() => null) : null;
       if (previous && previous !== refreshToken && previous !== signedOutToken) this.revokeLater(previous);
@@ -200,12 +206,17 @@ export class Session {
         throw error;
       }
       if (pending) {
-        // If the record can't be cleared, the new token is treated as left over too.
+        // If the record can't be cleared, the new sign-in is taken back out
+        // of the Keychain, or overwritten, and revoked.
         try {
           await attempt(() => this.signOuts.clear());
         } catch {
           this.leftover = true;
           this.revokeLater(refreshToken);
+          await this.secrets
+            .remove(keys.refresh)
+            .catch(() => this.secrets.set(keys.refresh, signedOutToken))
+            .catch(() => undefined);
           throw new Error("Sign-in didn't finish. Try again.");
         }
         this.leftover = false;
@@ -311,25 +322,29 @@ export class Session {
 
   /**
    * Clerk refused the token, so the account can't be used again; if the
-   * Keychain keeps it, the record stops `restore()` from opening it.
+   * Keychain keeps it, the record stops `restore()` from opening it and the
+   * state is `signOutUnfinished` until `finishSignOut` deletes it.
    */
   private async end(message = "Your Fitness sign-in ended. Sign in again to continue.") {
-    this.close({ status: "signedOut", message });
-    await this.exclusive(() => this.removeSignIn());
+    this.close({ status: "signingOut" });
+    const generation = this.current;
+    const { removed } = await this.exclusive(() => this.removeSignIn());
+    if (generation === this.current) this.set({ status: removed ? "signedOut" : "signOutUnfinished", message });
   }
 
   /**
-   * Whether a sign-out is unfinished. The record is read up to three times;
-   * one that still can't be read counts as unfinished, as does a token
-   * replaced by `signedOutToken`.
+   * Whether a sign-out is unfinished, as it is when the record says so or the
+   * token was replaced by `signedOutToken`. The record is read up to three
+   * times; null means it still couldn't be read.
    */
-  private async signOutPending() {
+  private async signOutPending(): Promise<boolean | null> {
     if (this.leftover) return true;
     let pending: boolean | null = null;
     for (let tries = 0; tries < 3 && pending === null; tries++)
       pending = await attempt(() => this.signOuts.pending()).catch(() => null);
-    if (pending !== false) return true;
-    return (await this.secrets.get(keys.refresh).catch(() => null)) === signedOutToken;
+    if (pending) return true;
+    if ((await this.secrets.get(keys.refresh).catch(() => null)) === signedOutToken) return true;
+    return pending;
   }
 
   /**
@@ -350,8 +365,9 @@ export class Session {
       await this.secrets.remove(keys.refresh);
     } catch {
       this.leftover = true;
-      // Without the record, the token is overwritten so a relaunch can't use it.
-      if (!recorded && token) await this.secrets.set(keys.refresh, signedOutToken).catch(() => undefined);
+      // Without the record, the token is overwritten so a relaunch can't use
+      // it, even when it couldn't be read.
+      if (!recorded) await this.secrets.set(keys.refresh, signedOutToken).catch(() => undefined);
       return { token, removed: false };
     }
     this.leftover = false;
@@ -371,7 +387,7 @@ export class Session {
   async finishSignOut() {
     const { token, removed } = await this.exclusive(async () =>
       // A sign-in that saved its token since this retry was asked for is current.
-      this.stored !== this.current && (await this.signOutPending())
+      this.stored !== this.current && (await this.signOutPending()) !== false
         ? this.removeSignIn()
         : { token: null, removed: true },
     );
@@ -410,7 +426,7 @@ export class Session {
         "You're signed out, but some of your data on this iPhone could not be removed. Sign in and out again to remove it.";
     }
     // A retry while `cleanup` ran may have deleted the sign-in already.
-    const done = removed || !(await this.exclusive(() => this.signOutPending()));
+    const done = removed || (await this.exclusive(() => this.signOutPending())) === false;
     const status = done ? "signedOut" : "signOutUnfinished";
     this.set(message ? { status, message } : { status });
     if (saved) this.revokeLater(saved);

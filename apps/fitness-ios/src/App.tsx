@@ -1,8 +1,8 @@
 import "../global.css";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, AppState, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ActivityIndicator, Alert, AppState, ScrollView, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
@@ -55,6 +55,20 @@ function Root() {
   useEffect(() => {
     void session.restore();
   }, []);
+  // A sign-out record that can't be read yet keeps the app opening; it's
+  // read again every few seconds and when the app comes to the foreground.
+  const opening = state.status === "loading";
+  useEffect(() => {
+    if (!opening) return;
+    const timer = setInterval(() => void session.restore(), 5_000);
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") void session.restore();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [opening]);
   // When the session ends, by signing out or because Fitness ended the
   // sign-in, the workout leaves the Lock Screen, its timer alert goes and
   // no workout reminders stay scheduled. The reminder settings stay. The
@@ -144,26 +158,31 @@ function SignOutUnfinished() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
   async function retry() {
     setBusy(true);
     setFailed(false);
     const removed = await session.finishSignOut();
     setBusy(false);
     setFailed(!removed);
+    setAttempts((n) => n + 1);
   }
   return (
-    <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-sign-out-unfinished">
-      <Ket size={40} />
-      <AppText textRole="title" weight="bold">
-        Sign-out didn't finish
-      </AppText>
-      <Notice tone="danger">{signOutUnfinishedNote}</Notice>
-      {failed ? <Notice tone="warning">{signOutRetryFailedNote}</Notice> : null}
-      {error ? <Notice tone="danger">{error}</Notice> : null}
-      <PendingDeletions busy={busy} onBusy={setBusy} onError={setError} />
-      <Button label="Try again" busy={busy} disabled={busy} onPress={() => void retry()} />
-      <HealthOutsideAccount />
-    </View>
+    <SafeAreaView className="flex-1 bg-screen" testID="screen-sign-out-unfinished">
+      <ScrollView contentContainerClassName="grow justify-center gap-4 px-6 py-6">
+        <Ket size={40} />
+        <AppText textRole="title" weight="bold">
+          Sign-out didn't finish
+        </AppText>
+        <Notice tone="danger">{signOutUnfinishedNote}</Notice>
+        {failed ? <Notice tone="warning">{signOutRetryFailedNote}</Notice> : null}
+        {error ? <Notice tone="danger">{error}</Notice> : null}
+        {/* Try again also reads the list again. */}
+        <PendingDeletions key={attempts} busy={busy} onBusy={setBusy} onError={setError} />
+        <Button label="Try again" busy={busy} disabled={busy} onPress={() => void retry()} />
+        <HealthOutsideAccount />
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
