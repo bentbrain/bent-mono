@@ -1422,6 +1422,9 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect([submit, query, lookup, report]).toEqual([submit, submit + 1, submit + 2, submit + 3]);
     expect(steps[query].run).toContain('--submit-output "$RUNNER_TEMP/eas-submit.out"');
     expect(steps[lookup].run).toContain('--data "@$RUNNER_TEMP/eas-submission-query.json"');
+    expect(steps[lookup].run).toContain("--retry 2 --retry-max-time 180 --connect-timeout 10 --max-time 60");
+    expect(steps[lookup].run).toContain('--output "$RUNNER_TEMP/eas-submitted.json"');
+    expect(steps[submit].run).not.toContain("--retry");
     expect(steps[report].run).toContain(
       '--query "$RUNNER_TEMP/eas-submission-query.json" --file "$RUNNER_TEMP/eas-submitted.json"',
     );
