@@ -1453,13 +1453,12 @@ test.skipIf(!configured)(
           WHERE table_schema = current_schema() AND table_name = ${view}
           ORDER BY ordinal_position`
       ).map((row) => String(row.column_name));
-    const reader = async (tx: postgres.TransactionSql, view: string) => {
-      const [row] = await tx`
-        SELECT p.oid::int AS oid, p.prorettype::regtype::text AS returns
-        FROM pg_proc p
-        WHERE p.oid = to_regprocedure(${view + "_rows()"})`;
-      return row;
-    };
+    const searchPaths = async (tx: postgres.TransactionSql) =>
+      (
+        await tx`SELECT p.proconfig FROM pg_proc p
+          WHERE p.pronamespace = current_schema()::regnamespace
+            AND p.proname ~ '_c5_refuse$'`
+      ).map((row) => row.proconfig as string[] | null);
     const role = () =>
       "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
     await rolledBack(async (tx) => {
@@ -1479,9 +1478,11 @@ test.skipIf(!configured)(
                 FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
       // Roles earlier code runs as: one granted reads of a placeholder,
       // one granted a column of another whose refuser is closed to PUBLIC,
-      // one granting reads it holds with grant option, and one with reads
-      // but no EXECUTE on the refuser. The owner lacks TRIGGER on one view.
-      const [legacy, column, grantor, grantee, extra] = [
+      // one granting reads it holds with grant option, one with reads but
+      // no EXECUTE on the refuser, and one reading through a view in its
+      // own schema. The owner lacks TRIGGER on one view.
+      const [legacy, column, grantor, grantee, extra, forwarder] = [
+        role(),
         role(),
         role(),
         role(),
@@ -1491,7 +1492,11 @@ test.skipIf(!configured)(
       const schema = suiteSchema();
       await tx.unsafe(`
             CREATE ROLE ${legacy}; CREATE ROLE ${column}; CREATE ROLE ${grantor};
-            CREATE ROLE ${grantee}; CREATE ROLE ${extra};
+            CREATE ROLE ${grantee}; CREATE ROLE ${extra}; CREATE ROLE ${forwarder};
+            CREATE SCHEMA ${forwarder};
+            CREATE VIEW ${forwarder}.records AS SELECT * FROM fitness_records_c5;
+            GRANT USAGE ON SCHEMA ${forwarder} TO ${forwarder};
+            GRANT SELECT ON ${forwarder}.records TO ${forwarder};
             GRANT USAGE ON SCHEMA ${schema} TO ${legacy}, ${column}, ${grantor}, ${grantee}, ${extra};
             GRANT SELECT, INSERT ON fitness_records_c5 TO ${legacy};
             GRANT EXECUTE ON FUNCTION fitness_records_c5_refuse() TO ${legacy};
@@ -1506,7 +1511,8 @@ test.skipIf(!configured)(
             REVOKE TRIGGER ON fitness_plan_proposals_c5 FROM CURRENT_USER;
             -- Default privileges granted after the placeholders were made.
             ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT EXECUTE ON FUNCTIONS TO ${extra};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO ${extra};`);
+            ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO ${extra};
+            ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`);
       const privileges = async () =>
         tx`
               SELECT c.relname AS name, c.oid::int AS oid, c.relowner::regrole::text AS owner,
@@ -1534,6 +1540,7 @@ test.skipIf(!configured)(
         column: await as(column, "SELECT owner_id FROM fitness_operations_c5"),
         extra: await as(extra, "SELECT * FROM fitness_operations_c5"),
         grantee: await as(grantee, "SELECT * FROM fitness_plan_proposals_c5"),
+        forwarder: await as(forwarder, `SELECT * FROM ${forwarder}.records`),
       });
       const granted = await privileges();
       const allowed = await access();
@@ -1542,6 +1549,7 @@ test.skipIf(!configured)(
         column: contractGuardState,
         extra: "42501",
         grantee: contractGuardState,
+        forwarder: contractGuardState,
       });
       expect(
         await outcome(
@@ -1557,8 +1565,9 @@ test.skipIf(!configured)(
       // grants, grantors and column grants, and refuse the same roles.
       expect(await privileges()).toEqual(granted);
       expect(await access()).toEqual(allowed);
-      const repointed = await reader(tx, "fitness_records_c5");
-      expect(repointed?.returns).toBe("record");
+      expect(await searchPaths(tx)).toEqual(
+        Array(3).fill(["search_path=pg_catalog, pg_temp"]),
+      );
       expect(await columns(tx, "fitness_records_c5")).toEqual([
         "owner_id",
         "id",
@@ -1588,9 +1597,7 @@ test.skipIf(!configured)(
       // Applying it again changes nothing.
       await applySchema(tx);
       expect(await privileges()).toEqual(granted);
-      expect((await reader(tx, "fitness_records_c5"))?.oid).toBe(
-        repointed?.oid,
-      );
+      expect(await access()).toEqual(allowed);
       for (const statement of [
         "SELECT * FROM fitness_records_c5",
         "SELECT owner_id, data FROM fitness_records_c5",

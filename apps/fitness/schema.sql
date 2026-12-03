@@ -472,7 +472,6 @@ DECLARE
   name text;
   columns text;
   earlier_columns text;
-  reader text;
 BEGIN
   FOR version IN 5..greatest(upto, 5) LOOP
     FOREACH base IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals'] LOOP
@@ -485,39 +484,43 @@ BEGIN
         ELSE
           'owner_id text, id uuid, status text, plan jsonb, plan_details jsonb, custom_exercise_movements jsonb, created_at timestamptz, decided_at timestamptz'
       END;
-      -- Earlier placeholders read from a refuser returning the current
-      -- table's row type, which pinned every column of it. Those views and
-      -- refusers stay, with their owners, privileges and triggers, and each
-      -- view reads instead from a <name>_rows function that declares the
-      -- view's columns and calls the earlier refuser. Reading the view
-      -- still needs EXECUTE on that refuser.
+      -- Earlier placeholders read every column of a refuser returning the
+      -- current table's row type, which pinned those columns. Those views
+      -- and refusers stay, with their owners, privileges and triggers. Each
+      -- view now calls its refuser for whole rows and returns its columns
+      -- as typed NULLs, so reading it needs the same privileges and fails
+      -- the same way, and the table's columns are free.
       PERFORM 1
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
       WHERE p.oid = pg_catalog.to_regprocedure('{{schema}}.' || pg_catalog.quote_ident(name || '_refuse') || '()')
         AND t.typrelid <> 0;
       IF FOUND THEN
+        EXECUTE format('ALTER FUNCTION {{schema}}.%I() SET search_path = pg_catalog, pg_temp', name || '_refuse');
         SELECT pg_catalog.string_agg(
-          pg_catalog.quote_ident(a.attname) || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod),
+          'NULL::' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' AS ' || pg_catalog.quote_ident(a.attname),
           ', ' ORDER BY a.attnum)
         INTO earlier_columns
         FROM pg_catalog.pg_attribute a
         WHERE a.attrelid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name))
           AND a.attnum > 0 AND NOT a.attisdropped;
+        IF earlier_columns IS NULL THEN
+          SELECT pg_catalog.string_agg('NULL::' || split_part(declared, ' ', 2) || ' AS ' || split_part(declared, ' ', 1), ', ')
+          INTO earlier_columns
+          FROM pg_catalog.unnest(pg_catalog.string_to_array(columns, ', ')) AS declared;
+        END IF;
         EXECUTE format(
-          'CREATE OR REPLACE FUNCTION {{schema}}.%I() RETURNS TABLE (%s) LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $read$ BEGIN PERFORM {{schema}}.%I(); END $read$',
-          name || '_rows', coalesce(earlier_columns, columns), name || '_refuse'
+          'CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT %s FROM (SELECT {{schema}}.%I() AS earlier) refused',
+          name, earlier_columns, name || '_refuse'
         );
-        reader := name || '_rows';
       ELSE
         EXECUTE format(
           'CREATE OR REPLACE FUNCTION {{schema}}.%I() RETURNS TABLE (%s) LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $read$ BEGIN RAISE EXCEPTION %L USING ERRCODE = %L; END $read$',
           name || '_refuse', columns,
           'Fitness no longer uses this table. Release the current version of Fitness.', 'FC001'
         );
-        reader := name || '_refuse';
+        EXECUTE format('CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT * FROM {{schema}}.%I()', name, name || '_refuse');
       END IF;
-      EXECUTE format('CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT * FROM {{schema}}.%I()', name, reader);
       EXECUTE format(
         'CREATE OR REPLACE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON {{schema}}.%I FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_refuse_renamed()',
         name
