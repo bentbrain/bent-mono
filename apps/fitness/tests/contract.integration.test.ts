@@ -1476,6 +1476,16 @@ test.skipIf(!configured)(
               CREATE VIEW ${base}_c5 AS SELECT * FROM ${base}_c5_refuse();
               CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON ${base}_c5
                 FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
+      // A placeholder someone customised with a view option and a column
+      // collation keeps both.
+      await tx.unsafe(`
+            ALTER VIEW fitness_plan_proposals_c5 SET (security_barrier = true);
+            DROP VIEW fitness_operations_c5;
+            CREATE VIEW fitness_operations_c5 AS
+              SELECT owner_id COLLATE "C" AS owner_id, id, fingerprint, result, created_at
+              FROM fitness_operations_c5_refuse();
+            CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON fitness_operations_c5
+              FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
       // Roles earlier code runs as: one granted reads of a placeholder,
       // one granted a column of another whose refuser is closed to PUBLIC,
       // one granting reads it holds with grant option, one with reads but
@@ -1494,6 +1504,7 @@ test.skipIf(!configured)(
             CREATE ROLE ${legacy}; CREATE ROLE ${column}; CREATE ROLE ${grantor};
             CREATE ROLE ${grantee}; CREATE ROLE ${extra}; CREATE ROLE ${forwarder};
             CREATE SCHEMA ${forwarder};
+            CREATE TABLE ${forwarder}.empty (id text);
             CREATE VIEW ${forwarder}.records AS SELECT * FROM fitness_records_c5;
             GRANT USAGE ON SCHEMA ${forwarder} TO ${forwarder};
             GRANT SELECT ON ${forwarder}.records TO ${forwarder};
@@ -1516,14 +1527,14 @@ test.skipIf(!configured)(
       const privileges = async () =>
         tx`
               SELECT c.relname AS name, c.oid::int AS oid, c.relowner::regrole::text AS owner,
-                c.relacl::text[] AS acl,
-                (SELECT array_agg(a.attname || '=' || coalesce(a.attacl::text, '') ORDER BY a.attnum)
+                c.relacl::text[] AS acl, c.reloptions AS options,
+                (SELECT array_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attcollation::regcollation::text || '=' || coalesce(a.attacl::text, '') ORDER BY a.attnum)
                   FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0) AS columns
               FROM pg_class c
               WHERE c.relnamespace = current_schema()::regnamespace
                 AND c.relname ~ '_c5$'
               UNION ALL
-              SELECT p.proname, p.oid::int, p.proowner::regrole::text, p.proacl::text[], NULL
+              SELECT p.proname, p.oid::int, p.proowner::regrole::text, p.proacl::text[], NULL, NULL
               FROM pg_proc p
               WHERE p.pronamespace = current_schema()::regnamespace
                 AND p.proname ~ '_c5_refuse$'
@@ -1550,6 +1561,24 @@ test.skipIf(!configured)(
           `SELECT * FROM ${forwarder}.records WHERE owner_id = 'x'`,
         ),
       });
+      // Joins with an empty table the planner hasn't analysed end the same
+      // way before and after, and reach the refuser on uncustomised views.
+      const joins = async () => {
+        const ended: unknown[] = [];
+        for (const statement of [
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_records_c5`,
+          `SELECT * FROM ${forwarder}.empty CROSS JOIN fitness_records_c5 LIMIT 1`,
+          `SELECT EXISTS (SELECT 1 FROM ${forwarder}.empty CROSS JOIN fitness_records_c5)`,
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_operations_c5`,
+          `SELECT count(*) FROM ${forwarder}.empty CROSS JOIN fitness_plan_proposals_c5`,
+        ])
+          ended.push(
+            await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+          );
+        return ended;
+      };
+      const joined = await joins();
+      expect(joined.slice(0, 3)).toEqual(Array(3).fill(contractGuardState));
       const granted = await privileges();
       const allowed = await access();
       expect(allowed).toEqual({
@@ -1575,6 +1604,7 @@ test.skipIf(!configured)(
       // grants, grantors and column grants, and refuse the same roles.
       expect(await privileges()).toEqual(granted);
       expect(await access()).toEqual(allowed);
+      expect(await joins()).toEqual(joined);
       expect(await searchPaths(tx)).toEqual(
         Array(3).fill(["search_path=pg_catalog, pg_temp"]),
       );

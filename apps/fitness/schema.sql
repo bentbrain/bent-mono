@@ -472,6 +472,8 @@ DECLARE
   name text;
   columns text;
   earlier_columns text;
+  declared_columns text;
+  options text;
 BEGIN
   FOR version IN 5..greatest(upto, 5) LOOP
     FOREACH base IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals'] LOOP
@@ -486,11 +488,11 @@ BEGIN
       END;
       -- Earlier placeholders read every column of a refuser returning the
       -- current table's row type, which pinned those columns. Those views
-      -- and refusers stay, with their owners, privileges and triggers. Each
-      -- view now calls its refuser for whole rows and returns its columns
-      -- as typed NULLs, so reading it needs the same privileges and fails
-      -- the same way, and the table's columns are free. OFFSET 0 keeps a
-      -- query's filter on those NULLs from skipping the refuser.
+      -- and refusers stay, with their owners, privileges, options and
+      -- triggers. Each view now scans its refuser beside an empty record
+      -- that declares the view's columns, and reads only those. Reading it
+      -- needs the same privileges, plans the refuser's scan the same way and
+      -- fails the same way, and the table's columns are free.
       PERFORM 1
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
@@ -498,21 +500,33 @@ BEGIN
         AND t.typrelid <> 0;
       IF FOUND THEN
         EXECUTE format('ALTER FUNCTION {{schema}}.%I() SET search_path = pg_catalog, pg_temp', name || '_refuse');
-        SELECT pg_catalog.string_agg(
-          'NULL::' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' AS ' || pg_catalog.quote_ident(a.attname),
-          ', ' ORDER BY a.attnum)
-        INTO earlier_columns
-        FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name))
-          AND a.attnum > 0 AND NOT a.attisdropped;
+        options := NULL;
+        SELECT pg_catalog.string_agg(format('refused.%I AS %I', 'fitness_column_' || kept.place, kept.column_name), ', ' ORDER BY kept.place),
+          pg_catalog.string_agg(format('%I %s', 'fitness_column_' || kept.place, kept.column_type), ', ' ORDER BY kept.place)
+        INTO earlier_columns, declared_columns
+        FROM (
+          SELECT a.attnum AS place, a.attname::text AS column_name,
+            pg_catalog.format_type(a.atttypid, a.atttypmod)
+              || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE ' || a.attcollation::pg_catalog.regcollation::text ELSE '' END
+              AS column_type
+          FROM pg_catalog.pg_attribute a
+          JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+          WHERE a.attrelid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name))
+            AND a.attnum > 0 AND NOT a.attisdropped
+        ) kept;
         IF earlier_columns IS NULL THEN
-          SELECT pg_catalog.string_agg('NULL::' || split_part(declared, ' ', 2) || ' AS ' || split_part(declared, ' ', 1), ', ')
-          INTO earlier_columns
-          FROM pg_catalog.unnest(pg_catalog.string_to_array(columns, ', ')) AS declared;
+          SELECT pg_catalog.string_agg(format('refused.%I AS %I', 'fitness_column_' || declared.place, pg_catalog.split_part(declared.item, ' ', 1)), ', ' ORDER BY declared.place),
+            pg_catalog.string_agg(format('%I %s', 'fitness_column_' || declared.place, pg_catalog.split_part(declared.item, ' ', 2)), ', ' ORDER BY declared.place)
+          INTO earlier_columns, declared_columns
+          FROM pg_catalog.unnest(pg_catalog.string_to_array(columns, ', ')) WITH ORDINALITY AS declared(item, place);
+        ELSE
+          SELECT ' WITH (' || pg_catalog.array_to_string(c.reloptions, ', ') || ')' INTO options
+          FROM pg_catalog.pg_class c
+          WHERE c.oid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name));
         END IF;
         EXECUTE format(
-          'CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT %s FROM (SELECT {{schema}}.%I() AS earlier) refused OFFSET 0',
-          name, earlier_columns, name || '_refuse'
+          'CREATE OR REPLACE VIEW {{schema}}.%I%s AS SELECT %s FROM ROWS FROM (pg_catalog.jsonb_to_record(''{}''::jsonb) AS (%s), {{schema}}.%I()) AS refused',
+          name, coalesce(options, ''), earlier_columns, declared_columns, name || '_refuse'
         );
       ELSE
         EXECUTE format(
