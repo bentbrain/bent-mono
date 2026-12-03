@@ -1056,8 +1056,14 @@ async function once(
             read: access.read,
             connection: access.connectionId,
           }),
-          // Receipts saved before they recorded the connection.
-          earlierFingerprint: fingerprint({ ...payload, read: access.read }),
+          // Receipts saved before they recorded the connection. An API key
+          // is its own connection, so its exact retry gets the first result.
+          // An OAuth receipt could come from another grant of the
+          // application, so the retry fails without returning it.
+          earlier: {
+            fingerprint: fingerprint({ ...payload, read: access.read }),
+            replay: access.requestScope === undefined,
+          },
           legacy: {
             id: receiptId(`fitness-agent:${requestId}`),
             fingerprints: legacyTools.map((name) =>

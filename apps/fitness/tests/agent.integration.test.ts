@@ -2337,44 +2337,80 @@ test.skipIf(!configured)(
     // Its receipt stays where earlier releases look for the application's
     // request IDs, and records the connection, so an earlier release
     // refuses the retry too rather than saving the meal again.
+    const earlierForm = (input: object) =>
+      createHash("sha256")
+        .update(JSON.stringify({ tool: "add_meals", input, read: true }))
+        .digest("hex");
     const [saved] = await database()`
       SELECT fingerprint FROM fitness_operations
       WHERE owner_id=${identityOwner}
         AND id=${connectionReceipt("oauth_token:client_identity", repeated.requestId)}`;
     expect(saved?.fingerprint).toEqual(expect.any(String));
-    // A receipt an earlier release saved for the application still
-    // answers an exact retry.
+    expect(saved?.fingerprint).not.toBe(
+      earlierForm({ date, meals: repeated.meals }),
+    );
+    // A receipt an earlier release saved for the application doesn't say
+    // which grant saved it, so no grant gets its result back, including
+    // grants with the same read access.
     const earlier = key();
-    const earlierInput = meals("Grant snack");
-    const earlierResult = { date, added: [] };
+    const earlierInput = { date, meals: meals("Grant snack").meals };
+    const earlierResult = { date, added: [sharedMeal] };
     await changeOnce(
       identityOwner,
       {
         id: connectionReceipt("oauth_token:client_identity", earlier),
-        fingerprint: createHash("sha256")
-          .update(
-            JSON.stringify({
-              tool: "add_meals",
-              input: { date, meals: earlierInput.meals },
-              read: true,
-            }),
-          )
-          .digest("hex"),
+        fingerprint: earlierForm(earlierInput),
       },
       async () => ({ full: earlierResult, receipt: earlierResult }),
     );
-    expect(
-      await readWrite.call(
-        "fitness_add_meals",
-        { date, meals: earlierInput.meals, requestId: earlier },
-        anything,
-      ),
-    ).toEqual(earlierResult);
+    const planner = await connect(identityOwner, {
+      ...full,
+      plan: true,
+      ...oauthConnection("client_identity", { ...full, plan: true }),
+    });
+    for (const grant of [readWrite, planner])
+      expect(
+        await grant.failure("fitness_add_meals", {
+          ...earlierInput,
+          requestId: earlier,
+        }),
+      ).toBe(
+        "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.",
+      );
     expect(await loadRecords(identityOwner)).toHaveLength(before + 1);
     const stored = await loadRecords(identityOwner);
     expect(stored.find(({ id }) => id === sharedMeal.id)?.data).toMatchObject({
       calories: 300,
     });
+  },
+);
+
+test.skipIf(!configured)(
+  "an API key's receipt from an earlier release still answers its exact retry",
+  async () => {
+    const connectionId = "api_key:identity_key";
+    const keyed = await connect(identityOwner, full, connectionId);
+    const requestId = key();
+    const input = {
+      date: addDays(today, -3),
+      meals: [{ name: "Key breakfast", calories: 310, protein: 21 }],
+    };
+    const earlierResult = { date: input.date, added: [] };
+    await changeOnce(
+      identityOwner,
+      {
+        id: connectionReceipt(connectionId, requestId),
+        fingerprint: createHash("sha256")
+          .update(JSON.stringify({ tool: "add_meals", input, read: true }))
+          .digest("hex"),
+      },
+      async () => ({ full: earlierResult, receipt: earlierResult }),
+    );
+    const before = await loadRecords(identityOwner);
+    expect(
+      await keyed.call("fitness_add_meals", { ...input, requestId }, anything),
+    ).toEqual(earlierResult);
+    expect(await loadRecords(identityOwner)).toEqual(before);
   },
 );
 
