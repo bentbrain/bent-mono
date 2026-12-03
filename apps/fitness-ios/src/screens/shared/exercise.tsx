@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { Image } from "../../ui/Image";
+import { LoadingImage } from "../../ui/Image";
 import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
 import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
@@ -78,7 +78,7 @@ export function ExerciseThumb({
   return (
     <View
       className={cn(
-        "aspect-[512/206] items-center justify-center overflow-hidden rounded-[10px] bg-card-alt border-continuous",
+        "bg-card-alt aspect-[512/206] items-center justify-center overflow-hidden rounded-[10px] border-continuous",
         thumbWidths[width],
         className,
       )}
@@ -86,7 +86,7 @@ export function ExerciseThumb({
       importantForAccessibility="no-hide-descendants"
     >
       {thumb ? (
-        <Image
+        <LoadingImage
           source={{ uri: thumb }}
           className="size-full"
           contentFit="cover"

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
-import { Image } from "expo-image";
 import { openBrowserAsync } from "expo-web-browser";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useCSSVariable } from "uniwind";
@@ -15,6 +14,7 @@ import { reportCopy } from "@bent/fitness-contracts/reports";
 import { useAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
+import { LoadingImage } from "../../ui/Image";
 import { Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
@@ -29,11 +29,8 @@ import {
   recordingNotes,
   writtenLabel,
 } from "../shared/exercise";
-import { IllustrationViewer, illustrationRatio } from "./IllustrationViewer";
+import { IllustrationViewer } from "./IllustrationViewer";
 import { demonstrationUrl, lastResult, measuredExercise, planEntries, tutorialUrl } from "./library";
-
-/** The thumbnail's width to height ratio (512 × 206). */
-const thumbRatio = 512 / 206;
 
 /**
  * One exercise's guide: illustration when it has one, tutorial, how to
@@ -180,8 +177,8 @@ function GuideSteps({ setup, steps, avoid }: { setup: string; steps: string[]; a
             accessible
             accessibilityLabel={`Step ${index + 1}: ${step}`}
           >
-            <View className="size-7 items-center justify-center rounded-full bg-primary-soft">
-              <AppText textRole="footnote" weight="bold" tone="primary" style={{ fontVariant: ["tabular-nums"] }}>
+            <View className="bg-primary-soft size-7 items-center justify-center rounded-full">
+              <AppText textRole="footnote" weight="bold" tone="primary" numeric>
                 {index + 1}
               </AppText>
             </View>
@@ -220,17 +217,18 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
           haptic("light");
           setOpen(true);
         }}
-        className="overflow-hidden bg-card-alt active:opacity-80 rounded-card border-continuous"
+        className="bg-card-alt overflow-hidden rounded-card border-continuous active:opacity-80"
       >
-        <Image
+        <LoadingImage
           source={{ uri: compact ? thumb : full }}
-          style={{ width: "100%", aspectRatio: compact ? thumbRatio : illustrationRatio }}
+          // Thumbnails are 512 × 206 and illustrations 1024 × 1536.
+          className={cn("w-full", compact ? "aspect-[512/206]" : "aspect-[2/3]")}
           contentFit="cover"
           cachePolicy="memory-disk"
           transition={150}
         />
         <View
-          className="absolute bottom-2.5 right-2.5 flex-row items-center gap-1.5 rounded-full bg-card px-3 py-1.5"
+          className="bg-card absolute right-2.5 bottom-2.5 flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
@@ -325,7 +323,7 @@ function YouTubeLink({
         className="active:bg-card-alt"
       >
         <View className={cn("min-h-16 flex-row items-center gap-3 px-4 py-3", opening && "opacity-60")}>
-          <View className="size-8 items-center justify-center rounded-[9px] bg-primary">
+          <View className="bg-primary size-8 items-center justify-center rounded-[9px]">
             <Symbol name="play.fill" size={15} weight="semibold" tintColorClassName="accent-primary-foreground" />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
