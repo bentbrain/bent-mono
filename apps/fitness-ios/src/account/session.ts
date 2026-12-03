@@ -93,8 +93,8 @@ const keys = {
   owner: "fitness.account.owner.v1",
   watchVoice: "fitness.account.watch-voice.v1",
   /**
-   * A refresh token replaced by `signedOutToken`, kept to ask Clerk again to
-   * revoke it until Clerk confirms.
+   * Refresh tokens replaced by `signedOutToken`, as a JSON list, each kept to
+   * ask Clerk again to revoke it until Clerk confirms.
    */
   revoke: "fitness.account.revoke.v1",
 };
@@ -240,6 +240,7 @@ export class Session {
   private async discardLeftover() {
     const previous = await this.leftToken();
     if (previous) this.revokeLater(previous);
+    await this.revokeKept();
     try {
       await this.secrets.remove(keys.refresh).catch(() => this.overwriteToken());
       await attempt(() => this.signOuts.clear());
@@ -254,10 +255,29 @@ export class Session {
     return this.secrets.set(keys.refresh, signedOutToken).catch(() => this.secrets.set(keys.refresh, refusedToken));
   }
 
-  /** Asks Clerk again to revoke a token kept from an earlier sign-out. */
+  /** Asks Clerk again to revoke each token kept from an earlier sign-out. */
   private async revokeKept() {
-    const kept = await this.secrets.get(keys.revoke).catch(() => null);
-    if (kept) this.revokeLater(kept);
+    for (const token of await this.kept()) this.revokeLater(token);
+  }
+
+  /** The tokens kept to revoke. Runs in the credential queue. */
+  private async kept(): Promise<string[]> {
+    const value = await this.secrets.get(keys.revoke).catch(() => null);
+    if (!value) return [];
+    try {
+      const list: unknown = JSON.parse(value);
+      return Array.isArray(list) ? list.filter((token): token is string => typeof token === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Keeps `token` to revoke, beside any kept already, or forgets it. Runs in the credential queue. */
+  private async keep(token: string, keep = true) {
+    const list = (await this.kept()).filter((value) => value !== token);
+    if (keep) list.push(token);
+    if (list.length) await this.secrets.set(keys.revoke, JSON.stringify(list.slice(-20)));
+    else await this.secrets.remove(keys.revoke);
   }
 
   /** Records the account Fitness reported for the sign-in of `generation`. */
@@ -378,9 +398,7 @@ export class Session {
   /** The refresh token an unfinished sign-out left, to revoke, if it can be read. */
   private async leftToken() {
     const saved = await this.secrets.get(keys.refresh).catch(() => null);
-    // A retry that deleted the overwritten token before Clerk confirmed
-    // leaves only the kept copy.
-    return saved && !isMarker(saved) ? saved : await this.secrets.get(keys.revoke).catch(() => null);
+    return saved && !isMarker(saved) ? saved : null;
   }
 
   /**
@@ -400,8 +418,9 @@ export class Session {
       // The token is overwritten, even when it couldn't be read, so neither
       // a relaunch nor an older build, which doesn't read the record, can
       // use it. It's kept under its own key to ask Clerk again to revoke it.
-      if (token) await this.secrets.set(keys.revoke, token).catch(() => undefined);
+      if (token) await this.keep(token).catch(() => undefined);
       await this.overwriteToken().catch(() => undefined);
+      await this.revokeKept();
       return { token, removed: false };
     }
     this.leftover = false;
@@ -409,6 +428,7 @@ export class Session {
     await this.secrets.remove(keys.watchVoice).catch(() => undefined);
     // A record left after the token is gone stops nothing; the next attempt clears it.
     await attempt(() => this.signOuts.clear()).catch(() => undefined);
+    await this.revokeKept();
     return { token, removed: true };
   }
 
@@ -444,8 +464,7 @@ export class Session {
     void this.oauth.revoke(token).then(
       () =>
         this.exclusive(async () => {
-          if ((await this.secrets.get(keys.revoke).catch(() => null)) === token)
-            await this.secrets.remove(keys.revoke).catch(() => undefined);
+          if ((await this.kept()).includes(token)) await this.keep(token, false).catch(() => undefined);
         }),
       () => undefined,
     );

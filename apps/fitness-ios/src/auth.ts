@@ -7,12 +7,12 @@ import {
   TokenError,
   exchangeCodeAsync,
   refreshAsync,
-  revokeAsync,
 } from "expo-auth-session";
 import type { TokenResponse } from "expo-auth-session";
 import * as SecureStore from "expo-secure-store";
 import { z } from "zod";
 import { SignInCancelled } from "./logic/connect";
+import { revokeToken } from "./account/revoke";
 import { RefreshRejected } from "./account/session";
 import type { OAuthClient, SecretStore, Tokens } from "./account/session";
 
@@ -100,9 +100,7 @@ export function clerkOAuth(settings: OAuthSettings): OAuthClient {
         throw error;
       }
     },
-    async revoke(refreshToken) {
-      await revokeAsync({ clientId: settings.clientId, token: refreshToken }, discovery);
-    },
+    revoke: (refreshToken) => revokeToken(fetch, discovery.revocationEndpoint, settings.clientId, refreshToken),
   };
 }
 

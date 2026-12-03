@@ -428,7 +428,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     // The token is overwritten, so an older build, which doesn't read the
     // record, can't use it either; it's kept apart to revoke later.
     expect(keychain.values.get(keys.refresh)).toBe("");
-    expect(keychain.values.get("fitness.account.revoke.v1")).toBe("saved");
+    expect(keychain.values.get("fitness.account.revoke.v1")).toBe(JSON.stringify(["saved"]));
     expect(await record.pending()).toBe(true);
     await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
     await settledRevocations();
@@ -613,7 +613,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     // The Keychain still refuses deletions, so removing the owner fails.
     await expect(session.signIn()).rejects.toThrow();
     await settledRevocations();
-    expect(control.revoked).toEqual(["saved", "saved", "new-refresh"]);
+    // Asking Clerk again for the same token is harmless.
+    expect(new Set(control.revoked)).toEqual(new Set(["saved", "new-refresh"]));
     expect(session.getState().status).not.toBe("signedIn");
   });
 
@@ -748,7 +749,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
   test("a retry stopped before Clerk confirmed still revokes the kept token at the next launch", async () => {
     const { oauth, control } = offlineClerk();
     // The overwritten token was deleted, and the app stopped before Clerk answered.
-    const secrets = memorySecrets({ "fitness.account.revoke.v1": "saved" });
+    const secrets = memorySecrets({ "fitness.account.revoke.v1": JSON.stringify(["saved"]) });
     const record = memorySignOutRecord();
     await record.set();
     control.online = true;
@@ -758,6 +759,27 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     await settledRevocations();
     expect(control.revoked).toEqual(["saved"]);
     expect(secrets.values.size).toBe(0);
+  });
+
+  test("a second unfinished sign-out keeps the first token to revoke as well", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "token-a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    // The Keychain deletes again and the sign-in for another account is saved, while Clerk is unreachable.
+    keychain.control.failing = false;
+    await session.signIn();
+    keychain.control.failing = true;
+    await session.signOut();
+    expect(JSON.parse(keychain.values.get("fitness.account.revoke.v1") ?? "[]")).toEqual(["token-a", "new-refresh"]);
+    control.online = true;
+    keychain.control.failing = false;
+    expect(await session.finishSignOut()).toBe(true);
+    await settledRevocations();
+    expect(new Set(control.revoked)).toEqual(new Set(["token-a", "new-refresh"]));
+    expect(keychain.values.has("fitness.account.revoke.v1")).toBe(false);
   });
 
   test("an overwritten token found at launch is deleted even when the record can't be read", async () => {
