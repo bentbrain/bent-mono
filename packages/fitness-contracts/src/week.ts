@@ -282,29 +282,37 @@ export function planProgress({
 // Reorganising a week
 
 /**
- * The days with a recorded or started workout or run, including the day a
+ * The day a workout or run was recorded or started on, including the day a
  * workout correction moved a result to. The original record keeps the day
  * it moved from.
  */
-export function activityDates(records: readonly RecordEntry[]) {
-  return new Set(
-    records.flatMap(({ data }) =>
-      data.kind === "workout" || data.kind === "run"
-        ? [data.date]
-        : data.kind === "workoutCorrection" && data.replacement
-          ? [data.replacement.date]
-          : [],
-    ),
-  );
+function activityDate(data: Entity) {
+  return data.kind === "workout" || data.kind === "run"
+    ? data.date
+    : data.kind === "workoutCorrection"
+      ? data.replacement?.date
+      : undefined;
 }
 
-function activeDay(day: string, records: RecordEntry[]) {
-  return activityDates(records).has(day);
+/** The days with a recorded or started workout or run. */
+export function activityDates(records: readonly RecordEntry[]) {
+  return new Set(
+    records.flatMap(({ data }) => {
+      const date = activityDate(data);
+      return date ? [date] : [];
+    }),
+  );
 }
 
 /** Past days and days with a recorded or started session stay fixed. */
 export function lockedDay(day: string, today: string, records: RecordEntry[]) {
-  return day < today || activeDay(day, records);
+  return day < today || records.some(({ data }) => activityDate(data) === day);
+}
+
+/** The days in `days` that stay fixed. */
+function lockedDays(days: string[], today: string, records: RecordEntry[]) {
+  const active = activityDates(records);
+  return days.map((day) => day < today || active.has(day));
 }
 
 /** The days in `days` that a move can change. */
@@ -313,7 +321,8 @@ export function movableDays(
   today: string,
   records: RecordEntry[],
 ) {
-  return days.filter((day) => !lockedDay(day, today, records));
+  const locked = lockedDays(days, today, records);
+  return days.filter((_, index) => !locked[index]);
 }
 
 /** A move needs two open days and a planned session among them. */
@@ -333,9 +342,10 @@ export function canResetWeek(
   days: string[],
   records: RecordEntry[] = [],
 ) {
+  const active = activityDates(records);
   return days.some(
     (day) =>
-      !activeDay(day, records) &&
+      !active.has(day) &&
       (settings.dayPlans?.[day] || settings.extraSessions?.[day]?.length),
   );
 }
@@ -351,7 +361,8 @@ export function resetWeek(
   days: string[],
   records: RecordEntry[] = [],
 ): Settings {
-  const open = new Set(days.filter((day) => !activeDay(day, records)));
+  const active = activityDates(records);
+  const open = new Set(days.filter((day) => !active.has(day)));
   const extraSessions = Object.fromEntries(
     Object.entries(settings.extraSessions ?? {}).filter(
       ([day]) => !open.has(day),
@@ -523,6 +534,7 @@ export function weekSlots(
   today: string,
   records: RecordEntry[],
 ): WeekSlot[] {
+  const locked = lockedDays(days, today, records);
   return days.map((day, index) => {
     const source = order[index] ?? day;
     return {
@@ -531,7 +543,7 @@ export function weekSlots(
       session:
         scheduledSessions(settings, source).map(sessionName).join(" + ") ||
         "Rest",
-      locked: lockedDay(day, today, records),
+      locked: locked[index] ?? true,
     };
   });
 }
@@ -631,9 +643,8 @@ export function planWeek(
   const wanted = days.map((day, index) =>
     keyOf(scheduledSessions(origin.settings, order[index] ?? day)),
   );
-  const open = days.flatMap((day, index) =>
-    lockedDay(day, today, records) ? [] : [index],
-  );
+  const locked = lockedDays(days, today, records);
+  const open = days.flatMap((_, index) => (locked[index] ? [] : [index]));
   const recorded = `${dayActivityChanged} Close this sheet and reopen it to see the current week.`;
   if (
     current.some((key, index) => !open.includes(index) && key !== wanted[index])
