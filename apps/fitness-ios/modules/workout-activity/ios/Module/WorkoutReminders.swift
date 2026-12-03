@@ -205,6 +205,9 @@ final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate {
   ) {
     let identifier = notification.request.identifier
     let shows = WorkoutReminders.isReminder(identifier) || TimerAlerts.showsInApp(identifier)
+    // A timer alert that shows nothing leaves the cue to the logger, even if
+    // the logger has moved behind another tab by the time it handles the end.
+    if !shows { TimerAlerts.shownWithoutBanner(identifier) }
     completionHandler(shows ? [.banner, .list, .sound] : [])
   }
 

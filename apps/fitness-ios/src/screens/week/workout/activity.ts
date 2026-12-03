@@ -207,6 +207,18 @@ const ignore = () => undefined;
 /** The rest or hold behind the last alert, by its end. */
 type Timer = { at: number; rest: boolean };
 
+/** Rest deadlines a new rest replaced on this iPhone before they came. */
+const replacedEarly = new Set<number>();
+
+/**
+ * Notes that a rest started at `at` by Done in the logger replaced the rest
+ * ending at `deadline`, so its alert goes even if the change is handled after
+ * that deadline.
+ */
+export function noteRestReplaced(deadline: number | null, at: number) {
+  if (deadline !== null && deadline > at) replacedEarly.add(deadline);
+}
+
 /**
  * Whether the timer is still running, ran out or was ended before its time,
  * from what the workout records rather than when the change reached the
@@ -222,7 +234,9 @@ function outcome(timer: Timer, content: ActivityContent, now: number): "running"
       if (hold) return hold.start >= timer.at ? "ran" : "cancelled";
       return content.alert?.at === timer.at ? "running" : "ran";
     }
-    // Done started another rest. The Watch's Done waits for the rest to end.
+    // Done started another rest. The Watch's Done waits for the rest to end;
+    // the logger notes a Done before it.
+    if (replacedEarly.delete(timer.at)) return "cancelled";
     return now >= timer.at ? "ran" : "cancelled";
   }
   if (hold?.end === timer.at) return hold.done ? "ran" : "running";
@@ -278,7 +292,10 @@ export function activitySync(controls: ActivityControls, now: () => number = Dat
     const changed = first || identity !== owner;
     const alertChanged = changed || key !== alert;
     const cancelled: number[] = [];
-    if (changed) ranRest = null;
+    // A rest that has run out when the workout first shows, as after a
+    // relaunch, is followed in case another device skipped it.
+    if (changed)
+      ranRest = content?.timers.rest != null && content.alert?.at !== content.timers.rest ? content.timers.rest : null;
     else if (content) {
       // A rest that ran out here, skipped on another device that saw it running.
       if (ranRest !== null && content.timers.rest !== ranRest) {

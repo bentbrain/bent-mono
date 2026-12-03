@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { createWorkout, defaultSettings } from "@bent/fitness-contracts/domain";
 import type { Entity, RecordEntry, Settings } from "@bent/fitness-contracts/domain";
-import { activityContent, activitySync, serialActivities } from "../src/screens/week/workout/activity";
+import {
+  activityContent,
+  activitySync,
+  noteRestReplaced,
+  serialActivities,
+} from "../src/screens/week/workout/activity";
 import type { ActivityControls } from "../src/screens/week/workout/activity";
 import type { Hold } from "../src/screens/week/workout/hold";
 import { applyWatchCommand } from "../src/data/watch-workout";
@@ -597,4 +602,35 @@ test("a workout whose ID comes back in lower case keeps its alert", () => {
   // Its rest ending with the workout still open leaves the alert alone too.
   sync({ ...resting, alert: null, state: { ...resting.state, phase: "lift", timerEnd: null } });
   expect(calls.filter((call) => !call.startsWith("show"))).toEqual([]);
+});
+
+test("Done in the logger just before a rest's end removes the rest alert when the update comes after it", () => {
+  const settings = defaultSettings(day, "UTC");
+  const routine = settings.routines[0];
+  if (!routine) throw new Error("Missing routine");
+  const workout = { ...createWorkout(settings, routine, day, false, []), restUntil: now + 60_000 };
+  const { native, alertCancels } = controls();
+  const sync = activitySync(native, () => now + 60_010);
+  sync(activityContent(workoutId, workout, null, settings.units, now));
+  // Done is saved 10 ms before the rest's end; the update runs 10 ms after it.
+  noteRestReplaced(workout.restUntil, now + 59_990);
+  const nextRest = { ...workout, restUntil: now + 149_990 };
+  sync(activityContent(workoutId, nextRest, null, settings.units, now + 60_010));
+  expect(alertCancels).toEqual([[], [60_000]]);
+});
+
+test("after a relaunch with a rest already run out, a skip from another device removes its alert", () => {
+  const settings = defaultSettings(day, "UTC");
+  const routine = settings.routines[0];
+  if (!routine) throw new Error("Missing routine");
+  const workout = { ...createWorkout(settings, routine, day, false, []), restUntil: now + 60_000 };
+  const { native, calls } = controls();
+  const sync = activitySync(native);
+  // The cached record still holds the rest's deadline, which has passed.
+  sync(activityContent(workoutId, workout, null, settings.units, now + 70_000));
+  expect(calls.filter((call) => !call.startsWith("show"))).toEqual([`reset ${workoutId}`]);
+  calls.length = 0;
+  // The cloud record, with the rest skipped elsewhere, arrives.
+  sync(activityContent(workoutId, { ...workout, restUntil: null }, null, settings.units, now + 71_000));
+  expect(calls.filter((call) => !call.startsWith("show"))).toEqual([`reset ${workoutId} cancelling 60000`]);
 });

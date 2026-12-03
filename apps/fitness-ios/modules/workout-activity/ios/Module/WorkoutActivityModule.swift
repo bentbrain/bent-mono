@@ -293,6 +293,11 @@ enum TimerAlerts {
     queued[identifier] = (workoutId.lowercased(), at)
   }
 
+  /// A timer alert iOS showed without a banner no longer gives the cue.
+  static func shownWithoutBanner(_ identifier: String) {
+    forgetQueued([identifier])
+  }
+
   private static func forgetQueued(_ identifiers: [String]) {
     lock.lock()
     defer { lock.unlock() }
