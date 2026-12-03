@@ -31,8 +31,37 @@ export type AgentAccess = {
   targets: boolean;
   plan: boolean;
 };
-/** The scopes and stable identity of one authenticated MCP connection. */
-export type AgentConnection = AgentAccess & { connectionId: string };
+/**
+ * The scopes and stable identity of one authenticated MCP connection.
+ * `connectionId` names whose undo batches and write-only entries the
+ * connection uses, and receipts record it. `requestScope` is where its
+ * request IDs are kept, by default the connection itself.
+ */
+export type AgentConnection = AgentAccess & {
+  connectionId: string;
+  requestScope?: string;
+};
+
+/** The access a connection ID names, in this order. */
+const accessNames = ["read", "write", "targets", "plan"] as const;
+/**
+ * The connection an OAuth token belongs to: its OAuth application and the
+ * access its scopes grant. Clerk gives no grant ID that stays the same
+ * across token refreshes, so the grants one application holds for an
+ * account with the same access are one connection, and a grant with other
+ * access is another. The client ID and access are encoded as a tuple
+ * under a prefix earlier releases never used, so no client ID can name
+ * another connection. Request IDs stay with the application, as earlier
+ * releases kept them, so a request one grant saved is never repeated by
+ * another grant or by an earlier release.
+ */
+export function grantConnection(clientId: string, access: AgentAccess) {
+  const granted = accessNames.filter((name) => access[name]);
+  return {
+    connectionId: `oauth_access:${JSON.stringify([clientId, granted])}`,
+    requestScope: `oauth_token:${clientId}`,
+  };
+}
 
 /** The verified primary email of an account with access to Fitness. */
 export async function eligibleEmail(userId: string) {
@@ -409,10 +438,13 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
   if (!owner) throw new AgentAuthError(accountAccessMessage());
   const id = bearer.tokenType === "oauth_token" ? bearer.clientId : bearer.id;
   if (!id) throw new AgentAuthError("Reconnect with your Fitness account.");
-  return {
-    owner,
-    access: { ...access, connectionId: `${bearer.tokenType}:${id}` },
+  const connection: AgentConnection = {
+    ...access,
+    ...(bearer.tokenType === "oauth_token"
+      ? grantConnection(id, access)
+      : { connectionId: `api_key:${id}` }),
   };
+  return { owner, access: connection };
 }
 
 /**

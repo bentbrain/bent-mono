@@ -238,7 +238,16 @@ function training(account: Account, date: string) {
   return { workouts, runs };
 }
 
-function plan(account: Account, date: string, includeAdditionalDetails = true) {
+/**
+ * The day's plan. Added sessions carry their run steps or routine only
+ * with training plan access, `includeAdditionalDetails`; otherwise their
+ * ID, type and name.
+ */
+function plan(
+  account: Account,
+  date: string,
+  includeAdditionalDetails: boolean,
+) {
   if (!account.settings) return null;
   const planned = scheduled(account.settings, date);
   const additional = account.settings.extraSessions?.[date];
@@ -377,7 +386,7 @@ export async function getDay(
   return {
     ...summary(a),
     date,
-    plan: plan(a, date),
+    plan: plan(a, date, access.plan),
     food: food(a, date),
     weight: weightOn(a, date),
     ...training(a, date),
@@ -408,7 +417,7 @@ export async function getHistory(
     const eaten = food(a, date);
     days.push({
       date,
-      plan: plan(a, date)?.type ?? null,
+      plan: plan(a, date, false)?.type ?? null,
       ...eaten.totals,
       recordedIn: eaten.recordedIn,
       meals: eaten.meals.length,
@@ -1033,9 +1042,28 @@ async function once(
         owner,
         {
           id: receiptId(
-            JSON.stringify(["fitness-agent", access.connectionId, requestId]),
+            JSON.stringify([
+              "fitness-agent",
+              access.requestScope ?? access.connectionId,
+              requestId,
+            ]),
           ),
-          fingerprint: fingerprint({ ...payload, read: access.read }),
+          // The connection is part of the change, so a retry from another
+          // grant of the same application, or from an earlier release,
+          // fails instead of repeating or returning it.
+          fingerprint: fingerprint({
+            ...payload,
+            read: access.read,
+            connection: access.connectionId,
+          }),
+          // Receipts saved before they recorded the connection. An API key
+          // is its own connection, so its exact retry gets the first result.
+          // An OAuth receipt could come from another grant of the
+          // application, so the retry fails without returning it.
+          earlier: {
+            fingerprint: fingerprint({ ...payload, read: access.read }),
+            replay: access.requestScope === undefined,
+          },
           legacy: {
             id: receiptId(`fitness-agent:${requestId}`),
             fingerprints: legacyTools.map((name) =>
@@ -1452,6 +1480,13 @@ export async function logRun(
     async (change) => {
       if (input.planSessionId && !access.read)
         throw new AgentError("Read access is required to link a planned run.");
+      if (
+        input.planSessionId &&
+        (await change.contract()) < multipleSessionsContract
+      )
+        throw new AgentError(
+          "Linking a run to a planned session is available when Fitness stores records contract 7. Log the run without planSessionId.",
+        );
       const a =
         !input.date || input.planSessionId
           ? account(await change.records())
