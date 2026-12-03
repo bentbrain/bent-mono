@@ -11,9 +11,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   configurationHash,
   fitnessRecordsContract,
+  gitProductionBuildsDisabled,
   protectedJson,
   releaseVercel,
   validateRuntime,
@@ -1109,4 +1111,74 @@ test("first release recovery refuses unrelated or nonterminal inventory before m
       );
     }
   }
+});
+
+test("releases require Git builds of main to be off", async () => {
+  assert.equal(
+    gitProductionBuildsDisabled({ git: { deploymentEnabled: false } }),
+    true,
+  );
+  assert.equal(
+    gitProductionBuildsDisabled({
+      git: { deploymentEnabled: { main: false } },
+    }),
+    true,
+  );
+  for (const config of [
+    null,
+    {},
+    { git: {} },
+    { git: { deploymentEnabled: true } },
+    { git: { deploymentEnabled: null } },
+    { git: { deploymentEnabled: { main: true } } },
+    { git: { deploymentEnabled: { "feature/*": false } } },
+    // Vercel builds a branch when any matching rule enables it.
+    { git: { deploymentEnabled: { main: false, "*": true } } },
+    { git: { deploymentEnabled: { main: false, "ma*": true } } },
+    { git: { deploymentEnabled: [] } },
+  ])
+    assert.equal(
+      gitProductionBuildsDisabled(config),
+      false,
+      JSON.stringify(config),
+    );
+
+  // Every Vercel application in the repository has them off.
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const { applications } = JSON.parse(
+    await readFile(join(root, "deployments.json"), "utf8"),
+  );
+  const vercelApps = applications.filter((entry) =>
+    entry.platform.startsWith("vercel"),
+  );
+  assert.ok(vercelApps.length >= 6);
+  for (const entry of vercelApps) {
+    const vercelConfig = JSON.parse(
+      await readFile(join(root, entry.directory, "vercel.json"), "utf8"),
+    );
+    assert.equal(gitProductionBuildsDisabled(vercelConfig), true, entry.name);
+  }
+
+  // Staging and promotion refuse before any provider read when they are on.
+  for (const action of ["stage", "promote"])
+    await trial(
+      action,
+      () => {},
+      async (f, options) => {
+        const reads = [];
+        await assert.rejects(
+          releaseVercel(options, {
+            ...f,
+            vercel: async (path, ...rest) => {
+              reads.push(path);
+              return f.vercel(path, ...rest);
+            },
+            readAppConfig: async () => ({ git: { deploymentEnabled: true } }),
+          }),
+          /Git deployments of main must be off for stay/,
+        );
+        assert.deepEqual(reads, []);
+        assert.equal(f.state.qualifications, 0);
+      },
+    );
 });

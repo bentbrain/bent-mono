@@ -9,6 +9,7 @@ import {
   checkPriorMutationIntent,
   formatPublicResult,
   HISTORY_LIMIT_TOKEN,
+  isProductionRolledBack,
   normalizeHttpsOrigin,
   PROMOTE_STEP_NAME,
   QUALIFY_JOB_NAME,
@@ -20,6 +21,7 @@ import {
   STAGE_STEP_NAME,
   verifyLiveProduction,
 } from "./release-vercel-ci.mjs";
+import { QualificationError } from "./require-release-checks.mjs";
 
 // Step shapes of the Deploy <app> job in deploy-vercel.yml.
 const jobSteps = (release, retrySafe) => [
@@ -93,6 +95,18 @@ function mockReleaseHarness({
   secondaryRedirectLocation = "https://www.bent.build/",
   hasBypass = true,
   commandForIgnoringBuildStep,
+  lastAliasRequest,
+  liveSourceSha,
+  extraDomains = [],
+  extraAliasDeploymentId = liveProductionId,
+  // Vercel turns automatic domain assignment back on after the promotion;
+  // `restoreIgnored` keeps it on through the restoring update.
+  autoAssignAfterPromote = false,
+  restoreIgnored = false,
+  // `promoteReplyLost` promotes, then fails the request as a lost reply would.
+  promoteReplyLost = false,
+  // `promotePending` leaves the promotion's alias request pending.
+  promotePending = false,
   stageStates = ["BUILDING", "READY"],
   affected = true,
   promoteFails = false,
@@ -109,6 +123,7 @@ function mockReleaseHarness({
     sourceFilesOutsideRootDirectory: true,
     autoAssignCustomDomains: false,
     commandForIgnoringBuildStep,
+    ...(lastAliasRequest ? { lastAliasRequest } : {}),
     ...(hasBypass
       ? {
           protectionBypass: {
@@ -147,6 +162,7 @@ function mockReleaseHarness({
   };
   const posts = [];
   const fetches = [];
+  const rangeChecks = [];
   let stateIdx = 0;
   let stagedCreated = false;
   let canceledByIgnoreCommand = false;
@@ -155,7 +171,14 @@ function mockReleaseHarness({
   let currentSecondaryAliasId = secondaryAliasDeploymentId;
   let clock = Date.now() - 120_000;
 
+  const patches = [];
   const vercel = async (path, method = "GET", body) => {
+    if (method === "PATCH") {
+      patches.push({ path, body });
+      if (!restoreIgnored && body?.autoAssignCustomDomains === false)
+        project.autoAssignCustomDomains = false;
+      return structuredClone(project);
+    }
     if (method === "POST") {
       posts.push({ path, body });
       if (path === "/v13/deployments") {
@@ -170,6 +193,13 @@ function mockReleaseHarness({
       ) {
         if (promoteFails) throw new Error("uncertain network timeout");
         promoted = true;
+        project.lastAliasRequest = {
+          type: "promote",
+          jobStatus: promotePending ? "pending" : "succeeded",
+          toDeploymentId: "dpl_staged",
+          requestedAt: clock,
+        };
+        if (autoAssignAfterPromote) project.autoAssignCustomDomains = true;
         project.targets = {
           production: {
             id: "dpl_staged",
@@ -180,16 +210,39 @@ function mockReleaseHarness({
           currentAliasId = "dpl_staged";
           currentSecondaryAliasId = "dpl_staged";
         }
+        if (promoteReplyLost) throw new Error("connection reset");
         return { promoted: true };
       }
     }
+    if (path.startsWith(`/v9/projects/${projectConfig.projectId}/domains?`))
+      return {
+        domains: [...app.domains, ...extraDomains].map((name) => ({
+          name,
+          projectId: projectConfig.projectId,
+          gitBranch: null,
+          customEnvironmentId: null,
+        })),
+        pagination: { count: app.domains.length, next: null, prev: null },
+      };
     if (path.startsWith("/v9/")) return structuredClone(project);
     if (path.startsWith("/v4/aliases/")) {
       const domain = decodeURIComponent(path.slice("/v4/aliases/".length));
       const isSecondary = domain === "bent.build";
+      const deploymentId = extraDomains.includes(domain)
+        ? promoted
+          ? "dpl_staged"
+          : extraAliasDeploymentId
+        : isSecondary
+          ? currentSecondaryAliasId
+          : currentAliasId;
+      // Vercel answers 404 for a domain with no alias.
+      if (deploymentId === null)
+        throw Object.assign(new Error("Vercel request failed with HTTP 404"), {
+          status: 404,
+        });
       return {
         alias: domain,
-        deploymentId: isSecondary ? currentSecondaryAliasId : currentAliasId,
+        deploymentId,
         projectId: projectConfig.projectId,
         redirect: isSecondary ? "www.bent.build" : null,
       };
@@ -217,9 +270,25 @@ function mockReleaseHarness({
       };
     }
     if (path.startsWith("/v13/deployments/")) {
+      const id = path.slice("/v13/deployments/".length).split("?")[0];
+      const commit =
+        liveSourceSha ??
+        (project.targets?.production?.id === id
+          ? project.targets.production.meta.githubCommitSha
+          : prevSha);
       return {
-        id: currentAliasId,
-        meta: { githubCommitSha: prevSha },
+        id,
+        project: { id: projectConfig.projectId },
+        team: { id: projectConfig.teamId },
+        name: app.project,
+        target: "production",
+        readyState: "READY",
+        gitSource: { type: "github", sha: commit, ref: "main", repoId: 123 },
+        meta: {
+          githubCommitOrg: "bentbrain",
+          githubCommitRepo: "bent-mono",
+          githubCommitSha: commit,
+        },
       };
     }
     if (path.includes("check-runs")) return { runs: [] };
@@ -330,6 +399,7 @@ function mockReleaseHarness({
 
   return {
     posts,
+    patches,
     fetches,
     vercel,
     github: async (path) => {
@@ -346,6 +416,15 @@ function mockReleaseHarness({
       pullRequest: 167,
     }),
     checkout: async () => {},
+    rangeChecks,
+    checkRange: async (input) => {
+      rangeChecks.push({
+        app: input.app.name,
+        previous: input.previous,
+        sha: input.sha,
+      });
+      return [];
+    },
     checkAffected: (_appName, baseSha) => ({
       app: app.name,
       base: baseSha,
@@ -596,20 +675,26 @@ test("waits for pending Vercel alias assignment (rollbackInfo=true, jobStatus=su
     checkName: "Monorepo Quality deployment-alias",
     liveProductionId: "dpl_old",
     liveProductionSha: sha,
+    // Production settles on dpl_old, built from prevSha.
+    liveSourceSha: prevSha,
     aliasDeploymentId: "dpl_old",
     affected: true,
   });
   let projectReads = 0;
   const projectPaths = [];
   const settlingVercel = async (path, method, body) => {
-    if (path.startsWith("/v9/") && method === undefined) {
+    if (
+      path.startsWith("/v9/") &&
+      !path.includes("/domains?") &&
+      method === undefined
+    ) {
       projectPaths.push(path);
       projectReads++;
       if (projectReads === 1) {
         const res = await h.vercel(path, method, body);
         return {
           ...res,
-          lastAliasRequest: { jobStatus: "pending" },
+          lastAliasRequest: { jobStatus: "pending", type: "promote" },
         };
       }
       const res = await h.vercel(path, method, body);
@@ -623,7 +708,9 @@ test("waits for pending Vercel alias assignment (rollbackInfo=true, jobStatus=su
       }
       return {
         ...res,
-        lastAliasRequest: { jobStatus: "succeeded" },
+        lastAliasRequest: h.wasPromoted()
+          ? res.lastAliasRequest
+          : { jobStatus: "succeeded", type: "promote" },
       };
     }
     return h.vercel(path, method, body);
@@ -2370,6 +2457,17 @@ test("history checks name the steps deploy-vercel.yml runs, and superseded jobs 
   ])
     assert.ok(step(name).includes(`\n        ${current}\n`), name);
   assert.match(step(RELEASE_STEP_NAME), /\n        id: release\n/);
+  // Only a manual dispatch can supersede a rollback.
+  assert.ok(
+    deploy.includes(
+      "\n      SUPERSEDE_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && inputs.supersede_rollback }}\n",
+    ),
+  );
+  assert.ok(
+    step(RELEASE_STEP_NAME).includes(
+      '\n          if [ "$SUPERSEDE_ROLLBACK" = "true" ]; then\n            args+=(--supersede-rollback)\n          fi\n',
+    ),
+  );
   assert.match(
     step(RETRY_SAFE_STEP_NAME),
     /if: failure\(\) && steps\.release\.outcome == 'failure'/,
@@ -2556,4 +2654,363 @@ test("lookups wait for runs a later page could put ahead of them", async () => {
     { unresolved: [], reconciled: false },
   );
   assert.equal(lookups.length, 1);
+});
+
+const rollback = {
+  fromDeploymentId: "dpl_bad",
+  toDeploymentId: "dpl_previous",
+  jobStatus: "succeeded",
+  requestedAt: 2,
+  type: "rollback",
+};
+
+test("a Vercel instant rollback pauses automatic releases of that app until a dispatch supersedes it", async () => {
+  // Vercel sets lastRollbackTarget on promotions too; only the alias request type tells.
+  assert.equal(isProductionRolledBack({}), false);
+  assert.equal(
+    isProductionRolledBack({
+      lastRollbackTarget: { toDeploymentId: "dpl_previous" },
+      lastAliasRequest: { ...rollback, type: "promote" },
+    }),
+    false,
+  );
+  assert.equal(isProductionRolledBack({ lastAliasRequest: rollback }), true);
+  assert.equal(
+    isProductionRolledBack({ lastAliasRequest: { jobStatus: "succeeded" } }),
+    true,
+  );
+
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  for (const [affected, force] of [
+    [true, false],
+    [false, false],
+    [false, true],
+  ]) {
+    const h = mockReleaseHarness({ lastAliasRequest: rollback, affected });
+    await assert.rejects(
+      releaseVercelInCi(
+        { ...options, force, eventName: "workflow_run", currentRunId: 5 },
+        h,
+      ),
+      { code: "PRODUCTION_ROLLED_BACK", message: /supersede_rollback/ },
+    );
+    assert.deepEqual(h.posts, []);
+    assert.deepEqual(h.rangeChecks, []);
+  }
+
+  const automatic = mockReleaseHarness({ lastAliasRequest: rollback });
+  await assert.rejects(
+    releaseVercelInCi(
+      {
+        ...options,
+        supersedeRollback: true,
+        eventName: "workflow_run",
+        currentRunId: 5,
+      },
+      automatic,
+    ),
+    { code: "INVALID_INPUT" },
+  );
+  assert.deepEqual(automatic.posts, []);
+
+  // Superseding releases even when main's inputs match the rolled-back deployment.
+  const dispatched = mockReleaseHarness({
+    lastAliasRequest: rollback,
+    affected: false,
+  });
+  const result = await releaseVercelInCi(
+    {
+      ...options,
+      supersedeRollback: true,
+      eventName: "workflow_dispatch",
+      currentRunId: 5,
+    },
+    dispatched,
+  );
+  assert.equal(result.status, "promoted");
+  assert.equal(dispatched.posts.length, 2);
+  // The superseding release still checks every pull request it adds.
+  // Once before staging, then at both qualifications of promotion admission.
+  assert.deepEqual(
+    dispatched.rangeChecks,
+    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+  );
+});
+
+test("an alias change after the check, such as a rollback to the same deployment, stops the release", async () => {
+  for (const [initial, supersedeRollback] of [
+    [{ ...rollback, type: "promote", requestedAt: 1 }, false],
+    [rollback, true],
+  ]) {
+    const h = mockReleaseHarness({ lastAliasRequest: initial });
+    let projectReads = 0;
+    const vercel = async (path, method = "GET", body) => {
+      const reply = await h.vercel(path, method, body);
+      if (method === "GET" && path.startsWith("/v9/projects/")) {
+        projectReads++;
+        // Production went elsewhere and was rolled back to the same deployment.
+        if (h.posts.length > 0)
+          return {
+            ...reply,
+            lastAliasRequest: { ...rollback, requestedAt: 9 },
+          };
+      }
+      return reply;
+    };
+    await assert.rejects(
+      releaseVercelInCi(
+        {
+          app: fitnessApp,
+          sha,
+          projectConfig,
+          recordsContract: 6,
+          supersedeRollback,
+          eventName: "workflow_dispatch",
+        },
+        { ...h, vercel },
+      ),
+      // Admission refuses before the promote request, so nothing is uncertain.
+      { code: "PROMOTE_FAILED" },
+    );
+    assert.ok(projectReads > 0);
+    assert.equal(h.posts.length, 1);
+    assert.equal(h.wasPromoted(), false);
+  }
+});
+
+test("a release checks every pull request between live production and the release commit before staging", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const released = mockReleaseHarness();
+  assert.equal((await releaseVercelInCi(options, released)).status, "promoted");
+  // Once before staging, then at both qualifications of promotion admission.
+  assert.deepEqual(
+    released.rangeChecks,
+    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+  );
+
+  const skipped = mockReleaseHarness({ affected: false });
+  assert.equal((await releaseVercelInCi(options, skipped)).status, "skipped");
+  assert.deepEqual(skipped.rangeChecks, []);
+
+  const refused = mockReleaseHarness();
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...refused,
+      checkRange: async () => {
+        throw new QualificationError(
+          "Pull request #10 in this release: The pull request lacks its exact-head independent review evidence.",
+        );
+      },
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: /^Pull request #10 in this release: /,
+    },
+  );
+  assert.deepEqual(refused.posts, []);
+
+  const unexpected = mockReleaseHarness();
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...unexpected,
+      checkRange: async () => {
+        throw new Error("https://api.github.com/private-detail");
+      },
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: "The pull requests this release adds could not be checked.",
+    },
+  );
+
+  const unknownLive = mockReleaseHarness({ liveProductionSha: "unknown" });
+  await assert.rejects(releaseVercelInCi(options, unknownLive), {
+    code: "REVIEW_CHECK_FAILED",
+    message: /live production commit is unknown/,
+  });
+  assert.deepEqual(unknownLive.posts, []);
+});
+
+test("the range starts only from a live deployment whose Git source matches its metadata", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  // Metadata names the release commit, but production was built from an older one.
+  const forged = mockReleaseHarness({
+    liveProductionSha: sha,
+    liveSourceSha: prevSha,
+  });
+  await assert.rejects(releaseVercelInCi(options, forged), {
+    code: "REVIEW_CHECK_FAILED",
+    message: /live production commit is unknown/,
+  });
+  assert.deepEqual(forged.rangeChecks, []);
+  assert.deepEqual(forged.posts, []);
+
+  const older = "5".repeat(40);
+  const mismatched = mockReleaseHarness({ liveSourceSha: older });
+  await assert.rejects(releaseVercelInCi(options, mismatched), {
+    code: "REVIEW_CHECK_FAILED",
+  });
+  assert.deepEqual(mismatched.posts, []);
+
+  const unreadable = mockReleaseHarness();
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...unreadable,
+      vercel: async (path, method, body) => {
+        if (path.startsWith("/v13/deployments/dpl_previous"))
+          throw new Error("network reset");
+        return unreadable.vercel(path, method, body);
+      },
+    }),
+    { code: "REVIEW_CHECK_FAILED" },
+  );
+  assert.deepEqual(unreadable.posts, []);
+});
+
+test("promotion reads main and Quality after walking the release range", async () => {
+  const h = mockReleaseHarness();
+  const events = [];
+  const result = await releaseVercelInCi(
+    { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+    {
+      ...h,
+      qualify: async (commit) => {
+        events.push("qualify");
+        return h.qualify(commit);
+      },
+      checkRange: async (input) => {
+        events.push("range");
+        return h.checkRange(input);
+      },
+      vercel: async (path, method, body) => {
+        if (method === "POST")
+          events.push(path.includes("/promote/") ? "promote" : "stage");
+        return h.vercel(path, method, body);
+      },
+    },
+  );
+  assert.equal(result.status, "promoted");
+  const promotion = events.slice(events.indexOf("stage") + 1);
+  // Admission qualifies twice; each range walk comes before its Quality read.
+  assert.deepEqual(promotion.slice(-5), [
+    "range",
+    "qualify",
+    "range",
+    "qualify",
+    "promote",
+  ]);
+});
+
+test("a review withdrawn while the candidate builds stops promotion", async () => {
+  const h = mockReleaseHarness();
+  let calls = 0;
+  await assert.rejects(
+    releaseVercelInCi(
+      { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+      {
+        ...h,
+        checkRange: async () => {
+          calls++;
+          if (calls > 1)
+            throw new QualificationError(
+              "Pull request #10 in this release: The pull request lacks its exact-head independent review evidence.",
+            );
+          return [];
+        },
+      },
+    ),
+    { code: "REVIEW_CHECK_FAILED", message: /^Pull request #10/ },
+  );
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.wasPromoted(), false);
+});
+
+test("a first release checks its own commit's changes at the check and at promotion", async () => {
+  const firstRelease = {
+    app: fitnessApp,
+    liveProductionId: null,
+    liveProductionSha: null,
+    aliasDeploymentId: null,
+    stageStates: ["READY"],
+    affected: true,
+  };
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const h = mockReleaseHarness(firstRelease);
+  assert.equal((await releaseVercelInCi(options, h)).status, "promoted");
+  assert.ok(h.rangeChecks.length >= 2);
+  assert.ok(
+    h.rangeChecks.every(
+      (check) => check.previous === null && check.sha === sha,
+    ),
+  );
+
+  const refused = mockReleaseHarness(firstRelease);
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...refused,
+      checkRange: async () => {
+        throw new QualificationError(
+          "Pull request #13 in this release: The pull request lacks its exact-head independent review evidence.",
+        );
+      },
+    }),
+    { code: "REVIEW_CHECK_FAILED", message: /#13/ },
+  );
+  assert.deepEqual(refused.posts, []);
+});
+
+test("a promotion that turns automatic domain assignment back on turns it off again", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const restored = mockReleaseHarness({ autoAssignAfterPromote: true });
+  assert.equal((await releaseVercelInCi(options, restored)).status, "promoted");
+  assert.deepEqual(restored.patches, [
+    {
+      path: `/v9/projects/${projectConfig.projectId}`,
+      body: { autoAssignCustomDomains: false },
+    },
+  ]);
+
+  // An ordinary promotion leaves the project alone.
+  const ordinary = mockReleaseHarness();
+  assert.equal((await releaseVercelInCi(options, ordinary)).status, "promoted");
+  assert.deepEqual(ordinary.patches, []);
+
+  // A setting that stays on is never reported as a successful release.
+  const stuck = mockReleaseHarness({
+    autoAssignAfterPromote: true,
+    restoreIgnored: true,
+  });
+  // The promotion step itself fails, before live verification.
+  await assert.rejects(releaseVercelInCi(options, stuck), {
+    code: "PROMOTE_FAILED",
+  });
+  assert.equal(stuck.patches.length, 1);
+
+  // A promotion whose reply is lost still turns the setting off, and the run
+  // stays unresolved for an operator.
+  const lost = mockReleaseHarness({
+    autoAssignAfterPromote: true,
+    promoteReplyLost: true,
+  });
+  await assert.rejects(releaseVercelInCi(options, lost), {
+    code: "PROMOTE_FAILED",
+  });
+  assert.equal(lost.wasPromoted(), true);
+  assert.deepEqual(lost.patches, [
+    {
+      path: `/v9/projects/${projectConfig.projectId}`,
+      body: { autoAssignCustomDomains: false },
+    },
+  ]);
+
+  // A failed restore leaves the promotion's own error in place.
+  const lostStuck = mockReleaseHarness({
+    autoAssignAfterPromote: true,
+    promoteReplyLost: true,
+    restoreIgnored: true,
+  });
+  await assert.rejects(releaseVercelInCi(options, lostStuck), {
+    code: "PROMOTE_FAILED",
+  });
+  assert.equal(lostStuck.patches.length, 1);
 });

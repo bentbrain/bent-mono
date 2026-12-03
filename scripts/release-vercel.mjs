@@ -405,6 +405,33 @@ async function releaseJournal(path) {
   return open(path, "wx", 0o600);
 }
 
+// Production builds come only from the release routes. A Git push to main
+// would otherwise build production, and while automatic domain assignment was
+// on (as promoting out of a rollback can leave it) that build would go live
+// unchecked. Vercel builds a branch when any matching rule enables it, so
+// every rule must disable deployments and one must name main.
+export function gitProductionBuildsDisabled(vercelConfig) {
+  const enabled = vercelConfig?.git?.deploymentEnabled;
+  return (
+    enabled === false ||
+    (enabled !== null &&
+      typeof enabled === "object" &&
+      !Array.isArray(enabled) &&
+      enabled.main === false &&
+      Object.values(enabled).every((value) => value === false))
+  );
+}
+
+async function readVercelConfig(app) {
+  try {
+    return JSON.parse(
+      await readFile(resolve(root, app.directory, "vercel.json"), "utf8"),
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function releaseVercel(
   {
     action,
@@ -416,8 +443,9 @@ export async function releaseVercel(
     sha,
     recordsContract,
     useWorkflowBuildSelection = false,
+    expectedAliasRequest,
   },
-  { vercel, qualify, checkout },
+  { vercel, qualify, checkout, readAppConfig = readVercelConfig },
 ) {
   if (
     !["inspect", "stage", "promote"].includes(action) ||
@@ -432,6 +460,13 @@ export async function releaseVercel(
   )
     fail("Unsupported release target, journal or action.");
   await checkout(sha);
+  if (
+    action !== "inspect" &&
+    !gitProductionBuildsDisabled(await readAppConfig(app))
+  )
+    fail(
+      `Git deployments of main must be off for ${app.name}: set "git": { "deploymentEnabled": { "main": false } } in its vercel.json.`,
+    );
   const quality = await qualify(sha);
   const project = await vercel(
     `/v9/projects/${config.projectId}?rollbackInfo=true`,
@@ -554,7 +589,11 @@ export async function releaseVercel(
     productionId(finalProject) !== config.expectedProductionId ||
     finalProject.autoAssignCustomDomains !== false ||
     (finalProject.lastAliasRequest &&
-      finalProject.lastAliasRequest.jobStatus !== "succeeded")
+      finalProject.lastAliasRequest.jobStatus !== "succeeded") ||
+    // A rollback or promotion since the release was checked.
+    (expectedAliasRequest !== undefined &&
+      canonical(finalProject.lastAliasRequest ?? null) !==
+        canonical(expectedAliasRequest))
   )
     fail("Release settings or production changed during admission.");
   if (action === "promote") {
@@ -582,6 +621,34 @@ export async function releaseVercel(
     });
   }
   await checkout(sha);
+  // Promoting out of an Instant Rollback can turn automatic production domain
+  // assignment back on. Git builds of main are off, and every release refuses
+  // to stage or promote while assignment is on, so this restores the setting
+  // for the next release rather than guarding this one.
+  const restoreManualAssignment = async (handle) => {
+    const promotedProject = await vercel(
+      `/v9/projects/${config.projectId}?rollbackInfo=true`,
+    );
+    if (promotedProject?.autoAssignCustomDomains === false) return;
+    await handle.writeFile(
+      JSON.stringify({ status: "auto-assignment-restore-intent" }) + "\n",
+    );
+    await handle.sync();
+    await vercel(`/v9/projects/${config.projectId}`, "PATCH", {
+      autoAssignCustomDomains: false,
+    });
+    const restored = await vercel(
+      `/v9/projects/${config.projectId}?rollbackInfo=true`,
+    );
+    if (restored?.autoAssignCustomDomains !== false)
+      fail(
+        "Automatic production domain assignment stayed on after promotion; turn it off in the Vercel project before the next release.",
+      );
+    await handle.writeFile(
+      JSON.stringify({ status: "auto-assignment-restored" }) + "\n",
+    );
+    await handle.sync();
+  };
   const handle = await releaseJournal(journalPath);
   try {
     await handle.writeFile(
@@ -616,11 +683,16 @@ export async function releaseVercel(
             `/v10/projects/${config.projectId}/promote/${deploymentId}`,
             "POST",
             {},
-          );
+          ).catch(async (error) => {
+            // A promotion whose reply was lost may still have happened.
+            await restoreManualAssignment(handle).catch(() => {});
+            throw error;
+          });
     await handle.writeFile(
       JSON.stringify({ status: "accepted-readback-required", result }) + "\n",
     );
     await handle.sync();
+    if (action === "promote") await restoreManualAssignment(handle);
     const stagedId =
       action === "stage" ? (result?.id ?? result?.uid) : undefined;
     return {

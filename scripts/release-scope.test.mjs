@@ -626,6 +626,23 @@ test("JP and Toolbar refresh when an older run failed after a newer no-op", asyn
     const result = await previousWorkflowSha(workflow, {
       deployStep,
       api: async (path) => {
+        if (path.includes("/jobs?"))
+          // Page one alone would carry this baseline forward.
+          return {
+            jobs: [
+              {
+                status: "completed",
+                conclusion: "success",
+                steps: [
+                  {
+                    name: `Confirm unchanged deployment (${base})`,
+                    status: "completed",
+                    conclusion: "success",
+                  },
+                ],
+              },
+            ],
+          };
         const page = Number(
           new URLSearchParams(path.split("?")[1]).get("page"),
         );
@@ -647,6 +664,7 @@ test("JP and Toolbar refresh when an older run failed after a newer no-op", asyn
           return { total_count: 101, workflow_runs: pageOne };
         if (path.endsWith("&page=2"))
           return { total_count: 100, workflow_runs: [] };
+        if (path.includes("/jobs?")) return { jobs: [] };
         assert.fail("A shifting history cannot provide a safe baseline");
       },
     });
@@ -692,8 +710,55 @@ test("JP and Toolbar refresh when an older run failed after a newer no-op", asyn
           };
         },
       });
-      assert.equal(refreshed, null);
-      assert.equal(jobsLookups, 0);
+      // A complete listing past 1,000 runs is usable; a short one is not.
+      assert.equal(refreshed, reportedTotal === count ? base : null);
+      assert.equal(jobsLookups, 1);
     }
+
+    // A long history is read only until the unread runs are too old to have
+    // been active after the newest baseline.
+    const dayMs = 24 * 60 * 60 * 1000;
+    const newest = Date.parse("2026-07-10T00:00:00Z");
+    const longHistory = Array.from({ length: 5_000 }, (_, i) => ({
+      ...newerSkip,
+      id: 10_000 - i,
+      created_at: new Date(newest - (i * dayMs) / 10).toISOString(),
+      updated_at: new Date(newest - (i * dayMs) / 10).toISOString(),
+    }));
+    const pagesRead = [];
+    const bounded = await previousWorkflowSha(workflow, {
+      deployStep,
+      api: async (path) => {
+        if (path.includes("/runs?")) {
+          assert.ok(!path.includes("branch="), "the listing is not capped");
+          const page = Number(
+            new URLSearchParams(path.split("?")[1]).get("page"),
+          );
+          pagesRead.push(page);
+          return {
+            total_count: longHistory.length,
+            workflow_runs: longHistory.slice((page - 1) * 100, page * 100),
+          };
+        }
+        return {
+          jobs: [
+            {
+              status: "completed",
+              conclusion: "success",
+              steps: [
+                {
+                  name: `Confirm unchanged deployment (${base})`,
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          ],
+        };
+      },
+    });
+    assert.equal(bounded, base);
+    // Ten runs a day: 66 days of runs fill seven pages.
+    assert.deepEqual(pagesRead, [1, 2, 3, 4, 5, 6, 7]);
   }
 });

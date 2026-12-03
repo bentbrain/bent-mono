@@ -31,6 +31,7 @@ jobs:
     outputs:
       should_deploy: ${{ steps.scope.outputs.should_deploy }}
       sha: ${{ steps.current.outputs.sha }}
+      previous_sha: ${{ steps.previous.outputs.sha }}
     env:
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
@@ -84,11 +85,24 @@ jobs:
       - name: Confirm unchanged deployment (${{ steps.scope.outputs.base_sha }})
         if: steps.scope.outputs.base_sha != ''
         run: echo "Toolbar inputs are unchanged since the deployed commit."
+      - name: Find the previous release
+        id: previous
+        if: steps.scope.outputs.should_deploy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/release-scope.mjs --previous-release-from deploy-toolbar.yml
+          --deploy-step "Release retained frontend and API Worker"
+          --github-output "$GITHUB_OUTPUT"
+      - name: Previous release (${{ steps.previous.outputs.sha }})
+        if: steps.previous.outputs.sha != ''
+        run: echo "This release checks every pull request merged since the previous release."
       - name: Qualify exact main source before credentials
         if: steps.scope.outputs.should_deploy == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+          PREVIOUS_RELEASE: ${{ steps.previous.outputs.sha }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app toolbar --previous "$PREVIOUS_RELEASE"
   deploy:
     needs: qualify
     if: needs.qualify.outputs.should_deploy == 'true'
@@ -109,6 +123,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -116,7 +131,8 @@ jobs:
       - name: Require the exact qualified main source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+          PREVIOUS_RELEASE: ${{ needs.qualify.outputs.previous_sha }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app toolbar --previous "$PREVIOUS_RELEASE"
       - uses: ./.github/actions/setup
       - name: Release retained frontend and API Worker
         env:
