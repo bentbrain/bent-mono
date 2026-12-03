@@ -16,7 +16,7 @@ import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { signOutMessage } from "./screens/settings/rules";
 import { AssistantHandoff, Onboarding } from "./screens/settings/Onboarding";
-import { SignInScreen } from "./screens/SignInScreen";
+import { PendingDeletions, SignInScreen } from "./screens/SignInScreen";
 import { HealthOutsideAccount } from "./screens/health/HealthOutsideAccount";
 import { Button } from "./ui/Button";
 import { KeyboardDoneBar } from "./ui/KeyboardDoneBar";
@@ -143,6 +143,7 @@ function FindAccount() {
 function SignOutUnfinished() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   async function retry() {
     setBusy(true);
     setFailed(false);
@@ -158,6 +159,8 @@ function SignOutUnfinished() {
       </AppText>
       <Notice tone="danger">{signOutUnfinishedNote}</Notice>
       {failed ? <Notice tone="warning">{signOutRetryFailedNote}</Notice> : null}
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <PendingDeletions busy={busy} onBusy={setBusy} onError={setError} />
       <Button label="Try again" busy={busy} disabled={busy} onPress={() => void retry()} />
       <HealthOutsideAccount />
     </View>

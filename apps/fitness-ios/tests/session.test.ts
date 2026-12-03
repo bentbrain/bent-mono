@@ -553,6 +553,99 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(keychain.values.size).toBe(0);
   });
 
+  test("a relaunch stays closed when neither the record nor the deletion can be written", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record: SignOutRecord = {
+      pending: () => false,
+      set: () => {
+        throw new Error("disk full");
+      },
+      clear: () => undefined,
+    };
+    await new Session(oauth, keychain.store, Date.now, record).signOut();
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState().status).not.toBe("signedIn");
+    expect(control.refreshed).toEqual([]);
+    keychain.control.failing = false;
+    expect(await relaunched.finishSignOut()).toBe(true);
+    expect(keychain.values.size).toBe(0);
+  });
+
+  test("a record that can be read on a second try opens the account", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    let reads = 0;
+    const record: SignOutRecord = {
+      pending: () => {
+        if (++reads < 2) throw new Error("database busy");
+        return false;
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+    await settledRevocations();
+    expect(control.revoked).toEqual([]);
+  });
+
+  test("a sign-in that fails after replacing a left-over token revokes both", async () => {
+    const { oauth, control } = offlineClerk();
+    control.online = true;
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(session.getState().status).toBe("signOutUnfinished");
+    // The Keychain still refuses deletions, so removing the owner fails.
+    await expect(session.signIn()).rejects.toThrow();
+    await settledRevocations();
+    expect(control.revoked).toEqual(["saved", "saved", "new-refresh"]);
+    expect(session.getState().status).not.toBe("signedIn");
+  });
+
+  test("a retry queued while signing in keeps the new sign-in", async () => {
+    const { oauth, control } = offlineClerk();
+    control.online = true;
+    const memory = memorySecrets();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const store: SecretStore = {
+      ...memory.store,
+      set: async (key, value) => {
+        if (key === keys.refresh) await held;
+        return memory.store.set(key, value);
+      },
+    };
+    let failReads = false;
+    const record: SignOutRecord = {
+      pending: () => {
+        if (failReads) throw new Error("database unavailable");
+        return false;
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, store, Date.now, record);
+    await session.restore();
+    const signingIn = session.signIn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The app comes to the foreground while the sign-in is being saved.
+    const retry = session.finishSignOut();
+    failReads = true;
+    release();
+    await signingIn;
+    expect(await retry).toBe(true);
+    expect(session.getState()).toEqual({ status: "signedIn", owner: null });
+    expect(memory.values.get(keys.refresh)).toBe("new-refresh");
+    await settledRevocations();
+    expect(control.revoked).toEqual([]);
+  });
+
   test("a record that can't be read keeps the saved sign-in closed", async () => {
     const { oauth, control } = offlineClerk();
     const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
