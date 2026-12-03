@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { Badge, Card, EmptyState, Meter, Screen } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
 import { useAccount } from "../../account/AccountProvider";
+import { historyResultParams } from "../progress/history";
 import { helpTitle } from "../shared/exercise";
 import { workoutProgress } from "./logic";
 import { useWeekNavigation } from "./navigation";
@@ -25,6 +26,37 @@ export function ExerciseHelp({ id, prescription }: { id: string; prescription?: 
       onPress={() => navigation.navigate("ExerciseGuide", { id, prescription })}
       testID={`exercise-help-${id}`}
     />
+  );
+}
+
+/**
+ * Results recorded on the day that no session card shows, such as an Apple
+ * Health run on a strength day. View results opens the one result, or the
+ * day when there are several.
+ */
+export function RecordedPanel({ day, text, resultIds }: { day: string; text: string; resultIds: string[] }) {
+  const navigation = useWeekNavigation();
+  const { setDate } = useAccount();
+  return (
+    <Card testID="recorded-panel">
+      <AppText textRole="footnote" tone="secondary">
+        {text}
+      </AppText>
+      <Button
+        label="View results"
+        tone="secondary"
+        icon="list.bullet.clipboard"
+        onPress={() => {
+          setDate(day);
+          navigation.navigate("ProgressTab", {
+            screen: "History",
+            params: historyResultParams(resultIds.length === 1 ? resultIds[0] : undefined),
+            initial: false,
+          });
+        }}
+        testID="view-recorded-results"
+      />
+    </Card>
   );
 }
 

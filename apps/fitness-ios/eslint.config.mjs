@@ -11,7 +11,8 @@ const styling = {
   "no-restricted-syntax": [
     "error",
     {
-      selector: "JSXAttribute[name.name='style'] > JSXExpressionContainer",
+      // `style` and the other style props, such as `contentContainerStyle`.
+      selector: "JSXAttribute[name.name=/^(style|[A-Za-z]+Style)$/] > JSXExpressionContainer",
       message:
         "Style with Uniwind classes. Use a style object only for a runtime value, with a described eslint-disable.",
     },
@@ -27,10 +28,10 @@ const styling = {
 /* Screens moved to classes so far. The rest follow as they are reworked. */
 const styledFiles = [
   "src/App.tsx",
-  "src/ui/**/*.tsx",
-  "src/navigation/**/*.tsx",
-  "src/screens/week/**/*.tsx",
-  "src/screens/shared/**/*.tsx",
+  "src/ui/**/*.{ts,tsx}",
+  "src/navigation/**/*.{ts,tsx}",
+  "src/screens/week/**/*.{ts,tsx}",
+  "src/screens/shared/**/*.{ts,tsx}",
 ];
 
 export default ts.config(

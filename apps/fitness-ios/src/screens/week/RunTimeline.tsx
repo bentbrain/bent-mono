@@ -55,6 +55,7 @@ export function RunTimelineBar({
   showFormula = false,
   showLegend = false,
   showBreakdown = false,
+  onInk = false,
   onSelectStep,
 }: {
   timeline: RunTimelineModel;
@@ -64,6 +65,8 @@ export function RunTimelineBar({
   showFormula?: boolean;
   showLegend?: boolean;
   showBreakdown?: boolean;
+  /** Text tones for an ink panel. */
+  onInk?: boolean;
   onSelectStep?: (index: number) => void;
 }) {
   const [selected, setSelected] = useState<number | null>(showReadout ? 0 : null);
@@ -233,7 +236,7 @@ export function RunTimelineBar({
       ) : null}
 
       {showFormula ? (
-        <AppText textRole="footnote" tone="secondary">
+        <AppText textRole="footnote" tone={onInk ? "inkMuted" : "secondary"}>
           {timeline.formula}
         </AppText>
       ) : null}

@@ -42,7 +42,7 @@ const EARLIER_ENROLLMENTS = await Bun.file(
 ).text();
 const { completedActivity, defaultSettings, regularSessionId, settingsId } =
   await import("@bent/fitness-contracts/domain");
-const { dayInfo, recordedText } = await import("@bent/fitness-contracts/week");
+const { dayInfo, recordedText, unmatchedRecordedText } = await import("@bent/fitness-contracts/week");
 const { weeklySummary } = await import("@bent/fitness-contracts/progress");
 const { raiseStored } = await import("../scripts/contract-raise");
 const { storeContractForTests } = await import("./stored-contract");
@@ -2695,8 +2695,11 @@ describe("device import", () => {
           { state: "planned" },
           { state: "planned" },
         ]);
-        // The unplanned run matched no session, so the day names it.
-        expect(recordedText(week, date, date)).toBe("Run recorded today.");
+        expect(recordedText(week, date, date)).toBeNull();
+        // The unplanned run matched no session, so the day names it apart from the cards.
+        expect(unmatchedRecordedText(week, date, date)).toBe(
+          "Run recorded today.",
+        );
         const body = {
           data: {
             workouts: [

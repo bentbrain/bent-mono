@@ -38,15 +38,12 @@ export function DayPanel({
   day,
   info,
   recorded,
-  recordedResultId,
   showExercises,
   workout: { start, starting, active },
 }: {
   day: string;
   info: ReturnType<typeof dayCards>[number];
   recorded: string | null;
-  /** The result the recorded line describes, when no session on the card matched it. */
-  recordedResultId?: string;
   showExercises: boolean;
   workout: ReturnType<typeof useStartWorkout>;
 }) {
@@ -66,7 +63,7 @@ export function DayPanel({
     setDate(day);
     navigation.navigate("ProgressTab", {
       screen: "History",
-      params: historyResultParams(info.resultId ?? recordedResultId),
+      params: historyResultParams(info.resultId),
       initial: false,
     });
   };
@@ -166,7 +163,7 @@ export function DayPanel({
                         {stats}
                       </AppText>
                     ) : null}
-                    <RunTimelineBar timeline={timeline} size="compact" showFormula />
+                    <RunTimelineBar timeline={timeline} size="compact" showFormula onInk />
                   </View>
                 ) : (
                   <Body>{runCopy.easy}</Body>

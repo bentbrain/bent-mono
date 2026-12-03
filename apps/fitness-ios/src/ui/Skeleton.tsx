@@ -39,20 +39,31 @@ function stopPulse() {
   pulse.setValue(1);
 }
 
-function useReduceMotion() {
-  const [reduce, setReduce] = useState(false);
+/**
+ * Whether the pulse may run. It starts still and moves only once iOS says
+ * Reduce Motion is off; a change event wins over the first reading.
+ */
+function useMotionAllowed() {
+  const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
-      if (active) setReduce(value);
+    let receivedEvent = false;
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (reduced) => {
+      receivedEvent = true;
+      setAllowed(!reduced);
     });
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduce);
+    void AccessibilityInfo.isReduceMotionEnabled().then(
+      (reduced) => {
+        if (active && !receivedEvent) setAllowed(!reduced);
+      },
+      () => {},
+    );
     return () => {
       active = false;
       subscription.remove();
     };
   }, []);
-  return reduce;
+  return allowed;
 }
 
 /**
@@ -61,18 +72,18 @@ function useReduceMotion() {
  * readers skip it; name what is loading with `SkeletonGroup`.
  */
 export function Skeleton({ className }: { className?: string }) {
-  const reduce = useReduceMotion();
+  const motion = useMotionAllowed();
   useEffect(() => {
-    if (reduce) return;
+    if (!motion) return;
     startPulse();
     return stopPulse;
-  }, [reduce]);
+  }, [motion]);
   return (
     <AnimatedView
       data-slot="skeleton"
       className={cn("rounded-control bg-card-alt border-continuous", className)}
       // eslint-disable-next-line no-restricted-syntax -- the pulse is an animated value.
-      style={reduce ? undefined : { opacity: pulse }}
+      style={motion ? { opacity: pulse } : undefined}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     />

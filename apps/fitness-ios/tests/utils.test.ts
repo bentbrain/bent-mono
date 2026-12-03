@@ -7,6 +7,9 @@ describe("cn", () => {
     expect(cn("rounded-card border-continuous", "border border-border")).toBe(
       "rounded-card border-continuous border border-border",
     );
+    expect(cn("border border-border border-continuous", "border-circular")).toBe(
+      "border border-border border-circular",
+    );
   });
 
   test("lets a later radius or colour replace an earlier one", () => {

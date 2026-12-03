@@ -8,9 +8,9 @@ import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { DateBar } from "../shared/DateBar";
 import { DayPanel } from "./DayPanel";
-import { dayCards, dayInfo, recordedText, unmatchedResults } from "@bent/fitness-contracts/week";
+import { dayCards, dayInfo, recordedText, unmatchedRecordedText, unmatchedResults } from "@bent/fitness-contracts/week";
 import { SessionActions } from "./SessionActions";
-import { ResumePanel } from "./parts";
+import { RecordedPanel, ResumePanel } from "./parts";
 import { ReorganiseWeek } from "./ReorganiseWeek";
 import { WeekBoard } from "./WeekBoard";
 import { WeekTotals } from "./WeekTotals";
@@ -23,8 +23,7 @@ export function WeekScreen() {
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
-  const recorded = recordedText(info, date, today);
-  const recordedResultId = unmatchedResults(info)[0]?.recordId;
+  const unmatched = unmatchedRecordedText(info, date, today);
   const [refreshing, setRefreshing] = useState(false);
   return (
     <TabScreen
@@ -62,12 +61,18 @@ export function WeekScreen() {
             key={card.plan.id ?? "day"}
             day={date}
             info={card}
-            recorded={index === 0 ? recorded : null}
-            recordedResultId={index === 0 ? recordedResultId : undefined}
+            recorded={index === 0 ? recordedText(info, date, today) : null}
             showExercises={info.sessions.length <= 1}
             workout={workout}
           />
         ))}
+        {unmatched ? (
+          <RecordedPanel
+            day={date}
+            text={unmatched}
+            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
+          />
+        ) : null}
       </Stack>
       <WeekTotals monday={monday} />
     </TabScreen>

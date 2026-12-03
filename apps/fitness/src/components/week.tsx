@@ -37,6 +37,8 @@ import {
   removeDaySession,
   saveExtraSession,
   sessionCopy,
+  unmatchedRecordedText,
+  unmatchedResults,
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
@@ -63,6 +65,7 @@ export function WeekScreen() {
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
+  const unmatched = unmatchedRecordedText(info, date, today);
   return (
     <section className="week-screen" data-feedback-private data-feedback-redact>
       <header className="page-head">
@@ -114,6 +117,13 @@ export function WeekScreen() {
             workout={workout}
           />
         ))}
+        {unmatched && (
+          <RecordedPanel
+            day={date}
+            text={unmatched}
+            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
+          />
+        )}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
     </section>
@@ -254,6 +264,44 @@ function ResumePanel({ record }: { record: RecordEntry }) {
         </Button>
       </div>
     </aside>
+  );
+}
+
+/**
+ * Results recorded on the day that no session card shows, such as an Apple
+ * Health run on a strength day. View results opens the one result, or the
+ * day when there are several.
+ */
+function RecordedPanel({
+  day,
+  text,
+  resultIds,
+}: {
+  day: string;
+  text: string;
+  resultIds: string[];
+}) {
+  const { today } = useAccount();
+  return (
+    <article className="now-panel" data-testid="recorded-panel">
+      <p>{text}</p>
+      <div className="now-actions">
+        <Button
+          className={buttonVariants({ appearance: "outline" })}
+          render={
+            <Link
+              to="/history"
+              search={dateSearch(day, today)}
+              hash={
+                resultIds.length === 1 ? `result-${resultIds[0]}` : undefined
+              }
+            />
+          }
+        >
+          View results
+        </Button>
+      </div>
+    </article>
   );
 }
 

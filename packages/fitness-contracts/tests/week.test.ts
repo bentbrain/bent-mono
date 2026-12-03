@@ -33,6 +33,7 @@ import {
   planWeek,
   movedWeekDays,
   recordedText,
+  unmatchedRecordedText,
   unmatchedResults,
   removableDaySessions,
   removeDaySession,
@@ -742,7 +743,7 @@ describe("daily plan status", () => {
     );
   });
 
-  test("recordedText names results no session matched on a two-session date", () => {
+  test("unmatchedRecordedText names results no session matched on a two-session date", () => {
     const extra: ExtraSession = {
       id: "00000000-0000-4000-8000-000000000081",
       type: "strength",
@@ -763,7 +764,10 @@ describe("daily plan status", () => {
       "planned",
       "planned",
     ]);
-    expect(recordedText(info, monday, monday)).toBe("Run recorded today.");
+    expect(recordedText(info, monday, monday)).toBeNull();
+    expect(unmatchedRecordedText(info, monday, monday)).toBe(
+      "Run recorded today.",
+    );
     expect(unmatchedResults(info).map(({ recordId }) => recordId)).toEqual([
       healthRun.id,
     ]);
@@ -783,10 +787,26 @@ describe("daily plan status", () => {
       "done",
     ]);
     expect(recordedText(linked, monday, monday)).toBeNull();
+    expect(unmatchedRecordedText(linked, monday, monday)).toBeNull();
     expect(unmatchedResults(linked)).toEqual([]);
+
+    const unplannedWorkout = record({
+      ...finishedWorkout(monday, routineB),
+      planSessionId: unplannedWorkoutSessionId,
+    });
+    const both = dayInfo(
+      twoSessions,
+      completedActivity([healthRun, unplannedWorkout]),
+      monday,
+      monday,
+    );
+    expect(unmatchedRecordedText(both, monday, monday)).toBe(
+      "Strength and run recorded today.",
+    );
+    expect(unmatchedResults(both)).toHaveLength(2);
   });
 
-  test("recordedText names an unplanned run on a one-session date", () => {
+  test("unmatchedRecordedText names an unplanned run on a one-session date", () => {
     const unplanned = record({ ...run(monday), unplanned: true });
     const info = dayInfo(
       settings,
@@ -795,7 +815,8 @@ describe("daily plan status", () => {
       "2026-11-24",
     );
     expect(info).toMatchObject({ name: "Strength A", state: "missed" });
-    expect(recordedText(info, monday, "2026-11-24")).toBe(
+    expect(recordedText(info, monday, "2026-11-24")).toBeNull();
+    expect(unmatchedRecordedText(info, monday, "2026-11-24")).toBe(
       "Run recorded on Mon 23 Nov 2026.",
     );
     expect(unmatchedResults(info).map(({ recordId }) => recordId)).toEqual([

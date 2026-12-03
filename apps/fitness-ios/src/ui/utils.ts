@@ -5,13 +5,14 @@ import { extendTailwindMerge } from "tailwind-merge";
 /*
  * tailwind-merge learns the theme names global.css adds, so `rounded-card`
  * replaces `rounded-full` and `text-2xs` (a size) never replaces
- * `text-foreground` (a colour). Uniwind's `border-continuous` sets the
- * corner curve, so it keeps the border colour beside it.
+ * `text-foreground` (a colour). Uniwind's `border-continuous` and
+ * `border-circular` set the corner curve, so they keep the border colour
+ * beside them and replace each other.
  */
 const merge = extendTailwindMerge<"border-curve">({
   extend: {
     classGroups: {
-      "border-curve": ["border-continuous"],
+      "border-curve": ["border-continuous", "border-circular"],
     },
     theme: {
       radius: ["group", "card", "control"],

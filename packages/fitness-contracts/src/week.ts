@@ -267,36 +267,23 @@ export function workoutSessionLink(
 }
 
 /**
- * Results recorded on the day that no planned session matched, such as an
- * Apple Health run on a strength day or an extra unplanned workout.
+ * Whether the day has more than one result to describe apart: several
+ * sessions, or one session beside an unplanned run.
  */
-export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
-  const matched = new Set(info.sessions.map(({ resultId }) => resultId));
-  return (info.done?.sessions ?? []).filter(
-    ({ recordId }) => !matched.has(recordId),
+function severalResults(info: ReturnType<typeof dayInfo>) {
+  return (
+    info.sessions.length > 1 ||
+    (info.sessions.length === 1 &&
+      Boolean(info.done?.sessions?.some(({ unplanned }) => unplanned)))
   );
 }
 
-/**
- * The recorded activity, including on days when the plan still needs doing.
- * On a date with several sessions, or with an unplanned run, it names only
- * the results no session matched, since each session's card shows its own.
- */
-export function recordedText(
-  info: ReturnType<typeof dayInfo>,
+function recordedLine(
+  strength: boolean | undefined,
+  run: boolean | undefined,
   day: string,
   today: string,
 ) {
-  const { done } = info;
-  const several =
-    info.sessions.length > 1 ||
-    (info.sessions.length === 1 &&
-      done?.sessions?.some(({ unplanned }) => unplanned));
-  const extra = several ? unmatchedResults(info) : [];
-  const strength = several
-    ? extra.some(({ type }) => type === "strength")
-    : done?.strength;
-  const run = several ? extra.some(({ type }) => type === "run") : done?.run;
   if (!strength && !run) return null;
   const kind = strength
     ? run
@@ -304,6 +291,51 @@ export function recordedText(
       : "Strength workout"
     : "Run";
   return `${kind} recorded ${day === today ? "today" : `on ${formatDate(day)}`}.`;
+}
+
+/**
+ * The recorded activity, including on days when the plan still needs doing.
+ * On a date with several results, each session's card shows its own and
+ * `unmatchedRecordedText` names the rest.
+ */
+export function recordedText(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  today: string,
+) {
+  if (severalResults(info)) return null;
+  return recordedLine(info.done?.strength, info.done?.run, day, today);
+}
+
+/**
+ * Results recorded on a date with several results that no planned session
+ * matched, such as an Apple Health run on a strength day or an extra
+ * unplanned workout.
+ */
+export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
+  if (!severalResults(info)) return [];
+  const matched = new Set(info.sessions.map(({ resultId }) => resultId));
+  return (info.done?.sessions ?? []).filter(
+    ({ recordId }) => !matched.has(recordId),
+  );
+}
+
+/**
+ * The line for results no session matched, shown on its own beside the
+ * day's session cards, with a link to the result or, for several, the day.
+ */
+export function unmatchedRecordedText(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  today: string,
+) {
+  const extra = unmatchedResults(info);
+  return recordedLine(
+    extra.some(({ type }) => type === "strength"),
+    extra.some(({ type }) => type === "run"),
+    day,
+    today,
+  );
 }
 
 /**
