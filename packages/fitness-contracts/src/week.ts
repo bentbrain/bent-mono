@@ -281,11 +281,15 @@ export function planProgress({
 
 // Reorganising a week
 
-/** Whether a workout or run was recorded or started on the day. */
+/**
+ * Whether a workout or run was recorded or started on the day, including a
+ * workout whose correction moved it there or away from it.
+ */
 function activeDay(day: string, records: RecordEntry[]) {
   return records.some(
     ({ data }) =>
-      (data.kind === "workout" || data.kind === "run") && data.date === day,
+      ((data.kind === "workout" || data.kind === "run") && data.date === day) ||
+      (data.kind === "workoutCorrection" && data.replacement?.date === day),
   );
 }
 

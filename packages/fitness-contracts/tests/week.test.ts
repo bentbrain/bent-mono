@@ -1012,6 +1012,26 @@ describe("reorganising a week", () => {
     ]);
   });
 
+  test("a corrected workout fixes the day it moved to", () => {
+    const thursday = "2026-11-26";
+    const data = finishedWorkout("2026-11-25");
+    const original = record(data);
+    const correction = record({
+      kind: "workoutCorrection",
+      workoutId: original.id,
+      replacement: { ...data, date: thursday },
+      reason: "Wrong day",
+    });
+    const dated: Settings = {
+      ...settings,
+      dayPlans: { [thursday]: { type: "strength", routine: routineA } },
+    };
+    const records = [original, correction];
+    expect(lockedDay(thursday, "2026-11-23", records)).toBe(true);
+    expect(resetWeek(dated, days, records).dayPlans).toEqual(dated.dayPlans);
+    expect(canResetWeek(dated, days, records)).toBe(false);
+  });
+
   test("reset keeps a completed session in a full date's regular slot", () => {
     const thursday = "2026-11-26";
     const extras = Array.from({ length: maximumExtraSessions }, () => ({

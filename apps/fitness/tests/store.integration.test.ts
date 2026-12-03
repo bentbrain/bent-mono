@@ -42,7 +42,8 @@ const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
   ownerD = "integration:" + crypto.randomUUID(),
-  ownerE = "integration:" + crypto.randomUUID();
+  ownerE = "integration:" + crypto.randomUUID(),
+  ownerF = "integration:" + crypto.randomUUID();
 
 test.skipIf(!configured)(
   "serialises changes to a planned session with the result it is linked to",
@@ -219,7 +220,7 @@ test.skipIf(!configured)(
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of [ownerA, ownerB, ownerC, ownerD, ownerE]) {
+  for (const owner of [ownerA, ownerB, ownerC, ownerD, ownerE, ownerF]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
@@ -282,6 +283,47 @@ test.skipIf(!configured)(
       [first]: { type: "run", routine: null },
     });
     expect((await write(ownerE, settingsId, 2, reset)).status).toBe("saved");
+  },
+);
+test.skipIf(!configured)(
+  "reset refuses a day that a workout correction moved a result to",
+  async () => {
+    const today = localDate("UTC");
+    const day = addDays(today, -1);
+    const recorded = addDays(today, -2);
+    const defaults = defaultSettings(addDays(today, -28), "UTC");
+    const routine = defaults.routines[0];
+    if (!routine) throw Error("Expected a routine");
+    const settings: Settings = {
+      ...defaults,
+      schedule: Array.from({ length: 7 }, () => "rest" as const),
+      dayPlans: { [day]: { type: "strength", routine } },
+    };
+    expect((await write(ownerF, settingsId, 0, settings)).status).toBe("saved");
+    const workoutId = crypto.randomUUID();
+    const workout = finished(recorded);
+    expect((await write(ownerF, workoutId, 0, workout)).status).toBe("saved");
+    // A reset made before the correction sees no activity on the day.
+    const reset = resetWeek(settings, [day], await loadRecords(ownerF));
+    expect(reset.dayPlans).toEqual({});
+    const moved = { ...workout, date: day };
+    expect(
+      (
+        await write(
+          ownerF,
+          crypto.randomUUID(),
+          0,
+          correction(workoutId, moved),
+        )
+      ).status,
+    ).toBe("saved");
+    expect(await write(ownerF, settingsId, 1, reset)).toMatchObject({
+      status: "conflict",
+      reason: "week_activity",
+    });
+    expect(
+      resetWeek(settings, [day], await loadRecords(ownerF)).dayPlans,
+    ).toEqual(settings.dayPlans);
   },
 );
 test.skipIf(!configured).each([
