@@ -81,7 +81,7 @@ export function Skeleton({ className }: { className?: string }) {
   return (
     <AnimatedView
       data-slot="skeleton"
-      className={cn("bg-card-alt rounded-control border-continuous", className)}
+      className={cn("rounded-control bg-card-alt border-continuous", className)}
       // eslint-disable-next-line no-restricted-syntax -- the pulse is an animated value.
       style={motion ? { opacity: pulse } : undefined}
       accessibilityElementsHidden

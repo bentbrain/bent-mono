@@ -150,7 +150,7 @@ export function PhotoLibrary() {
         <SkeletonGroup label="Loading equipment photos" className="-mx-1 flex-row flex-wrap">
           {[0, 1].map((index) => (
             <View key={index} className="w-1/2 p-1">
-              <View className="bg-card gap-1.5 rounded-card p-1.5 border-continuous">
+              <View className="gap-1.5 rounded-card bg-card p-1.5 border-continuous">
                 <Skeleton className="aspect-square" />
                 <Skeleton className="mx-1 mb-0.5 h-4 w-2/3" />
               </View>
@@ -190,8 +190,8 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
   }, [api, photo.id]);
   return (
     <View className="w-1/2 p-1" testID={`photo-${photo.id}`}>
-      <View className="bg-card gap-1.5 rounded-card p-1.5 border-continuous">
-        <View className="bg-card-alt aspect-square items-center justify-center overflow-hidden rounded-control border-continuous">
+      <View className="gap-1.5 rounded-card bg-card p-1.5 border-continuous">
+        <View className="aspect-square items-center justify-center overflow-hidden rounded-control bg-card-alt border-continuous">
           {source && !failed ? (
             <LoadingImage
               source={source}
@@ -205,7 +205,7 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
           ) : failed ? (
             <Symbol name="photo" size={28} tintColorClassName="accent-chevron" />
           ) : (
-            <Skeleton className="bg-foreground/10 size-full rounded-none" />
+            <Skeleton className="size-full rounded-none bg-foreground/10" />
           )}
           <View className="absolute top-1.5 right-1.5">
             <IconButton

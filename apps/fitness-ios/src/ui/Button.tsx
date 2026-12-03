@@ -23,10 +23,10 @@ const buttonVariants = cva(
       tone: {
         primary: "bg-volt",
         ink: "bg-ink",
-        secondary: "border-border-strong bg-card border",
+        secondary: "border border-border-strong bg-card",
         tinted: "bg-primary-soft",
         danger: "bg-danger-soft",
-        onInk: "border-ink-muted border bg-transparent",
+        onInk: "border border-ink-muted bg-transparent",
         plain: "bg-transparent",
         bare: "bg-transparent",
       },

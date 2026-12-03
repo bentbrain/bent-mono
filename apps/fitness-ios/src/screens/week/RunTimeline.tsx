@@ -192,7 +192,7 @@ export function RunTimelineBar({
             const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
             selectIndex(next, true);
           }}
-          className={cn("bg-card-alt w-full flex-row overflow-hidden", track)}
+          className={cn("w-full flex-row overflow-hidden bg-card-alt", track)}
         >
           {timeline.segments.map((segment, index) => {
             const isActive = current === index;
@@ -215,7 +215,7 @@ export function RunTimelineBar({
       </View>
 
       {interactive && activeSegment && (showReadout || current !== null) ? (
-        <View className="bg-card-alt gap-1 rounded-control px-3 py-2 border-continuous">
+        <View className="gap-1 rounded-control bg-card-alt px-3 py-2 border-continuous">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1 flex-row items-center gap-2">
               <View className={cn("h-2.5 w-2.5 rounded-sm", zoneBackground[activeSegment.zone])} />
@@ -291,7 +291,7 @@ export function RunTimelineBar({
             );
           })}
           {hasRepeats ? (
-            <View className="border-border mt-1 border-t pt-2">
+            <View className="mt-1 border-t border-border pt-2">
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: showAllSteps }}

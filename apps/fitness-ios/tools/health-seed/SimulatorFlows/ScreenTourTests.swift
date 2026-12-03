@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Signs in to a development build through the local harness and captures
@@ -197,26 +198,55 @@ final class ScreenTourTests: XCTestCase {
   /// Settings → Appearance: Dark turns the app dark at once and again from
   /// the first screen after a relaunch, and System follows the device.
   func testAppearanceTour() throws {
+    // Run with the Simulator in light appearance, so System shows light.
     app.launch()
     if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     capture("appearance-01-system")
+    XCTAssertFalse(screenIsDark(), "System should follow the Simulator's light appearance")
     let dark = app.buttons["Dark"].firstMatch
     XCTAssertTrue(dark.waitForExistence(timeout: 5), app.debugDescription)
     dark.tap()
+    sleep(1)
     capture("appearance-02-dark")
+    XCTAssertTrue(screenIsDark(), "Dark should apply at once")
     app.terminate()
     app.launch()
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+    sleep(2)
     capture("appearance-03-dark-after-relaunch")
+    XCTAssertTrue(screenIsDark(), "Dark should apply from the first screen after a relaunch")
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     let system = app.buttons["System"].firstMatch
     XCTAssertTrue(system.waitForExistence(timeout: 5), app.debugDescription)
     system.tap()
+    sleep(1)
     capture("appearance-04-system")
+    XCTAssertFalse(screenIsDark(), "System should return to the Simulator's light appearance")
+  }
+
+  /// Whether the screen background is dark, read from a pixel at the left
+  /// edge halfway down, where every tab shows the screen colour.
+  private func screenIsDark() -> Bool {
+    let image = XCUIScreen.main.screenshot().image
+    guard let cgImage = image.cgImage else { return false }
+    let x = Int(3 * image.scale)
+    let y = cgImage.height / 2
+    var pixel = [UInt8](repeating: 0, count: 4)
+    guard
+      let context = CGContext(
+        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return false }
+    context.draw(
+      cgImage,
+      in: CGRect(x: -x, y: -(cgImage.height - 1 - y), width: cgImage.width, height: cgImage.height))
+    let luminance = (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
+    return luminance < 0.5
   }
 
   /// The Week tab and the screens it opens: the week, a strength day and

@@ -171,7 +171,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         allowSwipeDismissal
         onRequestClose={close}
       >
-        <View className="bg-screen flex-1" testID="reorganise-sheet">
+        <View className="flex-1 bg-screen" testID="reorganise-sheet">
           <View className="flex-row items-center justify-between gap-3 px-4 pt-4 pb-2">
             <AppText textRole="headline" weight="bold" accessibilityRole="header" className="flex-1">
               Reorganise week

@@ -37,7 +37,7 @@ export function IllustrationViewer({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View className="bg-screen flex-1" accessibilityViewIsModal testID="illustration-viewer">
+      <View className="flex-1 bg-screen" accessibilityViewIsModal testID="illustration-viewer">
         <View className="flex-row items-center gap-3 px-4 pt-safe-offset-2 pb-2">
           <AppText
             textRole="headline"

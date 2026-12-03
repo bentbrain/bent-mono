@@ -7,10 +7,12 @@ import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from 
 import { useSetupAvailability } from "../../account/setup";
 import { setupCopy } from "@bent/fitness-contracts/onboarding";
 import { appearanceCopy, themeChoices } from "@bent/fitness-contracts/appearance";
+import type { ThemePreference } from "@bent/fitness-contracts/appearance";
 import { appearance, useAppearance } from "../../data/appearance";
 import { useReminderSettings } from "../../data/reminders";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
+import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { Notice } from "../../ui/Layout";
 import { TabScreen } from "../../ui/TabScreen";
@@ -26,6 +28,12 @@ export function SettingsScreen() {
   const { owner, sync, settings, api } = useConfiguredAccount();
   const reminder = useReminderSettings();
   const theme = useAppearance();
+  const [themeUnsaved, setThemeUnsaved] = useState(false);
+  function chooseTheme(next: ThemePreference) {
+    const saved = appearance.set(next);
+    setThemeUnsaved(!saved);
+    if (!saved) haptic("error");
+  }
   const { assistantSetup } = useSetupAvailability();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -139,11 +147,20 @@ export function SettingsScreen() {
             label={appearanceCopy.label}
             options={themeChoices}
             value={theme}
-            onChange={(next) => appearance.set(next)}
+            onChange={chooseTheme}
             testID="appearance-theme"
           />
         </View>
       </ListSection>
+      {themeUnsaved ? (
+        <Notice
+          tone="danger"
+          testID="appearance-error"
+          action={<Button label="Try again" tone="plain" size="compact" onPress={() => chooseTheme(theme)} />}
+        >
+          {`${themeChoices.find((choice) => choice.value === theme)?.label ?? "This"} applies until the app closes, because this iPhone couldn't save it. Try again to keep it.`}
+        </Notice>
+      ) : null}
 
       <ListSection title="Apple Health">
         <ListRow

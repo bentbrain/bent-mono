@@ -113,7 +113,7 @@ export function AppTextInput({ className, ref, onFocus, onBlur, numeric, ...prop
         onBlur?.(event);
       }}
       className={cn(
-        "border-input-border bg-input text-foreground min-h-12 rounded-control border px-3.5 py-3 text-base border-continuous",
+        "min-h-12 rounded-control border border-input-border bg-input px-3.5 py-3 text-base text-foreground border-continuous",
         numeric && "tabular-nums",
         className,
       )}

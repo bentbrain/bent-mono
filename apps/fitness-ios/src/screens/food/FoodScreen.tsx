@@ -127,7 +127,7 @@ export function FoodScreen(): JSX.Element {
             testID="food-protein"
           />
         </View>
-        {summary.nutrients.length ? <View className="bg-separator h-px" /> : null}
+        {summary.nutrients.length ? <View className="h-px bg-separator" /> : null}
         {summary.nutrients.length ? (
           <View className="flex-row gap-3" testID="food-nutrients">
             {summary.nutrients.map((item) => (

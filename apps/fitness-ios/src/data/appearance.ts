@@ -28,15 +28,20 @@ export const appearance = {
     current ??= read();
     return current;
   },
-  set(next: ThemePreference) {
-    try {
-      deviceValues.set(key, next);
-    } catch {
-      // Without the database the choice applies until the app closes.
-    }
+  /**
+   * Applies the choice at once and saves it for the next launch. Returns
+   * false when the save fails; the choice then lasts until the app closes.
+   */
+  set(next: ThemePreference): boolean {
     current = next;
     Uniwind.setTheme(next);
     for (const listener of listeners) listener();
+    try {
+      deviceValues.set(key, next);
+      return true;
+    } catch {
+      return false;
+    }
   },
   subscribe(listener: () => void) {
     listeners.add(listener);

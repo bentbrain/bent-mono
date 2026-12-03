@@ -177,7 +177,7 @@ function GuideSteps({ setup, steps, avoid }: { setup: string; steps: string[]; a
             accessible
             accessibilityLabel={`Step ${index + 1}: ${step}`}
           >
-            <View className="bg-primary-soft size-7 items-center justify-center rounded-full">
+            <View className="size-7 items-center justify-center rounded-full bg-primary-soft">
               <AppText textRole="footnote" weight="bold" tone="primary" numeric>
                 {index + 1}
               </AppText>
@@ -217,7 +217,7 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
           haptic("light");
           setOpen(true);
         }}
-        className="bg-card-alt overflow-hidden rounded-card border-continuous active:opacity-80"
+        className="overflow-hidden rounded-card bg-card-alt border-continuous active:opacity-80"
       >
         <LoadingImage
           source={{ uri: compact ? thumb : full }}
@@ -228,7 +228,7 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
           transition={150}
         />
         <View
-          className="bg-card absolute right-2.5 bottom-2.5 flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
+          className="absolute right-2.5 bottom-2.5 flex-row items-center gap-1.5 rounded-full bg-card px-3 py-1.5"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
@@ -323,7 +323,7 @@ function YouTubeLink({
         className="active:bg-card-alt"
       >
         <View className={cn("min-h-16 flex-row items-center gap-3 px-4 py-3", opening && "opacity-60")}>
-          <View className="bg-primary size-8 items-center justify-center rounded-[9px]">
+          <View className="size-8 items-center justify-center rounded-[9px] bg-primary">
             <Symbol name="play.fill" size={15} weight="semibold" tintColorClassName="accent-primary-foreground" />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">

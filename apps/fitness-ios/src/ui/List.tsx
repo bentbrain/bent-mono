@@ -37,10 +37,10 @@ export function ListSection({
           {trailing}
         </View>
       ) : null}
-      <View className="border-border bg-grouped-card overflow-hidden rounded-group border border-continuous">
+      <View className="overflow-hidden rounded-group border border-border bg-grouped-card border-continuous">
         {rows.map((row, index) => (
           <Fragment key={index}>
-            {index > 0 ? <View className="bg-separator ml-4 h-px" /> : null}
+            {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
             {row}
           </Fragment>
         ))}

@@ -25,20 +25,48 @@ function token(variant: string, name: string) {
   return new RegExp(`--color-${name}:\\s*(#[0-9a-fA-F]{6});`).exec(block)?.[1]?.toLowerCase();
 }
 
-/** Colour values written in Swift: RGB or white components, literals, hex, or a named hue. */
+/**
+ * Colour values written in Swift: RGB or white components, colour spaces,
+ * literals, hex, or a named hue. Whole files are scanned, so an initialiser
+ * split across lines still counts.
+ */
 const literal =
-  /Color\(\s*(?:red|white|hue|\.sRGB|displayP3):|UIColor\(\s*(?:red|white|hue|displayP3Red):|#colorLiteral|Color\(hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b/;
+  /\b(?:Color|UIColor)\(\s*(?:\.(?:sRGB|sRGBLinear|displayP3)\s*,|(?:red|white|hue|displayP3Red)\s*:)|#colorLiteral|\bColor\(\s*hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b/g;
+
+/** Each colour value in `source`, with its line number. */
+function colourValues(source: string) {
+  return [...source.matchAll(literal)].map((match) => ({
+    line: source.slice(0, match.index).split("\n").length,
+    text: match[0],
+  }));
+}
 
 describe("Swift colours", () => {
+  test("the check finds colour values however they are written", () => {
+    const examples = [
+      "Color(red: 1, green: 0, blue: 0)",
+      "let a = Color(\n  red: 0.2,\n  green: 0.4,\n  blue: 0.6\n)",
+      "Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1)",
+      "Color(.displayP3, white: 0.5)",
+      "UIColor(red: 1, green: 1, blue: 1, alpha: 1)",
+      "Color(white: 0.1)",
+      "Color.blue",
+      ".foregroundStyle(.white)",
+      "#colorLiteral(red: 1, green: 1, blue: 1, alpha: 1)",
+    ];
+    for (const example of examples)
+      expect({ example, found: colourValues(example).length }).toEqual({ example, found: 1 });
+    expect(colourValues("Color.primary\nFitnessPalette.volt\nColor(uiColor: .label)")).toEqual([]);
+    expect(colourValues("let x = 1\nlet y = Color(\n  red: 1, green: 0, blue: 0)")[0]?.line).toBe(2);
+  });
+
   test("only the palette writes colour values", () => {
     const offending = swiftFiles(swiftRoot)
       .filter((file) => relative(swiftRoot, file) !== paletteFile)
       .flatMap((file) =>
-        readFileSync(file, "utf8")
-          .split("\n")
-          .flatMap((line, index) =>
-            literal.test(line) ? [`${relative(root, file)}:${index + 1}: ${line.trim()}`] : [],
-          ),
+        colourValues(readFileSync(file, "utf8")).map(
+          ({ line, text }) => `${relative(root, file)}:${line}: ${text.replace(/\s+/g, " ")}`,
+        ),
       );
     expect(offending).toEqual([]);
   });

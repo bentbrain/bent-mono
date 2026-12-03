@@ -3,7 +3,9 @@ import js from "@eslint/js";
 import tailwind from "eslint-plugin-better-tailwindcss";
 import hooks from "eslint-plugin-react-hooks";
 import globals from "globals";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript-eslint";
 
 /*
@@ -30,29 +32,34 @@ const styling = {
 };
 
 /*
- * Class checks read the theme from global.css. Classes are checked in
- * `className` and the other `…ClassName` props, and in `cn` and `cva` calls.
- * Colours come from theme tokens, never arbitrary values such as `bg-[#fff]`.
+ * Class checks read the theme from global.css. Colour tokens live per
+ * appearance under `@layer theme`, which Uniwind reads and Tailwind's class
+ * list does not, so the checks read a copy of global.css that also declares
+ * each token in `@theme`. Unknown and conflicting classes then include
+ * token utilities such as `bg-card` and `accent-primary/50`.
  */
-/*
- * Colour tokens live per appearance under `@layer theme` in global.css,
- * which Uniwind reads and Tailwind's class list does not. Their utilities,
- * such as `bg-card` and `accent-primary/50`, count as known classes.
- */
-const tokens = [
-  ...new Set(
-    [...readFileSync(new URL("global.css", import.meta.url), "utf8").matchAll(/--color-([\w-]+):/g)].map(
-      ([, name]) => name,
-    ),
-  ),
-];
-const tokenClasses = `^(?:[\\w-]+:)*(?:bg|text|border(?:-[trblxy])?|accent|ring|outline|fill|stroke|shadow|divide|decoration|caret)-(?:${tokens.join("|")})(?:/\\d+)?$`;
+const globalCss = readFileSync(new URL("global.css", import.meta.url), "utf8");
+const tokens = [...new Set([...globalCss.matchAll(/--color-([\w-]+):/g)].map(([, name]) => name))];
+const lintTheme = fileURLToPath(new URL("node_modules/.cache/fitness-ios-lint/theme.css", import.meta.url));
+mkdirSync(dirname(lintTheme), { recursive: true });
+writeFileSync(
+  lintTheme,
+  `${globalCss}\n@theme {\n${tokens.map((name) => `  --color-${name}: currentColor;`).join("\n")}\n}\n`,
+);
+
+/* Colour utilities, for the rule that keeps colours to theme tokens. */
+const colourUtility =
+  "^(?:.+:)?(?:bg|text|border(?:-[trblxy])?|ring|ring-offset|outline|fill|stroke|accent|shadow|decoration|from|via|to|divide|placeholder|caret)-";
+const tailwindPalette =
+  "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\\d{2,3})?";
+const arbitraryColour =
+  "\\[(?:color:|#|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\\(|[a-zA-Z]+\\])";
 
 const classes = {
   plugins: { "better-tailwindcss": tailwind },
   settings: {
     "better-tailwindcss": {
-      entryPoint: "global.css",
+      entryPoint: lintTheme,
       selectors: {
         extends: [
           { kind: "attribute", name: "^\\w+ClassName$" },
@@ -62,7 +69,7 @@ const classes = {
     },
   },
   rules: {
-    "better-tailwindcss/no-unknown-classes": ["error", { ignore: [tokenClasses] }],
+    "better-tailwindcss/no-unknown-classes": "error",
     "better-tailwindcss/no-conflicting-classes": "error",
     "better-tailwindcss/no-duplicate-classes": "error",
     "better-tailwindcss/enforce-consistent-class-order": "error",
@@ -71,9 +78,8 @@ const classes = {
       {
         restrict: [
           {
-            pattern:
-              "^(?:.+:)?(?:bg|text|border(?:-[trblxy])?|ring|outline|fill|stroke|accent|shadow|decoration|from|via|to|divide|placeholder|caret)-\\[(?:#|rgb|hsl|oklch|color).*\\]$",
-            message: "Use a colour token from global.css instead of an arbitrary colour.",
+            pattern: `${colourUtility}(?:${arbitraryColour}.*|${tailwindPalette}(?:/\\S+)?)$`,
+            message: "Use a colour token from global.css instead of a Tailwind palette or arbitrary colour.",
           },
         ],
       },

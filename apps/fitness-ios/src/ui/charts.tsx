@@ -78,7 +78,7 @@ export function SelectableChart({
       </View>
       {shown && !cardFits ? (
         <View
-          className="bg-card-alt gap-0.5 rounded-xl px-3 py-2"
+          className="gap-0.5 rounded-xl bg-card-alt px-3 py-2"
           {...hidden}
           testID={testID ? `${testID}-details` : undefined}
         >

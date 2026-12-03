@@ -78,7 +78,7 @@ export function ExerciseThumb({
   return (
     <View
       className={cn(
-        "bg-card-alt aspect-[512/206] items-center justify-center overflow-hidden rounded-[10px] border-continuous",
+        "aspect-[512/206] items-center justify-center overflow-hidden rounded-[10px] bg-card-alt border-continuous",
         thumbWidths[width],
         className,
       )}

@@ -115,7 +115,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
             >
               <View className="flex-row items-end gap-2">
                 <View
-                  className="bg-card size-8 items-center justify-center rounded-full"
+                  className="size-8 items-center justify-center rounded-full bg-card"
                   accessibilityElementsHidden
                   importantForAccessibility="no-hide-descendants"
                 >

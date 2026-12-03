@@ -40,7 +40,7 @@ export function HealthSync() {
   switch (screenFor(status)) {
     case "loading":
       return (
-        <View className="bg-screen flex-1 items-center justify-center">
+        <View className="flex-1 items-center justify-center bg-screen">
           <ActivityIndicator />
         </View>
       );

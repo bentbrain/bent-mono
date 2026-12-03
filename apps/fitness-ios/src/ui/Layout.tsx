@@ -41,7 +41,7 @@ export function Screen({
     <ScrollView
       ref={scrollRef}
       testID={testID}
-      className="bg-screen flex-1"
+      className="flex-1 bg-screen"
       contentContainerClassName={cn("gap-8 px-4 pt-3 pb-12", className)}
       contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="interactive"
@@ -80,9 +80,9 @@ export function Stack({ children, className, testID }: { children: ReactNode; cl
 const cardVariants = cva("gap-3 rounded-card p-4 border-continuous", {
   variants: {
     tone: {
-      default: "border-border bg-card border",
-      ink: "border-ink-border bg-ink border",
-      accent: "border-primary-line bg-primary-soft border",
+      default: "border border-border bg-card",
+      ink: "border border-ink-border bg-ink",
+      accent: "border border-primary-line bg-primary-soft",
       muted: "bg-card-alt",
     },
   },
@@ -198,7 +198,7 @@ export function EmptyState({
       {ket ? (
         <Ket expression={ket} motion size={104} />
       ) : (
-        <View className="bg-primary-soft mb-1 size-16 items-center justify-center rounded-full">
+        <View className="mb-1 size-16 items-center justify-center rounded-full bg-primary-soft">
           <Symbol name={icon} size={28} tintColorClassName="accent-primary" />
         </View>
       )}
@@ -294,7 +294,7 @@ export function Meter({
   tone?: NonNullable<VariantProps<typeof meterVariants>["tone"]>;
   className?: string;
 }) {
-  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  const percent = Math.min(1, Math.max(0, fraction)) * 100;
   return (
     <View
       data-slot="meter"

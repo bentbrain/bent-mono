@@ -86,7 +86,7 @@ export function RunPlanEditor({
         {run ? runCopy.edit : runCopy.schedule}
       </AppText>
       {preview ? (
-        <View className="bg-card-alt gap-2 rounded-control p-3 border-continuous">
+        <View className="gap-2 rounded-control bg-card-alt p-3 border-continuous">
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" weight="semibold" tone="muted" className="uppercase">
               Live preview
@@ -147,8 +147,8 @@ export function RunPlanEditor({
             key={step.id}
             className={
               selectedStepId === step.id
-                ? "border-primary gap-3 rounded-xl border p-3"
-                : "border-border gap-3 border-t pt-3"
+                ? "gap-3 rounded-xl border border-primary p-3"
+                : "gap-3 border-t border-border pt-3"
             }
           >
             <AppText textRole="headline" accessibilityRole="header">

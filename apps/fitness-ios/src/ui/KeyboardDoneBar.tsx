@@ -20,7 +20,7 @@ export function KeyboardDoneBar() {
   if (!wanted || height === 0) return null;
   return (
     <View
-      className="border-border bg-card-alt absolute inset-x-0 flex-row justify-end border-t px-3 py-1.5"
+      className="absolute inset-x-0 flex-row justify-end border-t border-border bg-card-alt px-3 py-1.5"
       // eslint-disable-next-line no-restricted-syntax -- the bar sits on the keyboard, whose height iOS reports.
       style={{ bottom: height }}
       testID="keyboard-done-bar"

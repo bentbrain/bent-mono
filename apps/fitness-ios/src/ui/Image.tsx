@@ -9,22 +9,23 @@ import { cn } from "./utils";
 /** An expo-image view, sized and placed with classes. */
 export const Image = withUniwind(ExpoImage);
 
+type LoadingImageProps = Omit<ComponentProps<typeof Image>, "source" | "style"> & {
+  source: { uri: string; headers?: Record<string, string> };
+};
+
 /**
  * An image with a skeleton in its place until it shows, or until it fails
  * to load and the frame's own background shows instead. `className` sizes
- * and places the frame, which the image fills.
+ * and places the frame, which the image fills. Each source gets a new
+ * image view, so a replacement never shows the image before it.
  */
-export function LoadingImage({
-  className,
-  source,
-  onLoad,
-  onError,
-  ...props
-}: Omit<ComponentProps<typeof Image>, "source" | "style"> & {
-  source: { uri: string; headers?: Record<string, string> };
-}) {
-  // The address that finished loading, so a new address shows the skeleton again.
-  const [settled, setSettled] = useState<string | null>(null);
+export function LoadingImage(props: LoadingImageProps) {
+  const { uri, headers } = props.source;
+  return <SourceImage key={JSON.stringify([uri, headers ?? {}])} {...props} />;
+}
+
+function SourceImage({ className, source, onLoad, onError, ...props }: LoadingImageProps) {
+  const [settled, setSettled] = useState(false);
   return (
     <View data-slot="loading-image" className={cn("overflow-hidden", className)}>
       <Image
@@ -32,15 +33,15 @@ export function LoadingImage({
         source={source}
         className="size-full"
         onLoad={(event) => {
-          setSettled(source.uri);
+          setSettled(true);
           onLoad?.(event);
         }}
         onError={(event) => {
-          setSettled(source.uri);
+          setSettled(true);
           onError?.(event);
         }}
       />
-      {settled === source.uri ? null : <Skeleton className="bg-foreground/10 absolute inset-0 rounded-none" />}
+      {settled ? null : <Skeleton className="absolute inset-0 rounded-none bg-foreground/10" />}
     </View>
   );
 }
