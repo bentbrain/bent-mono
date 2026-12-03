@@ -248,6 +248,7 @@ test.skipIf(!configured)(
     expect(tools.map((t) => t.name).sort()).toEqual([
       "fitness_get_plan_proposal",
       "fitness_get_training_plan",
+      "fitness_help",
       "fitness_list_exercises",
       "fitness_propose_plan",
     ]);

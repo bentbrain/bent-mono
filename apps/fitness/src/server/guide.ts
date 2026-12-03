@@ -94,6 +94,13 @@ The person approves what a connection can do, and the tools it lists follow that
 
 ${permissions.join("\n")}
 
+## Common assistant tasks
+
+- \`fitness_get_day\` can return meal names and nutrition with the food-summary view.
+- Use a saved or logged meal ID to copy its nutrition into a new entry. Similar search returns candidates for saved meals.
+- Use weekly training for planned and completed sessions, trends for recorded weight and intake, and weekly run review for pace comparisons.
+- Undo can remove the latest unchanged addition batch from the same connection.
+
 Strength workouts are recorded in the Fitness app.
 ${inTheBrowser}`;
 }

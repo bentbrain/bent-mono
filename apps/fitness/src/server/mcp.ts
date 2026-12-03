@@ -11,6 +11,8 @@ import {
   getHistory,
   getPlanProposal,
   getProteinSummary,
+  getTrends,
+  getWeeklyTraining,
   getTrainingPlan,
   listExercises,
   listSchedule,
@@ -21,17 +23,20 @@ import {
   planningProfileSaved,
   pageCursorLimit,
   proposePlan,
+  reviewRuns,
   searchMeals,
   searchWorkouts,
   updateFoodTargets,
   updateMeal,
   updateSavedMeal,
+  undoLastAddition,
 } from "./agent";
 import { equipmentTypes, muscles } from "@bent/fitness-contracts/catalogue";
 import { nutrientInfo } from "@bent/fitness-contracts/domain";
 import { planProposalSchema } from "@bent/fitness-contracts/proposal";
 import { StoreRuleError } from "./store";
 import { ContractAhead, ContractUnavailable } from "./contract";
+import { mcpResource } from "./config";
 import type { AgentAccess, AgentConnection } from "./auth";
 
 const date = z.iso
@@ -89,6 +94,10 @@ const mealNutrients = {
   fibre: grams("Fibre", nutrientInfo.fibre.mealMax).optional(),
 };
 const manualMeal = z.strictObject({ ...mealInput, ...mealNutrients });
+const loggedMealReference = z.strictObject({
+  loggedMealId: id,
+  revision: revision.optional(),
+});
 const savedMealReference = z
   .strictObject({
     savedMealId: id,
@@ -152,11 +161,13 @@ const add = {
   openWorldHint: false,
 };
 const replace = { ...add, destructiveHint: true };
+const schemaVersion = "1.1.0";
 
 function reply(value: Record<string, unknown>): CallToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(value) }],
     structuredContent: value,
+    _meta: { "fitness/schemaVersion": schemaVersion },
   };
 }
 
@@ -173,6 +184,7 @@ function failure(error: unknown): CallToolResult {
     });
   return {
     isError: true,
+    _meta: { "fitness/schemaVersion": schemaVersion },
     content: [
       {
         type: "text",
@@ -236,10 +248,34 @@ export function instructions(access: AgentAccess) {
 /** Registers the read tools and write tools the connection's grant allows. */
 export function createFitnessMcpServer(owner: string, access: AgentConnection) {
   const server = new McpServer(
-    { name: "bent-fitness", version: "1.0.0" },
+    { name: "bent-fitness", version: schemaVersion },
     {
       instructions: instructions(access),
     },
+  );
+
+  server.registerTool(
+    "fitness_help",
+    {
+      title: "Fitness tool help",
+      description: "Returns the tool schema version and usage guide.",
+      inputSchema: {},
+      annotations: read,
+    },
+    () =>
+      reply({
+        schemaVersion,
+        guide: new URL(
+          "/llms.txt",
+          mcpResource() ?? "https://fitness.bent.build",
+        ).href,
+        permissions: {
+          read: access.read,
+          write: access.write,
+          targets: access.targets,
+          plan: access.plan,
+        },
+      }),
   );
 
   if (access.read) {
@@ -248,9 +284,10 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Get a day",
         description:
-          "Returns one day's food and targets, plan, bodyweight, workouts and runs. Request only the sections needed. trackedNutrients lists nutrients besides calories and protein; recordedIn counts meals that recorded each one.",
+          "Reads one day. Select sections or use food-summary for meal names and totals.",
         inputSchema: {
           date: date.optional(),
+          view: z.literal("food-summary").optional(),
           sections: z
             .array(daySection)
             .min(1)
@@ -294,9 +331,13 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Search meals",
         description:
-          "Find logged or saved meals by a case-insensitive partial name such as 'chicken'. Returns matching meals with nutrition, IDs and revisions. Logged meals are newest date first. Omit dates to search all logged meals.",
+          "Search meal names. Use similar matching for saved meals, or date filters for logged meals.",
         inputSchema: z.strictObject({
           query: partialName,
+          match: z
+            .literal("similar")
+            .optional()
+            .describe("Find similar saved meal names."),
           source: z
             .enum(["logged", "saved"])
             .optional()
@@ -370,15 +411,65 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       },
       (input) => run(() => getProteinSummary(owner, input)),
     );
+    server.registerTool(
+      "fitness_get_trends",
+      {
+        title: "Get fitness trends",
+        description:
+          "Returns weekly weight, logged intake and completed training over two to four weeks.",
+        inputSchema: {
+          to: date.optional(),
+          weeks: z.number().int().min(2).max(4).optional(),
+        },
+        annotations: read,
+      },
+      (input) => run(() => getTrends(owner, input)),
+    );
+    server.registerTool(
+      "fitness_get_weekly_training",
+      {
+        title: "Get weekly training",
+        description:
+          "Counts planned and completed runs and strength sessions, up to four weeks.",
+        inputSchema: {
+          date: date.optional(),
+          weeks: z.number().int().min(1).max(4).optional(),
+        },
+        annotations: read,
+      },
+      (input) => run(() => getWeeklyTraining(owner, input)),
+    );
+    server.registerTool(
+      "fitness_review_runs",
+      {
+        title: "Review weekly runs",
+        description:
+          "Compares matched runs against a single pace target and flags easy runs above target pace.",
+        inputSchema: { date: date.optional() },
+        annotations: read,
+      },
+      (input) => run(() => reviewRuns(owner, input)),
+    );
   }
 
   if (access.write) {
+    server.registerTool(
+      "fitness_undo_last_addition",
+      {
+        title: "Undo the last addition",
+        description:
+          "Removes this connection's latest batch of added meals, saved meals or a run if its entries are unchanged.",
+        inputSchema: { requestId },
+        annotations: { ...replace, idempotentHint: true },
+      },
+      (input) => run(() => undoLastAddition(owner, access, input)),
+    );
     server.registerTool(
       "fitness_add_meals",
       {
         title: "Add meals",
         description:
-          "Logs meals in one change and returns the new entries. With read access it supports saved meal IDs and returns updated totals. Use verbose for the full meal list.",
+          "Logs meals and returns new entries. Read access enables saved or logged meal references and updated totals. Use verbose for the full list.",
         inputSchema: {
           requestId,
           date: date.optional(),
@@ -387,7 +478,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
           meals: z
             .array(
               access.read
-                ? z.union([manualMeal, savedMealReference])
+                ? z.union([manualMeal, savedMealReference, loggedMealReference])
                 : manualMeal,
             )
             .min(1)
@@ -499,14 +590,16 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       "fitness_log_run",
       {
         title: "Log a run",
-        description: "Records a completed run on today or an earlier date.",
-        inputSchema: {
+        description:
+          "Logs a completed run and can link it to a planned session.",
+        inputSchema: z.strictObject({
           requestId,
           date: date.optional(),
           minutes: z.number().positive().max(1440),
           distanceKm: z.number().nonnegative().max(500),
           notes: z.string().max(2000).optional(),
-        },
+          planSessionId: (access.read ? id : z.never()).optional(),
+        }),
         annotations: add,
       },
       (input) => run(() => logRun(owner, access, input)),
@@ -554,9 +647,8 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       "fitness_list_exercises",
       {
         title: "List exercises",
-        description: customExercisesSaved()
-          ? "Lists the catalogue exercises a plan can use, with their other names, whether their guide has pictures, the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists equipment types and customMovements, the codes a custom exercise can use. Prefer catalogue exercises. Each has written steps and a tutorial video, and most have pictures."
-          : "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
+        description:
+          "Lists exercises and starting prescriptions. Filter by name, muscle or equipment.",
         inputSchema: {
           query: partialName
             .optional()

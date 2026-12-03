@@ -23,6 +23,7 @@ import {
   defaultSettings,
   localDate,
   mondayOf,
+  regularSessionId,
   settingsId,
   settingsSchema,
 } from "@bent/fitness-contracts/domain";
@@ -36,7 +37,8 @@ const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
   searchOwner = "integration:" + crypto.randomUUID(),
-  scheduleOwner = "integration:" + crypto.randomUUID();
+  scheduleOwner = "integration:" + crypto.randomUUID(),
+  summariesOwner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 beforeAll(async () => {
@@ -58,7 +60,14 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of [ownerA, ownerB, ownerC, searchOwner, scheduleOwner]) {
+  for (const owner of [
+    ownerA,
+    ownerB,
+    ownerC,
+    searchOwner,
+    scheduleOwner,
+    summariesOwner,
+  ]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
@@ -261,7 +270,7 @@ test.skipIf(!configured)(
       const oats = z
         .object({ id: z.string(), revision: z.number() })
         .and(anything)
-        .parse(food.meals[0]);
+        .parse(food.meals.find((meal) => meal.name === "Oats"));
       // Values for nutrients the account doesn't track stay on the meal.
       expect(oats).toMatchObject({ carbs: 60, fibre: 8, fat: 9 });
 
@@ -782,8 +791,12 @@ test.skipIf(!configured)(
       "fitness_get_day",
       "fitness_get_history",
       "fitness_get_protein_summary",
+      "fitness_get_trends",
+      "fitness_get_weekly_training",
+      "fitness_help",
       "fitness_list_saved_meals",
       "fitness_list_schedule",
+      "fitness_review_runs",
       "fitness_search_meals",
       "fitness_search_workouts",
     ]);
@@ -809,8 +822,10 @@ test.skipIf(!configured)(
       "fitness_add_meals",
       "fitness_add_saved_meals",
       "fitness_delete_entries",
+      "fitness_help",
       "fitness_log_run",
       "fitness_log_weight",
+      "fitness_undo_last_addition",
       "fitness_update_meal",
       "fitness_update_saved_meal",
     ]);
@@ -834,7 +849,10 @@ test.skipIf(!configured)(
       targets: true,
       plan: false,
     });
-    expect(await targets.tools()).toEqual(["fitness_update_food_targets"]);
+    expect(await targets.tools()).toEqual([
+      "fitness_help",
+      "fitness_update_food_targets",
+    ]);
   },
 );
 
@@ -1886,5 +1904,266 @@ test.skipIf(!configured)(
     expect(
       (await call("fitness_get_day", { date: portionDate }, day)).food.meals,
     ).toHaveLength(3);
+  },
+);
+
+test.skipIf(!configured)(
+  "agents can copy a meal and read a food summary and trends",
+  async () => {
+    const { call } = await connect(summariesOwner);
+    const to = addDays(today, -19);
+    await saveRecord(summariesOwner, {
+      operationId: key(),
+      id: settingsId,
+      revision: 0,
+      data: defaultSettings(addDays(to, -13), timezone),
+    });
+    const originalDate = addDays(to, -2);
+    const initial = await call(
+      "fitness_add_meals",
+      {
+        requestId: key(),
+        date: originalDate,
+        meals: [{ name: "Oats and berries", calories: 410, protein: 25 }],
+      },
+      added,
+    );
+    const original = initial.added[0];
+    if (!original) throw new Error("Expected a logged meal.");
+    for (const date of [addDays(to, -1), to]) {
+      const result = await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ loggedMealId: original.id, revision: original.revision }],
+        },
+        anything,
+      );
+      expect(result).toMatchObject({
+        date,
+        added: [{ name: original.name, calories: 410, protein: 25 }],
+      });
+      if (date === to)
+        expect(result.saveSuggestions).toEqual([
+          expect.objectContaining({ loggedDays: 3 }),
+        ]);
+      else expect(result).not.toHaveProperty("saveSuggestions");
+    }
+    const summary = await call(
+      "fitness_get_day",
+      { date: to, view: "food-summary" },
+      anything,
+    );
+    expect(summary).toMatchObject({
+      date: to,
+      food: {
+        mealNames: ["Oats and berries"],
+        totals: { calories: 410, protein: 25 },
+      },
+      nextStep: "95 g protein to go.",
+    });
+    expect(summary.food).not.toHaveProperty("meals");
+    expect(await call("fitness_help", {}, anything)).toMatchObject({
+      schemaVersion: "1.1.0",
+    });
+    const results = await call(
+      "fitness_get_trends",
+      { to, weeks: 2 },
+      z.object({ weeks: z.array(anything) }),
+    );
+    expect(results.weeks).toEqual([
+      expect.objectContaining({
+        daysWithMeals: 0,
+        averageCalories: null,
+        weighIns: 0,
+      }),
+      expect.objectContaining({
+        daysWithMeals: 3,
+        averageCalories: 410,
+        averageProteinGrams: 25,
+      }),
+    ]);
+    const weekly = await call(
+      "fitness_get_weekly_training",
+      { date: to },
+      z.object({ weeks: z.array(anything) }),
+    );
+    expect(weekly.weeks[0]).toMatchObject({
+      monday: mondayOf(to),
+      strength: { done: 0 },
+      runs: { done: 0 },
+    });
+
+    await call(
+      "fitness_add_saved_meals",
+      {
+        requestId: key(),
+        savedMeals: [{ name: "Chicken lunch", calories: 500, protein: 30 }],
+      },
+      savedAdded,
+    );
+    const search = await call(
+      "fitness_search_meals",
+      {
+        query: "my usual chickn lunch",
+        source: "saved",
+        match: "similar",
+      },
+      z.object({ meals: z.array(meal) }),
+    );
+    expect(search.meals.map(({ name }) => name)).toEqual(["Chicken lunch"]);
+    for (const offset of [-3, -2, -1]) {
+      await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date: addDays(to, offset),
+          meals: [{ name: "Dinner: beans", calories: 460, protein: 25 }],
+        },
+        added,
+      );
+    }
+    expect(
+      (
+        await call(
+          "fitness_get_day",
+          { date: to, view: "food-summary" },
+          anything,
+        )
+      ).nextStep,
+    ).toBe(
+      "95 g protein to go. Meals named dinner averaged 25 g protein across 3 recent days.",
+    );
+  },
+);
+
+test.skipIf(!configured)(
+  "planned run receipts and weekly pace comparisons use the linked session",
+  async () => {
+    const date = addDays(today, -14);
+    const target = { fast: 360, slow: 420 };
+    const fresh = await loadRecords(summariesOwner);
+    const current = fresh.find(({ id }) => id === settingsId);
+    const stored =
+      current?.data.kind === "settings"
+        ? current.data
+        : defaultSettings(date, timezone);
+    await storeContractForTests(7);
+    try {
+      await saveRecord(summariesOwner, {
+        operationId: key(),
+        id: settingsId,
+        revision: current?.revision ?? 0,
+        data: {
+          ...stored,
+          dayPlans: {
+            [date]: {
+              type: "run",
+              routine: null,
+              run: {
+                name: "Easy endurance",
+                steps: [
+                  { name: "Easy", metric: "time", target: 600, pace: target },
+                ],
+              },
+            },
+          },
+        },
+      });
+      const { call } = await connect(summariesOwner);
+      const logged = await call(
+        "fitness_log_run",
+        {
+          requestId: key(),
+          planSessionId: regularSessionId,
+          date,
+          minutes: 25,
+          distanceKm: 5,
+        },
+        anything,
+      );
+      const pace = { actualSecondsPerKm: 300, target, comparison: "too-fast" };
+      expect(logged).toMatchObject({
+        pace,
+        run: { planSessionId: regularSessionId },
+      });
+      const review = await call("fitness_review_runs", { date }, anything);
+      expect(review).toMatchObject({
+        easyRunsTooFast: 1,
+        runs: [{ date, name: "Easy endurance", pace }],
+      });
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "undo removes one unchanged addition batch and respects its connection",
+  async () => {
+    const date = addDays(today, -13);
+    const { call, failure } = await connect(summariesOwner, full, "test:undo");
+    const batch = await call(
+      "fitness_add_meals",
+      {
+        requestId: key(),
+        date,
+        meals: [
+          { name: "Toast", calories: 100, protein: 4 },
+          { name: "Coffee", calories: 5, protein: 0 },
+        ],
+      },
+      added,
+    );
+    const other = await connect(summariesOwner, full, "test:unrelated");
+    expect(
+      await other.failure("fitness_undo_last_addition", { requestId: key() }),
+    ).toContain("no recent addition");
+    const request = { requestId: key() };
+    const removed = { removed: batch.added.map(({ id }) => id) };
+    expect(await call("fitness_undo_last_addition", request, anything)).toEqual(
+      removed,
+    );
+    expect(await call("fitness_undo_last_addition", request, anything)).toEqual(
+      removed,
+    );
+    expect(
+      await failure("fitness_undo_last_addition", { requestId: key() }),
+    ).toContain("no recent addition");
+    expect((await call("fitness_get_day", { date }, day)).food.meals).toEqual(
+      [],
+    );
+
+    const editedBatch = await call(
+      "fitness_add_meals",
+      {
+        requestId: key(),
+        date,
+        meals: [
+          { name: "Toast", calories: 100, protein: 4 },
+          { name: "Coffee", calories: 5, protein: 0 },
+        ],
+      },
+      added,
+    );
+    const changed = editedBatch.added[1];
+    if (!changed) throw new Error("Expected a meal to edit.");
+    await other.call(
+      "fitness_update_meal",
+      {
+        requestId: key(),
+        id: changed.id,
+        revision: changed.revision,
+        calories: 10,
+      },
+      anything,
+    );
+    expect(
+      await failure("fitness_undo_last_addition", { requestId: key() }),
+    ).toContain("changed");
+    expect(
+      (await call("fitness_get_day", { date }, day)).food.meals,
+    ).toHaveLength(2);
   },
 );
