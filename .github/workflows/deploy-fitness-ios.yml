@@ -303,9 +303,10 @@ jobs:
           umask 077
           status=0
           printf 'Authorization: Bearer %s\n' "$EXPO_TOKEN" | curl -q --fail --silent --proto '=https' \
-            --max-time 60 --header @- --header 'Content-Type: application/json' \
+            --retry 2 --retry-max-time 180 --connect-timeout 10 --max-time 60 \
+            --header @- --header 'Content-Type: application/json' \
             --data "@$RUNNER_TEMP/eas-submission-query.json" https://api.expo.dev/graphql \
-            > "$RUNNER_TEMP/eas-submitted.json" 2>/dev/null || status=$?
+            --output "$RUNNER_TEMP/eas-submitted.json" 2>/dev/null || status=$?
           if [[ "$status" -ne 0 ]]; then
             echo "EAS could not read the submission (curl exit $status)." >&2
             exit 1
