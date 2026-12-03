@@ -19,7 +19,6 @@ import {
   scheduled,
   scheduledSessions,
   regularSessionId,
-  unplannedWorkoutSessionId,
   completedActivity,
   sessionResults,
   multipleSessionsContract,
@@ -37,8 +36,10 @@ import { runningContract, runCopy } from "@bent/fitness-contracts/running";
 import {
   extraSessionLocked,
   lockedDay,
+  planRoutine,
   sessionCopy,
   workoutPlanResultId,
+  workoutSessionLink,
 } from "@bent/fitness-contracts/week";
 import { RunPlanEditor, RunSteps } from "./run-plan";
 import { EditConflict, editStatus } from "./record-edit";
@@ -56,26 +57,9 @@ export function PlanScreen({
   const { sync, settings, date: selectedDate, today } = useAccount();
   const date = suppliedDate || selectedDate;
   const { start, starting, active } = useStartWorkout();
-  const valid = z.iso.date().safeParse(date).success;
-  const planned = valid
-    ? sessionId
-      ? plannedSession(settings, date, sessionId)
-      : scheduled(settings, date)
-    : undefined;
-  const routine = sessionId
-    ? planned?.type === "strength" &&
-      (!routineId || planned.routine?.id === routineId)
-      ? planned.routine
-      : undefined
-    : routineId
-      ? planned?.type === "strength" && planned.routine?.id === routineId
-        ? planned.routine
-        : settings.routines.find((item) => item.id === routineId)
-      : planned?.type === "strength"
-        ? planned.routine
-        : undefined;
-  if (!valid || !routine) return <Unavailable title="Plan unavailable" />;
-  const intro = planned?.intro ?? false;
+  const plan = planRoutine(settings, date, routineId, sessionId);
+  if (!plan) return <Unavailable title="Plan unavailable" />;
+  const { routine, intro } = plan;
   // A future plan is done today, so it uses today's introduction setting.
   const workoutDate = date > today ? today : date;
   const workoutIntro = scheduled(settings, workoutDate).intro;
@@ -86,19 +70,16 @@ export function PlanScreen({
     sessionId,
     sync.records,
   );
-  const independentWorkoutId =
-    sync.storedContract >= multipleSessionsContract
-      ? unplannedWorkoutSessionId
-      : undefined;
-  const startSessionId =
-    recordedId || workoutDate !== date
-      ? independentWorkoutId
-      : (sessionId ??
-        (sync.storedContract >= multipleSessionsContract &&
-        planned?.type === "strength" &&
-        planned.routine?.id === routine.id
-          ? regularSessionId
-          : undefined));
+  const link = (recordedFor: string) =>
+    workoutSessionLink(
+      settings,
+      date,
+      recordedFor,
+      routine.id,
+      sessionId,
+      sync.records,
+      sync.storedContract,
+    );
   const label =
     date > today
       ? "Do this workout today"
@@ -213,7 +194,7 @@ export function PlanScreen({
             <Button
               appearance="primary"
               disabled={starting}
-              onClick={() => start(routine, workoutDate, startSessionId)}
+              onClick={() => start(routine, workoutDate, link(workoutDate))}
             >
               {starting ? "Opening workout…" : label}
             </Button>
@@ -221,7 +202,7 @@ export function PlanScreen({
               <Button
                 appearance="outline"
                 disabled={starting}
-                onClick={() => start(routine, today, independentWorkoutId)}
+                onClick={() => start(routine, today, link(today))}
               >
                 Do this workout today
               </Button>

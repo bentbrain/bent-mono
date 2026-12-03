@@ -27,13 +27,13 @@ import { useAccount } from "./account-context";
 import type { Sync } from "../sync";
 import { ExerciseHelp, prescriptionText } from "./exercises";
 import {
+  applySetChange,
   elapsedSeconds,
   formatDuration,
   parseRestOverride,
   prescribedRestLabel,
   remainingRest,
   restChoices,
-  restDurationForSet,
   suggestedRest,
 } from "@bent/fitness-contracts/timing";
 import { agentMovedFocus, plainName, useAgentCheck } from "./agent-hooks";
@@ -561,34 +561,18 @@ export function ExerciseList({
      * Saves a change to a set. A person's change saves the set's typed values
      * too. An agent's change leaves them on the device for the person.
      */
-    function act(
-      si: number,
-      set: SetEntry,
-      change: Partial<SetEntry>,
-      source?: string,
-    ) {
+    function act(si: number, change: Partial<SetEntry>, source?: string) {
       const agent = source === "agent";
       const saved = inputs.commit({
         keys: agent ? [] : setKeys(ei, si),
         dropInvalid: !agent && change.skipped === true,
         place: `${ei}:${si}`,
-        change: (current) => ({
-          ...current,
-          restUntil:
-            startRest && change.done && !set.done
-              ? Date.now() + restDurationForSet(p.rest, restOverride) * 1000
-              : current.restUntil,
-          exercises: current.exercises.map((item, i) =>
-            i !== ei
-              ? item
-              : {
-                  ...item,
-                  sets: item.sets.map((value, j) =>
-                    j === si ? { ...value, ...change } : value,
-                  ),
-                },
-          ),
-        }),
+        change: (current) =>
+          applySetChange(current, ei, si, change, {
+            startRest: Boolean(startRest),
+            now: Date.now(),
+            restSeconds: restOverride,
+          }),
       });
       if (agent && !saved)
         throw new Error(
@@ -752,7 +736,7 @@ export function ExerciseList({
                     }
                     checked={set.controlled}
                     onCheckedChange={(controlled, details) =>
-                      act(si, set, { controlled }, details.source)
+                      act(si, { controlled }, details.source)
                     }
                   />
                   <Toggle
@@ -760,7 +744,7 @@ export function ExerciseList({
                     aria-label={`${name} ${set.done ? "completed" : "complete"}`}
                     pressed={set.done}
                     onPressedChange={(done, details) =>
-                      act(si, set, { done, skipped: false }, details.source)
+                      act(si, { done, skipped: false }, details.source)
                     }
                   >
                     {set.done ? "✓ Done" : "Done"}
@@ -770,7 +754,7 @@ export function ExerciseList({
                     aria-label={`${name} ${set.skipped ? "skipped" : "skip"}`}
                     pressed={set.skipped}
                     onPressedChange={(skipped, details) =>
-                      act(si, set, { skipped, done: false }, details.source)
+                      act(si, { skipped, done: false }, details.source)
                     }
                   >
                     {set.skipped ? "Skipped" : "Skip"}

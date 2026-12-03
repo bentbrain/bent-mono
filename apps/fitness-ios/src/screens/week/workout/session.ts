@@ -1,6 +1,5 @@
 import type { Workout } from "@bent/fitness-contracts/domain";
-import { restDurationForSet } from "@bent/fitness-contracts/timing";
-export { parseRestOverride, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
+export { applySetChange, parseRestOverride, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
 
 /*
  * Session rules for the workout logger: set progress, the next set, rest
@@ -48,34 +47,6 @@ export function restDoneShowing(endedDeadline: number | null, restUntil: number 
 /** The announcement once a rest ends. */
 export function restAnnouncement(next: { name: string; index: number } | undefined) {
   return `Rest done.${next ? ` Next: ${next.name}, set ${next.index + 1}.` : " Every set is handled."}`;
-}
-
-/**
- * Applies a set action (Controlled, Done or Skip). Marking a set Done starts
- * the exercise's rest when the logger runs the rest timer.
- */
-export function applySetChange(
-  workout: Workout,
-  exerciseIndex: number,
-  setIndex: number,
-  change: Partial<SetEntry>,
-  options: { startRest: boolean; now: number; restSeconds?: number | null },
-): Workout {
-  const exercise = workout.exercises[exerciseIndex];
-  const set = exercise?.sets[setIndex];
-  const startsRest = options.startRest && change.done === true && set !== undefined && !set.done;
-  return {
-    ...workout,
-    restUntil:
-      startsRest && exercise
-        ? options.now + restDurationForSet(exercise.prescription.rest, options.restSeconds) * 1000
-        : workout.restUntil,
-    exercises: workout.exercises.map((item, i) =>
-      i !== exerciseIndex
-        ? item
-        : { ...item, sets: item.sets.map((value, j) => (j === setIndex ? { ...value, ...change } : value)) },
-    ),
-  };
 }
 
 /** The change that finishes a workout. */

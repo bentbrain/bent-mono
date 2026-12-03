@@ -1408,8 +1408,10 @@ async function saveWithin(
       const [activity] = await sql`
         SELECT 1 FROM ${t.records}
         WHERE owner_id=${owner} AND deleted=false
-          AND data->>'kind' IN ('workout','run')
-          AND data->>'date' = ANY(${days}::text[])
+          AND ((data->>'kind' IN ('workout','run')
+              AND data->>'date' = ANY(${days}::text[]))
+            OR (data->>'kind' = 'workoutCorrection'
+              AND data->'replacement'->>'date' = ANY(${days}::text[])))
         LIMIT 1`;
       if (activity)
         return {

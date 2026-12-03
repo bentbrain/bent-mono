@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createWorkout, defaultSettings } from "../src/domain";
 import {
+  applySetChange,
   elapsedSeconds,
   formatDuration,
   parseRestOverride,
@@ -67,5 +68,68 @@ describe("workout timing and rest rules", () => {
       expect(choices).toContain(value);
     expect(choices).not.toContain(105);
     expect(base.exercises[0]?.prescription.rest).toBe(75);
+  });
+});
+
+describe("marking a set Done", () => {
+  const workout = createWorkout(
+    settings,
+    settings.routines[0]!,
+    "2026-01-05",
+    false,
+    [],
+  );
+  const rest = workout.exercises[0]!.prescription.rest;
+
+  test("starts the exercise's rest once, from the saved workout", () => {
+    const done = applySetChange(
+      workout,
+      0,
+      0,
+      { done: true, skipped: false },
+      { startRest: true, now: 1000 },
+    );
+    expect(done.restUntil).toBe(1000 + rest * 1000);
+    expect(done.exercises[0]!.sets[0]!.done).toBe(true);
+    // The set is already done in the saved workout, as after another tab
+    // marked it, so its rest doesn't start again.
+    const again = applySetChange(
+      { ...done, restUntil: 5 },
+      0,
+      0,
+      { done: true },
+      { startRest: true, now: 9000 },
+    );
+    expect(again.restUntil).toBe(5);
+  });
+
+  test("uses the chosen rest length and leaves other actions alone", () => {
+    const chosen = applySetChange(
+      workout,
+      1,
+      0,
+      { done: true },
+      { startRest: true, now: 1000, restSeconds: 90 },
+    );
+    expect(chosen.restUntil).toBe(1000 + 90 * 1000);
+    expect(chosen.exercises[1]!.prescription.rest).toBe(
+      workout.exercises[1]!.prescription.rest,
+    );
+    for (const change of [{ controlled: true }, { skipped: true }]) {
+      expect(
+        applySetChange(workout, 0, 0, change, { startRest: true, now: 1000 })
+          .restUntil,
+      ).toBe(workout.restUntil);
+    }
+    // Corrections and history edits don't run the rest timer.
+    expect(
+      applySetChange(
+        workout,
+        0,
+        0,
+        { done: true },
+        { startRest: false, now: 1000 },
+      ).restUntil,
+    ).toBe(workout.restUntil);
   });
 });

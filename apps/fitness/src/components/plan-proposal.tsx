@@ -1013,7 +1013,7 @@ export function ProposalScreen() {
   );
   const acceptText =
     plan.routines || plan.schedule
-      ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}.`
+      ? `Accepting applies the changes above and resets future dated overrides for strength, easy runs and rest from ${formatDate(today)}, except on dates with added sessions.`
       : plan.additionalSessions && !plan.weeklyRuns && !plan.datedRuns
         ? "Accepting adds these sessions to your current plan."
         : "Accepting updates your run schedule.";

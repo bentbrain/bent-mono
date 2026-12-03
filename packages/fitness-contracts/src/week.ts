@@ -1,9 +1,11 @@
+import { z } from "zod";
 import {
   addDays,
   completedActivity,
   formatDate,
   formatShortDate,
   maximumExtraSessions,
+  multipleSessionsContract,
   plannedSession,
   regularSessionId,
   reorganiseDays,
@@ -22,6 +24,7 @@ import type {
   Entity,
   ExtraSession,
   RecordEntry,
+  Routine,
   ScheduledSession,
   Settings,
 } from "./domain";
@@ -167,6 +170,73 @@ export function workoutPlanResultId(
   return recordedWorkout(records, date, routineId)?.id;
 }
 
+/**
+ * The routine a workout plan page shows and whether it is an introduction
+ * session. A chosen session shows its own routine. Otherwise the page shows
+ * the requested routine, as the date plans it when it plans that routine,
+ * or the date's planned routine.
+ */
+export function planRoutine(
+  settings: Settings,
+  date: string,
+  routineId?: string,
+  sessionId?: string,
+): { routine: Routine; intro: boolean } | undefined {
+  if (!z.iso.date().safeParse(date).success) return undefined;
+  const planned = sessionId
+    ? plannedSession(settings, date, sessionId)
+    : scheduled(settings, date);
+  const routine = sessionId
+    ? planned?.type === "strength" &&
+      (!routineId || planned.routine?.id === routineId)
+      ? planned.routine
+      : undefined
+    : routineId
+      ? planned?.type === "strength" && planned.routine?.id === routineId
+        ? planned.routine
+        : settings.routines.find((item) => item.id === routineId)
+      : planned?.type === "strength"
+        ? planned.routine
+        : undefined;
+  return routine ? { routine, intro: planned?.intro ?? false } : undefined;
+}
+
+/**
+ * The planned session a workout started from the plan page for `date` links
+ * to, when it records `workoutDate`: the chosen session, or the date's
+ * regular session when it plans this routine. A workout recorded for
+ * another date, such as a future plan done today, or for a session that
+ * already has a result is unplanned. Older records contracts can store
+ * neither the regular session's link nor the unplanned mark.
+ */
+export function workoutSessionLink(
+  settings: Settings,
+  date: string,
+  workoutDate: string,
+  routineId: string,
+  sessionId: string | undefined,
+  records: RecordEntry[],
+  storedContract: number,
+) {
+  const multiple = storedContract >= multipleSessionsContract;
+  const recorded = workoutPlanResultId(
+    settings,
+    date,
+    routineId,
+    sessionId,
+    records,
+  );
+  if (recorded || workoutDate !== date)
+    return multiple ? unplannedWorkoutSessionId : undefined;
+  if (sessionId) return sessionId;
+  const regular = scheduled(settings, date);
+  return multiple &&
+    regular.type === "strength" &&
+    regular.routine?.id === routineId
+    ? regularSessionId
+    : undefined;
+}
+
 /** The recorded activity, including on days when the plan still needs doing. */
 export function recordedText(
   info: ReturnType<typeof dayInfo>,
@@ -211,15 +281,38 @@ export function planProgress({
 
 // Reorganising a week
 
+/**
+ * The day a workout or run was recorded or started on, including the day a
+ * workout correction moved a result to. The original record keeps the day
+ * it moved from.
+ */
+function activityDate(data: Entity) {
+  return data.kind === "workout" || data.kind === "run"
+    ? data.date
+    : data.kind === "workoutCorrection"
+      ? data.replacement?.date
+      : undefined;
+}
+
+/** The days with a recorded or started workout or run. */
+export function activityDates(records: readonly RecordEntry[]) {
+  return new Set(
+    records.flatMap(({ data }) => {
+      const date = activityDate(data);
+      return date ? [date] : [];
+    }),
+  );
+}
+
 /** Past days and days with a recorded or started session stay fixed. */
 export function lockedDay(day: string, today: string, records: RecordEntry[]) {
-  return (
-    day < today ||
-    records.some(
-      ({ data }) =>
-        (data.kind === "workout" || data.kind === "run") && data.date === day,
-    )
-  );
+  return day < today || records.some(({ data }) => activityDate(data) === day);
+}
+
+/** The days in `days` that stay fixed. */
+function lockedDays(days: string[], today: string, records: RecordEntry[]) {
+  const active = activityDates(records);
+  return days.map((day) => day < today || active.has(day));
 }
 
 /** The days in `days` that a move can change. */
@@ -228,7 +321,8 @@ export function movableDays(
   today: string,
   records: RecordEntry[],
 ) {
-  return days.filter((day) => !lockedDay(day, today, records));
+  const locked = lockedDays(days, today, records);
+  return days.filter((_, index) => !locked[index]);
 }
 
 /** A move needs two open days and a planned session among them. */
@@ -239,36 +333,40 @@ export function canReorganise(settings: Settings, movable: string[]) {
   );
 }
 
-/** Whether any day of the week has a date-specific plan. */
+/**
+ * Whether a day of the week without a recorded or started session has a
+ * date-specific plan.
+ */
 export function canResetWeek(
   settings: Settings,
   days: string[],
   records: RecordEntry[] = [],
 ) {
+  const active = activityDates(records);
   return days.some(
     (day) =>
-      settings.dayPlans?.[day] ||
-      settings.extraSessions?.[day]?.some(
-        ({ id }) => !extraSessionLocked(settings, day, records, id),
-      ),
+      !active.has(day) &&
+      (settings.dayPlans?.[day] || settings.extraSessions?.[day]?.length),
   );
 }
 
-/** The settings with this week's date-specific plans removed. */
+/**
+ * The settings with this week's date-specific plans removed. Days with a
+ * recorded or started session keep every session, so their results keep
+ * the plan they completed. Past days without one reset too, which keeps
+ * older weeks within the dated-plan limit.
+ */
 export function resetWeek(
   settings: Settings,
   days: string[],
   records: RecordEntry[] = [],
 ): Settings {
+  const active = activityDates(records);
+  const open = new Set(days.filter((day) => !active.has(day)));
   const extraSessions = Object.fromEntries(
-    Object.entries(settings.extraSessions ?? {}).flatMap(([day, sessions]) => {
-      const kept = days.includes(day)
-        ? sessions.filter(({ id }) =>
-            extraSessionLocked(settings, day, records, id),
-          )
-        : sessions;
-      return kept.length ? [[day, kept]] : [];
-    }),
+    Object.entries(settings.extraSessions ?? {}).filter(
+      ([day]) => !open.has(day),
+    ),
   );
   return {
     ...settings,
@@ -276,9 +374,7 @@ export function resetWeek(
       ? extraSessions
       : undefined,
     dayPlans: Object.fromEntries(
-      Object.entries(settings.dayPlans ?? {}).filter(
-        ([day]) => !days.includes(day),
-      ),
+      Object.entries(settings.dayPlans ?? {}).filter(([day]) => !open.has(day)),
     ),
   };
 }
@@ -317,9 +413,19 @@ function changedExtras(
   );
 }
 
-/** Which days would gain or lose sessions in a reorganisation. */
+/**
+ * Which days would gain or lose sessions in a reorganisation, or lose the
+ * dated plan their session follows.
+ */
 export function movedWeekDays(before: Settings, after: Settings) {
   if (regularSessionChange(before, after)) return [];
+  // Removing a dated plan changes that day's session, whatever else
+  // changes with it, such as making a dated run repeat every week.
+  const cleared = Object.keys(before.dayPlans ?? {}).filter(
+    (day) =>
+      !after.dayPlans?.[day] &&
+      !samePlan(scheduled(before, day), scheduled(after, day)),
+  );
   const {
     dayPlans: beforeDays,
     extraSessions: beforeExtras,
@@ -330,9 +436,10 @@ export function movedWeekDays(before: Settings, after: Settings) {
     extraSessions: afterExtras,
     ...afterSettings
   } = after;
-  if (!afterDays || !sameData(beforeSettings, afterSettings)) return [];
-  // Reset can remove overrides. A rearrangement sets the new dated plans.
-  const changed = Object.entries(afterDays).flatMap(([day, plan]) =>
+  if (!sameData(beforeSettings, afterSettings)) return cleared;
+  const dated = afterDays ?? {};
+  // A rearrangement sets the new dated plans.
+  const changed = Object.entries(dated).flatMap(([day, plan]) =>
     !sameData(beforeDays?.[day], plan) &&
     !samePlan(scheduled(before, day), scheduled(after, day))
       ? [day]
@@ -341,9 +448,9 @@ export function movedWeekDays(before: Settings, after: Settings) {
   // A reorganisation moves each day's whole list and writes an override
   // on both days. Reset clears those overrides while keeping recorded
   // sessions. IDs can recur on different dates, so match full lists.
-  const removed = changedExtras(beforeExtras, afterExtras, afterDays);
-  const added = changedExtras(afterExtras, beforeExtras, afterDays);
-  const changes = new Set(changed);
+  const removed = changedExtras(beforeExtras, afterExtras, dated);
+  const added = changedExtras(afterExtras, beforeExtras, dated);
+  const changes = new Set([...cleared, ...changed]);
   const additionsById = new Map<string, typeof added>();
   for (const [day, sessions] of added) {
     const first = sessions[0];
@@ -427,6 +534,7 @@ export function weekSlots(
   today: string,
   records: RecordEntry[],
 ): WeekSlot[] {
+  const locked = lockedDays(days, today, records);
   return days.map((day, index) => {
     const source = order[index] ?? day;
     return {
@@ -435,7 +543,7 @@ export function weekSlots(
       session:
         scheduledSessions(settings, source).map(sessionName).join(" + ") ||
         "Rest",
-      locked: lockedDay(day, today, records),
+      locked: locked[index] ?? true,
     };
   });
 }
@@ -535,9 +643,8 @@ export function planWeek(
   const wanted = days.map((day, index) =>
     keyOf(scheduledSessions(origin.settings, order[index] ?? day)),
   );
-  const open = days.flatMap((day, index) =>
-    lockedDay(day, today, records) ? [] : [index],
-  );
+  const locked = lockedDays(days, today, records);
+  const open = days.flatMap((_, index) => (locked[index] ? [] : [index]));
   const recorded = `${dayActivityChanged} Close this sheet and reopen it to see the current week.`;
   if (
     current.some((key, index) => !open.includes(index) && key !== wanted[index])

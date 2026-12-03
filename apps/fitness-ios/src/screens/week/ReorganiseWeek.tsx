@@ -111,7 +111,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
   function reset() {
     Alert.alert(
       "Reset this week?",
-      "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
+      "Reset this week to the repeating schedule? Days with a started or recorded session stay as they are.",
       [
         { text: "Cancel", style: "cancel" },
         {

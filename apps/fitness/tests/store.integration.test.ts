@@ -42,7 +42,8 @@ const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
   ownerD = "integration:" + crypto.randomUUID(),
-  ownerE = "integration:" + crypto.randomUUID();
+  ownerE = "integration:" + crypto.randomUUID(),
+  ownerF = "integration:" + crypto.randomUUID();
 
 test.skipIf(!configured)(
   "serialises changes to a planned session with the result it is linked to",
@@ -219,7 +220,7 @@ test.skipIf(!configured)(
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of [ownerA, ownerB, ownerC, ownerD, ownerE]) {
+  for (const owner of [ownerA, ownerB, ownerC, ownerD, ownerE, ownerF]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
@@ -232,8 +233,10 @@ test.skipIf(!configured)(
     const today = localDate("UTC");
     const first = today === mondayOf(today) ? today : addDays(today, -1);
     const second = addDays(first, 1);
+    // The repeating week rests, so the dated run is the day's only session.
     const settings: Settings = {
       ...defaultSettings(addDays(today, -28), "UTC"),
+      schedule: Array.from({ length: 7 }, () => "rest" as const),
       dayPlans: {
         [first]: { type: "run", routine: null },
         [second]: { type: "rest", routine: null },
@@ -262,8 +265,65 @@ test.skipIf(!configured)(
     expect((await write(ownerE, settingsId, 1, changedUnits)).status).toBe(
       "saved",
     );
-    const reset = { ...changedUnits, dayPlans: {} };
+    // Removing the dated plan from the day with the run would leave the run
+    // without the session it completed.
+    expect(
+      await write(ownerE, settingsId, 2, { ...changedUnits, dayPlans: {} }),
+    ).toMatchObject({
+      status: "conflict",
+      reason: "week_activity",
+      current: { id: settingsId, revision: 2, data: changedUnits },
+    });
+    const reset = resetWeek(
+      changedUnits,
+      [first, second],
+      await loadRecords(ownerE),
+    );
+    expect(reset.dayPlans).toEqual({
+      [first]: { type: "run", routine: null },
+    });
     expect((await write(ownerE, settingsId, 2, reset)).status).toBe("saved");
+  },
+);
+test.skipIf(!configured)(
+  "reset refuses a day that a workout correction moved a result to",
+  async () => {
+    const today = localDate("UTC");
+    const day = addDays(today, -1);
+    const recorded = addDays(today, -2);
+    const defaults = defaultSettings(addDays(today, -28), "UTC");
+    const routine = defaults.routines[0];
+    if (!routine) throw Error("Expected a routine");
+    const settings: Settings = {
+      ...defaults,
+      schedule: Array.from({ length: 7 }, () => "rest" as const),
+      dayPlans: { [day]: { type: "strength", routine } },
+    };
+    expect((await write(ownerF, settingsId, 0, settings)).status).toBe("saved");
+    const workoutId = crypto.randomUUID();
+    const workout = finished(recorded);
+    expect((await write(ownerF, workoutId, 0, workout)).status).toBe("saved");
+    // A reset made before the correction sees no activity on the day.
+    const reset = resetWeek(settings, [day], await loadRecords(ownerF));
+    expect(reset.dayPlans).toEqual({});
+    const moved = { ...workout, date: day };
+    expect(
+      (
+        await write(
+          ownerF,
+          crypto.randomUUID(),
+          0,
+          correction(workoutId, moved),
+        )
+      ).status,
+    ).toBe("saved");
+    expect(await write(ownerF, settingsId, 1, reset)).toMatchObject({
+      status: "conflict",
+      reason: "week_activity",
+    });
+    expect(
+      resetWeek(settings, [day], await loadRecords(ownerF)).dayPlans,
+    ).toEqual(settings.dayPlans);
   },
 );
 test.skipIf(!configured).each([
@@ -393,12 +453,18 @@ test.skipIf(!configured)(
         status: "conflict",
         reason: "week_activity",
       });
+      // Tuesday has the run, so only Monday resets.
       const reset = resetWeek(
         settings,
         [first, second],
         await loadRecords(ownerE),
       );
-      expect(reset.extraSessions).toEqual({ [second]: [extra] });
+      expect(reset.dayPlans).toEqual({
+        [second]: { type: "rest", routine: null },
+      });
+      expect(reset.extraSessions).toEqual({
+        [second]: settings.extraSessions?.[second] ?? [],
+      });
       expect(await write(ownerE, settingsId, 1, reset)).toMatchObject({
         status: "saved",
         record: { revision: 2, data: reset },

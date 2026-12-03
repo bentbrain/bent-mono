@@ -45,7 +45,7 @@ import {
   weekdays,
 } from "./running";
 import type { RunTimeline, StructuredRun } from "./running";
-import { sessionName } from "./week";
+import { activityDates, sessionName } from "./week";
 
 const label = z.string().trim().min(1).max(160);
 const proposedCustomExerciseSchema = customExerciseSchema.safeExtend({
@@ -481,13 +481,7 @@ export function reviewPlan(
     });
   // Planning-only connections can propose dates without learning which ones
   // already have activity. The owner's review and acceptance check those dates.
-  const occupied = new Set(
-    checkActivity
-      ? records.flatMap(({ data }) =>
-          data.kind === "workout" || data.kind === "run" ? [data.date] : [],
-        )
-      : [],
-  );
+  const occupied = checkActivity ? activityDates(records) : new Set<string>();
   const dated = Object.entries(plan.datedRuns ?? {});
   for (const [date] of dated) {
     if (date < today || occupied.has(date))
@@ -518,6 +512,10 @@ export function reviewPlan(
       });
   }
   if (errors.length) return { ok: false, errors, warnings: [] };
+  // A new repeating week replaces moved days from today on. A date with
+  // added sessions keeps its whole session list, since the person chose
+  // those sessions for that date: its regular slot can hold an added
+  // session or mark a removed one.
   const datedPlans = {
     ...Object.fromEntries(
       Object.entries(current.dayPlans ?? {}).filter(
@@ -525,7 +523,8 @@ export function reviewPlan(
           keepRepeating ||
           date < today ||
           day.run !== undefined ||
-          occupied.has(date),
+          occupied.has(date) ||
+          Boolean(current.extraSessions?.[date]?.length),
       ),
     ),
     ...Object.fromEntries(

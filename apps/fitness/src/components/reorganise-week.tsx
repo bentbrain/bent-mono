@@ -110,7 +110,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         question={{
           title: "Reset this week?",
           description:
-            "Reset this week to the repeating schedule? Recorded workouts and runs will stay unchanged.",
+            "Reset this week to the repeating schedule? Days with a started or recorded session stay as they are.",
           confirm: "Reset week",
         }}
         // Names the week, so an approval for one week can't reset another,
