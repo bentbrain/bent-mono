@@ -24,6 +24,7 @@ export function WeekScreen() {
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
   const unmatched = unmatchedRecordedText(info, date, today);
+  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   const [refreshing, setRefreshing] = useState(false);
   return (
     <TabScreen
@@ -66,13 +67,7 @@ export function WeekScreen() {
             workout={workout}
           />
         ))}
-        {unmatched ? (
-          <RecordedPanel
-            day={date}
-            text={unmatched}
-            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
-          />
-        ) : null}
+        {unmatched && unmatchedId ? <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} /> : null}
       </Stack>
       <WeekTotals monday={monday} />
     </TabScreen>

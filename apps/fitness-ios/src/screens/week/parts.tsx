@@ -31,10 +31,10 @@ export function ExerciseHelp({ id, prescription }: { id: string; prescription?: 
 
 /**
  * Results recorded on the day that no session card shows, such as an Apple
- * Health run on a strength day. View results opens the one result, or the
- * day when there are several.
+ * Health run on a strength day. View results opens History at the first of
+ * them, beside the day's other results.
  */
-export function RecordedPanel({ day, text, resultIds }: { day: string; text: string; resultIds: string[] }) {
+export function RecordedPanel({ day, text, resultId }: { day: string; text: string; resultId: string }) {
   const navigation = useWeekNavigation();
   const { setDate } = useAccount();
   return (
@@ -50,7 +50,7 @@ export function RecordedPanel({ day, text, resultIds }: { day: string; text: str
           setDate(day);
           navigation.navigate("ProgressTab", {
             screen: "History",
-            params: historyResultParams(resultIds.length === 1 ? resultIds[0] : undefined),
+            params: historyResultParams(resultId),
             initial: false,
           });
         }}

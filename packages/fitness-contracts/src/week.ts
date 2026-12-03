@@ -266,18 +266,6 @@ export function workoutSessionLink(
     : undefined;
 }
 
-/**
- * Whether the day has more than one result to describe apart: several
- * sessions, or one session beside an unplanned run.
- */
-function severalResults(info: ReturnType<typeof dayInfo>) {
-  return (
-    info.sessions.length > 1 ||
-    (info.sessions.length === 1 &&
-      Boolean(info.done?.sessions?.some(({ unplanned }) => unplanned)))
-  );
-}
-
 function recordedLine(
   strength: boolean | undefined,
   run: boolean | undefined,
@@ -294,26 +282,12 @@ function recordedLine(
 }
 
 /**
- * The recorded activity, including on days when the plan still needs doing.
- * On a date with several results, each session's card shows its own and
- * `unmatchedRecordedText` names the rest.
- */
-export function recordedText(
-  info: ReturnType<typeof dayInfo>,
-  day: string,
-  today: string,
-) {
-  if (severalResults(info)) return null;
-  return recordedLine(info.done?.strength, info.done?.run, day, today);
-}
-
-/**
- * Results recorded on a date with several results that no planned session
- * matched, such as an Apple Health run on a strength day or an extra
- * unplanned workout.
+ * Results recorded on a date with planned sessions that no session matched,
+ * such as an Apple Health run on a strength day or an extra unplanned
+ * workout. A rest day has no sessions to match, so its card names them all.
  */
 export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
-  if (!severalResults(info)) return [];
+  if (!info.sessions.length) return [];
   const matched = new Set(info.sessions.map(({ resultId }) => resultId));
   return (info.done?.sessions ?? []).filter(
     ({ recordId }) => !matched.has(recordId),
@@ -321,8 +295,22 @@ export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
 }
 
 /**
- * The line for results no session matched, shown on its own beside the
- * day's session cards, with a link to the result or, for several, the day.
+ * The recorded activity on the day's card: everything on a rest day, or
+ * the one session's result when nothing else was recorded. Other results
+ * appear apart from the cards, through `unmatchedRecordedText`.
+ */
+export function recordedText(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  today: string,
+) {
+  if (info.sessions.length > 1 || unmatchedResults(info).length) return null;
+  return recordedLine(info.done?.strength, info.done?.run, day, today);
+}
+
+/**
+ * The line for results no session matched, shown on its own after the
+ * day's session cards.
  */
 export function unmatchedRecordedText(
   info: ReturnType<typeof dayInfo>,

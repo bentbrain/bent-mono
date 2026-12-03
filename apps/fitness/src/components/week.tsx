@@ -66,6 +66,7 @@ export function WeekScreen() {
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
   const unmatched = unmatchedRecordedText(info, date, today);
+  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   return (
     <section className="week-screen" data-feedback-private data-feedback-redact>
       <header className="page-head">
@@ -117,12 +118,8 @@ export function WeekScreen() {
             workout={workout}
           />
         ))}
-        {unmatched && (
-          <RecordedPanel
-            day={date}
-            text={unmatched}
-            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
-          />
+        {unmatched && unmatchedId && (
+          <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} />
         )}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
@@ -269,17 +266,17 @@ function ResumePanel({ record }: { record: RecordEntry }) {
 
 /**
  * Results recorded on the day that no session card shows, such as an Apple
- * Health run on a strength day. View results opens the one result, or the
- * day when there are several.
+ * Health run on a strength day. View results opens History at the first of
+ * them, beside the day's other results.
  */
 function RecordedPanel({
   day,
   text,
-  resultIds,
+  resultId,
 }: {
   day: string;
   text: string;
-  resultIds: string[];
+  resultId: string;
 }) {
   const { today } = useAccount();
   return (
@@ -292,9 +289,7 @@ function RecordedPanel({
             <Link
               to="/history"
               search={dateSearch(day, today)}
-              hash={
-                resultIds.length === 1 ? `result-${resultIds[0]}` : undefined
-              }
+              hash={`result-${resultId}`}
             />
           }
         >

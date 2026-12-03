@@ -718,7 +718,7 @@ describe("daily plan status", () => {
     expect(rest).toMatchObject({ status: "Rest day", state: "rest" });
   });
 
-  test("recordedText names what was recorded", () => {
+  test("a one-session day names results the session did not match apart from its card", () => {
     const records = [
       record(finishedWorkout("2026-11-23")),
       record(run("2026-11-23")),
@@ -729,8 +729,9 @@ describe("daily plan status", () => {
       "2026-11-23",
       "2026-11-24",
     );
-    expect(recordedText(info, "2026-11-23", "2026-11-24")).toBe(
-      "Strength and run recorded on Mon 23 Nov 2026.",
+    expect(recordedText(info, "2026-11-23", "2026-11-24")).toBeNull();
+    expect(unmatchedRecordedText(info, "2026-11-23", "2026-11-24")).toBe(
+      "Run recorded on Mon 23 Nov 2026.",
     );
     const runOnly = dayInfo(
       settings,
@@ -824,6 +825,25 @@ describe("daily plan status", () => {
     ]);
   });
 
+  test("a rest day names everything recorded on its card", () => {
+    const sunday = "2026-11-29";
+    const info = dayInfo(
+      settings,
+      completedActivity([
+        record(finishedWorkout(sunday)),
+        record({ ...run(sunday), unplanned: true }),
+      ]),
+      sunday,
+      sunday,
+    );
+    expect(info.sessions).toEqual([]);
+    expect(recordedText(info, sunday, sunday)).toBe(
+      "Strength and run recorded today.",
+    );
+    expect(unmatchedResults(info)).toEqual([]);
+    expect(unmatchedRecordedText(info, sunday, sunday)).toBeNull();
+  });
+
   test("an Apple Health run leaves Strength B planned until the workout is finished", () => {
     const today = "2026-11-25";
     const syncedRun = record({ ...run(today), notes: "Apple Health" });
@@ -834,7 +854,10 @@ describe("daily plan status", () => {
       state: "planned",
       status: "Planned",
     });
-    expect(recordedText(planned, today, today)).toBe("Run recorded today.");
+    expect(recordedText(planned, today, today)).toBeNull();
+    expect(unmatchedRecordedText(planned, today, today)).toBe(
+      "Run recorded today.",
+    );
     expect(dayInfo(settings, activity, today, "2026-11-26")).toMatchObject({
       state: "missed",
       status: "Not recorded",
@@ -852,9 +875,13 @@ describe("daily plan status", () => {
       today,
     );
     expect(done).toMatchObject({ state: "done", status: "Done" });
-    expect(recordedText(done, today, today)).toBe(
-      "Strength and run recorded today.",
+    expect(recordedText(done, today, today)).toBeNull();
+    expect(unmatchedRecordedText(done, today, today)).toBe(
+      "Run recorded today.",
     );
+    expect(unmatchedResults(done).map(({ recordId }) => recordId)).toEqual([
+      syncedRun.id,
+    ]);
   });
 
   test("a strength workout leaves a scheduled run planned", () => {
@@ -866,7 +893,8 @@ describe("daily plan status", () => {
       state: "planned",
       status: "Planned",
     });
-    expect(recordedText(info, today, today)).toBe(
+    expect(recordedText(info, today, today)).toBeNull();
+    expect(unmatchedRecordedText(info, today, today)).toBe(
       "Strength workout recorded today.",
     );
     expect(
