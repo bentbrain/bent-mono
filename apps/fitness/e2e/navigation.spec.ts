@@ -22,6 +22,7 @@ import {
   mondayOf,
   localDate,
   scheduled,
+  scheduledSessions,
   recordSchema,
   settingsId,
   settingsSchema,
@@ -790,9 +791,15 @@ test("week days link to each day, and future plans start today", async ({
   await expect(
     page.getByRole("link", { name: "Resume workout", exact: true }),
   ).toBeVisible();
+  // The workout is unplanned, so today's own strength sessions stay
+  // planned and keep their plan links. Today varies with the run date.
+  const today = localDate(settings.timezone);
   await expect(
     page.getByRole("link", { name: "View workout plan", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(
+    scheduledSessions(settings, today).filter(({ type }) => type === "strength")
+      .length,
+  );
 });
 
 test("typed set values save when leaving the set, invalid text stays, sets can be skipped and rest end is announced", async ({
