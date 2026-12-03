@@ -25,9 +25,9 @@ import {
   regularSchema,
   roundedTargetRemaining,
   runSchema,
-  plannedSession,
   scheduled,
   scheduledSessions,
+  scheduledSessionsFromStart,
   sessionResults,
   sameData,
   settingsId,
@@ -1433,7 +1433,7 @@ export function logWeight(
   });
 }
 
-export function logRun(
+export async function logRun(
   owner: string,
   access: AgentConnection,
   input: {
@@ -1445,40 +1445,63 @@ export function logRun(
     planSessionId?: string;
   },
 ) {
-  return once(owner, access, "log_run", input, async (change) => {
-    if (input.planSessionId && !access.read)
-      throw new AgentError("Read access is required to link a planned run.");
-    const a =
-      !input.date || input.planSessionId
-        ? account(await change.records())
-        : null;
-    const date = input.date ?? a?.today;
-    const session =
-      input.planSessionId && date && a?.settings
-        ? plannedSession(a.settings, date, input.planSessionId)
-        : null;
-    if (input.planSessionId && session?.type !== "run")
-      throw new AgentError("Choose a scheduled run on that date.");
-    const data = parsed(runSchema, {
-      kind: "run",
-      date,
-      minutes: input.minutes,
-      distanceKm: input.distanceKm,
-      notes: input.notes ?? "",
-      ...(input.planSessionId ? { planSessionId: input.planSessionId } : {}),
-    });
-    const saved = await change.save(created(data));
-    const result = {
-      date,
-      run: saved ? { id: saved.id, revision: saved.revision, ...data } : null,
-    };
-    const pace = session ? paceComparison(data, session.run) : null;
-    return {
-      full: { ...result, ...(pace ? { pace } : {}) },
-      receipt: result,
-      undoEntries: saved ? [{ id: saved.id, revision: saved.revision }] : [],
-    };
-  });
+  const outcome = await once(
+    owner,
+    access,
+    "log_run",
+    input,
+    async (change) => {
+      if (input.planSessionId && !access.read)
+        throw new AgentError("Read access is required to link a planned run.");
+      const a =
+        !input.date || input.planSessionId
+          ? account(await change.records())
+          : null;
+      const date = input.date ?? a?.today;
+      const plans =
+        input.planSessionId && date && a?.settings
+          ? scheduledSessionsFromStart(a.settings, date)
+          : [];
+      const session = plans.find(
+        ({ id }) => (id ?? regularSessionId) === input.planSessionId,
+      );
+      if (input.planSessionId && session?.type !== "run")
+        throw new AgentError("Choose a scheduled run on that date.");
+      if (
+        session &&
+        a &&
+        date &&
+        sessionResults(plans, completedActivity(a.records).get(date)).has(
+          session.id,
+        )
+      )
+        throw new AgentError(
+          "This planned session already has a result. Read the schedule again.",
+        );
+      const data = parsed(runSchema, {
+        kind: "run",
+        date,
+        minutes: input.minutes,
+        distanceKm: input.distanceKm,
+        notes: input.notes ?? "",
+        ...(input.planSessionId ? { planSessionId: input.planSessionId } : {}),
+      });
+      const saved = await change.save(created(data));
+      const result = {
+        date,
+        run: saved ? { id: saved.id, revision: saved.revision, ...data } : null,
+      };
+      const pace =
+        session && access.plan ? paceComparison(data, session.run) : null;
+      return {
+        full: { ...result, ...(pace ? { pace } : {}) },
+        receipt: result,
+        undoEntries: saved ? [{ id: saved.id, revision: saved.revision }] : [],
+      };
+    },
+  );
+  const { pace, ...receipt } = outcome;
+  return access.plan || pace === undefined ? outcome : receipt;
 }
 
 function paceComparison(
@@ -1501,9 +1524,9 @@ function paceComparison(
     actualSecondsPerKm,
     target,
     comparison:
-      actual < target.fast
+      actualSecondsPerKm < target.fast
         ? "too-fast"
-        : actual > target.slow
+        : actualSecondsPerKm > target.slow
           ? "too-slow"
           : "in-range",
   };
@@ -1518,7 +1541,7 @@ export async function reviewRuns(owner: string, input: { date?: string }) {
   const runs = Array.from({ length: 7 }, (_, offset) => {
     const day = addDays(monday, offset);
     if (!settings) return [];
-    const plans = scheduledSessions(settings, day);
+    const plans = scheduledSessionsFromStart(settings, day);
     const matches = sessionResults(plans, activity.get(day));
     return plans.flatMap((plan) => {
       const id = matches.get(plan.id);
@@ -1576,7 +1599,10 @@ export function addSavedMeals(
         (m) =>
           sameMeal(m, data) &&
           (data.servingGrams === undefined ||
-            m.servingGrams === data.servingGrams),
+            m.servingGrams === data.servingGrams) &&
+          (data.nutrition === undefined ||
+            (m.nutrition?.source === data.nutrition.source &&
+              m.nutrition.confidence === data.nutrition.confidence)),
       );
       if (match) {
         alreadySaved.push(match);
@@ -1619,6 +1645,12 @@ export function updateSavedMeal(
     if (input.servingGrams === null) delete next.servingGrams;
     else if (input.servingGrams !== undefined)
       next.servingGrams = input.servingGrams;
+    if (
+      !input.nutrition &&
+      record.data.servingGrams !== undefined &&
+      record.data.servingGrams !== next.servingGrams
+    )
+      delete next.nutrition;
     const data = parsed(regularSchema, next);
     const saved = await change.save(changed(record, input.revision, data));
     return {

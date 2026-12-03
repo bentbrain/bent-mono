@@ -237,7 +237,7 @@ export function instructions(access: AgentAccess) {
         ? "When the user describes what they ate, use fitness_get_day with sections [food] to check what is logged and which nutrients they track. Use saved meal IDs for known meals and estimate nutrition for the rest. Call fitness_add_meals once with every item, then report the entries and the day's totals."
         : "When the user describes what they ate, estimate calories and protein for each item, and grams of carbs, fat or fibre when the user tracks them, call fitness_add_meals once with every item, then tell them what you logged.",
       access.read
-        ? "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. A meal already saved with the same name, calories, protein and nutrients is not saved again."
+        ? "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. Match the saved amount and include any known serving weight and nutrition source."
         : "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. This connection cannot see saved meals, so each call saves every distinct meal it lists. Save each meal once.",
       access.read
         ? "Before editing or removing a meal, use fitness_search_meals to find its ID and revision. For runs and weigh-ins, request the relevant section of fitness_get_day. Do not add a meal that is already logged for that day unless the user ate it again."
@@ -461,12 +461,15 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       },
       (input) => run(() => getWeeklyTraining(owner, input)),
     );
+  }
+
+  if (access.read && access.plan) {
     server.registerTool(
       "fitness_review_runs",
       {
         title: "Review weekly runs",
         description:
-          "Compares matched runs against a single pace target and flags easy runs above target pace.",
+          "Compares matched runs with their pace targets and flags easy runs that were too fast.",
         inputSchema: { date: date.optional() },
         annotations: read,
       },

@@ -50,7 +50,7 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 
 - Use `fitness_get_day` with `view: "food-summary"` for meal names, intake and remaining targets. If protein is still due, the summary includes how many grams remain.
 - Use `fitness_get_trends` for 2 to 4 seven-day periods ending on `to` or today. Intake averages use days with meals. Weight averages use recorded weigh-ins. Training includes completed strength sets, run distance and run duration.
-- Use `fitness_get_weekly_training` for planned and completed counts for the week containing `date`. Use `fitness_review_runs` to compare matched runs with their current pace targets. A run needs a recorded distance and the same target pace range on every step for a comparison. The review counts faster runs whose planned names start with "Easy".
+- Use `fitness_get_weekly_training` for planned and completed counts for the week containing `date`. With read and plan access, use `fitness_review_runs` to compare matched runs with their current pace targets. Plan access also includes pace comparisons in linked run receipts. A run needs a recorded distance and the same target pace range on every step for a comparison. The review counts faster runs whose planned names start with "Easy".
 
 Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
 
@@ -79,7 +79,7 @@ With read and write access, call `fitness_search_meals` with `source: "saved"` t
 
 Fitness copies the saved name and scales calories, protein and all recorded nutrients. The grams in the saved serving come from the caller. You can mix saved meals and meals with manually entered nutrition in the same call.
 
-When `fitness_help` reports `mealDetailsSaved: true`, a saved meal can carry `servingGrams`. Pass `grams: 140` with its saved ID to log 140 g using the saved serving weight. Use `nutrition` to record a `source` of `label`, `database` or `estimate`, with optional `low`, `medium` or `high` confidence. Copies preserve the source. An edit to the nutrition clears its source unless the edit supplies a new one.
+When `fitness_help` reports `mealDetailsSaved: true`, a saved meal can carry `servingGrams`. Pass `grams: 140` with its saved ID to log 140 g using the saved serving weight. Use `nutrition` to record a `source` of `label`, `database` or `estimate`, with optional `low`, `medium` or `high` confidence. Copies preserve the source. An edit to the nutrition or an existing serving weight clears the source unless the edit supplies a new one. Saved meals can have separate entries for different serving weights or nutrition sources.
 
 Use `match: "similar"` when searching saved meals to match words in a different order and allow small typos. Choose the intended match before logging its ID. To repeat a logged meal, such as yesterday's breakfast, pass its `loggedMealId` and optional `revision` to `fitness_add_meals`. When a meal reaches three distinct logged days with the same name and nutrition, the receipt can suggest saving it.
 

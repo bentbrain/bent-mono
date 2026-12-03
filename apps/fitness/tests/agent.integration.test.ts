@@ -796,7 +796,6 @@ test.skipIf(!configured)(
       "fitness_help",
       "fitness_list_saved_meals",
       "fitness_list_schedule",
-      "fitness_review_runs",
       "fitness_search_meals",
       "fitness_search_workouts",
     ]);
@@ -2041,8 +2040,12 @@ test.skipIf(!configured)(
 test.skipIf(!configured)(
   "planned run receipts and weekly pace comparisons use the linked session",
   async () => {
-    const date = addDays(today, -14);
+    const date = mondayOf(addDays(today, -14));
     const target = { fast: 360, slow: 420 };
+    const beforeStart = addDays(date, -7);
+    const duplicateDay = addDays(date, 1);
+    const fastBoundaryDay = addDays(date, 2);
+    const slowBoundaryDay = addDays(date, 3);
     const fresh = await loadRecords(summariesOwner);
     const current = fresh.find(({ id }) => id === settingsId);
     const stored =
@@ -2051,47 +2054,143 @@ test.skipIf(!configured)(
         : defaultSettings(date, timezone);
     await storeContractForTests(7);
     try {
+      const plan = {
+        type: "run" as const,
+        routine: null,
+        run: {
+          name: "Easy endurance",
+          steps: [
+            {
+              name: "Easy",
+              metric: "time" as const,
+              target: 600,
+              pace: target,
+            },
+          ],
+        },
+      };
       await saveRecord(summariesOwner, {
         operationId: key(),
         id: settingsId,
         revision: current?.revision ?? 0,
         data: {
           ...stored,
-          dayPlans: {
-            [date]: {
-              type: "run",
-              routine: null,
-              run: {
-                name: "Easy endurance",
-                steps: [
-                  { name: "Easy", metric: "time", target: 600, pace: target },
-                ],
-              },
-            },
-          },
+          startDate: date,
+          dayPlans: Object.fromEntries(
+            [
+              date,
+              beforeStart,
+              duplicateDay,
+              fastBoundaryDay,
+              slowBoundaryDay,
+            ].map((day) => [day, plan]),
+          ),
         },
       });
-      const { call } = await connect(summariesOwner);
-      const logged = await call(
-        "fitness_log_run",
-        {
-          requestId: key(),
-          planSessionId: regularSessionId,
-          date,
-          minutes: 25,
-          distanceKm: 5,
-        },
-        anything,
-      );
+      const { call, failure } = await connect(summariesOwner, {
+        ...full,
+        plan: true,
+      });
+      const limited = await connect(summariesOwner, { ...full, plan: false });
+      expect(await limited.tools()).not.toContain("fitness_review_runs");
+      const input = {
+        planSessionId: regularSessionId,
+        date,
+        minutes: 25,
+        distanceKm: 5,
+      };
+      const request = { requestId: key(), ...input };
+      const logged = await call("fitness_log_run", request, anything);
       const pace = { actualSecondsPerKm: 300, target, comparison: "too-fast" };
       expect(logged).toMatchObject({
         pace,
         run: { planSessionId: regularSessionId },
       });
-      const review = await call("fitness_review_runs", { date }, anything);
-      expect(review).toMatchObject({
-        easyRunsTooFast: 1,
-        runs: [{ date, name: "Easy endurance", pace }],
+      expect(
+        await limited.call("fitness_log_run", request, anything),
+      ).not.toHaveProperty("pace");
+
+      const untagged = {
+        requestId: key(),
+        date: duplicateDay,
+        minutes: 32,
+        distanceKm: 5,
+      };
+      await call("fitness_log_run", untagged, anything);
+      expect(
+        await failure("fitness_log_run", {
+          ...input,
+          requestId: key(),
+          date: duplicateDay,
+        }),
+      ).toContain("already has a result");
+      expect(
+        await failure("fitness_log_run", {
+          ...input,
+          requestId: key(),
+          date: beforeStart,
+        }),
+      ).toContain("scheduled run");
+      await call(
+        "fitness_log_run",
+        { ...untagged, requestId: key(), date: beforeStart },
+        anything,
+      );
+      expect(
+        await call("fitness_review_runs", { date: beforeStart }, anything),
+      ).toMatchObject({
+        runs: [],
+        easyRunsTooFast: 0,
+      });
+
+      const lower = await call(
+        "fitness_log_run",
+        {
+          ...input,
+          requestId: key(),
+          date: fastBoundaryDay,
+          minutes: 6.06,
+          distanceKm: 1.01,
+        },
+        anything,
+      );
+      expect(lower.pace).toEqual({
+        actualSecondsPerKm: 360,
+        target,
+        comparison: "in-range",
+      });
+
+      const limitedRequest = {
+        ...input,
+        requestId: key(),
+        date: slowBoundaryDay,
+        minutes: 7.07,
+        distanceKm: 1.01,
+      };
+      const limitedLog = await limited.call(
+        "fitness_log_run",
+        limitedRequest,
+        anything,
+      );
+      expect(limitedLog).not.toHaveProperty("pace");
+      expect(limitedLog.run).toMatchObject({ planSessionId: regularSessionId });
+      const upper = await call(
+        "fitness_review_runs",
+        { date: slowBoundaryDay },
+        z.object({ runs: z.array(anything) }),
+      );
+      expect(
+        upper.runs.find((run) => run.date === slowBoundaryDay)?.pace,
+      ).toEqual({ actualSecondsPerKm: 420, target, comparison: "in-range" });
+      const review = await call(
+        "fitness_review_runs",
+        { date },
+        z.object({ runs: z.array(anything), easyRunsTooFast: z.number() }),
+      );
+      expect(review.easyRunsTooFast).toBe(1);
+      expect(review.runs.find((run) => run.date === date)).toMatchObject({
+        name: "Easy endurance",
+        pace,
       });
     } finally {
       await storeContractForTests(4);
@@ -2242,6 +2341,59 @@ test.skipIf(!configured)(
       ).toMatchObject({
         meals: [{ id: saved.id, servingGrams: 130, nutrition }],
       });
+
+      const cereal = {
+        name: "Muesli",
+        calories: 350,
+        protein: 19,
+        servingGrams: 100,
+      };
+      const original = await call(
+        "fitness_add_saved_meals",
+        { requestId: key(), savedMeals: [cereal] },
+        savedAdded,
+      );
+      const labelled = { ...cereal, nutrition };
+      const labelledResult = await call(
+        "fitness_add_saved_meals",
+        { requestId: key(), savedMeals: [labelled] },
+        savedAdded,
+      );
+      expect(labelledResult.added).toHaveLength(1);
+      expect(labelledResult.added[0]?.id).not.toEqual(original.added[0]?.id);
+      expect(
+        await call(
+          "fitness_add_saved_meals",
+          { requestId: key(), savedMeals: [labelled] },
+          anything,
+        ),
+      ).toMatchObject({
+        added: [],
+        alreadySaved: [{ id: labelledResult.added[0]?.id, nutrition }],
+      });
+      const resized = await call(
+        "fitness_update_saved_meal",
+        {
+          requestId: key(),
+          id: saved.id,
+          revision: saved.revision,
+          servingGrams: 260,
+        },
+        z.object({ updated: anything }),
+      );
+      expect(resized.updated).toMatchObject({ servingGrams: 260 });
+      expect(resized.updated).not.toHaveProperty("nutrition");
+      const scaled = await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ savedMealId: saved.id, grams: 100 }],
+        },
+        z.object({ added: z.array(anything) }),
+      );
+      expect(scaled.added[0]).toMatchObject({ calories: 50, protein: 5 });
+      expect(scaled.added[0]).not.toHaveProperty("nutrition");
     } finally {
       await storeContractForTests(4);
     }

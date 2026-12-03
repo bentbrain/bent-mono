@@ -846,6 +846,13 @@ export function scheduledSessions(
   return base.type === "rest" ? extra : [base, ...extra];
 }
 
+/** The repeating plan counts from its start date; an added session counts on its own date. */
+export function scheduledSessionsFromStart(settings: Settings, date: string) {
+  return scheduledSessions(settings, date).filter(
+    ({ id }) => date >= settings.startDate || id,
+  );
+}
+
 export function plannedSession(settings: Settings, date: string, id: string) {
   return scheduledSessions(settings, date).find(
     (plan) => (plan.id ?? regularSessionId) === id,
