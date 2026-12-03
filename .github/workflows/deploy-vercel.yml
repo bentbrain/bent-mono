@@ -131,20 +131,39 @@ jobs:
       FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
       RECONCILED_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.reconciled_run || '' }}
     steps:
+      # A job can wait in the deploy queue while a newer commit merges. It then
+      # leaves the release to the newer commit's run instead of failing.
+      - name: Check whether release commit is still current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha="$(gh api repos/bentbrain/bent-mono/git/ref/heads/main --jq .object.sha)"
+          if [ "$main_sha" != "$RELEASE_SHA" ]; then
+            echo "::notice title=Superseded release::$RELEASE_SHA is no longer current main ($main_sha); the newer commit's run releases $DEPLOY_APP."
+            echo "is_current_main=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_current_main=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: steps.current.outputs.is_current_main == 'true'
         with:
           ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: steps.current.outputs.is_current_main == 'true'
         with:
           node-version: 24.18.0
       - name: Recheck exact-head release qualification before using Vercel credentials
+        if: steps.current.outputs.is_current_main == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
       - name: Release affected application
         id: release
+        if: steps.current.outputs.is_current_main == 'true'
         timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}

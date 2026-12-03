@@ -30,6 +30,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const REPOSITORY = "bentbrain/bent-mono";
 export const DEPLOY_WORKFLOW_FILE = "deploy-vercel.yml";
 export const STAGE_STEP_NAME = "Stage candidate deployment";
+export const CURRENT_MAIN_STEP_NAME =
+  "Check whether release commit is still current main";
 export const RELEASE_STEP_NAME = "Release affected application";
 export const RETRY_SAFE_STEP_NAME = "Confirm release can retry safely";
 export const STAGE_NO_MUTATION_STEP_NAME = "Confirm no stage mutation was sent";
@@ -37,7 +39,13 @@ export const PROMOTE_STEP_NAME = "Promote qualified deployment";
 export const PROMOTE_NO_MUTATION_STEP_NAME =
   "Confirm no promote mutation was sent";
 export const QUALIFY_JOB_NAME = "Qualify main release";
-const WORKFLOW_RUN_LIMIT = 1_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// GitHub re-runs a workflow run only within 30 days of its first attempt, and
+// cancels any run (attempt) after 35 days, waiting time included. So nothing in
+// a run happens later than 65 days after it was created; one day is margin.
+// https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs
+// https://docs.github.com/en/actions/reference/limits
+export const RUN_ACTIVITY_WINDOW_MS = 66 * DAY_MS;
 const SHA = /^[a-f0-9]{40}$/;
 const TEAM_ID = /^team_[A-Za-z0-9-]+$/;
 const PROJECT_ID = /^prj_[A-Za-z0-9-]+$/;
@@ -882,6 +890,19 @@ function stepConfirmedNoMutation(job, stepName) {
   );
 }
 
+function releaseStep(job) {
+  if (!Array.isArray(job?.steps)) return null;
+  const matches = job.steps.filter((step) => step?.name === RELEASE_STEP_NAME);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// Only a job whose release step ran to completion checked live production, so
+// only that job settles earlier attempts. A superseded job skips the step.
+function releaseStepSucceeded(job) {
+  const step = releaseStep(job);
+  return step?.status === "completed" && step.conclusion === "success";
+}
+
 function isNonMutatingJobFailure(job) {
   if (!Array.isArray(job?.steps) || job.steps.length === 0) return false;
   const releaseSteps = job.steps.filter(
@@ -919,6 +940,172 @@ function isNonMutatingJobFailure(job) {
   return stageSafe && promoteSafe;
 }
 
+function normalizeWorkflowRuns(workflowRuns, runId) {
+  const normalizedRuns = [];
+  for (const run of workflowRuns) {
+    const itemId = parsePositiveInt(run?.id);
+    const itemAttempt = parsePositiveInt(run?.run_attempt);
+    if (!itemId || !itemAttempt) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        "Malformed run metadata in Deploy Vercel workflow history.",
+      );
+    }
+    if (runId !== null && itemId === runId) continue;
+    // The listing is unfiltered. Only canonical main runs can reach the
+    // vercel-production environment, so only they count, either way.
+    if (
+      run.head_branch !== "main" ||
+      run.path !== `.github/workflows/${DEPLOY_WORKFLOW_FILE}` ||
+      run.repository?.full_name !== REPOSITORY ||
+      run.head_repository?.full_name !== REPOSITORY
+    ) {
+      continue;
+    }
+    // A single-attempt workflow run that is skipped or still unstarted
+    // (queued/waiting/pending) never executed any job and cannot have mutated Vercel.
+    if (
+      itemAttempt === 1 &&
+      ((run.status === "completed" && run.conclusion === "skipped") ||
+        QUEUED_JOB_STATUSES.has(run.status))
+    ) {
+      continue;
+    }
+    normalizedRuns.push({
+      id: itemId,
+      runAttempt: itemAttempt,
+      status: run.status,
+      // Only trust updated_at for execution-activity ordering; never fall back
+      // to created_at, because a rerun of an older run executes after created_at.
+      updatedMs: parseIsoMs(run.updated_at),
+    });
+  }
+  // Sort by latest execution activity (updated_at) descending so reruns of
+  // older workflow run IDs are inspected before earlier successes. Runs with
+  // missing/invalid updated_at sort first so they are never skipped behind a cutoff.
+  normalizedRuns.sort((a, b) => {
+    const aTime = a.updatedMs ?? Number.POSITIVE_INFINITY;
+    const bTime = b.updatedMs ?? Number.POSITIVE_INFINITY;
+    if (bTime !== aTime) return bTime - aTime;
+    return b.id - a.id;
+  });
+  return normalizedRuns;
+}
+
+// Inspects attempts newest activity first until the newest release of the app.
+// Job lookups are cached across calls, so reading another page of history
+// costs only the attempts it adds.
+async function inspectAttempts({
+  workflowRuns,
+  runId,
+  runAttempt,
+  appName,
+  lookupJobs,
+}) {
+  const normalizedRuns = normalizeWorkflowRuns(workflowRuns, runId);
+  const attemptsToCheck = [];
+  if (runId !== null && runAttempt > 1) {
+    for (let attempt = runAttempt - 1; attempt >= 1; attempt--) {
+      attemptsToCheck.push({
+        id: runId,
+        attempt,
+        status: "completed",
+        runUpdatedMs: null,
+      });
+    }
+  }
+  for (const run of normalizedRuns) {
+    for (let attempt = run.runAttempt; attempt >= 1; attempt--) {
+      const attemptStatus =
+        attempt === run.runAttempt ? run.status : "completed";
+      // Skip an unstarted latest attempt without spending a job lookup, while
+      // still inspecting earlier completed attempts of the same run.
+      if (
+        attempt === run.runAttempt &&
+        QUEUED_JOB_STATUSES.has(attemptStatus)
+      ) {
+        continue;
+      }
+      attemptsToCheck.push({
+        id: run.id,
+        attempt,
+        status: attemptStatus,
+        runUpdatedMs: run.updatedMs,
+      });
+    }
+  }
+
+  const targetJobName = `Deploy ${appName}`;
+  let latestSuccessMs = null;
+  let budgetExceeded = false;
+  const unresolvedRecords = [];
+  const succeededRuns = new Set();
+
+  for (const entry of attemptsToCheck) {
+    if (
+      latestSuccessMs !== null &&
+      entry.runUpdatedMs !== null &&
+      entry.runUpdatedMs < latestSuccessMs
+    ) {
+      break;
+    }
+    // Earlier attempts of the same run always preceded a later successful attempt
+    // of that same run.
+    if (succeededRuns.has(entry.id)) {
+      continue;
+    }
+    const jobs = await lookupJobs(entry);
+    if (jobs === null) {
+      budgetExceeded = true;
+      break;
+    }
+    const appJob = jobs.find((job) => job?.name === targetJobName);
+    if (!appJob) {
+      // With complete job listing (total_count <= jobs.length), absence of
+      // Deploy <app> means this attempt never started a job for <app>.
+      continue;
+    }
+    if (QUEUED_JOB_STATUSES.has(appJob.status)) {
+      // Queued/waiting/pending jobs have not started executing any steps and
+      // wait behind the concurrency group lock regardless of run ID order.
+      continue;
+    }
+    if (appJob.status !== "completed") {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Deploy Vercel attempt ${entry.id}-${entry.attempt} for ${appName} is still in progress.`,
+      );
+    }
+    if (appJob.conclusion === "success") {
+      // A job that skipped its release step (a superseded commit) neither
+      // mutated Vercel nor confirmed live production.
+      if (!releaseStepSucceeded(appJob)) continue;
+      succeededRuns.add(entry.id);
+      const doneMs = parseJobActivityMs(appJob);
+      if (doneMs !== null) {
+        latestSuccessMs =
+          latestSuccessMs === null ? doneMs : Math.max(latestSuccessMs, doneMs);
+      }
+      continue;
+    }
+    if (
+      appJob.conclusion === "skipped" &&
+      (!Array.isArray(appJob.steps) ||
+        appJob.steps.every((step) => step?.conclusion === "skipped"))
+    ) {
+      continue;
+    }
+    if (isNonMutatingJobFailure(appJob)) {
+      continue;
+    }
+    unresolvedRecords.push({
+      key: `${entry.id}-${entry.attempt}`,
+      timeMs: parseJobActivityMs(appJob),
+    });
+  }
+  return { latestSuccessMs, unresolvedRecords, budgetExceeded };
+}
+
 export async function checkPriorMutationIntent({
   appName,
   summaryFile,
@@ -927,8 +1114,8 @@ export async function checkPriorMutationIntent({
   eventName = "",
   reconciledRun = "",
   github = githubApi,
-  maxJobLookups = 20,
-  maxRunPages = 10,
+  maxJobLookups = 100,
+  maxRunPages = 30,
 }) {
   const runId = parsePositiveInt(currentRunId);
   const runAttempt = parsePositiveInt(currentRunAttempt) ?? 1;
@@ -972,15 +1159,64 @@ export async function checkPriorMutationIntent({
     }
   }
 
+  const jobCache = new Map();
+  let lookups = 0;
+  const lookupJobs = async (entry) => {
+    const key = `${entry.id}-${entry.attempt}`;
+    if (jobCache.has(key)) return jobCache.get(key);
+    if (lookups >= maxJobLookups) return null;
+    lookups++;
+    let jobsReply;
+    try {
+      jobsReply = await github(
+        `/repos/${REPOSITORY}/actions/runs/${entry.id}/attempts/${entry.attempt}/jobs?per_page=100`,
+      );
+    } catch {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Failed to inspect Deploy Vercel attempt ${key}.`,
+      );
+    }
+    const jobs = jobsReply?.jobs;
+    if (
+      !Array.isArray(jobs) ||
+      (Number.isSafeInteger(jobsReply?.total_count) &&
+        jobsReply.total_count > jobs.length)
+    ) {
+      fail(
+        "PRIOR_MUTATION_UNRESOLVED",
+        `Incomplete job history for Deploy Vercel attempt ${key}.`,
+      );
+    }
+    jobCache.set(key, jobs);
+    return jobs;
+  };
+  const inspect = (workflowRuns) =>
+    inspectAttempts({
+      workflowRuns,
+      runId,
+      runAttempt,
+      appName,
+      lookupJobs,
+    });
+
+  // GitHub lists runs newest first by creation time. Reading stops once the
+  // unread runs are too old to have any activity after the newest release of
+  // the app, so the history read stays bounded as the workflow ages. The list
+  // is not filtered by branch, because GitHub caps filtered lists at 1,000 runs;
+  // runs from other refs skip every job and are passed over below.
   const workflowRuns = [];
   const seenRunIds = new Set();
-  let allPagesRead = false;
+  let historyCovered = false;
   let expectedTotal;
+  let oldestCreatedMs = Number.POSITIVE_INFINITY;
+  let creationOrderKnown = true;
+  let inspection;
   for (let page = 1; page <= maxRunPages; page++) {
     let runsReply;
     try {
       runsReply = await github(
-        `/repos/${REPOSITORY}/actions/workflows/${DEPLOY_WORKFLOW_FILE}/runs?branch=main&per_page=100&page=${page}`,
+        `/repos/${REPOSITORY}/actions/workflows/${DEPLOY_WORKFLOW_FILE}/runs?per_page=100&page=${page}`,
       );
     } catch {
       fail(
@@ -1024,180 +1260,34 @@ export async function checkPriorMutationIntent({
       }
       seenRunIds.add(itemId);
       workflowRuns.push(run);
-    }
-    if (
-      hasTotalCount &&
-      workflowRuns.length === totalCount &&
-      totalCount < WORKFLOW_RUN_LIMIT
-    ) {
-      allPagesRead = true;
-      break;
-    }
-    if (pageRuns.length < 100) {
-      allPagesRead = !hasTotalCount;
-      break;
-    }
-  }
-
-  const normalizedRuns = [];
-  for (const run of workflowRuns) {
-    const itemId = parsePositiveInt(run?.id);
-    const itemAttempt = parsePositiveInt(run?.run_attempt);
-    if (!itemId || !itemAttempt) {
-      fail(
-        "PRIOR_MUTATION_UNRESOLVED",
-        "Malformed run metadata in Deploy Vercel workflow history.",
-      );
-    }
-    if (runId !== null && itemId === runId) continue;
-    // A single-attempt workflow run that is skipped or still unstarted
-    // (queued/waiting/pending) never executed any job and cannot have mutated Vercel.
-    if (
-      itemAttempt === 1 &&
-      ((run.status === "completed" && run.conclusion === "skipped") ||
-        QUEUED_JOB_STATUSES.has(run.status))
-    ) {
-      continue;
-    }
-    normalizedRuns.push({
-      id: itemId,
-      runAttempt: itemAttempt,
-      status: run.status,
-      // Only trust updated_at for execution-activity ordering; never fall back
-      // to created_at, because a rerun of an older run executes after created_at.
-      updatedMs: parseIsoMs(run.updated_at),
-    });
-  }
-  // Sort by latest execution activity (updated_at) descending so reruns of
-  // older workflow run IDs are inspected before earlier successes. Runs with
-  // missing/invalid updated_at sort first so they are never skipped behind a cutoff.
-  normalizedRuns.sort((a, b) => {
-    const aTime = a.updatedMs ?? Number.POSITIVE_INFINITY;
-    const bTime = b.updatedMs ?? Number.POSITIVE_INFINITY;
-    if (bTime !== aTime) return bTime - aTime;
-    return b.id - a.id;
-  });
-
-  const attemptsToCheck = [];
-  if (runId !== null && runAttempt > 1) {
-    for (let attempt = runAttempt - 1; attempt >= 1; attempt--) {
-      attemptsToCheck.push({
-        id: runId,
-        attempt,
-        status: "completed",
-        runUpdatedMs: null,
-      });
-    }
-  }
-  for (const run of normalizedRuns) {
-    for (let attempt = run.runAttempt; attempt >= 1; attempt--) {
-      const attemptStatus =
-        attempt === run.runAttempt ? run.status : "completed";
-      // Skip an unstarted latest attempt without spending a job lookup, while
-      // still inspecting earlier completed attempts of the same run.
-      if (
-        attempt === run.runAttempt &&
-        QUEUED_JOB_STATUSES.has(attemptStatus)
-      ) {
-        continue;
+      const createdMs = parseIsoMs(run?.created_at);
+      if (createdMs === null || createdMs > oldestCreatedMs) {
+        creationOrderKnown = false;
+      } else {
+        oldestCreatedMs = createdMs;
       }
-      attemptsToCheck.push({
-        id: run.id,
-        attempt,
-        status: attemptStatus,
-        runUpdatedMs: run.updatedMs,
-      });
     }
-  }
-
-  const targetJobName = `Deploy ${appName}`;
-  let lookups = 0;
-  let latestSuccessMs = null;
-  let budgetExceeded = false;
-  const unresolvedRecords = [];
-  const succeededRuns = new Set();
-
-  for (const entry of attemptsToCheck) {
     if (
-      latestSuccessMs !== null &&
-      entry.runUpdatedMs !== null &&
-      entry.runUpdatedMs < latestSuccessMs
+      pageRuns.length < 100 ||
+      (hasTotalCount && workflowRuns.length >= totalCount)
     ) {
+      historyCovered = !hasTotalCount || workflowRuns.length === totalCount;
       break;
     }
-    // Earlier attempts of the same run always preceded a later successful attempt
-    // of that same run.
-    if (succeededRuns.has(entry.id)) {
-      continue;
-    }
-    if (lookups >= maxJobLookups) {
-      budgetExceeded = true;
+    inspection = await inspect(workflowRuns);
+    if (inspection.budgetExceeded) break;
+    if (
+      creationOrderKnown &&
+      inspection.latestSuccessMs !== null &&
+      oldestCreatedMs + RUN_ACTIVITY_WINDOW_MS < inspection.latestSuccessMs
+    ) {
+      historyCovered = true;
       break;
     }
-    lookups++;
-    let jobsReply;
-    try {
-      jobsReply = await github(
-        `/repos/${REPOSITORY}/actions/runs/${entry.id}/attempts/${entry.attempt}/jobs?per_page=100`,
-      );
-    } catch {
-      fail(
-        "PRIOR_MUTATION_UNRESOLVED",
-        `Failed to inspect Deploy Vercel attempt ${entry.id}-${entry.attempt}.`,
-      );
-    }
-    const jobs = jobsReply?.jobs;
-    if (
-      !Array.isArray(jobs) ||
-      (Number.isSafeInteger(jobsReply?.total_count) &&
-        jobsReply.total_count > jobs.length)
-    ) {
-      fail(
-        "PRIOR_MUTATION_UNRESOLVED",
-        `Incomplete job history for Deploy Vercel attempt ${entry.id}-${entry.attempt}.`,
-      );
-    }
-    const appJob = jobs.find((job) => job?.name === targetJobName);
-    if (!appJob) {
-      // With complete job listing (total_count <= jobs.length), absence of
-      // Deploy <app> means this attempt never started a job for <app>.
-      continue;
-    }
-    if (QUEUED_JOB_STATUSES.has(appJob.status)) {
-      // Queued/waiting/pending jobs have not started executing any steps and
-      // wait behind the concurrency group lock regardless of run ID order.
-      continue;
-    }
-    if (appJob.status !== "completed") {
-      fail(
-        "PRIOR_MUTATION_UNRESOLVED",
-        `Deploy Vercel attempt ${entry.id}-${entry.attempt} for ${appName} is still in progress.`,
-      );
-    }
-    if (appJob.conclusion === "success") {
-      succeededRuns.add(entry.id);
-      const doneMs = parseJobActivityMs(appJob);
-      if (doneMs !== null) {
-        latestSuccessMs =
-          latestSuccessMs === null ? doneMs : Math.max(latestSuccessMs, doneMs);
-      }
-      continue;
-    }
-    if (
-      appJob.conclusion === "skipped" &&
-      (!Array.isArray(appJob.steps) ||
-        appJob.steps.every((step) => step?.conclusion === "skipped"))
-    ) {
-      continue;
-    }
-    if (isNonMutatingJobFailure(appJob)) {
-      continue;
-    }
-    unresolvedRecords.push({
-      key: `${entry.id}-${entry.attempt}`,
-      timeMs: parseJobActivityMs(appJob),
-    });
   }
+  if (!inspection?.budgetExceeded) inspection = await inspect(workflowRuns);
+
+  const { latestSuccessMs, unresolvedRecords, budgetExceeded } = inspection;
 
   for (const record of unresolvedRecords) {
     if (
@@ -1212,8 +1302,8 @@ export async function checkPriorMutationIntent({
   }
 
   // A rerun can wait in the queue after it was requested, so a recent success
-  // cannot rule out newer activity on a run beyond the history limit.
-  if (budgetExceeded || !allPagesRead) {
+  // cannot rule out newer activity on a run that was not read.
+  if (budgetExceeded || !historyCovered) {
     if (!unresolved.includes(HISTORY_LIMIT_TOKEN)) {
       unresolved.push(HISTORY_LIMIT_TOKEN);
     }
@@ -1506,7 +1596,7 @@ async function runCheckPhase(
     fetchImpl = fetch,
     livePollIntervalMs = 3_000,
     liveTimeoutMs = 60_000,
-    maxJobLookups = 20,
+    maxJobLookups = 100,
     sleep = delay,
     now = Date.now,
   } = {},
@@ -1681,7 +1771,7 @@ async function runStagePhase(
     github = githubApi,
     qualify = (commit) => requireReleaseChecks(commit, github),
     checkout,
-    maxJobLookups = 20,
+    maxJobLookups = 100,
     now = Date.now,
   } = {},
 ) {
@@ -1900,7 +1990,7 @@ async function runPromotePhase(
     fetchImpl = fetch,
     livePollIntervalMs = 3_000,
     liveTimeoutMs = 60_000,
-    maxJobLookups = 20,
+    maxJobLookups = 100,
     sleep = delay,
     now = Date.now,
   } = {},
