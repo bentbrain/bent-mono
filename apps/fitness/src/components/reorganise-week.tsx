@@ -106,11 +106,11 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
       </Button>
       <ConfirmButton
         className="text-link"
-        disabled={!canResetWeek(settings, days, today, sync.records)}
+        disabled={!canResetWeek(settings, days, sync.records)}
         question={{
           title: "Reset this week?",
           description:
-            "Reset this week to the repeating schedule? Past days and days with a started or recorded session stay as they are.",
+            "Reset this week to the repeating schedule? Days with a started or recorded session stay as they are.",
           confirm: "Reset week",
         }}
         // Names the week, so an approval for one week can't reset another,
@@ -121,7 +121,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
           if (
             editStatus(seenPlan, sync.latest(settingsId)) === "current" &&
             sync.put(
-              resetWeek(settings, days, today, sync.records),
+              resetWeek(settings, days, sync.records),
               settingsId,
               settingsRevision,
             )

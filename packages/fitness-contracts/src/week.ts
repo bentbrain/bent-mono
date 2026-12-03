@@ -281,15 +281,17 @@ export function planProgress({
 
 // Reorganising a week
 
+/** Whether a workout or run was recorded or started on the day. */
+function activeDay(day: string, records: RecordEntry[]) {
+  return records.some(
+    ({ data }) =>
+      (data.kind === "workout" || data.kind === "run") && data.date === day,
+  );
+}
+
 /** Past days and days with a recorded or started session stay fixed. */
 export function lockedDay(day: string, today: string, records: RecordEntry[]) {
-  return (
-    day < today ||
-    records.some(
-      ({ data }) =>
-        (data.kind === "workout" || data.kind === "run") && data.date === day,
-    )
-  );
+  return day < today || activeDay(day, records);
 }
 
 /** The days in `days` that a move can change. */
@@ -310,33 +312,33 @@ export function canReorganise(settings: Settings, movable: string[]) {
 }
 
 /**
- * Whether a day the week can still change has a date-specific plan. Past
- * days and days with a recorded or started session stay as they are.
+ * Whether a day of the week without a recorded or started session has a
+ * date-specific plan.
  */
 export function canResetWeek(
   settings: Settings,
   days: string[],
-  today: string,
-  records: RecordEntry[],
+  records: RecordEntry[] = [],
 ) {
-  return movableDays(days, today, records).some(
-    (day) => settings.dayPlans?.[day] || settings.extraSessions?.[day]?.length,
+  return days.some(
+    (day) =>
+      !activeDay(day, records) &&
+      (settings.dayPlans?.[day] || settings.extraSessions?.[day]?.length),
   );
 }
 
 /**
- * The settings with the date-specific plans removed from the days in `days`
- * that the week can still change. Past days and days with a recorded or
- * started session keep every session, so recorded results keep the plan
- * they completed.
+ * The settings with this week's date-specific plans removed. Days with a
+ * recorded or started session keep every session, so their results keep
+ * the plan they completed. Past days without one reset too, which keeps
+ * older weeks within the dated-plan limit.
  */
 export function resetWeek(
   settings: Settings,
   days: string[],
-  today: string,
-  records: RecordEntry[],
+  records: RecordEntry[] = [],
 ): Settings {
-  const open = new Set(movableDays(days, today, records));
+  const open = new Set(days.filter((day) => !activeDay(day, records)));
   const extraSessions = Object.fromEntries(
     Object.entries(settings.extraSessions ?? {}).filter(
       ([day]) => !open.has(day),
@@ -387,9 +389,19 @@ function changedExtras(
   );
 }
 
-/** Which days would gain or lose sessions in a reorganisation. */
+/**
+ * Which days would gain or lose sessions in a reorganisation, or lose the
+ * dated plan their session follows.
+ */
 export function movedWeekDays(before: Settings, after: Settings) {
   if (regularSessionChange(before, after)) return [];
+  // Removing a dated plan changes that day's session, whatever else
+  // changes with it, such as making a dated run repeat every week.
+  const cleared = Object.keys(before.dayPlans ?? {}).filter(
+    (day) =>
+      !after.dayPlans?.[day] &&
+      !samePlan(scheduled(before, day), scheduled(after, day)),
+  );
   const {
     dayPlans: beforeDays,
     extraSessions: beforeExtras,
@@ -400,23 +412,21 @@ export function movedWeekDays(before: Settings, after: Settings) {
     extraSessions: afterExtras,
     ...afterSettings
   } = after;
-  if (!sameData(beforeSettings, afterSettings)) return [];
+  if (!sameData(beforeSettings, afterSettings)) return cleared;
   const dated = afterDays ?? {};
-  // A rearrangement sets the new dated plans. Reset and clearing a dated
-  // run remove them, which changes the day's session too.
-  const changed = [
-    ...new Set([...Object.keys(beforeDays ?? {}), ...Object.keys(dated)]),
-  ].filter(
-    (day) =>
-      !sameData(beforeDays?.[day], dated[day]) &&
-      !samePlan(scheduled(before, day), scheduled(after, day)),
+  // A rearrangement sets the new dated plans.
+  const changed = Object.entries(dated).flatMap(([day, plan]) =>
+    !sameData(beforeDays?.[day], plan) &&
+    !samePlan(scheduled(before, day), scheduled(after, day))
+      ? [day]
+      : [],
   );
   // A reorganisation moves each day's whole list and writes an override
   // on both days. Reset clears those overrides while keeping recorded
   // sessions. IDs can recur on different dates, so match full lists.
   const removed = changedExtras(beforeExtras, afterExtras, dated);
   const added = changedExtras(afterExtras, beforeExtras, dated);
-  const changes = new Set(changed);
+  const changes = new Set([...cleared, ...changed]);
   const additionsById = new Map<string, typeof added>();
   for (const [day, sessions] of added) {
     const first = sessions[0];

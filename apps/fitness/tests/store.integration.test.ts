@@ -232,8 +232,10 @@ test.skipIf(!configured)(
     const today = localDate("UTC");
     const first = today === mondayOf(today) ? today : addDays(today, -1);
     const second = addDays(first, 1);
+    // The repeating week rests, so the dated run is the day's only session.
     const settings: Settings = {
       ...defaultSettings(addDays(today, -28), "UTC"),
+      schedule: Array.from({ length: 7 }, () => "rest" as const),
       dayPlans: {
         [first]: { type: "run", routine: null },
         [second]: { type: "rest", routine: null },
@@ -274,7 +276,6 @@ test.skipIf(!configured)(
     const reset = resetWeek(
       changedUnits,
       [first, second],
-      today,
       await loadRecords(ownerE),
     );
     expect(reset.dayPlans).toEqual({
@@ -410,11 +411,10 @@ test.skipIf(!configured)(
         status: "conflict",
         reason: "week_activity",
       });
-      // Monday is open and Tuesday has the run, so only Monday resets.
+      // Tuesday has the run, so only Monday resets.
       const reset = resetWeek(
         settings,
         [first, second],
-        first,
         await loadRecords(ownerE),
       );
       expect(reset.dayPlans).toEqual({
