@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_accounts (
 -- deployment reads it in the same transaction as each load and save, and
 -- refuses records while it is newer than the deployment understands. The
 -- write guard below refuses writes from code that declares an older one.
--- Only scripts/contract-raise.ts changes it, and only upward.
+-- Only scripts/contract-raise.ts changes it, and only upward; a trigger
+-- below refuses any update that lowers it.
 -- A new installation starts at contract 4. An existing table without its
 -- row stops the migration: the records it describes may need a newer
 -- contract, so restore the table together with them.
@@ -55,7 +56,7 @@ $contract$;
 -- A legacy migration seeds contract 4 with INSERT ON CONFLICT DO NOTHING.
 -- Check actual inserts so a normal migration against an intact row still works.
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_check_contract_insert()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF NEW.contract < {{schema}}.fitness_contract_floor() THEN
     RAISE EXCEPTION 'The stored records contract is below the last raise. Restore it together with the records.'
@@ -68,7 +69,8 @@ CREATE OR REPLACE TRIGGER fitness_check_contract_insert
 AFTER INSERT ON {{schema}}.fitness_records_contract
 FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_check_contract_insert();
 -- The database's identity, generated once, so a contract raise can tell
--- whether production reads the database it raises. Nothing changes it.
+-- whether production reads the database it raises. The trigger after
+-- raise_nonce below refuses changing it.
 ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS database_id uuid NOT NULL DEFAULT gen_random_uuid();
 -- The TestFlight build a raise named, and when the contract last changed.
 ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS testflight_build integer CHECK (testflight_build > 0);
@@ -77,6 +79,26 @@ ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS raised_
 -- /api/contract must then report, so the raise knows production reads
 -- this very database rather than a copy of it. Only the raise writes it.
 ALTER TABLE {{schema}}.fitness_records_contract ADD COLUMN IF NOT EXISTS raise_nonce uuid;
+-- Refuses an update that lowers the stored contract or changes the
+-- database's identity, whatever UPDATE privileges the role holds. Runtime
+-- roles need only UPDATE on the singleton column, for FOR SHARE.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_contract_forward()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.contract < OLD.contract THEN
+    RAISE EXCEPTION 'Fitness stores records contract %, and it never lowers. Raise it with scripts/contract-raise.ts.', OLD.contract
+      USING ERRCODE = 'FC003';
+  END IF;
+  IF NEW.database_id IS DISTINCT FROM OLD.database_id THEN
+    RAISE EXCEPTION 'Fitness''s database identity never changes.'
+      USING ERRCODE = 'FC003';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_contract_forward
+BEFORE UPDATE ON {{schema}}.fitness_records_contract
+FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_contract_forward();
 -- fitness_records holds each synced record. fitness_operations holds each
 -- save's result by its operation ID, so repeating a save returns it.
 -- fitness_plan_proposals holds training plans assistants propose for the
@@ -250,7 +272,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_custom_exercise_demand (
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_scrub_exercise_demand()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path FROM CURRENT
+SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
   -- Earlier writers sort by name before this trigger groups by pattern.
@@ -334,7 +356,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_account_deletions (
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_prevent_deleted_account_insert()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path FROM CURRENT
+SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.owner_id, 171141942));
@@ -424,12 +446,14 @@ $guard$;
 -- those names, for every contract from 5 to the stored one, holds a view
 -- here whose reads and writes fail with SQLSTATE FC001, so that code and
 -- its schema.sql can neither read nor save records. A raise reserves the
--- names for its target the same way.
+-- names for its target the same way. Each view has the columns those
+-- tables had, declared here rather than taken from the current tables, so
+-- later migrations can drop, rename or retype the current tables' columns.
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_refuse_renamed()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY INVOKER
-SET search_path = {{schema}}, pg_catalog
+SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
   RAISE EXCEPTION 'Fitness no longer uses this table. Release the current version of Fitness.'
@@ -440,22 +464,78 @@ CREATE OR REPLACE FUNCTION {{schema}}.fitness_reserve_renamed(upto integer)
 RETURNS void
 LANGUAGE plpgsql
 SECURITY INVOKER
-SET search_path = {{schema}}, pg_catalog
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   base text;
   version integer;
   name text;
+  columns text;
+  earlier_columns text;
+  declared_columns text;
+  options text;
 BEGIN
   FOR version IN 5..greatest(upto, 5) LOOP
     FOREACH base IN ARRAY ARRAY['fitness_records', 'fitness_operations', 'fitness_plan_proposals'] LOOP
       name := base || '_c' || version;
-      EXECUTE format(
-        'CREATE OR REPLACE FUNCTION {{schema}}.%I() RETURNS SETOF {{schema}}.%I LANGUAGE plpgsql SET search_path = {{schema}}, pg_catalog AS $read$ BEGIN RAISE EXCEPTION %L USING ERRCODE = %L; END $read$',
-        name || '_refuse', base,
-        'Fitness no longer uses this table. Release the current version of Fitness.', 'FC001'
-      );
-      EXECUTE format('CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT * FROM {{schema}}.%I()', name, name || '_refuse');
+      columns := CASE base
+        WHEN 'fitness_records' THEN
+          'owner_id text, id uuid, revision integer, data jsonb, mcp_connection text, deleted boolean, updated_at timestamptz'
+        WHEN 'fitness_operations' THEN
+          'owner_id text, id uuid, fingerprint text, result jsonb, created_at timestamptz'
+        ELSE
+          'owner_id text, id uuid, status text, plan jsonb, plan_details jsonb, custom_exercise_movements jsonb, created_at timestamptz, decided_at timestamptz'
+      END;
+      -- Earlier placeholders read every column of a refuser returning the
+      -- current table's row type, which pinned those columns. Those views
+      -- and refusers stay, with their owners, privileges, options and
+      -- triggers. Each view now scans its refuser beside an empty record
+      -- that declares the view's columns, and reads only those. Reading it
+      -- needs the same privileges, plans the refuser's scan the same way and
+      -- fails the same way, and the table's columns are free.
+      PERFORM 1
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
+      WHERE p.oid = pg_catalog.to_regprocedure('{{schema}}.' || pg_catalog.quote_ident(name || '_refuse') || '()')
+        AND t.typrelid <> 0;
+      IF FOUND THEN
+        EXECUTE format('ALTER FUNCTION {{schema}}.%I() SET search_path = pg_catalog, pg_temp', name || '_refuse');
+        options := NULL;
+        SELECT pg_catalog.string_agg(format('refused.%I AS %I', 'fitness_column_' || kept.place, kept.column_name), ', ' ORDER BY kept.place),
+          pg_catalog.string_agg(format('%I %s', 'fitness_column_' || kept.place, kept.column_type), ', ' ORDER BY kept.place)
+        INTO earlier_columns, declared_columns
+        FROM (
+          SELECT a.attnum AS place, a.attname::text AS column_name,
+            pg_catalog.format_type(a.atttypid, a.atttypmod)
+              || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE ' || a.attcollation::pg_catalog.regcollation::text ELSE '' END
+              AS column_type
+          FROM pg_catalog.pg_attribute a
+          JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+          WHERE a.attrelid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name))
+            AND a.attnum > 0 AND NOT a.attisdropped
+        ) kept;
+        IF earlier_columns IS NULL THEN
+          SELECT pg_catalog.string_agg(format('refused.%I AS %I', 'fitness_column_' || declared.place, pg_catalog.split_part(declared.item, ' ', 1)), ', ' ORDER BY declared.place),
+            pg_catalog.string_agg(format('%I %s', 'fitness_column_' || declared.place, pg_catalog.split_part(declared.item, ' ', 2)), ', ' ORDER BY declared.place)
+          INTO earlier_columns, declared_columns
+          FROM pg_catalog.unnest(pg_catalog.string_to_array(columns, ', ')) WITH ORDINALITY AS declared(item, place);
+        ELSE
+          SELECT ' WITH (' || pg_catalog.array_to_string(c.reloptions, ', ') || ')' INTO options
+          FROM pg_catalog.pg_class c
+          WHERE c.oid = pg_catalog.to_regclass('{{schema}}.' || pg_catalog.quote_ident(name));
+        END IF;
+        EXECUTE format(
+          'CREATE OR REPLACE VIEW {{schema}}.%I%s AS SELECT %s FROM ROWS FROM (pg_catalog.jsonb_to_record(''{}''::jsonb) AS (%s), {{schema}}.%I()) AS refused',
+          name, coalesce(options, ''), earlier_columns, declared_columns, name || '_refuse'
+        );
+      ELSE
+        EXECUTE format(
+          'CREATE OR REPLACE FUNCTION {{schema}}.%I() RETURNS TABLE (%s) LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $read$ BEGIN RAISE EXCEPTION %L USING ERRCODE = %L; END $read$',
+          name || '_refuse', columns,
+          'Fitness no longer uses this table. Release the current version of Fitness.', 'FC001'
+        );
+        EXECUTE format('CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT * FROM {{schema}}.%I()', name, name || '_refuse');
+      END IF;
       EXECUTE format(
         'CREATE OR REPLACE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON {{schema}}.%I FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_refuse_renamed()',
         name
