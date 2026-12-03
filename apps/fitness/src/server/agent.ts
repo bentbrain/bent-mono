@@ -238,7 +238,16 @@ function training(account: Account, date: string) {
   return { workouts, runs };
 }
 
-function plan(account: Account, date: string, includeAdditionalDetails = true) {
+/**
+ * The day's plan. Added sessions carry their run steps or routine only
+ * with training plan access, `includeAdditionalDetails`; otherwise their
+ * ID, type and name.
+ */
+function plan(
+  account: Account,
+  date: string,
+  includeAdditionalDetails: boolean,
+) {
   if (!account.settings) return null;
   const planned = scheduled(account.settings, date);
   const additional = account.settings.extraSessions?.[date];
@@ -377,7 +386,7 @@ export async function getDay(
   return {
     ...summary(a),
     date,
-    plan: plan(a, date),
+    plan: plan(a, date, access.plan),
     food: food(a, date),
     weight: weightOn(a, date),
     ...training(a, date),
@@ -408,7 +417,7 @@ export async function getHistory(
     const eaten = food(a, date);
     days.push({
       date,
-      plan: plan(a, date)?.type ?? null,
+      plan: plan(a, date, false)?.type ?? null,
       ...eaten.totals,
       recordedIn: eaten.recordedIn,
       meals: eaten.meals.length,
@@ -1042,6 +1051,9 @@ async function once(
               fingerprint({ tool: name, input }),
             ),
           },
+          others: (access.otherConnectionIds ?? []).map((other) =>
+            receiptId(JSON.stringify(["fitness-agent", other, requestId])),
+          ),
         },
         async (change) => {
           const { undoEntries, ...result } = await work(change);
@@ -1452,6 +1464,13 @@ export async function logRun(
     async (change) => {
       if (input.planSessionId && !access.read)
         throw new AgentError("Read access is required to link a planned run.");
+      if (
+        input.planSessionId &&
+        (await change.contract()) < multipleSessionsContract
+      )
+        throw new AgentError(
+          "Linking a run to a planned session is available when Fitness stores records contract 7. Log the run without planSessionId.",
+        );
       const a =
         !input.date || input.planSessionId
           ? account(await change.records())

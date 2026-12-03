@@ -5,8 +5,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { database } from "../src/server/db";
-import { agentAccess } from "../src/server/auth";
-import type { AgentAccess } from "../src/server/auth";
+import { agentAccess, oauthConnection } from "../src/server/auth";
+import type { AgentAccess, AgentConnection } from "../src/server/auth";
 import { createFitnessMcpServer, instructions } from "../src/server/mcp";
 import { advertisedScopes } from "../src/server/mcp-http";
 import {
@@ -38,7 +38,8 @@ const ownerA = "integration:" + crypto.randomUUID(),
   ownerC = "integration:" + crypto.randomUUID(),
   searchOwner = "integration:" + crypto.randomUUID(),
   scheduleOwner = "integration:" + crypto.randomUUID(),
-  summariesOwner = "integration:" + crypto.randomUUID();
+  summariesOwner = "integration:" + crypto.randomUUID(),
+  identityOwner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 beforeAll(async () => {
@@ -67,6 +68,7 @@ afterAll(async () => {
     searchOwner,
     scheduleOwner,
     summariesOwner,
+    identityOwner,
   ]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
@@ -140,13 +142,13 @@ const full: AgentAccess = {
 };
 async function connect(
   owner: string,
-  access = full,
+  access: AgentAccess & Partial<AgentConnection> = full,
   connectionId = "test:owner",
 ) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "1.0.0" });
   await Promise.all([
-    createFitnessMcpServer(owner, { ...access, connectionId }).connect(
+    createFitnessMcpServer(owner, { connectionId, ...access }).connect(
       serverSide,
     ),
     client.connect(clientSide),
@@ -1731,8 +1733,13 @@ test.skipIf(!configured)(
           )
         ).plan.additionalSessions,
       ).toEqual(additional);
+      // The full day applies the same access as the plan section.
       expect(
         (await call("fitness_get_day", { date }, dayPlan)).plan
+          .additionalSessions,
+      ).toEqual([{ id: addedRunId, type: "run", name: "Easy strides" }]);
+      expect(
+        (await planner.call("fitness_get_day", { date }, dayPlan)).plan
           .additionalSessions,
       ).toEqual(additional);
       expect(
@@ -2221,6 +2228,188 @@ test.skipIf(!configured)(
         name: "Easy endurance",
         pace,
       });
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+/** The receipt ID a connection's request is stored under. */
+function connectionReceipt(connectionId: string, requestId: string) {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(["fitness-agent", connectionId, requestId]))
+    .digest("hex");
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+}
+
+test("an OAuth connection is its application with the access it was granted", () => {
+  const writeOnly = { read: false, write: true, targets: false, plan: false };
+  const both = oauthConnection("client_identity", full);
+  const writer = oauthConnection("client_identity", writeOnly);
+  expect(both.connectionId).toBe(
+    "oauth_token:client_identity:read+write+targets",
+  );
+  expect(writer.connectionId).toBe("oauth_token:client_identity:write");
+  expect(oauthConnection("client_identity", writeOnly)).toEqual(writer);
+  // Every other access set of the application, and its earlier ID.
+  expect(writer.otherConnectionIds).toHaveLength(15);
+  expect(new Set(writer.otherConnectionIds).size).toBe(15);
+  expect(writer.otherConnectionIds).toContain("oauth_token:client_identity");
+  expect(writer.otherConnectionIds).toContain(both.connectionId);
+  expect(writer.otherConnectionIds).not.toContain(writer.connectionId);
+  expect(
+    oauthConnection("client_other", writeOnly).otherConnectionIds,
+  ).not.toContain("oauth_token:client_identity");
+});
+
+test.skipIf(!configured)(
+  "an OAuth application's grant with other access neither changes its entries nor repeats its requests",
+  async () => {
+    const writeOnly = { read: false, write: true, targets: false, plan: false };
+    const readWrite = await connect(identityOwner, {
+      ...full,
+      ...oauthConnection("client_identity", full),
+    });
+    const writer = await connect(identityOwner, {
+      ...writeOnly,
+      ...oauthConnection("client_identity", writeOnly),
+    });
+    const receipt = z.object({ added: z.array(entry) });
+    const date = addDays(today, -1);
+    const meals = (name: string) => ({
+      requestId: key(),
+      date,
+      meals: [{ name, calories: 300, protein: 20 }],
+    });
+    // The read and write grant's entry stays out of the write-only grant's reach.
+    const shared = await readWrite.call(
+      "fitness_add_meals",
+      meals("Grant breakfast"),
+      receipt,
+    );
+    const sharedMeal = shared.added[0];
+    if (!sharedMeal) throw new Error("Expected a meal.");
+    expect(
+      await writer.failure("fitness_update_meal", {
+        requestId: key(),
+        id: sharedMeal.id,
+        revision: sharedMeal.revision,
+        calories: 900,
+      }),
+    ).toContain("this connection's latest receipts");
+    expect(
+      await writer.failure("fitness_undo_last_addition", { requestId: key() }),
+    ).toBeTruthy();
+    // A reconnect with the same access is the same connection.
+    const own = await writer.call(
+      "fitness_add_meals",
+      meals("Grant lunch"),
+      receipt,
+    );
+    const ownMeal = own.added[0];
+    if (!ownMeal) throw new Error("Expected a meal.");
+    const reconnected = await connect(identityOwner, {
+      ...writeOnly,
+      ...oauthConnection("client_identity", writeOnly),
+    });
+    await reconnected.call(
+      "fitness_update_meal",
+      {
+        requestId: key(),
+        id: ownMeal.id,
+        revision: ownMeal.revision,
+        calories: 350,
+      },
+      anything,
+    );
+    // A request ID the other grant used is refused, not repeated.
+    const before = (await loadRecords(identityOwner)).length;
+    const repeated = meals("Grant dinner");
+    await readWrite.call("fitness_add_meals", repeated, receipt);
+    expect(await writer.failure("fitness_add_meals", repeated)).toContain(
+      "already used this request ID",
+    );
+    // So is one stored under the ID earlier releases gave the application.
+    const earlier = key();
+    await changeOnce(
+      identityOwner,
+      {
+        id: connectionReceipt("oauth_token:client_identity", earlier),
+        fingerprint: "earlier",
+      },
+      async () => ({ full: {}, receipt: {} }),
+    );
+    expect(
+      await readWrite.failure("fitness_add_meals", {
+        ...meals("Grant snack"),
+        requestId: earlier,
+      }),
+    ).toContain("already used this request ID");
+    expect(await loadRecords(identityOwner)).toHaveLength(before + 1);
+    const stored = await loadRecords(identityOwner);
+    expect(stored.find(({ id }) => id === sharedMeal.id)?.data).toMatchObject({
+      calories: 300,
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "a run links to its planned session only once Fitness stores records contract 7",
+  async () => {
+    const { call, failure } = await connect(identityOwner, {
+      ...full,
+      plan: true,
+    });
+    const help = z.object({ runLinksSaved: z.boolean() });
+    const date = addDays(today, -2);
+    const linked = {
+      date,
+      minutes: 30,
+      distanceKm: 5,
+      planSessionId: regularSessionId,
+    };
+    await storeContractForTests(6);
+    try {
+      // Planned runs on dates use records contract 6.
+      const fresh = await loadRecords(identityOwner);
+      if (!fresh.some(({ id }) => id === settingsId))
+        await saveRecord(identityOwner, {
+          operationId: key(),
+          id: settingsId,
+          revision: 0,
+          data: {
+            ...defaultSettings(addDays(today, -21), timezone),
+            dayPlans: {
+              [date]: {
+                type: "run",
+                routine: null,
+                run: {
+                  name: "Easy endurance",
+                  steps: [{ name: "Run", metric: "time", target: 1800 }],
+                },
+              },
+            },
+          },
+        });
+      expect(await call("fitness_help", {}, help)).toEqual(
+        expect.objectContaining({ runLinksSaved: false }),
+      );
+      expect(
+        await failure("fitness_log_run", { requestId: key(), ...linked }),
+      ).toBe(
+        "Linking a run to a planned session is available when Fitness stores records contract 7. Log the run without planSessionId.",
+      );
+      await storeContractForTests(7);
+      expect(await call("fitness_help", {}, help)).toEqual(
+        expect.objectContaining({ runLinksSaved: true }),
+      );
+      expect(
+        await call(
+          "fitness_log_run",
+          { requestId: key(), ...linked },
+          z.object({ run: entry.extend({ planSessionId: z.string() }) }),
+        ),
+      ).toMatchObject({ run: { planSessionId: regularSessionId } });
     } finally {
       await storeContractForTests(4);
     }

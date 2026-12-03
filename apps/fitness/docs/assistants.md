@@ -35,7 +35,7 @@ Dates use the account timezone. Single-day tools default to today. Strength work
 
 `fitness_get_day` and `fitness_list_saved_meals` return each meal, saved meal, run and weigh-in with its ID and revision; `fitness_get_history` returns daily summaries only. Updates and deletions send the revision they read and fail if the entry changed since.
 
-Every change carries a `requestId` chosen by the assistant. Retry with the same connection, access and ID to get the first result. Reusing that ID with different inputs or after the connection gains or loses `fitness:read` fails. If an earlier version of Fitness already saved the request, check the entry in Fitness before submitting it again. A failed call saves nothing.
+Every change carries a `requestId` chosen by the assistant. Retry with the same connection, access and ID to get the first result. Reusing that ID with different inputs, or from the same OAuth application after its access changed, fails. If an earlier version of Fitness already saved the request, check the entry in Fitness before submitting it again. A failed call saves nothing.
 
 `fitness_add_saved_meals` skips meals already saved with the same name and values when the token has `fitness:read`. A write-only token skips repeats within the list it sends.
 
@@ -50,13 +50,14 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 
 - Use `fitness_get_day` with `view: "food-summary"` for meal names, intake and remaining targets. If protein is still due, the summary includes how many grams remain.
 - Use `fitness_get_trends` for 2 to 4 seven-day periods ending on `to` or today. Intake averages use days with meals. Weight averages use recorded weigh-ins. Training includes completed strength sets, run distance and run duration.
+- With read access, link a logged run to its planned run by passing the session's `id` from `fitness_list_schedule` as `planSessionId` in `fitness_log_run`. Linking needs `runLinksSaved: true` from `fitness_help`; until then Fitness refuses it and the run can be logged without the link.
 - Use `fitness_get_weekly_training` for planned and completed counts for the week containing `date`. With read and plan access, use `fitness_review_runs` to compare matched runs with their current pace targets. Plan access also includes pace comparisons in linked run receipts. A run needs a recorded distance and the same target pace range on every step for a comparison. The review counts faster runs whose planned names start with "Easy".
 
 Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. Schedule listings include the repeating plan from its start date and added sessions on their own dates. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
 
 ## Scopes
 
-In `fitness_get_day`, selecting the `plan` section returns added-session names and types with `fitness:read` and detailed sessions with `fitness:plan`. The default full-day response also includes the saved added-session details for existing clients.
+In `fitness_get_day`, the plan, in the full day or the `plan` section, returns each added session's ID, type and name with `fitness:read`, and its run steps or routine with `fitness:plan`.
 
 | Scope             | Allows                                                                                                                                                                                                    |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -70,6 +71,8 @@ A token with none of these gets `403 insufficient_scope`. An API key without sco
 A write-only weigh-in receipt echoes the submitted date and weight. Check Fitness to confirm the weigh-in was saved. To change a weigh-in this connection logged, call `fitness_log_weight` again for the same date. Remove weigh-ins in Fitness. Weigh-ins from the app and other connections keep their values in write-only mode.
 
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
+
+An OAuth connection is an OAuth application together with the access approved for it. Every grant one application holds for an account with the same access counts as the same connection, such as a reconnect or one client registration used on several devices: they share receipts, undo and the entries a write-only connection can change. A grant of that application with other access is a different connection. Each API key is its own connection.
 
 Every request checks the token and the account's verified primary email. In invitation-only mode, that address must be on the invitation list. OAuth tokens must name the MCP endpoint as their audience. Browser cookies don't work here.
 

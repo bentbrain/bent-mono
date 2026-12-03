@@ -31,8 +31,52 @@ export type AgentAccess = {
   targets: boolean;
   plan: boolean;
 };
-/** The scopes and stable identity of one authenticated MCP connection. */
-export type AgentConnection = AgentAccess & { connectionId: string };
+/**
+ * The scopes and stable identity of one authenticated MCP connection.
+ * `connectionId` names whose receipts, undo batches and write-only entries
+ * the connection uses. `otherConnectionIds` are the earlier and sibling
+ * identities of the same OAuth application, whose receipts a retry must
+ * not repeat.
+ */
+export type AgentConnection = AgentAccess & {
+  connectionId: string;
+  otherConnectionIds?: string[];
+};
+
+/** The access a connection ID names, in this order. */
+const accessNames = ["read", "write", "targets", "plan"] as const;
+const accessTag = (access: AgentAccess) =>
+  accessNames.filter((name) => access[name]).join("+");
+/**
+ * The connection an OAuth token belongs to: its OAuth application and the
+ * access its scopes grant. Clerk gives no grant ID that stays the same
+ * across token refreshes, so the grants one application holds for an
+ * account with the same access are one connection, and a grant with other
+ * access is another. `otherConnectionIds` lists the application's other
+ * access sets and the ID earlier releases gave every grant of the
+ * application.
+ */
+export function oauthConnection(clientId: string, access: AgentAccess) {
+  const application = `oauth_token:${clientId}`;
+  const connectionId = `${application}:${accessTag(access)}`;
+  // Every non-empty set of access names, in accessNames order.
+  const tags = accessNames
+    .reduce<string[][]>(
+      (sets, name) => [...sets, ...sets.map((set) => [...set, name])],
+      [[]],
+    )
+    .filter((set) => set.length > 0)
+    .map((set) => set.join("+"));
+  return {
+    connectionId,
+    otherConnectionIds: [
+      application,
+      ...tags
+        .map((tag) => `${application}:${tag}`)
+        .filter((id) => id !== connectionId),
+    ],
+  };
+}
 
 /** The verified primary email of an account with access to Fitness. */
 export async function eligibleEmail(userId: string) {
@@ -409,10 +453,13 @@ async function requireTokenOwner(request: Request, accepts: BearerToken[]) {
   if (!owner) throw new AgentAuthError(accountAccessMessage());
   const id = bearer.tokenType === "oauth_token" ? bearer.clientId : bearer.id;
   if (!id) throw new AgentAuthError("Reconnect with your Fitness account.");
-  return {
-    owner,
-    access: { ...access, connectionId: `${bearer.tokenType}:${id}` },
+  const connection: AgentConnection = {
+    ...access,
+    ...(bearer.tokenType === "oauth_token"
+      ? oauthConnection(id, access)
+      : { connectionId: `api_key:${id}` }),
   };
+  return { owner, access: connection };
 }
 
 /**
