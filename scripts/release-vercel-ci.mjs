@@ -20,6 +20,7 @@ import {
 import {
   fitnessRecordsContract,
   isProductionGitDeployment,
+  PENDING_ALIAS_STATUSES,
   isTerminalDeployment,
   releaseVercel,
   vercelApi,
@@ -87,7 +88,6 @@ const DOMAIN_HOST =
 const OAUTH_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const UNLISTED_OAUTH_CLIENT = "release-check-unlisted-client";
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
-const PENDING_ALIAS_STATUSES = new Set(["pending", "in-progress", "queued"]);
 
 export function normalizeHttpsOrigin(value) {
   if (typeof value !== "string" || !value) return null;
@@ -1644,11 +1644,47 @@ function checkReleaseRangeWith(github, repoRoot) {
   };
 }
 
-// Checks the pull requests between live production and the release commit.
-// A first release (previous null) checks the release commit's own changes.
-async function checkPullRequestsInRange({ app, previous, sha, checkRange }) {
+// The commits the release replaces: live production's, plus each commit a
+// production domain still serves from another deployment, since promotion
+// moves every domain to the release. Each must be a verified production Git
+// deployment of the project.
+async function servedReleaseStarts({
+  app,
+  project,
+  liveProductionId,
+  liveProductionSha,
+  vercel,
+}) {
+  const starts = new Set([liveProductionSha]);
+  const aliases = await readProductionAliases(app, { vercel });
+  for (const { deploymentId } of aliases) {
+    if (deploymentId === liveProductionId) continue;
+    let deployment = null;
+    if (isMatch(DEPLOYMENT_ID, deploymentId)) {
+      try {
+        deployment = await vercel(
+          `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
+        );
+      } catch {
+        deployment = null;
+      }
+    }
+    if (!isProductionGitDeployment(deployment, deploymentId, project))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        "A production domain serves a deployment whose commit is unknown, so the pull requests this release adds cannot be checked.",
+      );
+    starts.add(deployment.gitSource.sha);
+  }
+  return [...starts];
+}
+
+// Checks the pull requests between each commit the release replaces and the
+// release commit. A first release (start null) checks the release commit's
+// own changes.
+async function checkPullRequestsInRange({ app, starts, sha, checkRange }) {
   try {
-    await checkRange({ app, previous, sha });
+    for (const previous of starts) await checkRange({ app, previous, sha });
   } catch (error) {
     if (error instanceof ReleaseCiError) throw error;
     fail(
@@ -1803,11 +1839,21 @@ async function runCheckPhase(
       }
     }
 
-    // Every pull request merged since live production's commit, or the
+    // Every pull request merged since the commits production serves, or the
     // release commit's own for a first release.
+    const rangeStarts =
+      liveProductionId === null
+        ? [null]
+        : await servedReleaseStarts({
+            app,
+            project,
+            liveProductionId,
+            liveProductionSha,
+            vercel,
+          });
     await checkPullRequestsInRange({
       app,
-      previous: liveProductionSha,
+      starts: rangeStarts,
       sha,
       checkRange,
     });
@@ -1829,6 +1875,7 @@ async function runCheckPhase(
       sha,
       previousProductionId: liveProductionId,
       previousProductionSha: liveProductionSha,
+      rangeStarts,
       // Staging and promotion refuse if production's alias history moves on.
       aliasRequest: project?.lastAliasRequest ?? null,
       ...(resumableCandidateId
@@ -2175,7 +2222,7 @@ async function runPromotePhase(
   const qualifyRelease = async (commit) => {
     await checkPullRequestsInRange({
       app,
-      previous: state.previousProductionSha ?? null,
+      starts: state.rangeStarts,
       sha: commit,
       checkRange,
     });
@@ -2197,7 +2244,7 @@ async function runPromotePhase(
         recordsContract,
         expectedAliasRequest: state.aliasRequest,
       },
-      { vercel, qualify: qualifyRelease, checkout },
+      { vercel, qualify: qualifyRelease, checkout, sleep, now },
     );
     phase = "promote-accepted";
     await recordSummary("in-progress", true);

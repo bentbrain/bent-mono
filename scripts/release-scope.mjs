@@ -901,10 +901,33 @@ async function previousReleaseMain(argv) {
         ? "The named previous release has no successful deploy in the workflow history."
         : "The previous release could not be found in the workflow history, so the pull requests this release adds cannot be checked. Name the newest release's commit to continue.",
     );
+  // Write the commit as the checkout resolves it, so only a commit in this
+  // repository's history reaches the step outputs.
+  let verified = "";
+  try {
+    verified = execFileSync(
+      "git",
+      ["rev-parse", "--verify", `${sha}^{commit}`],
+      {
+        cwd: DEFAULT_ROOT,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+  } catch {
+    verified = "";
+  }
+  if (verified !== sha)
+    throw new Error(
+      "The previous release commit is missing from the checkout.",
+    );
   if (options["--out"])
-    writeFileSync(options["--out"], `${sha}\n`, { mode: 0o600, flag: "wx" });
-  else appendFileSync(options["--github-output"], `sha=${sha}\n`);
-  console.log(JSON.stringify({ previousRelease: sha }));
+    writeFileSync(options["--out"], `${verified}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+  else appendFileSync(options["--github-output"], `sha=${verified}\n`);
+  console.log(JSON.stringify({ previousRelease: verified }));
 }
 
 async function main() {

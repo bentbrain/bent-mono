@@ -2867,6 +2867,56 @@ test("the range starts only from a live deployment whose Git source matches its 
   assert.deepEqual(unreadable.posts, []);
 });
 
+test("the range also starts from each commit a production domain still serves", async () => {
+  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  // The project's production target moved to a newer commit, while a domain
+  // still serves an older deployment that the promotion will replace.
+  const newer = "5".repeat(40);
+  const served = mockReleaseHarness({
+    liveProductionSha: newer,
+    aliasDeploymentId: "dpl_older",
+  });
+  assert.equal((await releaseVercelInCi(options, served)).status, "promoted");
+  // Before staging, then at both qualifications of promotion admission.
+  assert.deepEqual(
+    served.rangeChecks,
+    Array(3)
+      .fill([
+        { app: "fitness", previous: newer, sha },
+        { app: "fitness", previous: prevSha, sha },
+      ])
+      .flat(),
+  );
+
+  // A served deployment that isn't a verified production Git deployment of
+  // the project stops the release.
+  for (const harness of [
+    mockReleaseHarness({ aliasDeploymentId: "not-a-deployment" }),
+    mockReleaseHarness({ aliasDeploymentId: null }),
+  ]) {
+    await assert.rejects(releaseVercelInCi(options, harness), {
+      code: "REVIEW_CHECK_FAILED",
+      message: /production domain serves a deployment whose commit is unknown/,
+    });
+    assert.deepEqual(harness.rangeChecks, []);
+    assert.deepEqual(harness.posts, []);
+  }
+  const foreign = mockReleaseHarness({ aliasDeploymentId: "dpl_older" });
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...foreign,
+      vercel: async (path, method, body) => {
+        const reply = await foreign.vercel(path, method, body);
+        return path.startsWith("/v13/deployments/dpl_older")
+          ? { ...reply, target: "preview" }
+          : reply;
+      },
+    }),
+    { code: "REVIEW_CHECK_FAILED" },
+  );
+  assert.deepEqual(foreign.posts, []);
+});
+
 test("promotion reads main and Quality after walking the release range", async () => {
   const h = mockReleaseHarness();
   const events = [];
@@ -3002,6 +3052,50 @@ test("a promotion that turns automatic domain assignment back on turns it off ag
       body: { autoAssignCustomDomains: false },
     },
   ]);
+
+  // After a lost reply, the restore waits for the promotion's alias request
+  // to finish and turns assignment off even when a stale read shows it off.
+  const pending = mockReleaseHarness({
+    autoAssignAfterPromote: true,
+    promoteReplyLost: true,
+    promotePending: true,
+  });
+  const events = [];
+  let settled = false;
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...pending,
+      sleep: async (ms) => {
+        if (pending.wasPromoted()) {
+          events.push("sleep");
+          settled = true;
+        }
+        return pending.sleep(ms);
+      },
+      vercel: async (path, method, body) => {
+        if (method === "PATCH") events.push(settled ? "patch" : "early-patch");
+        const reply = await pending.vercel(path, method, body);
+        if (!pending.wasPromoted() || !path.startsWith("/v9/projects/"))
+          return reply;
+        // Every read lags behind and shows assignment off.
+        return {
+          ...reply,
+          autoAssignCustomDomains: false,
+          ...(settled
+            ? {
+                lastAliasRequest: {
+                  ...reply.lastAliasRequest,
+                  jobStatus: "succeeded",
+                },
+              }
+            : {}),
+        };
+      },
+    }),
+    { code: "PROMOTE_FAILED" },
+  );
+  assert.deepEqual(events, ["sleep", "patch"]);
+  assert.equal(pending.patches.length, 1);
 
   // A failed restore leaves the promotion's own error in place.
   const lostStuck = mockReleaseHarness({

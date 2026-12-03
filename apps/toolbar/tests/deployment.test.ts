@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { releaseToolbar } from '../scripts/deploy-production.js';
-import { toolbarReleaseSource } from '../scripts/release-guard.js';
+import { toolbarReleaseCheckArgs, toolbarReleaseSource } from '../scripts/release-guard.js';
 import { maintainRuntimeAuth } from '../scripts/runtime-auth.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -44,6 +44,21 @@ void test('Toolbar adapters accept real supported release events and reject forg
     { ...eventEnvironment, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_ACTIONS: 'false' },
   ])
     assert.throws(() => toolbarReleaseSource(environment));
+});
+
+void test('Toolbar release checks cover every pull request since the previous release', () => {
+  const previous = 'b'.repeat(40);
+  const environment = { ...eventEnvironment, GITHUB_EVENT_NAME: 'workflow_run' };
+  assert.deepEqual(toolbarReleaseCheckArgs({ ...environment, PREVIOUS_RELEASE: previous }), [
+    '--sha',
+    sha,
+    '--app',
+    'toolbar',
+    '--previous',
+    previous,
+  ]);
+  for (const missing of [undefined, '', 'main'])
+    assert.throws(() => toolbarReleaseCheckArgs({ ...environment, PREVIOUS_RELEASE: missing }));
 });
 
 const phases = [
