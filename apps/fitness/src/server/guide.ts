@@ -66,7 +66,7 @@ ${inTheBrowser}`;
     : "";
   const permissions = [
     "- `fitness:read`: read a day or up to 62 days of history, with meals, saved meals, bodyweight, runs, planned training and workouts.",
-    "- `fitness:write`: log, change and remove meals and saved meals, record, replace and remove weigh-ins, and log and remove runs.",
+    "- `fitness:write`: log, change and remove meals and saved meals, record, replace and remove weigh-ins, and log and remove runs. With write access alone, a connection changes only the entries it created and nobody has changed since, and submits weigh-ins without replacing other sources' values, so check Fitness after changing a weigh-in. If Fitness still shows the earlier weight, the person changes it in Fitness or reconnects with read and write access. Its weigh-in receipts carry no ID, so the person removes those weigh-ins in Fitness.",
     ...(targets
       ? [
           "- `fitness:targets`: change daily calorie and protein targets and the nutrients they track.",
@@ -98,7 +98,7 @@ ${permissions.join("\n")}
 
 - \`fitness_get_day\` can return meal names and nutrition with the food-summary view.
 - Use a saved or logged meal ID to copy its nutrition into a new entry. Similar search returns candidates for saved meals.
-- Use weekly training for planned and completed sessions, trends for recorded weight and intake, and weekly run review for pace comparisons.
+- Use weekly training for planned and completed sessions, trends for recorded weight and intake, and, with read and plan access, weekly run review for pace comparisons.
 - Undo can remove the latest unchanged addition batch from the same connection.
 - With read access, a logged run can link to its planned run when \`fitness_help\` reports \`runLinksSaved: true\`.
 

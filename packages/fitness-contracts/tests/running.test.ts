@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { requiredContract } from "../src/app";
 import {
+  addDays,
   defaultSettings,
   maximumExtraSessions,
+  recordBodyLimit,
   scheduled,
   settingsId,
   settingsSchema,
@@ -98,6 +100,44 @@ test("extra proposals keep dated strength and existing additions and check the c
   });
 });
 
+test("a proposal too large to sync names its additional sessions", () => {
+  const long = structuredRunSchema.parse({
+    name: "L".repeat(80),
+    steps: Array.from({ length: 40 }, (_, index) => ({
+      name: `${index}`.padEnd(80, "s"),
+      metric: "time",
+      target: 60,
+    })),
+  });
+  const extraSessions: Record<string, object[]> = {};
+  const room = recordBodyLimit - 1024;
+  for (let day = 1; ; day++) {
+    const next = {
+      ...extraSessions,
+      [addDays(monday, -day)]: [
+        { id: crypto.randomUUID(), type: "run", run: long },
+      ],
+    };
+    if (JSON.stringify({ ...settings, extraSessions: next }).length > room)
+      break;
+    Object.assign(extraSessions, next);
+  }
+  const current = settingsSchema.parse({ ...settings, extraSessions });
+  const plan = storePlan({
+    summary: "Add long runs.",
+    additionalSessions: {
+      [monday]: Array.from({ length: maximumExtraSessions }, () => ({
+        type: "run",
+        run: long,
+      })),
+    },
+  });
+  expect(reviewPlan(current, plan, monday)).toMatchObject({
+    ok: false,
+    errors: [{ path: "additionalSessions" }],
+  });
+});
+
 test("duration warnings use the dated strength session's effective sets", () => {
   const fullSetsDate = "2026-12-21";
   const plan = storePlan({
@@ -121,7 +161,7 @@ test("duration warnings use the dated strength session's effective sets", () => 
   if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
   expect(checked.warnings).toEqual([
     {
-      path: `extraSessions.${fullSetsDate}.0.routine`,
+      path: `additionalSessions.${fullSetsDate}.0.routine`,
       message: "Rows takes about 35 minutes, longer than the 15 available.",
     },
   ]);
@@ -229,6 +269,13 @@ test("the planned halfway distance can be set for a mixed run or inferred for di
   expect(parseRunPlan(draft.name, draft.steps, "5.0004").error).toContain(
     "three decimal",
   );
+  // Decimal keypads in many regions type a comma.
+  expect(
+    parseRunPlan(draft.name, draft.steps, "5,5").run?.distanceGoalMetres,
+  ).toBe(5500);
+  expect(
+    parseRunPlan(draft.name, draft.steps, ".5").run?.distanceGoalMetres,
+  ).toBe(500);
   const distanceOnly = {
     ...intervals,
     steps: intervals.steps.filter((step) => step.metric === "distance"),
@@ -548,6 +595,41 @@ test("runTimeline compresses 2-rep intervals and preserves exact metre and short
   expect(timeline.segments[2]?.repeatLabel).toBe("After rep 1");
   expect(timeline.segments[3]?.repeatLabel).toBe("Rep 2 of 2");
 
+  // An easier step around a harder one is a warm-up and cool-down.
+  const sandwich = runTimeline(
+    structuredRunSchema.parse({
+      name: "Tempo",
+      steps: [
+        { name: "Easy", metric: "distance", target: 1000 },
+        { name: "Tempo", metric: "distance", target: 3000 },
+        { name: "Easy", metric: "distance", target: 1000 },
+      ],
+    }),
+  );
+  expect(sandwich.formula).toBe("Easy 1 km → Tempo 3 km → Easy 1 km");
+  expect(sandwich.segments.map((segment) => segment.repeatLabel)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+
+  // Two hill repeats with a jog back between them keep their rep labels.
+  const hills = runTimeline(
+    structuredRunSchema.parse({
+      name: "Hills",
+      steps: [
+        { name: "Hill", metric: "distance", target: 400 },
+        { name: "Jog back", metric: "time", target: 120 },
+        { name: "Hill", metric: "distance", target: 400 },
+      ],
+    }),
+  );
+  expect(hills.segments.map((segment) => segment.repeatLabel)).toEqual([
+    "Rep 1 of 2",
+    "After rep 1",
+    "Rep 2 of 2",
+  ]);
+
   const exactMetres = structuredRunSchema.parse({
     name: "Exact targets",
     steps: [
@@ -800,4 +882,27 @@ test("proposalRunSchedule respects occupied overrides, excludes past weekday run
   expect(delayedView.mode).toBe("weekly-only");
   expect(delayedView.weekly[0]?.delayedByOverrides).toBe(true);
   expect(delayedView.weekly[0]?.firstEffectiveDate).toBe("2026-12-15");
+});
+
+test("a dated run replacing a moved session names that session", () => {
+  const wednesday = "2026-12-02";
+  const routine = settings.routines[0]!;
+  const current = settingsSchema.parse({
+    ...settings,
+    dayPlans: { [wednesday]: { type: "strength", routine } },
+  });
+  const plan = storePlan({
+    summary: "Add a tempo run",
+    datedRuns: { [wednesday]: tempo },
+  });
+  const checked = reviewPlan(current, plan, monday, [], { stored: true });
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  expect(checked.settings.dayPlans?.[wednesday]?.type).toBe("run");
+  const item = proposalRunSchedule(
+    current,
+    plan,
+    monday,
+    checked.settings,
+  ).weeks[0]?.runs.find((run) => run.date === wednesday);
+  expect(item?.replacesLabel).toBe(routine.name);
 });

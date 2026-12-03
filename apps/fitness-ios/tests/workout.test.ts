@@ -22,6 +22,7 @@ import {
   setInputs,
   setKeys,
   shownText,
+  storedRestOverride,
   unconfirmedKeys,
   unsavedDrafts,
   workoutInputKeys,
@@ -84,6 +85,13 @@ function memoryBackend() {
     remove: (key) => {
       if (backend.failing) throw new Error("disk full");
       rows.delete(key);
+    },
+    apply: (changes) => {
+      if (backend.failing) throw new Error("disk full");
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) rows.delete(key);
+        else rows.set(key, value);
+      }
     },
   };
   return backend;
@@ -319,8 +327,122 @@ describe("typed values kept on this iPhone", () => {
     reopened.write({});
     expect(backend.rows.size).toBe(0);
   });
+  test("values typed for a workout an older build started under an upper-case ID stay once it syncs", () => {
+    const backend = memoryBackend();
+    const upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    const lower = upper.toLowerCase();
+    const typed = { "0:0:value": { text: "9", base: "0", units: "kg" as const } };
+    // The older build kept them under the upper-case ID.
+    backend.rows.set(`workout-inputs:v2:${upper}`, JSON.stringify(typed));
+    backend.rows.set(`workout-rest:v1:${upper}`, "90");
+    // Either spelling opens the same values and rest length.
+    expect(new WorkoutInputStore(backend, lower).buffer).toEqual(typed);
+    expect(new WorkoutInputStore(backend, upper).buffer).toEqual(typed);
+    expect(storedRestOverride(backend.get, lower)).toBe(90);
+    expect(Object.values(workoutInputKeys(lower)).some((key) => backend.get(key) !== null)).toBe(true);
+    const removed: string[] = [];
+    pruneRestOverrides(
+      [`workout-rest:v1:${upper}`],
+      [{ id: lower, revision: 1, updatedAt: "2026-01-05T08:00:00.000Z", data: fresh() }],
+      (key) => removed.push(key),
+    );
+    expect(removed).toEqual([]);
+    // The next write keeps them under the lower-case ID only.
+    const store = new WorkoutInputStore(backend, lower);
+    store.write({ ...store.buffer, "0:1:value": { text: "8", base: "0", units: "kg" } });
+    expect([...backend.rows.keys()].sort()).toEqual([workoutInputKeys(lower).current, `workout-rest:v1:${upper}`]);
+    expect(new WorkoutInputStore(backend, upper).buffer).toEqual({
+      ...typed,
+      "0:1:value": { text: "8", base: "0", units: "kg" },
+    });
+    // Finishing removes the rest length under either spelling.
+    forgetWorkoutInputs(backend, lower);
+    expect(backend.rows.size).toBe(0);
+  });
+  test("typed values kept under both spellings of a workout ID merge, and differing values stay for export", () => {
+    const backend = memoryBackend();
+    const upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    const reps = { text: "8", base: "0", units: null };
+    const weight = { text: "20", base: "0", units: "kg" as const };
+    backend.rows.set(`workout-inputs:v2:${upper}`, JSON.stringify({ "0:0:value": reps }));
+    backend.rows.set(workoutInputKeys(upper).current, JSON.stringify({ "0:0:loadKg": weight }));
+    const merged = new WorkoutInputStore(backend, upper);
+    expect(merged.buffer).toEqual({ "0:0:value": reps, "0:0:loadKg": weight });
+    expect(merged.retained).toBeNull();
+    merged.write(merged.buffer);
+    expect([...backend.rows.keys()]).toEqual([workoutInputKeys(upper).current]);
+
+    // The same field with different values keeps the newer one, and the
+    // older draft moves to the export once the newer values are written.
+    const other = "1A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    const older = JSON.stringify({ "0:0:value": reps, "0:1:value": reps });
+    backend.rows.set(`workout-inputs:v2:${other}`, older);
+    backend.rows.set(workoutInputKeys(other).current, JSON.stringify({ "0:0:value": { ...reps, text: "9" } }));
+    const store = new WorkoutInputStore(backend, other);
+    expect(store.buffer).toEqual({
+      "0:0:value": { ...reps, text: "9" },
+      "0:1:value": reps,
+    });
+    // A save moves the older draft to the export.
+    store.write(store.buffer);
+    const kept = `workout-inputs:kept:v2:${other}`;
+    expect(backend.rows.has(`workout-inputs:v2:${other}`)).toBe(false);
+    expect(backend.rows.get(kept)).toBe(older);
+    expect(Object.keys(unsavedDrafts(Object.fromEntries(backend.rows)))).toContain(kept);
+    // A finished workout offers the retained draft for export or discard.
+    expect(store.retained).toBe(older);
+    expect(new WorkoutInputStore(backend, other).retained).toBe(older);
+    // Discarding removes it with the rest of the workout's typed values, and
+    // they stay discarded when the workout opens again.
+    new WorkoutInputStore(backend, other).clear();
+    expect(backend.rows.has(kept)).toBe(false);
+    expect(new WorkoutInputStore(backend, other).buffer).toEqual({});
+    expect(new WorkoutInputStore(backend, other).retained).toBeNull();
+    // Discarding before any save removes the older draft too.
+    backend.rows.set(`workout-inputs:v2:${other}`, older);
+    backend.rows.set(workoutInputKeys(other).current, JSON.stringify({ "0:0:value": { ...reps, text: "9" } }));
+    forgetWorkoutInputs(backend, other);
+    expect([...backend.rows.keys()].filter((key) => key.toLowerCase().includes(other.toLowerCase()))).toEqual([]);
+  });
+  test("a refused write keeps both spellings, and a later write retires the older one", () => {
+    const backend = memoryBackend();
+    const upper = "5A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    const older = JSON.stringify({ "0:0:value": { text: "8", base: "0", units: null } });
+    const newer = JSON.stringify({ "0:0:value": { text: "9", base: "0", units: null } });
+    backend.rows.set(`workout-inputs:v2:${upper}`, older);
+    backend.rows.set(workoutInputKeys(upper).current, newer);
+    const store = new WorkoutInputStore(backend, upper);
+    backend.failing = true;
+    expect(() => store.write({})).toThrow("disk full");
+    expect(Object.fromEntries(backend.rows)).toEqual({
+      [`workout-inputs:v2:${upper}`]: older,
+      [workoutInputKeys(upper).current]: newer,
+    });
+    backend.failing = false;
+    store.write({});
+    expect(Object.fromEntries(backend.rows)).toEqual({ [`workout-inputs:kept:v2:${upper}`]: older });
+    expect(new WorkoutInputStore(backend, upper).buffer).toEqual({});
+  });
+  test("an unreadable older draft stays for export and leaves the newer draft readable", () => {
+    const backend = memoryBackend();
+    const upper = "2A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+    const typed = { "0:0:value": { text: "8", base: "0", units: null } };
+    const malformed = JSON.stringify({ "0:1:value": "8" });
+    backend.rows.set(`workout-inputs:v2:${upper}`, malformed);
+    backend.rows.set(workoutInputKeys(upper).current, JSON.stringify(typed));
+    const store = new WorkoutInputStore(backend, upper);
+    expect(store.buffer).toEqual(typed);
+    store.write(store.buffer);
+    expect(backend.rows.get(`workout-inputs:kept:v2:${upper}`)).toBe(malformed);
+    expect(backend.rows.has(`workout-inputs:v2:${upper}`)).toBe(false);
+    expect(new WorkoutInputStore(backend, upper).buffer).toEqual(typed);
+  });
   test("each workout and earlier-format values have their own keys", () => {
-    expect(workoutInputKeys("w1")).toEqual({ current: "workout-inputs:v2:w1", legacy: "workout-inputs:v1:w1" });
+    expect(workoutInputKeys("w1")).toEqual({
+      current: "workout-inputs:v2:w1",
+      legacy: "workout-inputs:v1:w1",
+      older: "workout-inputs:v2:W1",
+    });
     const backend = memoryBackend();
     new WorkoutInputStore(backend, "w1").write({ notes: { text: "a", base: "", units: "kg" } });
     expect(new WorkoutInputStore(backend, "w2").buffer).toEqual({});

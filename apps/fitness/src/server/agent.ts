@@ -1335,7 +1335,12 @@ export function updateMeal(
       ...changedMeal(record.data, input),
       ...(input.date === undefined ? {} : { date: input.date }),
     });
-    const saved = await change.save(changed(record, input.revision, data));
+    // An unchanged entry keeps its revision. A write-only connection still
+    // saves, so the reply doesn't reveal whether the entry is its own.
+    const saved =
+      access.read && sameData(data, record.data)
+        ? record
+        : await change.save(changed(record, input.revision, data));
     return {
       full: {
         updated: saved ? mealView(saved) : null,
@@ -1680,7 +1685,10 @@ export function updateSavedMeal(
     )
       delete next.nutrition;
     const data = parsed(regularSchema, next);
-    const saved = await change.save(changed(record, input.revision, data));
+    const saved =
+      access.read && sameData(data, record.data)
+        ? record
+        : await change.save(changed(record, input.revision, data));
     return {
       full: { updated: saved ? savedMealView(saved) : null },
       receipt: {

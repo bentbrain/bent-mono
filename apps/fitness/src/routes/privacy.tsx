@@ -83,6 +83,13 @@ function Privacy() {
         it at any time.
       </p>
       <p>
+        During a strength workout, Fitness on Apple Watch records the workout in
+        Apple Health with your permission. It reads heart rate and active energy
+        to show them on the watch, and saves the strength workout with its
+        active energy to Apple Health when the workout ends. These details stay
+        in Apple Health and aren't sent to your Fitness account.
+      </p>
+      <p>
         During a structured run, Fitness on Apple Watch reads running distance
         to track steps and give pace feedback. With your permission, it saves
         the workout and completed steps to Apple Health. If you grant location

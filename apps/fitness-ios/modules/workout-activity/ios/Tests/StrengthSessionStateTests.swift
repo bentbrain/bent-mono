@@ -579,3 +579,33 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertTrue(retry.finishPass(stillNeedsLookup: state.needsPendingLookup(for: syncedWithoutDisposition)))
   }
 }
+
+// Workouts an older build started under upper-case IDs.
+extension StrengthSessionStateTests {
+  func testKeepsAndSavesAnUpperCaseWorkoutOnceFitnessReturnsItInLowerCase() {
+    let upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3"
+    let lower = upper.lowercased()
+    var state = StrengthSessionState()
+    state.markStarted(workoutId: upper, scope: scopeA)
+
+    let synced = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: lower, finishedWorkoutIds: [], isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(state.action(for: synced, isForeground: true, sessionBusy: false), .none)
+
+    let pendingFinish = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [], pendingWorkoutIds: [upper],
+      isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(state.action(for: pendingFinish, isForeground: true, sessionBusy: false), .stopAndAwaitConfirmation)
+
+    let finished = StrengthSnapshotObservation(
+      scope: scopeA, workoutId: nil, finishedWorkoutIds: [lower], isReady: true, freshness: .confirmed
+    )
+    XCTAssertEqual(state.action(for: finished, isForeground: true, sessionBusy: false), .end(save: true))
+
+    var recovered = StrengthSessionState(suppressedWorkoutId: upper)
+    recovered.allowRestart(for: lower)
+    XCTAssertNil(recovered.suppressedWorkoutId)
+  }
+}

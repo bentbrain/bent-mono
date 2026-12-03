@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { displayLoad, loadWording, toKg, workoutSchema } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
+import { parseRestOverride } from "@bent/fitness-contracts/timing";
 
 /*
  * Typed workout values. Text typed into a set field stays on this iPhone
@@ -158,18 +159,48 @@ export type DraftBackend = {
   get: (key: string) => string | null;
   set: (key: string, value: string) => void;
   remove: (key: string) => void;
+  /** Keeps each value, or removes the key where the value is null, all together or not at all. */
+  apply: (changes: Record<string, string | null>) => void;
 };
 
-/** The draft keys for a workout's typed values, current and earlier format. */
-export function workoutInputKeys(workoutId: string) {
-  return { current: `workout-inputs:v2:${workoutId}`, legacy: `workout-inputs:v1:${workoutId}` };
-}
-
 const workoutRestPrefix = "workout-rest:v1:";
+const keptDraftPrefix = "workout-inputs:kept:v2:";
+
+/*
+ * Draft keys use the workout ID in lower case, as Fitness stores it. An
+ * older build kept drafts for a workout the Watch started under the
+ * upper-case ID, so reads also look there. The store retires those drafts
+ * the next time it writes.
+ */
+
+/**
+ * The draft keys for a workout's typed values: current and earlier format,
+ * and the key an older build used for an upper-case workout ID.
+ */
+export function workoutInputKeys(workoutId: string) {
+  return {
+    current: `workout-inputs:v2:${workoutId.toLowerCase()}`,
+    legacy: `workout-inputs:v1:${workoutId.toLowerCase()}`,
+    older: `workout-inputs:v2:${workoutId.toUpperCase()}`,
+  };
+}
 
 /** The draft key for a custom rest length chosen for one workout on this device. */
 export function workoutRestKey(workoutId: string) {
-  return `${workoutRestPrefix}${workoutId}`;
+  return `${workoutRestPrefix}${workoutId.toLowerCase()}`;
+}
+
+/** The custom rest length kept for one workout on this device, under either spelling of its ID. */
+export function storedRestOverride(get: (key: string) => string | null, workoutId: string) {
+  return (
+    parseRestOverride(get(workoutRestKey(workoutId))) ??
+    parseRestOverride(get(`${workoutRestPrefix}${workoutId.toUpperCase()}`))
+  );
+}
+
+/** Removes a workout's custom rest length on this device, under either spelling of its ID. */
+export function forgetRestOverride(backend: Pick<DraftBackend, "apply">, workoutId: string) {
+  backend.apply({ [workoutRestKey(workoutId)]: null, [`${workoutRestPrefix}${workoutId.toUpperCase()}`]: null });
 }
 
 /** Draft entries that hold unsaved typed values, excluding local rest preferences. */
@@ -184,12 +215,14 @@ export function pruneRestOverrides(
   remove: (key: string) => void,
 ) {
   const active = new Set(
-    records.flatMap((record) => (record.data.kind === "workout" && !record.data.finishedAt ? [record.id] : [])),
+    records.flatMap((record) =>
+      record.data.kind === "workout" && !record.data.finishedAt ? [record.id.toLowerCase()] : [],
+    ),
   );
   for (const key of keys) {
     if (!key.startsWith(workoutRestPrefix)) continue;
     const id = key.slice(workoutRestPrefix.length);
-    if (!active.has(id)) remove(key);
+    if (!active.has(id.toLowerCase())) remove(key);
   }
 }
 
@@ -205,47 +238,62 @@ function parse<T>(raw: string | null, schema: z.ZodType<T>) {
 
 /**
  * The typed values for one workout on this iPhone. Values kept in the
- * earlier format are read once and move to the current key on the next
- * successful write. An unreadable entry is ignored rather than blocking
- * the editor.
+ * earlier format, or by an older build under the upper-case workout ID, are
+ * read with the current ones and retired on the next successful write.
+ * Where an older draft holds a different value for a field, the current
+ * value wins and the older draft stays in the draft export until the person
+ * discards the workout's typed values. An unreadable entry is ignored rather
+ * than blocking the editor.
  */
 export class WorkoutInputStore {
   readonly buffer: InputBuffer;
-  private legacyPending: boolean;
-  private readonly keys: { current: string; legacy: string };
+  private retire: Record<string, string | null>;
+  private readonly keys: ReturnType<typeof workoutInputKeys>;
+  private readonly kept: string;
+  /** An older draft kept for export because it disagreed with the current values. */
+  readonly retained: string | null;
   constructor(
     private backend: DraftBackend,
     workoutId: string,
   ) {
     this.keys = workoutInputKeys(workoutId);
+    this.kept = `${keptDraftPrefix}${workoutId.toUpperCase()}`;
     const current = parse(backend.get(this.keys.current), bufferSchema);
     const legacy = parse(backend.get(this.keys.legacy), legacyBufferSchema);
-    this.legacyPending = legacy !== undefined;
-    this.buffer = { ...(legacy ? migrateLegacy(legacy) : {}), ...current };
+    const olderText = this.keys.older === this.keys.current ? null : backend.get(this.keys.older);
+    const older = parse(olderText, bufferSchema);
+    this.retire = {};
+    if (legacy !== undefined) this.retire[this.keys.legacy] = null;
+    if (olderText !== null) {
+      const differs =
+        !older ||
+        Object.entries(older).some(
+          ([field, entry]) => current?.[field] && JSON.stringify(current[field]) !== JSON.stringify(entry),
+        );
+      if (differs) this.retire[this.kept] = olderText;
+      this.retire[this.keys.older] = null;
+    }
+    this.buffer = { ...(legacy ? migrateLegacy(legacy) : {}), ...older, ...current };
+    this.retained = this.retire[this.kept] ?? backend.get(this.kept);
   }
   /** Replaces the kept values. Throws when the iPhone's storage refuses the write. */
   write(next: InputBuffer) {
-    if (Object.keys(next).length) this.backend.set(this.keys.current, JSON.stringify(next));
-    else this.backend.remove(this.keys.current);
-    if (this.legacyPending) {
-      this.backend.remove(this.keys.legacy);
-      this.legacyPending = false;
-    }
+    this.save({ [this.keys.current]: Object.keys(next).length ? JSON.stringify(next) : null });
   }
-  /** Removes every kept value for this workout. */
+  /** Discards every kept value for this workout, including an older draft kept for export. */
   clear() {
-    this.backend.remove(this.keys.current);
-    this.backend.remove(this.keys.legacy);
-    this.legacyPending = false;
+    this.save({ [this.keys.current]: null, [this.keys.legacy]: null, [this.keys.older]: null, [this.kept]: null });
+  }
+  private save(change: Record<string, string | null>) {
+    this.backend.apply({ ...this.retire, ...change });
+    this.retire = {};
   }
 }
 
 /** Removes a workout's typed values and rest override, for example once it is finished. */
 export function forgetWorkoutInputs(backend: DraftBackend, workoutId: string) {
-  const keys = workoutInputKeys(workoutId);
-  backend.remove(keys.current);
-  backend.remove(keys.legacy);
-  backend.remove(workoutRestKey(workoutId));
+  new WorkoutInputStore(backend, workoutId).clear();
+  forgetRestOverride(backend, workoutId);
 }
 
 export type CommitOptions = {

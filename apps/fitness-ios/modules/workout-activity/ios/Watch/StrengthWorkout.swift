@@ -311,6 +311,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   }
 
   private func startSession(workoutId: String, scope: String, mode: StrengthStartMode) async {
+    let workoutId = workoutIdentity(workoutId)
     guard !starting, !ending, !saving, session == nil else { return }
     guard coordinator.begin(.strength) else { return }
     starting = true

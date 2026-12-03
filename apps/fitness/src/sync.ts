@@ -113,6 +113,8 @@ export function useSync(owner: string, transport: Transport) {
     cloud = useRef<RecordEntry[]>([]),
     busy = useRef(false),
     conflictId = useRef<string | null>(null),
+    // What the open conflict says, shown again when a draft warning clears.
+    conflictNotice = useRef(""),
     needsRefresh = useRef(false),
     crossTabActivity = useRef(0),
     // Whether the error shown came from losing the connection, which
@@ -312,8 +314,20 @@ export function useSync(owner: string, transport: Transport) {
   useEffect(() => {
     let active = true;
     function restore() {
+      const wasUnreadable = queueUnreadable.current;
       const problem = restoreQueue();
       if (problem) setError(problem);
+      // Another tab fixed or removed the unreadable draft, so uploads resume,
+      // or an open conflict shows again with its export. A first load that
+      // failed runs again, whichever error it shows.
+      else if (syncError.current === draftReadWarning || wasUnreadable) {
+        const warning = syncError.current === draftReadWarning;
+        if (conflictId.current !== null) {
+          if (warning) setError(conflictNotice.current);
+        } else if (loaded.current || opening.current) {
+          if (warning) setError("");
+        } else void retry();
+      }
     }
     restore();
     opening.current = true;
@@ -357,11 +371,14 @@ export function useSync(owner: string, transport: Transport) {
     const storage = (event: StorageEvent) => {
       if (
         event.key?.startsWith(prefix) ||
-        event.key?.startsWith(legacyPrefix)
+        event.key?.startsWith(legacyPrefix) ||
+        // Another tab cleared storage, which removes an unreadable draft too.
+        (event.key === null && queueUnreadable.current)
       ) {
         crossTabActivity.current += 1;
-        restore();
+        // Asked first, so a load restore() starts covers this change.
         needsRefresh.current = true;
+        restore();
       } else if (event.key === null || event.key.startsWith(restPrefix)) {
         crossTabActivity.current += 1;
       }
@@ -468,12 +485,12 @@ export function useSync(owner: string, transport: Transport) {
             if (!result) throw new LaneClosed();
             if (result.status === "conflict") {
               conflictId.current = item.request.id;
-              setConflict(result);
-              setError(
+              conflictNotice.current =
                 result.reason === weekActivityConflict.reason
                   ? weekActivityConflict.message
-                  : "This record changed on another device. Review both versions before continuing.",
-              );
+                  : "This record changed on another device. Review both versions before continuing.";
+              setConflict(result);
+              setError(conflictNotice.current);
               return "conflict";
             }
             // A first save's reply holds the saved record, and a replayed

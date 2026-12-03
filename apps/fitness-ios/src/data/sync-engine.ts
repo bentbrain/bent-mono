@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { acknowledgedRecords, mutationSchema, recordSchema, settingsId } from "@bent/fitness-contracts/domain";
+import {
+  acknowledgedRecords,
+  mutationSchema,
+  recordSchema,
+  sameRecordId,
+  settingsId,
+} from "@bent/fitness-contracts/domain";
 import type { Entity, Mutation, RecordEntry, SaveResult, Settings } from "@bent/fitness-contracts/domain";
 import { weekActivityConflict } from "@bent/fitness-contracts/week";
 
@@ -154,7 +160,7 @@ export class SyncEngine {
     // Fitness has them.
     const records = this.queue.reduce((list, p) => {
       if (p.acknowledgedAt !== undefined) return list;
-      const next = list.filter((r) => r.id !== p.request.id);
+      const next = list.filter((r) => !sameRecordId(r.id, p.request.id));
       if (p.request.data)
         next.push({
           id: p.request.id,
@@ -365,9 +371,9 @@ export class SyncEngine {
 
   /** The newest version of a record on this iPhone, queued changes included. */
   latest(id: string): { revision: number; data: Entity | null } {
-    const previous = this.queue.filter((p) => p.request.id === id).at(-1);
+    const previous = this.queue.filter((p) => sameRecordId(p.request.id, id)).at(-1);
     if (previous) return { revision: previous.request.revision + 1, data: previous.request.data };
-    const record = this.cloud.find((r) => r.id === id);
+    const record = this.cloud.find((r) => sameRecordId(r.id, id));
     return { revision: record?.revision ?? 0, data: record?.data ?? null };
   }
 
@@ -431,7 +437,7 @@ export class SyncEngine {
   async useCloud() {
     const id = this.conflictId;
     if (!id) return;
-    for (const item of this.queue.filter((p) => p.request.id === id))
+    for (const item of this.queue.filter((p) => sameRecordId(p.request.id, id)))
       this.storage.removePending(this.owner, item.request.operationId);
     this.readQueue();
     this.conflictId = null;

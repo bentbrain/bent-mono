@@ -15,12 +15,12 @@ import { shape } from "../../../ui/typography";
 import { bannerGivesCue, noteRestReplaced } from "./activity";
 import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
-import { setKeys, workoutRestKey } from "./inputs";
+import { forgetRestOverride, setKeys, storedRestOverride, workoutRestKey } from "./inputs";
 import { InputNotices, NotesField } from "./InputNotices";
 import { RestControls, SessionTimer } from "./SessionTimer";
-import { applySetChange, finishChange, parseRestOverride, sessionProgress } from "./session";
+import { applySetChange, finishChange, sessionProgress } from "./session";
 import { alertShownAsBanner, endWorkoutActivity, useLoggerShowing, useTimerBanners } from "./useWorkoutActivity";
-import { useWorkoutInputs } from "./useWorkoutInputs";
+import { draftBackend, useWorkoutInputs } from "./useWorkoutInputs";
 
 /**
  * The logger for a workout in progress: timers, every exercise and set,
@@ -77,25 +77,28 @@ export function WorkoutEditor({
   const progress = sessionProgress(workout);
   const history = sync.records.filter((record) => record.id !== entry.id);
   const restKey = workoutRestKey(entry.id);
+  // The workout ID in lower case, so a workout an older build queued under an
+  // upper-case ID keeps the rest length chosen here once it syncs.
+  const workoutKey = entry.id.toLowerCase();
   const [restOverride, setRestOverride] = useState<number | null>(() => {
     try {
-      return parseRestOverride(drafts.get(owner, restKey));
+      return storedRestOverride((key) => drafts.get(owner, key), workoutKey);
     } catch {
       return null;
     }
   });
   useEffect(() => {
     try {
-      setRestOverride(parseRestOverride(drafts.get(owner, restKey)));
+      setRestOverride(storedRestOverride((key) => drafts.get(owner, key), workoutKey));
     } catch {
       setRestOverride(null);
     }
-  }, [owner, restKey]);
+  }, [owner, workoutKey]);
 
   function clearRestOverride() {
     setRestOverride(null);
     try {
-      drafts.remove(owner, restKey);
+      forgetRestOverride(draftBackend(owner), entry.id);
     } catch {
       // Ignore unavailable device storage.
     }

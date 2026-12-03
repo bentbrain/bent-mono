@@ -548,6 +548,15 @@ export const resultSchema = z.discriminatedUnion("status", [
 ]);
 export type SaveResult = z.infer<typeof resultSchema>;
 /**
+ * Whether two record IDs name the same record. Fitness stores IDs in lower
+ * case, and an older iPhone build queued Watch-started workouts under
+ * upper-case IDs, which keep their case until they're sent.
+ */
+export function sameRecordId(a: string, b: string) {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
  * The records a client holds once Fitness saved `request`, and whether the
  * reply settles the queued change. A replayed reply puts the record as
  * Fitness has it now in place of the earlier one, or leaves it out once
@@ -562,7 +571,7 @@ export function acknowledgedRecords(
   request: Mutation,
   result: SaveResult & { status: "saved" },
 ): { records: RecordEntry[]; settled: boolean } {
-  const others = records.filter((r) => r.id !== request.id);
+  const others = records.filter((r) => !sameRecordId(r.id, request.id));
   if (result.replayed)
     return {
       records: result.replayed.current
@@ -571,7 +580,7 @@ export function acknowledgedRecords(
       settled: true,
     };
   if (!result.first) return { records: [...records], settled: false };
-  const held = records.find((r) => r.id === request.id);
+  const held = records.find((r) => sameRecordId(r.id, request.id));
   if (held && held.revision > request.revision + 1)
     return { records: [...records], settled: true };
   return {

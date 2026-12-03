@@ -167,13 +167,19 @@ enum SnapshotFreshness: Equatable, Sendable {
   case confirmed
 }
 
+/// Workout UUIDs compare without case: an older iPhone build queued Watch starts
+/// under upper-case IDs, which Fitness stores and returns in lower case.
+func workoutIdentity(_ workoutId: String) -> String {
+  workoutId.lowercased()
+}
+
 struct WorkoutDisposition: Equatable, Sendable {
   let workoutId: String
   let finished: Bool
   let finishedAtMs: Double?
 
   init(workoutId: String, finished: Bool, finishedAtMs: Double? = nil) {
-    self.workoutId = workoutId
+    self.workoutId = workoutIdentity(workoutId)
     self.finished = finished
     self.finishedAtMs = finishedAtMs
   }
@@ -213,11 +219,14 @@ struct StrengthSnapshotObservation: Equatable, Sendable {
     freshness: SnapshotFreshness = .confirmed
   ) {
     self.scope = scope
-    self.workoutId = workoutId
-    self.finishedWorkoutIds = finishedWorkoutIds
-    self.finishedWorkoutEndMs = finishedWorkoutEndMs
+    self.workoutId = workoutId.map(workoutIdentity)
+    self.finishedWorkoutIds = finishedWorkoutIds.map { Set($0.map(workoutIdentity)) }
+    self.finishedWorkoutEndMs = Dictionary(
+      finishedWorkoutEndMs.map { (workoutIdentity($0.key), $0.value) },
+      uniquingKeysWith: { max($0, $1) }
+    )
     self.finishedWorkoutsTruncated = finishedWorkoutsTruncated
-    self.pendingWorkoutIds = pendingWorkoutIds
+    self.pendingWorkoutIds = Set(pendingWorkoutIds.map(workoutIdentity))
     self.checkedDisposition = checkedDisposition
     self.isReady = isReady
     self.isCloudLoaded = isCloudLoaded
@@ -254,7 +263,7 @@ struct StrengthSessionState: Equatable, Sendable {
   static let keptAtSignOutLimit = 20
 
   init(suppressedWorkoutId: String? = nil, keptAtSignOut: [String] = []) {
-    self.suppressedWorkoutId = suppressedWorkoutId
+    self.suppressedWorkoutId = suppressedWorkoutId.map(workoutIdentity)
     self.keptAtSignOut = Array(keptAtSignOut.map { $0.lowercased() }.suffix(Self.keptAtSignOutLimit))
   }
 
@@ -288,6 +297,7 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   mutating func markStarted(workoutId: String, scope: String) {
+    let workoutId = workoutIdentity(workoutId)
     hasSession = true
     activeWorkoutId = workoutId
     activeScope = scope
@@ -298,7 +308,7 @@ struct StrengthSessionState: Equatable, Sendable {
 
   mutating func markRecovered(workoutId: String?, scope: String?) {
     hasSession = true
-    activeWorkoutId = workoutId
+    activeWorkoutId = workoutId.map(workoutIdentity)
     activeScope = scope
   }
 
@@ -312,11 +322,11 @@ struct StrengthSessionState: Equatable, Sendable {
   }
 
   mutating func suppress(workoutId: String) {
-    suppressedWorkoutId = workoutId
+    suppressedWorkoutId = workoutIdentity(workoutId)
   }
 
   mutating func allowRestart(for workoutId: String) {
-    if suppressedWorkoutId == workoutId {
+    if suppressedWorkoutId == workoutIdentity(workoutId) {
       suppressedWorkoutId = nil
     }
     keptAtSignOut.removeAll { $0 == workoutId.lowercased() }

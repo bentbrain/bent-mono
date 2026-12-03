@@ -587,19 +587,39 @@ export function reviewPlan(
         { checkRepeating: plan.routines !== undefined },
       )
     : undefined;
-  if (check && !check.ok) return check;
-  const warnings = check?.warnings ?? [];
+  // checkPlan names added sessions as the settings store them; the proposal
+  // calls them additionalSessions.
+  const named =
+    check &&
+    (check.ok
+      ? { ...check, warnings: check.warnings.map(proposalPath) }
+      : {
+          ...check,
+          errors: check.errors.map(proposalPath),
+          warnings: check.warnings.map(proposalPath),
+        });
+  if (named && !named.ok) return named;
+  const warnings = named?.warnings ?? [];
   const merged = settingsSchema.safeParse(candidate);
   if (!merged.success)
     return {
       ok: false,
-      errors: merged.error.issues.map((issue) => ({
-        path: issue.path.map(String).join("."),
-        message: issue.message,
-      })),
+      errors: merged.error.issues.map((issue) =>
+        proposalPath({
+          path: issue.path.map(String).join("."),
+          message: issue.message,
+        }),
+      ),
       warnings,
     };
   return { ok: true, settings: merged.data, warnings };
+}
+
+function proposalPath<T extends { path: string }>(result: T): T {
+  const [field, ...rest] = result.path.split(".");
+  return field === "extraSessions"
+    ? { ...result, path: ["additionalSessions", ...rest].join(".") }
+    : result;
 }
 
 const experienceNames = {
@@ -1158,7 +1178,11 @@ export function proposalRunSchedule(
       let replacesLabel: string | undefined;
       if (day.runSource === "dated") {
         const repeatingType = preview.schedule[index] ?? "rest";
-        if (repeatingType === "run") {
+        // A date already planned differently, such as a moved session,
+        // loses that plan, not the repeating week's.
+        if (current.dayPlans?.[day.date])
+          replacesLabel = sessionName(scheduled(current, day.date));
+        else if (repeatingType === "run") {
           const repeatingRun = preview.weeklyRuns?.[day.weekday];
           replacesLabel = repeatingRun
             ? `Every ${day.weekday} (${repeatingRun.name})`

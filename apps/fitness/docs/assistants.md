@@ -66,9 +66,9 @@ In `fitness_get_day`, the plan, in the full day or the `plan` section, returns e
 | `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                      |
 | `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
 
-A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
+A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. Once the app, another device or another connection changes one of those entries, only a connection with read and write access can change it. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
 
-A write-only weigh-in receipt echoes the submitted date and weight. Check Fitness to confirm the weigh-in was saved. To change a weigh-in this connection logged, call `fitness_log_weight` again for the same date. Remove weigh-ins in Fitness. Weigh-ins from the app and other connections keep their values in write-only mode.
+A write-only weigh-in receipt echoes the submitted date and weight. Check Fitness to confirm the weigh-in was saved. To change a weigh-in this connection logged, call `fitness_log_weight` again for the same date, then check Fitness. If Fitness still shows the earlier weight, change it in Fitness or reconnect with read and write access. Remove weigh-ins in Fitness. Weigh-ins from the app and other connections keep their values in write-only mode.
 
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
 

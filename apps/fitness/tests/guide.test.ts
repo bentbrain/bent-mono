@@ -113,7 +113,7 @@ test("permissions follow what sign-in can grant, and local endpoints skip hosted
   expect(without).toContain("changes food targets and proposes training plans");
   const all = assistantGuide({ resource, planning: true, targets: true });
   expect(all).toContain(
-    "and log and remove runs.\n- `fitness:targets`: change daily calorie",
+    "removes those weigh-ins in Fitness.\n- `fitness:targets`: change daily calorie",
   );
   expect(all).toContain("- `fitness:plan`");
   expect(all).toContain("custom connector");

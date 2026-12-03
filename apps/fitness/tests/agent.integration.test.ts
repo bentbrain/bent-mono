@@ -1026,6 +1026,194 @@ test.skipIf(!configured)(
   },
 );
 
+test.skipIf(!configured)(
+  "write-only connections lose an entry once someone else changes it",
+  async () => {
+    const writer = await connect(
+      ownerB,
+      { read: false, write: true, targets: false, plan: false },
+      "test:corrected-writer",
+    );
+    const date = addDays(today, -12);
+    await writer.call(
+      "fitness_log_weight",
+      { requestId: key(), date, weight: 80, unit: "kg" },
+      z.unknown(),
+    );
+    const snack = z.object({ added: z.array(entry) }).parse(
+      await writer.call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ name: "Corrected snack", calories: 300, protein: 10 }],
+        },
+        z.unknown(),
+      ),
+    ).added[0];
+    if (!snack) throw new Error("The snack was not added.");
+    // The writer keeps the entries it changed last.
+    expect(
+      await writer.call(
+        "fitness_update_meal",
+        { requestId: key(), ...snack, calories: 320 },
+        z.unknown(),
+      ),
+    ).toEqual({ updated: { id: snack.id, revision: 2 } });
+    // The person corrects both entries in Fitness.
+    const records = await loadRecords(ownerB);
+    for (const record of records) {
+      if (record.data.kind === "weight" && record.data.date === date)
+        await saveRecord(ownerB, {
+          operationId: key(),
+          id: record.id,
+          revision: record.revision,
+          data: { ...record.data, kg: 78.4 },
+        });
+      if (record.id === snack.id && record.data.kind === "meal")
+        await saveRecord(ownerB, {
+          operationId: key(),
+          id: record.id,
+          revision: record.revision,
+          data: { ...record.data, calories: 450 },
+        });
+    }
+    await writer.call(
+      "fitness_log_weight",
+      { requestId: key(), date, weight: 81, unit: "kg" },
+      z.unknown(),
+    );
+    const message = await writer.failure("fitness_update_meal", {
+      requestId: key(),
+      id: snack.id,
+      revision: 3,
+      calories: 120,
+    });
+    expect(message).toContain("this connection's latest receipts");
+    expect(
+      await writer.failure("fitness_delete_entries", {
+        requestId: key(),
+        entries: [{ id: snack.id, revision: 3 }],
+      }),
+    ).toContain("Nothing was removed");
+    const after = await loadRecords(ownerB);
+    const weight = after.find(
+      (r) => r.data.kind === "weight" && r.data.date === date,
+    );
+    expect(weight?.data.kind === "weight" && weight.data.kg).toBe(78.4);
+    const meal = after.find((r) => r.id === snack.id);
+    expect(meal?.data.kind === "meal" && meal.data.calories).toBe(450);
+  },
+);
+
+test.skipIf(!configured)(
+  "write-only connections lose entries an older deployment let someone else change",
+  async () => {
+    const connectionId = "test:upgraded-writer";
+    const writer = await connect(
+      ownerB,
+      { read: false, write: true, targets: false, plan: false },
+      connectionId,
+    );
+    const sql = database();
+    for (const [offset, mark] of [
+      // An older deployment marked entries without a revision.
+      [-20, connectionId],
+      // An older deployment kept a newer mark when the person corrected it.
+      [-21, null],
+    ] as const) {
+      const date = addDays(today, offset);
+      await writer.call(
+        "fitness_log_weight",
+        { requestId: key(), date, weight: 80, unit: "kg" },
+        z.unknown(),
+      );
+      const record = (await loadRecords(ownerB)).find(
+        (r) => r.data.kind === "weight" && r.data.date === date,
+      );
+      if (!record) throw new Error("The weigh-in was not logged.");
+      await sql`UPDATE fitness_records
+        SET revision=revision + 1, data=${sql.json({ ...record.data, kg: 78.4 })},
+          mcp_connection=COALESCE(${mark}::text, mcp_connection)
+        WHERE owner_id=${ownerB} AND id=${record.id}`;
+      await writer.call(
+        "fitness_log_weight",
+        { requestId: key(), date, weight: 81, unit: "kg" },
+        z.unknown(),
+      );
+      const after = (await loadRecords(ownerB)).find((r) => r.id === record.id);
+      expect(after?.data.kind === "weight" && after.data.kg).toBe(78.4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "write tools refuse unknown fields and keep unchanged entries",
+  async () => {
+    const { call, failure } = await connect(ownerC);
+    const date = addDays(today, -14);
+    const lunch = (
+      await call(
+        "fitness_add_meals",
+        {
+          requestId: key(),
+          date,
+          meals: [{ name: "Unknown field lunch", calories: 500, protein: 30 }],
+        },
+        added,
+      )
+    ).added[0];
+    if (!lunch) throw new Error("Expected a recorded meal.");
+    expect(
+      await failure("fitness_update_meal", {
+        requestId: key(),
+        id: lunch.id,
+        revision: lunch.revision,
+        fiber: 9,
+      }),
+    ).toContain("fiber");
+    expect(
+      await failure("fitness_add_saved_meals", {
+        requestId: key(),
+        savedMeals: [{ name: "Oats", calories: 300, protein: 10, fiber: 8 }],
+      }),
+    ).toContain("fiber");
+    expect(
+      await failure("fitness_update_food_targets", {
+        requestId: key(),
+        nutrients: { fibre: { track: true, goal: 30 } },
+      }),
+    ).toContain("goal");
+    // A misspelled date would otherwise log the meal today.
+    expect(
+      await failure("fitness_add_meals", {
+        requestId: key(),
+        day: date,
+        meals: [{ name: "Misdated lunch", calories: 400, protein: 20 }],
+      }),
+    ).toContain("day");
+    expect(
+      (await loadRecords(ownerC)).some(
+        (r) => r.data.kind === "meal" && r.data.name === "Misdated lunch",
+      ),
+    ).toBe(false);
+    expect(
+      await failure("fitness_undo_last_addition", {
+        requestId: key(),
+        batch: "latest",
+      }),
+    ).toContain("batch");
+    const unchanged = await call(
+      "fitness_update_meal",
+      { requestId: key(), id: lunch.id, revision: lunch.revision, protein: 30 },
+      updated,
+    );
+    expect(unchanged.updated.revision).toBe(lunch.revision);
+    const stored = (await loadRecords(ownerC)).find((r) => r.id === lunch.id);
+    expect(stored?.revision).toBe(lunch.revision);
+  },
+);
+
 function legacyReceipt(requestId: string, tool: string, input: object) {
   const digest = createHash("sha256")
     .update(`fitness-agent:${requestId}`)

@@ -230,20 +230,23 @@ const statusRow = z.object({
 /**
  * Whether the role Fitness connects as has every privilege loads and saves
  * need, checked without taking a lock: using Fitness's schema, reading the
- * stored contract `FOR SHARE`, which needs UPDATE, locking the account
- * `FOR UPDATE` after adding it, and reading and writing the records,
- * receipts and plan proposals.
+ * stored contract `FOR SHARE`, which needs UPDATE on one of its columns,
+ * locking the account `FOR UPDATE` after adding it, and reading and writing
+ * the records, receipts, plan proposals and Apple Health samples. A grant of
+ * UPDATE on the contract's `singleton` column alone is enough, so the role
+ * needn't be able to change the stored contract.
  */
 async function loadsAndSavesGranted(sql: TransactionSql) {
   const all = ["SELECT", "INSERT", "UPDATE", "DELETE"];
   const needed: [string, string[]][] = [
-    ["fitness_records_contract", ["SELECT", "UPDATE"]],
+    ["fitness_records_contract", ["SELECT"]],
     ["fitness_accounts", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_account_deletions", ["SELECT"]],
     ["fitness_pending_clerk_deletions", ["SELECT"]],
     ["fitness_records", all],
     ["fitness_operations", all],
     ["fitness_plan_proposals", all],
+    ["fitness_health_samples", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_illustration_reports", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_photos", ["SELECT"]],
   ];
@@ -253,6 +256,7 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
   const privileges = needed.flatMap(([, privileges]) => privileges);
   const [row] = await sql`
     SELECT has_schema_privilege(current_user, ${schemaIn(sql)}, 'USAGE')
+      AND has_any_column_privilege(current_user, ${relationName(sql, "fitness_records_contract")}, 'UPDATE')
       AND bool_and(has_table_privilege(current_user, t.name, t.privilege)) AS granted
     FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
   return row?.granted === true;

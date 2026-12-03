@@ -328,10 +328,12 @@ test.skipIf(!configured)(
       );
       setDatabaseForTests(limited);
       // Reading alone isn't enough: every load reads the stored contract
-      // FOR SHARE, which needs UPDATE.
+      // FOR SHARE, which needs UPDATE on one of its columns.
       expect(await reply()).toEqual(refused);
       await expect(loadRecords(owner)).rejects.toThrow(/permission denied/);
-      await admin.unsafe(`GRANT UPDATE ON fitness_records_contract TO ${role}`);
+      await admin.unsafe(
+        `GRANT UPDATE (singleton) ON fitness_records_contract TO ${role}`,
+      );
       expect(await reply()).toEqual(refused);
       await admin.unsafe(
         `GRANT INSERT, UPDATE ON fitness_accounts TO ${role}; GRANT INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ${role}`,
@@ -343,10 +345,19 @@ test.skipIf(!configured)(
       await admin.unsafe(`REVOKE SELECT ON fitness_photos FROM ${role}`);
       expect(await reply()).toEqual(refused);
       await admin.unsafe(`GRANT SELECT ON fitness_photos TO ${role}`);
+      // Apple Health imports write their samples with the records.
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(
+        `GRANT INSERT, UPDATE ON fitness_health_samples TO ${role}`,
+      );
       expect(await reply()).toMatchObject({
         status: 200,
         body: { highest: appContract, minimum: 4 },
       });
+      // The role can lock the stored contract but can't change it.
+      await expect(
+        limited`UPDATE fitness_records_contract SET contract = contract + 1`,
+      ).rejects.toThrow(/permission denied/);
       // A role /api/contract accepts can load and save.
       expect(
         (
@@ -1675,7 +1686,10 @@ test.skipIf(!configured)(
 test.skipIf(!configured)(
   "the stored contract only rises and the database's identity never changes, whatever UPDATE grants the role holds",
   async () => {
-    const runtime = await roleWith(runtimeGrants);
+    // Wider than the documented runtime grants: UPDATE on every column.
+    const runtime = await roleWith(
+      `${runtimeGrants}; GRANT UPDATE ON fitness_records_contract TO ROLE`,
+    );
     const stored = async () => {
       const [row] =
         await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
@@ -2170,7 +2184,7 @@ async function roleWith(grants: string) {
   };
 }
 const runtimeGrants =
-  "GRANT SELECT, UPDATE ON fitness_records_contract TO ROLE; GRANT SELECT ON fitness_photos TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_illustration_reports TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ROLE";
+  "GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO ROLE; GRANT SELECT ON fitness_photos TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_health_samples TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_illustration_reports TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ROLE";
 
 /** A pool whose search_path puts `first` before this suite's schema. */
 function pathFirst(first: string) {

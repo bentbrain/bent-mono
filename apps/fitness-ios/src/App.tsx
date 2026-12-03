@@ -231,12 +231,7 @@ function SignedIn() {
   }
   // Without saved settings, onboarding sets up the plan. Offline, its save
   // waits in the queue like any other change.
-  if (!settings)
-    return sync.loaded || !sync.online ? (
-      <Onboarding onContinueWithAssistant={() => setShowAssistant(true)} />
-    ) : (
-      <Loading label="Opening your plan" />
-    );
+  if (!settings) return <Onboarding onContinueWithAssistant={() => setShowAssistant(true)} />;
   if (showAssistant) return <AssistantHandoff onDone={() => setShowAssistant(false)} />;
   return <Navigation />;
 }

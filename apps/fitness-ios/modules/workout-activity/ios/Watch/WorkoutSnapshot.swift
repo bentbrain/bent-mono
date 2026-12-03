@@ -111,7 +111,7 @@ struct WorkoutCommand: Encodable, Equatable {
 
 struct WorkoutRequest: Encodable {
   let version = 1
-  let id = UUID().uuidString
+  let id = UUID().uuidString.lowercased()
   let scope: String
   let identity: String
   let command: WorkoutCommand

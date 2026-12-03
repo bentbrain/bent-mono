@@ -4105,8 +4105,8 @@ const isSave = (url: string) => serverFn(url)?.startsWith("save_") ?? false;
 
 /**
  * Holds the reply to the next save until `release`, as Fitness answered it
- * then. Of the loads that start once it is held, the first goes through and
- * the rest fail, so the load after the pass that sent it fails.
+ * then. `loads` counts the loads that start once it is held: the first goes
+ * through and the rest fail, so the load after the pass that sent it fails.
  */
 async function holdSaveReply(page: Page) {
   let release = () => {};
@@ -4135,24 +4135,26 @@ async function changeElsewhere(id: string, kg: number | null) {
   );
 }
 /**
- * Shows Retry connection while a save is in flight: another tab writes a
- * queue entry this page can't read, then removes it.
+ * Loads again while a save is in flight: another tab writes a queue entry
+ * this page can't read, the page offers Retry connection, and Retry runs a
+ * load. The other tab then removes the entry, and the page carries on.
  */
-async function showRetry(page: Page) {
+async function retryWhileSaving(page: Page) {
   const owner = await ownerId(page);
   const other = await page.context().newPage();
   await other.goto("/privacy");
   const key = `fitness:pending:v2:${owner}:unreadable`;
   await other.evaluate((key) => localStorage.setItem(key, "{"), key);
-  // The Fitness tab reads the entry before it goes.
-  await expect(
-    page.getByRole("button", { name: "Retry connection" }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Retry connection" }).click();
   await other.evaluate((key) => localStorage.removeItem(key), key);
   await other.close();
+  // Once the entry is gone the warning clears without another retry.
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toHaveCount(0);
 }
 
-test("a replayed save's reply can't undo a newer load that started while it was in flight", async ({
+test("a load requested during a replayed save waits for its reply, then shows the newer weigh-in", async ({
   page,
 }) => {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -4170,10 +4172,10 @@ test("a replayed save's reply can't undo a newer load that started while it was 
   await expect.poll(() => hold.state.held).toBe(1);
   // Another device changes it to 82 kg, and the page loads again.
   await changeElsewhere(first.request.id, 82);
-  await showRetry(page);
-  await page.getByRole("button", { name: "Retry connection" }).click();
-  // Time for a load that doesn't wait for the save to finish first.
+  await retryWhileSaving(page);
+  // The sync lane runs the load after the save's reply, never alongside it.
   await page.waitForTimeout(1000);
+  expect(hold.state.loads).toBe(0);
   hold.release();
   // The load after that pass fails, so nothing corrects a stale reply.
   await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
@@ -4181,7 +4183,7 @@ test("a replayed save's reply can't undo a newer load that started while it was 
   await page.unroute("**/_serverFn/**");
 });
 
-test("a replayed removal's reply can't remove a weigh-in a newer load shows", async ({
+test("a load requested during a replayed removal waits for its reply, then shows the weigh-in added back", async ({
   page,
 }) => {
   await expect(page.locator(".sync-state")).toHaveText("Saved");
@@ -4203,10 +4205,10 @@ test("a replayed removal's reply can't remove a weigh-in a newer load shows", as
   await expect.poll(() => hold.state.held).toBe(1);
   // Another device adds it back, at 83 kg, and the page loads again.
   await changeElsewhere(first.request.id, 83);
-  await showRetry(page);
-  await page.getByRole("button", { name: "Retry connection" }).click();
-  // Time for a load that doesn't wait for the save to finish first.
+  await retryWhileSaving(page);
+  // The sync lane runs the load after the save's reply, never alongside it.
   await page.waitForTimeout(1000);
+  expect(hold.state.loads).toBe(0);
   hold.release();
   await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
   await expect(page.locator(".big-number")).toHaveText(/^83(\.0)? kg$/);
