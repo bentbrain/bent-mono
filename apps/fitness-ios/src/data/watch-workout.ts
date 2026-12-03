@@ -132,14 +132,18 @@ export function watchSnapshot(
     scope,
     ...(voiceScope ? { voiceScope } : {}),
   };
-  if (!settings || !state.ready) return { ...base, title: "Open Fitness on iPhone" };
+  if (!state.ready) return { ...base, title: "Open Fitness on iPhone" };
   const pendingWorkoutIds = state.pendingRecordIds ?? [];
+  // Published once the records load, with or without settings, so the
+  // watch can settle a recording from an earlier sign-in while this
+  // account is still being set up.
   const readyBase = {
     ...base,
     cloudLoaded: state.loaded,
     ...finishedWorkouts(state.records),
     ...(pendingWorkoutIds.length ? { pendingWorkoutIds } : {}),
   };
+  if (!settings) return { ...readyBase, title: "Open Fitness on iPhone" };
   const record = activeWorkout(state.records);
   if (record?.data.kind !== "workout") {
     const plan = todayPlan(state, now);

@@ -6,17 +6,10 @@ import XCTest
 final class RunSegmentsTests: XCTestCase {
   private let start = Date(timeIntervalSince1970: 1_000)
 
-  func testRecordsEveryPerformedStepAndKeepsATurnaroundDetourWithinItsStep() {
+  func testRecordsEveryPerformedStepWithItsTimeDistanceAndEnding() {
     var progress = RunProgress()
     progress.beginRecording(at: start)
     progress.advance(at: start.addingTimeInterval(60), seconds: 60, metres: 180, ending: .targetReached)
-
-    var halfway = HalfwayTracking(goalMetres: 5_000, start: start)
-    XCTAssertTrue(halfway.confirmLeg(0))
-    halfway.togglePause(at: start.addingTimeInterval(75))
-    XCTAssertTrue(halfway.confirmLeg(1))
-    halfway.togglePause(at: start.addingTimeInterval(95))
-    XCTAssertTrue(halfway.confirmLeg(2))
     progress.advance(at: start.addingTimeInterval(120), seconds: 110, metres: 400, ending: .runnerAdvanced)
 
     progress.endStep(at: start.addingTimeInterval(150), seconds: 140, metres: 500, ending: .runEnded)

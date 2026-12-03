@@ -31,8 +31,6 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
   private var route: RunRoute?
-  private var pendingRoutes: [String: RunRoute] = [:]
-  private var pendingRouteTask: Task<Void, Never>?
   private var pendingStart: (plan: RunPlan, expiresAt: Date)?
   private var pendingStartTimer: Task<Void, Never>?
   private var watchForeground = false
@@ -204,7 +202,6 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     watchForeground = foreground
     if foreground {
       route?.refreshRecording()
-      finishPendingRoutes()
       startPendingRun()
     }
   }
@@ -443,30 +440,18 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     if let planSessionId = plan?.planSessionId {
       try? await builder.addMetadata(["build.bent.fitness.planSessionId": planSessionId])
     }
-    let routeIdentifier = route?.hasLocations == true ? await routeWorkoutIdentifier(builder) : nil
     do {
       try await builder.endCollection(at: date)
-      var workout = try await builder.finishWorkout()
-      if workout == nil, let routeIdentifier {
-        // Keep the route builder while HealthKit waits for the device to unlock.
-        workout = await savedRouteWorkout(identifier: routeIdentifier)
-      }
-      var routeResult = await route?.finish(with: workout) ?? .notRecorded
-      if routeResult == .pending {
-        if let routeIdentifier, let route {
-          pendingRoutes[routeIdentifier] = route
-        } else {
-          routeResult = .failed
-        }
-      }
-      showSaveResult(segmentsSaved: segmentsSaved, routeResult: routeResult)
+      // Finishing the workout also finishes the route, which comes from this
+      // builder's series builder, including while the Watch is locked.
+      _ = try await builder.finishWorkout()
+      showSaveResult(segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded)
     } catch {
       builder.discardWorkout()
       message = "Apple Health could not save this run."
     }
     if session?.state == .stopped { session?.end() }
     reset()
-    finishPendingRoutes()
   }
 
   private func reset() {
@@ -606,43 +591,6 @@ private extension RunWorkout {
     Task { await start(run) }
   }
 
-  func routeWorkoutIdentifier(_ builder: HKLiveWorkoutBuilder) async -> String? {
-    guard route != nil else { return nil }
-    if let identifier = builder.metadata[HKMetadataKeyExternalUUID] as? String { return identifier }
-    let identifier = UUID().uuidString
-    do {
-      try await builder.addMetadata([HKMetadataKeyExternalUUID: identifier])
-      return identifier
-    } catch {
-      // A directly returned workout can still take the route.
-      return nil
-    }
-  }
-
-  func savedRouteWorkout(identifier: String) async -> HKWorkout? {
-    let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-      HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [identifier]),
-      HKQuery.predicateForObjects(from: HKSource.default()),
-      HKQuery.predicateForWorkouts(with: .running),
-    ])
-    let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
-    return try? await query.result(for: health).first
-  }
-
-  func finishPendingRoutes() {
-    guard watchForeground, pendingRouteTask == nil, !pendingRoutes.isEmpty else { return }
-    pendingRouteTask = Task { [weak self] in
-      guard let self else { return }
-      defer { pendingRouteTask = nil }
-      for (identifier, collector) in pendingRoutes {
-        guard let workout = await savedRouteWorkout(identifier: identifier) else { continue }
-        let result = await collector.finish(with: workout)
-        pendingRoutes.removeValue(forKey: identifier)
-        if plan == nil { message = routeSaveMessage(result) }
-      }
-    }
-  }
-
   func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult) {
     var details = ["Run saved to Apple Health."]
     if !segmentsSaved { details.append("Run steps could not be saved.") }
@@ -659,7 +607,6 @@ private extension RunWorkout {
     case .partial: "GPS route saved. Some locations may be missing."
     case .notRecorded: "No GPS route was recorded."
     case .failed: "The GPS route could not be saved."
-    case .pending: "Unlock your Watch and open Fitness to finish saving the GPS route."
     }
   }
 }
