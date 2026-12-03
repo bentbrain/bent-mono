@@ -2,7 +2,7 @@ import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 import type { DeletionHandoff } from "../account/deletion-handoff";
 import { FitnessHealth } from "../../modules/fitness-health";
-import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableStorage } from "./tables";
+import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableSignOutRecord, tableStorage } from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
@@ -45,6 +45,9 @@ export const deviceValues = {
     );
   },
 };
+
+/** Set while a sign-out's refresh token may still be in the Keychain. */
+export const signOutRecord = tableSignOutRecord(database);
 
 const handoffListeners = new Set<() => void>();
 export const deletionHandoffs = {
