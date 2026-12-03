@@ -2895,7 +2895,12 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   const clear = async () => {
     const top = await head.boundingBox();
     const sheet = await panel.boundingBox();
-    const focused = await panel.locator("button:focus").boundingBox();
+    // A move handle in a day's row, not another button in the sheet.
+    const focused = await panel
+      .getByRole("listitem")
+      .getByRole("button", { name: /^Move / })
+      .and(panel.locator(":focus"))
+      .boundingBox();
     if (!top || !sheet || !focused) throw Error("Missing focused handle");
     expect(focused.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
     expect(focused.y + focused.height).toBeLessThanOrEqual(

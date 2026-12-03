@@ -880,9 +880,24 @@ export type ProposalWeekRun = {
   timeline: RunTimeline;
   /** The run's size in the schedule's `barMeasure`, when it has one. */
   barValue?: number;
+  /** An `existing` run saved for this date only, not a repeating one. */
+  oneOff?: boolean;
   /** What the repeating week normally schedules on this weekday (for dated overrides). */
   replacesLabel?: string;
   alongsideLabels?: string[];
+};
+
+/**
+ * A run day in the resulting plan with no set steps, such as an Easy run. It
+ * counts in the week, but its length is unknown, so the week has no total.
+ */
+export type ProposalOpenRun = {
+  key: string;
+  date: string;
+  weekday: ProposalWeekday;
+  title: string;
+  /** Saved for this date only, not repeating. */
+  oneOff: boolean;
 };
 
 export type ProposalWeekBlock = {
@@ -892,6 +907,7 @@ export type ProposalWeekBlock = {
   gapWeeksBefore: number;
   days: ProposalWeekDay[];
   runs: ProposalWeekRun[];
+  openRuns: ProposalOpenRun[];
   totalDistanceMetres?: number;
   distanceEstimated?: boolean;
   totalSeconds?: number;
@@ -1218,14 +1234,32 @@ export function proposalRunSchedule(
           run: day.run,
           source: day.runSource,
           timeline: runTimeline(day.run),
+          ...(day.runSource === "existing" && preview.dayPlans?.[day.date]
+            ? { oneOff: true }
+            : {}),
           ...(replacesLabel ? { replacesLabel } : {}),
         },
         ...additions,
       ];
     });
 
+    const openRuns: ProposalOpenRun[] = days.flatMap((day) =>
+      day.type === "run" && !day.run && day.date >= today
+        ? [
+            {
+              key: `o:${day.date}`,
+              date: day.date,
+              weekday: day.weekday,
+              title: day.title,
+              oneOff: Boolean(preview.dayPlans?.[day.date]),
+            },
+          ]
+        : [],
+    );
+    // A run without a set length leaves the week's total unknown.
     const allHaveDistance =
       runs.length > 0 &&
+      !openRuns.length &&
       runs.every(
         (item) =>
           item.timeline.distanceMetres !== undefined ||
@@ -1250,6 +1284,7 @@ export function proposalRunSchedule(
       : undefined;
     const allHaveTime =
       runs.length > 0 &&
+      !openRuns.length &&
       runs.every(
         (item) =>
           item.timeline.exactSeconds !== undefined ||
@@ -1283,6 +1318,7 @@ export function proposalRunSchedule(
       gapWeeksBefore,
       days,
       runs,
+      openRuns,
       ...(totalDistanceMetres !== undefined
         ? { totalDistanceMetres, distanceEstimated }
         : {}),

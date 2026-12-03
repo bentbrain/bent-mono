@@ -975,3 +975,51 @@ test("proposalRunSchedule counts repeating runs the proposal leaves alone and si
     "2026-12-05",
   ]);
 });
+
+test("proposalRunSchedule counts Easy runs without set steps and marks one-off existing runs", () => {
+  const easyTime = structuredRunSchema.parse({
+    name: "Easy 30",
+    steps: [{ name: "Easy", metric: "time", target: 1800 }],
+  });
+  const long5k = structuredRunSchema.parse({
+    name: "Steady 5K",
+    steps: [{ name: "Steady", metric: "distance", target: 5000 }],
+  });
+  // Tuesday and Thursday are Easy runs with no steps; Friday has a run saved
+  // for that date only.
+  const current = settingsSchema.parse({
+    ...settings,
+    dayPlans: { "2026-12-04": { type: "run", routine: null, run: easyTime } },
+  });
+  const plan = storePlan({
+    summary: "A steady Saturday.",
+    datedRuns: { "2026-12-05": long5k },
+  });
+  const checked = reviewPlan(current, plan, monday);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  const view = proposalRunSchedule(current, plan, monday, checked.settings);
+  const week = view.weeks[0];
+  expect(week?.openRuns.map(({ date, oneOff }) => [date, oneOff])).toEqual([
+    ["2026-12-01", false],
+    ["2026-12-03", false],
+  ]);
+  expect(
+    week?.runs.map(({ date, source, oneOff }) => [date, source, oneOff]),
+  ).toEqual([
+    ["2026-12-04", "existing", true],
+    ["2026-12-05", "dated", undefined],
+  ]);
+  // The Easy runs have no length, so the week shows no partial total.
+  expect(week?.totalSeconds).toBeUndefined();
+  expect(week?.totalDistanceMetres).toBeUndefined();
+  // Easy runs before today stay out, like other runs.
+  const later = proposalRunSchedule(
+    current,
+    plan,
+    "2026-12-02",
+    checked.settings,
+  );
+  expect(later.weeks[0]?.openRuns.map(({ date }) => date)).toEqual([
+    "2026-12-03",
+  ]);
+});

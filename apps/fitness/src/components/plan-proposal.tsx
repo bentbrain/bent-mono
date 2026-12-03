@@ -125,7 +125,10 @@ function addedSessionNote(labels: readonly string[]) {
 }
 
 function proposedRunNote(item: ProposalWeekRun) {
-  if (item.source === "existing") return "Already in your repeating week";
+  if (item.source === "existing")
+    return item.oneOff
+      ? "Already planned for this date"
+      : "Already in your repeating week";
   if (item.alongsideLabels) return addedSessionNote(item.alongsideLabels);
   if (item.replacesLabel) return `Replaces ${item.replacesLabel} on this date`;
   return item.source === "weekly"
@@ -148,7 +151,8 @@ function formatWeekTotal(week: ProposalWeekBlock) {
     const approx = Boolean(week.secondsEstimated);
     return `${approx ? "~" : ""}${formatRunDuration(week.totalSeconds, approx)}`;
   }
-  return `${week.runs.length} ${week.runs.length === 1 ? "run" : "runs"}`;
+  const count = week.runs.length + week.openRuns.length;
+  return `${count} ${count === 1 ? "run" : "runs"}`;
 }
 
 function weeklyRunDiffNote(item: ProposalWeeklyRunItem) {
@@ -274,19 +278,24 @@ function ProposalRunRow({
   );
 }
 
-/** A weekly run the proposal removes, or a day it turns into something else. */
-function RemovedRunRow({
+/**
+ * A run row without steps: a weekly run the proposal removes, a day it turns
+ * into something else, or a run day with no set length.
+ */
+function PlainRunRow({
   when,
+  tone = "removed",
   title,
   note,
 }: {
   when: string;
+  tone?: RunTone;
   title: string;
   note?: string;
 }) {
   return (
     <div data-slot="proposal-run-row" className={runRowClass}>
-      <RunRowHead when={when} tone="removed" title={title} />
+      <RunRowHead when={when} tone={tone} title={title} />
       {note && <p className={runNoteClass}>{note}</p>}
     </div>
   );
@@ -306,7 +315,7 @@ function WeeklyRunsList({
         const diffNote = weeklyRunDiffNote(item);
         if (item.status === "removed" || !item.run || !item.timeline) {
           return (
-            <RemovedRunRow
+            <PlainRunRow
               key={`removed-${item.weekday}`}
               when={`Every ${item.weekday}`}
               title={item.resultingTitle}
@@ -623,8 +632,16 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       className="flex h-7.5 items-end justify-center gap-0.75"
                       aria-hidden="true"
                     >
-                      {week.runs.map((item) => {
-                        // Every bar uses the schedule's one measure.
+                      {[...week.runs, ...week.openRuns].map((item) => {
+                        // Every bar uses the schedule's one measure; a run
+                        // with no set length gets a short neutral bar.
+                        if (!("run" in item))
+                          return (
+                            <i
+                              key={item.key}
+                              className="block h-1.5 w-2.25 rounded-t-[3px] rounded-b-[1px] bg-border-strong"
+                            />
+                          );
                         const height =
                           item.barValue === undefined
                             ? 6
@@ -693,16 +710,32 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       {formatShortDate(week.sunday)} · {formatWeekTotal(week)}
                     </span>
                   </div>
-                  {week.runs.map((item) => (
-                    <ProposalRunRow
-                      key={item.key}
-                      when={formatDate(item.date)}
-                      whenTone={item.source}
-                      run={item.run}
-                      timeline={item.timeline}
-                      note={proposedRunNote(item)}
-                    />
-                  ))}
+                  {[...week.runs, ...week.openRuns]
+                    .sort((a, b) => a.date.localeCompare(b.date))
+                    .map((item) =>
+                      "run" in item ? (
+                        <ProposalRunRow
+                          key={item.key}
+                          when={formatDate(item.date)}
+                          whenTone={item.source}
+                          run={item.run}
+                          timeline={item.timeline}
+                          note={proposedRunNote(item)}
+                        />
+                      ) : (
+                        <PlainRunRow
+                          key={item.key}
+                          when={formatDate(item.date)}
+                          tone={item.oneOff ? "existing" : "weekly"}
+                          title={item.title}
+                          note={
+                            item.oneOff
+                              ? "Planned for this date · no set length"
+                              : `Repeating every ${item.weekday} · no set length`
+                          }
+                        />
+                      ),
+                    )}
                 </RunsCard>
               </Fragment>
             ))}
@@ -925,7 +958,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                   note={inspected.note}
                 />
               ) : (
-                <RemovedRunRow
+                <PlainRunRow
                   when={inspected.when}
                   title={inspected.title}
                   note={inspected.note}

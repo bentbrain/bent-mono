@@ -34,13 +34,12 @@ import {
   daySessionLimitReached,
   planProgress,
   recordedText,
+  unmatchedRecordedText,
   unmatchedResults,
   removableDaySessions,
   removeDaySession,
   saveExtraSession,
   sessionCopy,
-  unmatchedRecordedText,
-  unmatchedResults,
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
@@ -87,7 +86,6 @@ export function WeekScreen() {
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
   const unmatched = unmatchedRecordedText(info, date, today);
-  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   return (
     <Page
       className="lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-x-8"
@@ -136,15 +134,16 @@ export function WeekScreen() {
             day={date}
             info={card}
             recorded={index === 0 ? recordedText(info, date, today) : null}
-            recordedResultId={
-              index === 0 ? unmatchedResults(info)[0]?.recordId : undefined
-            }
             showExercises={info.sessions.length <= 1}
             workout={workout}
           />
         ))}
-        {unmatched && unmatchedId && (
-          <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} />
+        {unmatched && (
+          <RecordedPanel
+            day={date}
+            text={unmatched}
+            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
+          />
         )}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
@@ -447,37 +446,39 @@ function ResumePanel({ record }: { record: RecordEntry }) {
 
 /**
  * Results recorded on the day that no session card shows, such as an Apple
- * Health run on a strength day. View results opens History at the first of
- * them, beside the day's other results.
+ * Health run on a strength day. View results opens the one result, or the
+ * day when there are several.
  */
 function RecordedPanel({
   day,
   text,
-  resultId,
+  resultIds,
 }: {
   day: string;
   text: string;
-  resultId: string;
+  resultIds: string[];
 }) {
   const { today } = useAccount();
   return (
-    <article className="now-panel" data-testid="recorded-panel">
-      <p>{text}</p>
-      <div className="now-actions">
+    <Card as="article" data-slot="recorded-panel" className="gap-3">
+      <p className="m-0 text-secondary-foreground">{text}</p>
+      <div className={actionsClass}>
         <Button
           className={buttonVariants({ appearance: "outline" })}
           render={
             <Link
               to="/history"
               search={dateSearch(day, today)}
-              hash={`result-${resultId}`}
+              hash={
+                resultIds.length === 1 ? `result-${resultIds[0]}` : undefined
+              }
             />
           }
         >
           View results
         </Button>
       </div>
-    </article>
+    </Card>
   );
 }
 
@@ -485,15 +486,12 @@ function DayPanel({
   day,
   info,
   recorded,
-  recordedResultId,
   showExercises,
   workout: { start, starting, active },
 }: {
   day: string;
   info: ReturnType<typeof dayCards>[number];
   recorded: string | null;
-  /** The result the day's recorded line names, when no session claimed it. */
-  recordedResultId?: string;
   showExercises: boolean;
   workout: ReturnType<typeof useStartWorkout>;
 }) {
@@ -515,7 +513,6 @@ function DayPanel({
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
   const outline = cn(buttonVariants({ appearance: "outline" }), onInk.outline);
-  const resultId = info.resultId ?? recordedResultId;
   const results = (
     <Button
       className={outline}
@@ -523,7 +520,7 @@ function DayPanel({
         <Link
           to="/history"
           search={dateSearch(day, today)}
-          hash={resultId ? `result-${resultId}` : undefined}
+          hash={info.resultId ? `result-${info.resultId}` : undefined}
         />
       }
     >
