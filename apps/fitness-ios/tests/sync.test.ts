@@ -1017,3 +1017,45 @@ describe("sync engine", () => {
     expect(engine.getState().error).toContain("Refused.");
   });
 });
+
+test("changes an older build queued under an upper-case ID stay one record once Fitness stores it in lower case", async () => {
+  const fitness = fakeFitness([settingsRecord]);
+  // Fitness stores record IDs in lower case, as its database does.
+  const save = fitness.transport.save;
+  const sent: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  fitness.transport.save = async (request) => {
+    sent.push(request.id);
+    // Hold the second save until the first acknowledgement has been checked.
+    if (sent.length === 2) await held;
+    return save({ ...request, id: request.id.toLowerCase() });
+  };
+  const upper = crypto.randomUUID().toUpperCase();
+  const memory = memoryStorage();
+  memory.pending.set(owner, [
+    { request: { operationId: crypto.randomUUID(), id: upper, revision: 0, data: meal("Oats") }, at: 1 },
+    { request: { operationId: crypto.randomUUID(), id: upper, revision: 1, data: meal("Porridge") }, at: 2 },
+  ]);
+  let clock = 1000;
+  const engine = new SyncEngine({ owner, transport: fitness.transport, storage: memory.storage, now: () => ++clock });
+  const started = engine.start();
+  while (sent.length < 2) await new Promise((resolve) => setTimeout(resolve, 0));
+  // After the first acknowledgement, the stored lower-case record and the
+  // change still queued under the upper-case ID show as one record.
+  expect(fitness.records.get(upper.toLowerCase())?.revision).toBe(1);
+  const pending = engine.getState().records.filter((r) => r.id.toLowerCase() === upper.toLowerCase());
+  expect(pending).toHaveLength(1);
+  expect(pending[0]?.data).toMatchObject({ name: "Porridge" });
+  release();
+  await started;
+  // The queued requests go as they were queued.
+  expect(sent).toEqual([upper, upper]);
+  expect(fitness.records.get(upper.toLowerCase())?.revision).toBe(2);
+  expect(engine.getState().pending).toBe(0);
+  const shown = engine.getState().records.filter((r) => r.id.toLowerCase() === upper.toLowerCase());
+  expect(shown).toHaveLength(1);
+  expect(shown[0]?.data).toMatchObject({ name: "Porridge" });
+  expect(engine.latest(upper).revision).toBe(2);
+  engine.stop();
+});

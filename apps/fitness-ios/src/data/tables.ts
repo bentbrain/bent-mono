@@ -432,7 +432,7 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
 
 /** Small values kept on this iPhone for one account, such as typed workout fields. */
 export function tableDrafts(db: () => Database) {
-  return {
+  const drafts = {
     get(owner: string, key: string): string | null {
       const row = db().getFirstSync("SELECT value FROM drafts WHERE owner = ? AND key = ?", owner, key);
       return row ? valueRow.parse(row).value : null;
@@ -456,6 +456,15 @@ export function tableDrafts(db: () => Database) {
         contractSevenMarker,
       );
     },
+    /** Keeps each value, or removes the key where the value is null, all together or not at all. */
+    apply(owner: string, changes: Record<string, string | null>) {
+      db().withTransactionSync(() => {
+        for (const [key, value] of Object.entries(changes)) {
+          if (value === null) drafts.remove(owner, key);
+          else drafts.set(owner, key, value);
+        }
+      });
+    },
     /** Every draft the account keeps on this iPhone, by key, without the records marker. */
     all(owner: string): Record<string, string> {
       const rows = db().getAllSync(
@@ -474,6 +483,7 @@ export function tableDrafts(db: () => Database) {
       );
     },
   };
+  return drafts;
 }
 
 const accountTables = ["snapshots_v5", "pending_v5", "drafts", "contracts_v5"];

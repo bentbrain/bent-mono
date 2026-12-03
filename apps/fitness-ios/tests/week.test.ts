@@ -16,6 +16,7 @@ import {
   saveStatus,
   segmentIndexAtOffset,
   segmentIndexAtPosition,
+  finishedActivities,
   workoutProgress,
 } from "../src/screens/week/logic";
 
@@ -246,4 +247,19 @@ describe("recording a run", () => {
     // Unmeasured bounds fall back to proportional fractions.
     expect(segmentIndexAtOffset([], 92, segments, 100)).toBe(1);
   });
+});
+
+test("an activity shown under an upper-case workout ID stays once Fitness returns the ID in lower case", () => {
+  const upper = "0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3";
+  const entry = (id: string, finishedAt: string | null = null) => ({
+    id,
+    revision: 1,
+    updatedAt: "2026-01-05T08:00:00.000Z",
+    data: { ...finishedWorkout("2026-01-05"), finishedAt },
+  });
+  expect(finishedActivities([upper], [entry(upper.toLowerCase())])).toEqual([]);
+  expect(finishedActivities([upper, "w2"], [entry(upper.toLowerCase(), "2026-01-05T08:00:00.000Z")])).toEqual([
+    upper,
+    "w2",
+  ]);
 });

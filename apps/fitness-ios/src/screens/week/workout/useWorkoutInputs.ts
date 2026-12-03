@@ -12,6 +12,7 @@ export function draftBackend(owner: string): DraftBackend {
     get: (key) => drafts.get(owner, key),
     set: (key, value) => drafts.set(owner, key, value),
     remove: (key) => drafts.remove(owner, key),
+    apply: (changes) => drafts.apply(owner, changes),
   };
 }
 
@@ -54,12 +55,16 @@ export function useWorkoutInputs({
   useLayoutEffect(() => {
     latest.current = { workout, buffer, save, units };
   });
+  // The store keeps drafts under the workout ID in lower case. A workout an
+  // older build queued under an upper-case ID keeps the same callbacks once
+  // it syncs, so text being typed isn't saved early.
+  const persistent = workoutId !== null;
 
   const write = useCallback(
     (next: InputBuffer, replace = false) => {
       latest.current = { ...latest.current, buffer: next };
       setBuffer(next);
-      if (!workoutId) return;
+      if (!persistent) return;
       try {
         if (!storage) throw Error("Device storage is unavailable");
         if (replace) storage.clear();
@@ -69,7 +74,7 @@ export function useWorkoutInputs({
         setStorageError(storageMessage);
       }
     },
-    [storage, workoutId],
+    [storage, persistent],
   );
 
   const commit = useCallback(

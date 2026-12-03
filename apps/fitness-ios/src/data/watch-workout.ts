@@ -24,8 +24,11 @@ import type { Hold } from "../screens/week/workout/hold";
 import { applySetChange, currentExercise, finishChange, sessionProgress } from "../screens/week/workout/session";
 import type { SyncEngine, SyncState } from "./sync-engine";
 
+// Swift writes UUIDs in upper case and the server returns them in lower case,
+// so IDs from the Watch are compared and saved in lower case.
+const watchId = z.uuid().transform((value) => value.toLowerCase());
 const workoutKey = {
-  workoutId: z.uuid(),
+  workoutId: watchId,
   revision: z.number().int().nonnegative(),
 };
 const setKey = {
@@ -51,7 +54,7 @@ const requestSchema = z.object({
   version: z.literal(1),
   scope: z.uuid(),
   identity: z.uuid(),
-  id: z.uuid(),
+  id: watchId,
   command: commandSchema,
 });
 
@@ -266,7 +269,11 @@ export function createWatchSnapshot(scope: string, uuid = () => crypto.randomUUI
             incrementsKg: settings.incrementsKg,
           }
         : null;
-    const serialized = JSON.stringify([state.editorReset, visible, plan]);
+    // A workout ID that changes only in case, once an older build's queued
+    // workout syncs, names the same workout.
+    const serialized = JSON.stringify([state.editorReset, visible, plan], (key, value: unknown) =>
+      key === "workoutId" && typeof value === "string" ? value.toLowerCase() : value,
+    );
     if (serialized !== last) {
       last = serialized;
       identity = uuid();
@@ -353,8 +360,12 @@ export function applyWatchCommand(
   const { command, id } = request.data;
   const record = activeWorkout(state.records);
 
+  // A workout an older build started on the Watch may still be queued
+  // under an upper-case ID, so IDs compare without case and saves keep the
+  // stored one.
+  const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   if (command.action === "start") {
-    if (record?.id === id) return null;
+    if (record && sameId(record.id, id)) return null;
     const plan = todayPlan(state, now);
     if (!plan?.strength?.routine || plan.day !== command.day || record || latest(id).revision) return changed;
     const workout = createWorkout(
@@ -368,7 +379,7 @@ export function applyWatchCommand(
     return put(workout, id, 0) ? null : "Open Fitness on iPhone to check the save status.";
   }
 
-  if (!record || record.id !== command.workoutId) return changed;
+  if (!record || !sameId(record.id, command.workoutId)) return changed;
   const current = latest(record.id);
   const workout = current.data;
   if (current.revision !== command.revision || workout?.kind !== "workout" || workout.finishedAt) return changed;
@@ -378,9 +389,10 @@ export function applyWatchCommand(
       : "Open the workout on iPhone to record the hold.";
   if (hasDraft(record.id)) return "Review the typed values on iPhone first.";
 
-  const { workoutId, revision } = command;
+  const { revision } = command;
+  const storedId = record.id;
   function save(next: Workout) {
-    return put(next, workoutId, revision) ? null : "Open Fitness on iPhone to check the save status.";
+    return put(next, storedId, revision) ? null : "Open Fitness on iPhone to check the save status.";
   }
 
   const next = currentSet(workout);

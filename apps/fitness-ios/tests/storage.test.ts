@@ -627,6 +627,25 @@ describe("device storage", () => {
     expect(storage.readPending(owner)).toHaveLength(1);
   });
 
+  test("draft changes applied together are kept together or not at all", () => {
+    const { db } = device();
+    openTables(db);
+    const drafts = tableDrafts(() => db);
+    drafts.set(owner, "older", "8");
+    drafts.apply(owner, { newer: "9", older: null });
+    expect(drafts.all(owner)).toEqual({ newer: "9" });
+    let writes = 0;
+    const failing: Database = {
+      ...db,
+      runSync: (source, ...params) => {
+        if (++writes === 2) throw new Error("disk I/O error");
+        return db.runSync(source, ...params);
+      },
+    };
+    expect(() => tableDrafts(() => failing).apply(owner, { kept: "9", newer: null })).toThrow("disk I/O error");
+    expect(drafts.all(owner)).toEqual({ newer: "9" });
+  });
+
   test("the database is kept only once its tables are set up, and set up again after a failure", () => {
     const opened: string[] = [];
     let fail = true;

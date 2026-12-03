@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import type { RecordEntry, Settings } from "@bent/fitness-contracts/domain";
 import { WorkoutActivity } from "../../../../modules/workout-activity";
-import { activeWorkout } from "../logic";
+import { activeWorkout, finishedActivities } from "../logic";
 import { activityContent, activitySync, serialActivities } from "./activity";
 import { holdSetOpen } from "./hold";
 import { clearHolds, endedHold, forgetHold, subscribeToHolds, workoutHold } from "./HoldTimer";
@@ -165,13 +165,6 @@ export function endAllWorkoutActivities() {
 function useEndFinishedActivities(records: RecordEntry[], loaded: boolean) {
   useEffect(() => {
     if (!WorkoutActivity || !activities || !loaded) return;
-    // IDs compare without case, as a workout started on the Watch can come
-    // back from Fitness in lower case.
-    const open = new Set(
-      records.flatMap((record) =>
-        record.data.kind === "workout" && !record.data.finishedAt ? [record.id.toLowerCase()] : [],
-      ),
-    );
     let showing: string[];
     try {
       showing = WorkoutActivity.showing();
@@ -179,7 +172,7 @@ function useEndFinishedActivities(records: RecordEntry[], loaded: boolean) {
       return;
     }
     // The timer alert follows the workout in progress, in `activitySync`.
-    const finished = showing.filter((id) => !open.has(id.toLowerCase()));
+    const finished = finishedActivities(showing, records);
     for (const id of finished) void activities.end(id).catch(ignore);
   }, [records, loaded]);
 }

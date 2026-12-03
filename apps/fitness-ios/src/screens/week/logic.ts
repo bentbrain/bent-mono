@@ -70,6 +70,20 @@ export function activeWorkout(records: RecordEntry[]) {
   return records.find((record) => record.data.kind === "workout" && !record.data.finishedAt);
 }
 
+/**
+ * The workouts with a Live Activity showing that are no longer in progress.
+ * IDs compare without case, since a workout an older build started on the
+ * Watch shows under its upper-case ID until Fitness returns it in lower case.
+ */
+export function finishedActivities(showing: readonly string[], records: readonly RecordEntry[]) {
+  const open = new Set(
+    records.flatMap((record) =>
+      record.data.kind === "workout" && !record.data.finishedAt ? [record.id.toLowerCase()] : [],
+    ),
+  );
+  return showing.filter((id) => !open.has(id.toLowerCase()));
+}
+
 /** How many of a workout's sets are done or skipped. */
 export function workoutProgress(workout: Workout) {
   const sets = workout.exercises.flatMap((exercise) => exercise.sets);

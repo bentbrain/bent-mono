@@ -47,6 +47,21 @@ describe("acknowledged saves", () => {
     ).toEqual({ records: [other, weighIn(3, 83)], settled: true });
   });
 
+  test("a change queued under an upper-case ID replaces the record Fitness stores in lower case", () => {
+    const upper = { ...request, id: id.toUpperCase() };
+    expect(
+      acknowledgedRecords(
+        [other, weighIn(1, 80)],
+        { ...upper, revision: 1 },
+        {
+          status: "saved",
+          record: weighIn(2, 81),
+          first: true,
+        },
+      ),
+    ).toEqual({ records: [other, weighIn(2, 81)], settled: true });
+  });
+
   test("a replayed reply holds the record as Fitness has it now", () => {
     // Another device removed it after the first save.
     expect(

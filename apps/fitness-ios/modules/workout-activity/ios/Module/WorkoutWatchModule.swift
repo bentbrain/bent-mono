@@ -229,23 +229,28 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     queue.async { self.complete(token, message: message, fresh: fresh) }
   }
 
+  // Workout IDs compare without case: an older Watch build can ask about an
+  // upper-case ID that Fitness stores in lower case.
   private func checkedWorkoutDisposition(_ workoutId: String) -> (finished: Bool, finishedAtMs: Double?)? {
     guard let fields = snapshotFields(snapshot) else { return nil }
-    if let pendingIds = fields["pendingWorkoutIds"] as? [String], pendingIds.contains(workoutId) {
+    let key = workoutId.lowercased()
+    let matches = { (id: String) in id.lowercased() == key }
+    if let pendingIds = fields["pendingWorkoutIds"] as? [String], pendingIds.contains(where: matches) {
       return nil
     }
     let finished: Bool
     if let all = fields["allFinishedWorkoutIds"] as? [String] {
-      finished = all.contains(workoutId)
+      finished = all.contains(where: matches)
     } else if let recent = fields["finishedWorkoutIds"] as? [String] {
-      finished = recent.contains(workoutId)
+      finished = recent.contains(where: matches)
     } else {
       return nil
     }
     guard finished else { return (false, nil) }
     let allTimes = fields["allFinishedWorkoutTimes"] as? [String: Any]
     let recentTimes = fields["finishedWorkoutTimes"] as? [String: Any]
-    let finishedAtMs = ((allTimes?[workoutId] ?? recentTimes?[workoutId]) as? NSNumber)?.doubleValue
+    let time = (allTimes?.first { matches($0.key) } ?? recentTimes?.first { matches($0.key) })?.value
+    let finishedAtMs = (time as? NSNumber)?.doubleValue
     return (true, finishedAtMs)
   }
 

@@ -1,5 +1,5 @@
 import type { Workout } from "@bent/fitness-contracts/domain";
-export { applySetChange, parseRestOverride, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
+export { applySetChange, restChoices, suggestedRest } from "@bent/fitness-contracts/timing";
 
 /*
  * Session rules for the workout logger: set progress, the next set, rest

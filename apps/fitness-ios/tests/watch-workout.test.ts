@@ -131,6 +131,36 @@ test("a start can be retried without creating a second workout and old sign-ins 
   expect(writes).toHaveLength(1);
 });
 
+test("a start from the Watch's upper-case request ID saves and retries under the lower-case ID", () => {
+  const { context, writes, removeWorkout } = setup();
+  removeWorkout();
+  const upper = crypto.randomUUID().toUpperCase();
+  const start = request({ action: "start", day, planRevision: 2 }, upper);
+  expect(applyWatchCommand(start, context)).toBeNull();
+  const snap = watchSnapshot(context.state, scope, null, now);
+  expect("workout" in snap && snap.workout.workoutId).toBe(upper.toLowerCase());
+  expect(applyWatchCommand(start, context)).toBeNull();
+  expect(writes).toHaveLength(1);
+  const skip = request({ action: "skip", workoutId: upper, revision: 1, exerciseIndex: 0, setIndex: 0 });
+  expect(applyWatchCommand(skip, context)).toBeNull();
+  expect(writes).toHaveLength(2);
+});
+
+test("a workout an older build queued under an upper-case ID keeps its wrist controls", () => {
+  const { context, workout, writes, removeWorkout } = setup();
+  removeWorkout();
+  const upper = crypto.randomUUID().toUpperCase();
+  context.put(workout, upper, 0);
+  writes.length = 0;
+  const start = request({ action: "start", day, planRevision: 2 }, upper);
+  expect(applyWatchCommand(start, context)).toBeNull();
+  const skip = request({ action: "skip", workoutId: upper, revision: 1, exerciseIndex: 0, setIndex: 0 });
+  expect(applyWatchCommand(skip, context)).toBeNull();
+  expect(writes).toHaveLength(1);
+  expect(context.latest(upper).revision).toBe(2);
+  expect(context.latest(upper.toLowerCase()).revision).toBe(0);
+});
+
 test("a phone draft, a stale weight unit and a running hold protect the active set", () => {
   const { context, workout, writes } = setup();
   const done = request({
@@ -461,6 +491,35 @@ test("a wrist set uses the iPhone rest override without changing the workout pre
   if (saved?.kind !== "workout") throw new Error("Expected workout");
   expect(saved.restUntil).toBe(now + 90 * 1000);
   expect(saved.exercises[0]?.prescription.rest).toBe(originalRest);
+});
+
+test("a workout that syncs back under a lower-case ID keeps the Watch command identity", () => {
+  const { context, workout, writes } = setup();
+  const settingsRecord = context.state.records.find(({ id }) => id === settingsId);
+  if (!settingsRecord) throw new Error("Missing settings");
+  const upper = workoutId.toUpperCase();
+  const queued: SyncState = {
+    ...context.state,
+    records: [settingsRecord, { id: upper, revision: 3, updatedAt: new Date(now).toISOString(), data: workout }],
+  };
+  const snapshotFor = createWatchSnapshot(scope);
+  const before = snapshotFor(queued, null, now);
+  const after = snapshotFor(context.state, null, now);
+  expect(after.identity).toBe(before.identity);
+  const done = request({
+    action: "done",
+    workoutId: upper,
+    revision: 3,
+    exerciseIndex: 0,
+    setIndex: 0,
+    units: "lb",
+    weight: 30,
+    value: 10,
+  });
+  expect(
+    applyWatchCommand({ ...done, identity: before.identity }, { ...context, identity: after.identity }),
+  ).toBeNull();
+  expect(writes).toHaveLength(1);
 });
 
 test("unrelated queued saves do not rotate the Watch command identity", () => {

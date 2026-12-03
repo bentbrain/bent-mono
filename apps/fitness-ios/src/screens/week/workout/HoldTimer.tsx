@@ -28,22 +28,27 @@ import type { SetEntry } from "./session";
 const holds = new Map<string, Hold>();
 /** How each workout's last hold ended, so its alert can follow that outcome. */
 const ended = new Map<string, HoldEnd>();
+// Both maps are keyed by the workout ID in lower case, as Fitness stores it,
+// so a hold keeps running when a workout an older build queued under an
+// upper-case ID syncs.
+const holdKey = (workoutId: string) => workoutId.toLowerCase();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 export const subscribeToHolds = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-export const workoutHold = (workoutId: string) => holds.get(workoutId) ?? null;
-export const endedHold = (workoutId: string) => ended.get(workoutId) ?? null;
+export const workoutHold = (workoutId: string) => holds.get(holdKey(workoutId)) ?? null;
+export const endedHold = (workoutId: string) => ended.get(holdKey(workoutId)) ?? null;
 
 /** Stores the workout's hold. Removing one notes whether it ran to its end. */
 function storeHold(workoutId: string, hold: Hold | null, ranOut = false) {
-  const previous = holds.get(workoutId);
-  if (hold) holds.set(workoutId, hold);
+  const key = holdKey(workoutId);
+  const previous = holds.get(key);
+  if (hold) holds.set(key, hold);
   else {
-    holds.delete(workoutId);
-    if (previous) ended.set(workoutId, { end: holdEndsAt(previous), ranOut });
+    holds.delete(key);
+    if (previous) ended.set(key, { end: holdEndsAt(previous), ranOut });
   }
   notify();
 }
@@ -56,7 +61,7 @@ const ranOutNow = (hold: Hold) => Date.now() >= holdEndsAt(hold);
  * another device. It ran out if its end has passed.
  */
 export function forgetHold(workoutId: string) {
-  const hold = holds.get(workoutId);
+  const hold = holds.get(holdKey(workoutId));
   if (hold) storeHold(workoutId, null, ranOutNow(hold));
 }
 
