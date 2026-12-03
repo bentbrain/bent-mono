@@ -883,3 +883,26 @@ test("proposalRunSchedule respects occupied overrides, excludes past weekday run
   expect(delayedView.weekly[0]?.delayedByOverrides).toBe(true);
   expect(delayedView.weekly[0]?.firstEffectiveDate).toBe("2026-12-15");
 });
+
+test("a dated run replacing a moved session names that session", () => {
+  const wednesday = "2026-12-02";
+  const routine = settings.routines[0]!;
+  const current = settingsSchema.parse({
+    ...settings,
+    dayPlans: { [wednesday]: { type: "strength", routine } },
+  });
+  const plan = storePlan({
+    summary: "Add a tempo run",
+    datedRuns: { [wednesday]: tempo },
+  });
+  const checked = reviewPlan(current, plan, monday, [], { stored: true });
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  expect(checked.settings.dayPlans?.[wednesday]?.type).toBe("run");
+  const item = proposalRunSchedule(
+    current,
+    plan,
+    monday,
+    checked.settings,
+  ).weeks[0]?.runs.find((run) => run.date === wednesday);
+  expect(item?.replacesLabel).toBe(routine.name);
+});

@@ -1178,7 +1178,11 @@ export function proposalRunSchedule(
       let replacesLabel: string | undefined;
       if (day.runSource === "dated") {
         const repeatingType = preview.schedule[index] ?? "rest";
-        if (repeatingType === "run") {
+        // A date already planned differently, such as a moved session,
+        // loses that plan, not the repeating week's.
+        if (current.dayPlans?.[day.date])
+          replacesLabel = sessionName(scheduled(current, day.date));
+        else if (repeatingType === "run") {
           const repeatingRun = preview.weeklyRuns?.[day.weekday];
           replacesLabel = repeatingRun
             ? `Every ${day.weekday} (${repeatingRun.name})`
