@@ -5,22 +5,29 @@ import {
   AgentError,
   addMeals,
   addSavedMeals,
+  daySection,
   deleteEntries,
   getDay,
   getHistory,
   getPlanProposal,
+  getProteinSummary,
   getTrainingPlan,
   listExercises,
+  listSchedule,
   listSavedMeals,
   logRun,
   logWeight,
   customExercisesSaved,
   planningProfileSaved,
+  pageCursorLimit,
   proposePlan,
+  searchMeals,
+  searchWorkouts,
   updateFoodTargets,
   updateMeal,
   updateSavedMeal,
 } from "./agent";
+import { equipmentTypes, muscles } from "@bent/fitness-contracts/catalogue";
 import { nutrientInfo } from "@bent/fitness-contracts/domain";
 import { planProposalSchema } from "@bent/fitness-contracts/proposal";
 import { StoreRuleError } from "./store";
@@ -30,6 +37,26 @@ import type { AgentAccess, AgentConnection } from "./auth";
 const date = z.iso
   .date()
   .describe("Date as YYYY-MM-DD. Defaults to today in the account timezone.");
+const range = {
+  from: z.iso.date().optional().describe("First date to include, YYYY-MM-DD."),
+  to: z.iso.date().optional().describe("Last date to include, YYYY-MM-DD."),
+};
+const page = {
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .optional()
+    .describe("Maximum results, 1 to 50. Defaults to 10."),
+  cursor: z
+    .string()
+    .min(1)
+    .max(pageCursorLimit)
+    .optional()
+    .describe("nextCursor from the previous page with the same filters."),
+};
+const partialName = z.string().trim().min(1).max(160);
 const id = z.string().uuid();
 const revision = z
   .number()
@@ -61,6 +88,30 @@ const mealNutrients = {
   fat: grams("Fat", nutrientInfo.fat.mealMax).optional(),
   fibre: grams("Fibre", nutrientInfo.fibre.mealMax).optional(),
 };
+const manualMeal = z.strictObject({ ...mealInput, ...mealNutrients });
+const savedMealReference = z
+  .strictObject({
+    savedMealId: id,
+    revision: revision.optional(),
+    quantity: z
+      .number()
+      .positive()
+      .optional()
+      .describe("Number of saved servings. Defaults to one."),
+    portion: z
+      .strictObject({
+        grams: z.number().positive(),
+        servingGrams: z.number().positive(),
+      })
+      .optional()
+      .describe(
+        "Grams eaten and grams in the saved serving. Use this or quantity.",
+      ),
+  })
+  .refine(
+    ({ quantity, portion }) => quantity === undefined || portion === undefined,
+    "Use quantity or portion.",
+  );
 /** In an update, null removes a nutrient's value. */
 const nutrientChanges = {
   carbs: mealNutrients.carbs.unwrap().nullable().optional(),
@@ -150,13 +201,13 @@ export function instructions(access: AgentAccess) {
   if (access.write)
     lines.push(
       access.read
-        ? "When the user describes what they ate, estimate calories and protein for each item, and grams of each nutrient in trackedNutrients from fitness_get_day, call fitness_add_meals once with every item, then tell them what you logged and the day's totals."
+        ? "When the user describes what they ate, use fitness_get_day with sections [food] to check what is logged and which nutrients they track. Use saved meal IDs for known meals and estimate nutrition for the rest. Call fitness_add_meals once with every item, then report the entries and the day's totals."
         : "When the user describes what they ate, estimate calories and protein for each item, and grams of carbs, fat or fibre when the user tracks them, call fitness_add_meals once with every item, then tell them what you logged.",
       access.read
         ? "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. A meal already saved with the same name, calories, protein and nutrients is not saved again."
         : "When the user wants a meal kept for reuse, save it with fitness_add_saved_meals. This connection cannot see saved meals, so each call saves every distinct meal it lists. Save each meal once.",
       access.read
-        ? "Before editing or removing entries, call fitness_get_day, or fitness_list_saved_meals for saved meals, to find their IDs and revisions. Do not add a meal that is already logged for that day unless the user ate it again."
+        ? "Before editing or removing a meal, use fitness_search_meals to find its ID and revision. For runs and weigh-ins, request the relevant section of fitness_get_day. Do not add a meal that is already logged for that day unless the user ate it again."
         : "Use IDs and revisions from this connection’s receipts to edit or remove entries it saved. Report weigh-ins as submitted and ask the user to confirm them in Fitness.",
       "Weights are stored in kilograms; pass the unit the user gave.",
     );
@@ -166,13 +217,13 @@ export function instructions(access: AgentAccess) {
     );
   if (access.plan)
     lines.push(
-      "To set up or change the user's training, ask about their goal, training experience, the days a week and minutes a session they have, the equipment they can use and any injuries or movements to avoid. Then call fitness_get_training_plan and fitness_list_exercises, build a plan from catalogue exercises that fit their equipment and time, and call fitness_propose_plan.",
+      "To set up or change the user's training, ask about their goal, training experience, the days a week and minutes a session they have, the equipment they can use and any injuries or movements to avoid. Then call fitness_get_training_plan and filter fitness_list_exercises to their availableEquipment. Build a plan that fits their time and call fitness_propose_plan.",
       ...(customExercisesSaved()
         ? [
             "Use catalogue exercises wherever one fits, since they come with written steps and a tutorial video, and most with pictures. When none fits, write a custom exercise in the proposal's customExercises with clear setup, steps and what to watch for. The user sees it as written by you, with a link to search for a demonstration.",
           ]
         : []),
-      "A proposal changes nothing until the user accepts it in Fitness. Tell them what the plan contains and any warnings it returned, and give them the review link.",
+      "Use dryRun to check the sessions, replacements and warnings. After saving a proposal, send the review link. The plan changes when the user accepts it in Fitness.",
       "To add runs or strength exercises on specific dates and keep existing sessions, use additionalSessions in fitness_propose_plan and omit schedule and routines. Check additionalSessionsSaved in fitness_get_training_plan first.",
     );
   if (access.write || access.targets || access.plan)
@@ -197,11 +248,18 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Get a day",
         description:
-          "Returns one day's meals with IDs, totals of calories, protein and each tracked nutrient against targets, bodyweight, planned training, workouts and runs. trackedNutrients lists the nutrients the user tracks besides calories and protein; recordedIn counts the meals that recorded each one.",
-        inputSchema: { date: date.optional() },
+          "Returns one day's food and targets, plan, bodyweight, workouts and runs. Request only the sections needed. trackedNutrients lists nutrients besides calories and protein; recordedIn counts meals that recorded each one.",
+        inputSchema: {
+          date: date.optional(),
+          sections: z
+            .array(daySection)
+            .min(1)
+            .max(daySection.options.length)
+            .optional(),
+        },
         annotations: read,
       },
-      (input) => run(() => getDay(owner, input)),
+      (input) => run(() => getDay(owner, access, input)),
     );
 
     server.registerTool(
@@ -230,6 +288,88 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       },
       () => run(() => listSavedMeals(owner)),
     );
+
+    server.registerTool(
+      "fitness_search_meals",
+      {
+        title: "Search meals",
+        description:
+          "Find logged or saved meals by a case-insensitive partial name such as 'chicken'. Returns matching meals with nutrition, IDs and revisions. Logged meals are newest date first. Omit dates to search all logged meals.",
+        inputSchema: z.strictObject({
+          query: partialName,
+          source: z
+            .enum(["logged", "saved"])
+            .optional()
+            .describe("Defaults to logged."),
+          ...range,
+          ...page,
+        }),
+        annotations: read,
+      },
+      (input) => run(() => searchMeals(owner, input)),
+    );
+
+    server.registerTool(
+      "fitness_search_workouts",
+      {
+        title: "Search workouts",
+        description:
+          "Find completed strength workouts, newest date first. Filter by workout name or find sessions with completed sets for an exercise by its name, catalogue alias or ID. For the last time an exercise was performed, use limit 1 and includeSets true with an exercise filter.",
+        inputSchema: z.strictObject({
+          name: partialName.optional().describe("Partial workout name."),
+          exercise: partialName
+            .optional()
+            .describe("Partial exercise name or catalogue alias."),
+          exerciseId: partialName.optional().describe("Exact exercise ID."),
+          includeSets: z
+            .boolean()
+            .optional()
+            .describe(
+              "Include sets for the matching exercises, with load in kg and values in reps or seconds.",
+            ),
+          ...range,
+          ...page,
+        }),
+        annotations: read,
+      },
+      (input) => run(() => searchWorkouts(owner, input)),
+    );
+
+    server.registerTool(
+      "fitness_list_schedule",
+      {
+        title: "List scheduled training",
+        description:
+          "Lists scheduled strength or run sessions, including dated changes and added sessions. Defaults to seven days starting today, up to 62 days per range. For the next run in the range, send type run, status planned and limit 1. Set a later end date if there are no matches. Session details require training plan access.",
+        inputSchema: z.strictObject({
+          ...range,
+          type: z.enum(["strength", "run"]).optional(),
+          status: z.enum(["planned", "done", "missed"]).optional(),
+          includeDetails: z
+            .boolean()
+            .optional()
+            .describe("Include the routine or structured run."),
+          ...page,
+        }),
+        annotations: read,
+      },
+      (input) => run(() => listSchedule(owner, access, input)),
+    );
+
+    server.registerTool(
+      "fitness_get_protein_summary",
+      {
+        title: "Summarise protein intake",
+        description:
+          "Counts days that met the current protein target and days with and without logged meals. Use for date ranges up to 62 days. An account without a target returns null for days at target.",
+        inputSchema: z.strictObject({
+          from: z.iso.date().describe("First date, YYYY-MM-DD."),
+          to: date.optional(),
+        }),
+        annotations: read,
+      },
+      (input) => run(() => getProteinSummary(owner, input)),
+    );
   }
 
   if (access.write) {
@@ -238,12 +378,18 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Add meals",
         description:
-          "Logs one or more food entries to a day in a single change. Returns the new entries, and with read access the day's updated totals.",
+          "Logs meals in one change and returns the new entries. With read access it supports saved meal IDs and returns updated totals. Use verbose for the full meal list.",
         inputSchema: {
           requestId,
           date: date.optional(),
+          response: z.literal("compact").optional(),
+          verbose: z.boolean().optional(),
           meals: z
-            .array(z.object({ ...mealInput, ...mealNutrients }))
+            .array(
+              access.read
+                ? z.union([manualMeal, savedMealReference])
+                : manualMeal,
+            )
             .min(1)
             .max(30),
         },
@@ -411,10 +557,32 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
         description: customExercisesSaved()
           ? "Lists the catalogue exercises a plan can use, with their other names, whether their guide has pictures, the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists equipment types and customMovements, the codes a custom exercise can use. Prefer catalogue exercises. Each has written steps and a tutorial video, and most have pictures."
           : "Lists the exercises a plan can use, with the equipment each needs, how its load is measured, its movement pattern, muscles, level, whether it is timed or done for each side, and its starting sets, range and rest. Also lists the equipment types an account can have.",
-        inputSchema: {},
+        inputSchema: {
+          query: partialName
+            .optional()
+            .describe("Partial exercise name, alias or ID."),
+          equipment: z
+            .enum(equipmentTypes)
+            .optional()
+            .describe("An item the exercise must use."),
+          availableEquipment: z
+            .array(z.enum(equipmentTypes))
+            .max(equipmentTypes.length)
+            .optional()
+            .describe(
+              "Return only exercises this equipment can support. An empty list returns floor exercises.",
+            ),
+          muscle: z.enum(muscles).optional(),
+          includeOptions: z
+            .boolean()
+            .optional()
+            .describe(
+              "Set false to return only exercises and omit equipment types and custom movement codes.",
+            ),
+        },
         annotations: read,
       },
-      () => run(() => listExercises()),
+      (input) => run(() => listExercises(input)),
     );
 
     server.registerTool(
@@ -433,7 +601,10 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
     // instead of being dropped. The planning profile and custom exercises
     // are offered once Fitness can save them.
     const proposalInput = planProposalSchema
-      .extend({ requestId })
+      .extend({
+        requestId: requestId.optional(),
+        dryRun: z.boolean().optional(),
+      })
       .strict()
       .omit({
         ...(planningProfileSaved() ? {} : { profile: true as const }),
@@ -443,15 +614,8 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       "fitness_propose_plan",
       {
         title: "Propose a training plan",
-        description: [
-          "Proposes training sessions for the user to review and accept in Fitness.",
-          customExercisesSaved()
-            ? "Each exercise names a catalogue id from fitness_list_exercises, or a custom exercise id, with its sets, rep range or seconds for timed exercises, and rest. When no catalogue exercise fits, write one in customExercises with an id such as custom-cable-face-pull and use that id in the routines. Set its movement to a code from customMovements when one fits. A custom exercise the catalogue already has is refused. Accepting saves the custom exercises the plan uses with it."
-            : "Each exercise names a catalogue id from fitness_list_exercises with its sets, rep range or seconds for timed exercises, and rest.",
-          "Use weeklyRuns for structured sessions on recurring run days, and datedRuns for sessions on specific dates. Each run has a name and ordered steps with a time or distance target and optional pace range. Use the owner's goal to design the sessions. Check structuredRunsSaved in fitness_get_training_plan first.",
-          "To keep the existing plan and add activity on specific dates, omit schedule and routines and use additionalSessions. Each date contains an array of sessions. A run has type run and a run object. A strength session has type strength and a routine with a name and exercises. Use additionalSessions for any mix of types on the same day, or several of the same type. Check additionalSessionsSaved first.",
-          "Use datedRuns only to set the regular session on those dates. weeklyRuns sets the weekly run steps when supplied. A proposal with routines or a repeating week resets future dated strength, easy run and rest overrides. A new proposal replaces one still waiting.",
-        ].join(" "),
+        description:
+          "Draft a plan for the owner to accept. Use dryRun to check sessions and replacements without saving. To save, send a request ID. Use additionalSessions to add sessions alongside the plan and datedRuns to replace regular sessions on specific dates.",
         inputSchema: proposalInput,
         annotations: add,
       },
@@ -463,11 +627,14 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Get a plan proposal",
         description:
-          "Returns whether a plan proposal is pending, accepted, dismissed or replaced by a newer one.",
-        inputSchema: { id: id.describe("Proposal ID") },
+          "Returns proposal status and previews pending sessions and conflicts. Set includePreview to false for status only.",
+        inputSchema: {
+          id: id.describe("Proposal ID"),
+          includePreview: z.boolean().optional(),
+        },
         annotations: read,
       },
-      (input) => run(() => getPlanProposal(owner, input)),
+      (input) => run(() => getPlanProposal(owner, access, input)),
     );
 
     server.registerPrompt(
@@ -498,7 +665,7 @@ export const setUpTraining = [
   "- how many days a week I can train and how long each session can be",
   "- what equipment I can use, including dumbbell weights",
   "- any injuries, conditions or movements to avoid",
-  "For strength, call fitness_list_exercises and use catalogue exercises that suit my answers and equipment. If fitness_get_training_plan says customExercisesSaved and no catalogue exercise fits something I need, write a custom exercise for me. Use a movement code from customMovements when one fits, and tell me which exercises you wrote.",
+  "For strength, call fitness_list_exercises with my availableEquipment and use catalogue exercises that suit my answers. If fitness_get_training_plan says customExercisesSaved and no catalogue exercise fits something I need, write a custom exercise for me. Use a movement code from customMovements when one fits, and tell me which exercises you wrote.",
   "For running, ask what I want to achieve and how I currently run. If structuredRunsSaved is true, propose named sessions with ordered time or distance steps and optional pace ranges. Omit strength routines when planning runs only.",
-  "Show me the plan and explain it briefly. When I'm happy with it, call fitness_propose_plan and give me the link to review and accept it in Fitness.",
+  "Check the plan with fitness_propose_plan and dryRun true. Show me the sessions and what they replace. When I'm happy with it, save the proposal with a request ID and give me the link to accept it in Fitness.",
 ].join("\n");

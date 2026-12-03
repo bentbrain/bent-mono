@@ -7,7 +7,10 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   addDays,
+  completedActivity,
   displayLoad,
+  effectivePrescription,
+  linkedExerciseId,
   loadTypeOf,
   loadWording,
   localDate,
@@ -16,9 +19,12 @@ import {
   multipleSessionsContract,
   nutrientTotals,
   nutrients,
+  regularSessionId,
   regularSchema,
+  roundedTargetRemaining,
   runSchema,
   scheduled,
+  scheduledSessions,
   sameData,
   settingsId,
   settingsSchema,
@@ -38,22 +44,35 @@ import type {
 } from "@bent/fitness-contracts/domain";
 import {
   catalogue,
+  catalogueEntry,
   equipmentNames,
   equipmentTypes,
+  missingEquipment,
 } from "@bent/fitness-contracts/catalogue";
+import type { EquipmentType, Muscle } from "@bent/fitness-contracts/catalogue";
 import { guideIllustrated } from "@bent/fitness-contracts/guides";
 import {
   customMovementSchema,
   customMovements,
 } from "@bent/fitness-contracts/custom";
 import type { CustomMovement } from "@bent/fitness-contracts/custom";
-import { requiredContract, storedExercises } from "@bent/fitness-contracts";
-import { runningContract } from "@bent/fitness-contracts/running";
-import { reviewPlan, storePlan } from "@bent/fitness-contracts/proposal";
+import {
+  appContract,
+  requiredContract,
+  storedExercises,
+} from "@bent/fitness-contracts";
+import { runningContract, weekdays } from "@bent/fitness-contracts/running";
+import { dayInfo, sessionName } from "@bent/fitness-contracts/week";
+import {
+  proposalAdditions,
+  reviewPlan,
+  storePlan,
+} from "@bent/fitness-contracts/proposal";
 import type {
   PlanProfile,
   PlanProposal,
   PlanProposalRecord,
+  StoredPlan,
 } from "@bent/fitness-contracts/proposal";
 import { leastAppContract, minimumAppContract } from "./contract";
 import { mcpResource } from "./config";
@@ -64,6 +83,7 @@ import {
   connectionEntryUnavailable,
   connectionRemovalUnavailable,
   loadRecords,
+  loadServed,
   pendingProposal,
   proposalById,
 } from "./store";
@@ -117,11 +137,14 @@ function food(account: Account, date: string) {
     .filter((r) => r.data.kind === "meal" && r.data.date === date)
     .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
     .map(mealView);
+  return { meals, ...foodTotals(account, date) };
+}
+
+function foodTotals(account: Account, date: string) {
   const total = totals(account.records, date);
   const eaten = nutrientTotals(account.records, date);
   const settings = account.settings;
   return {
-    meals,
     totals: {
       calories: round(total.calories),
       protein: round(total.protein),
@@ -205,9 +228,10 @@ function training(account: Account, date: string) {
   return { workouts, runs };
 }
 
-function plan(account: Account, date: string) {
+function plan(account: Account, date: string, includeAdditionalDetails = true) {
   if (!account.settings) return null;
   const planned = scheduled(account.settings, date);
+  const additional = account.settings.extraSessions?.[date];
   return {
     type: planned.type,
     routine:
@@ -217,8 +241,22 @@ function plan(account: Account, date: string) {
             exercises: planned.routine.exercises.map((e) => e.name),
           }
         : null,
-    ...(account.settings.extraSessions?.[date]
-      ? { additionalSessions: account.settings.extraSessions[date] }
+    ...(additional
+      ? {
+          additionalSessions: includeAdditionalDetails
+            ? additional
+            : scheduledSessions(account.settings, date).flatMap((session) =>
+                session.id
+                  ? [
+                      {
+                        id: session.id,
+                        type: session.type,
+                        name: sessionName(session),
+                      },
+                    ]
+                  : [],
+              ),
+        }
       : {}),
   };
 }
@@ -245,9 +283,44 @@ function summary(account: Account) {
   };
 }
 
-export async function getDay(owner: string, input: { date?: string }) {
+export const daySection = z.enum([
+  "food",
+  "plan",
+  "weight",
+  "workouts",
+  "runs",
+]);
+
+export async function getDay(
+  owner: string,
+  access: AgentConnection,
+  input: { date?: string; sections?: z.infer<typeof daySection>[] },
+) {
   const a = account(await loadRecords(owner));
   const date = input.date ?? a.today;
+  if (input.sections) {
+    const sections = new Set(input.sections);
+    const { today, timezone, units, targets, trackedNutrients } = summary(a);
+    const activity =
+      sections.has("workouts") || sections.has("runs")
+        ? training(a, date)
+        : null;
+    return {
+      date,
+      today,
+      timezone,
+      ...(sections.has("food")
+        ? { targets, trackedNutrients, food: food(a, date) }
+        : {}),
+      ...(sections.has("plan") ? { plan: plan(a, date, access.plan) } : {}),
+      ...(sections.has("weight") ? { weight: weightOn(a, date) } : {}),
+      ...(activity && sections.has("workouts")
+        ? { workouts: activity.workouts }
+        : {}),
+      ...(activity && sections.has("runs") ? { runs: activity.runs } : {}),
+      ...(activity || sections.has("weight") ? { units } : {}),
+    };
+  }
   return {
     ...summary(a),
     date,
@@ -259,21 +332,22 @@ export async function getDay(owner: string, input: { date?: string }) {
 }
 
 const historyLimit = 62;
+function historySpan(from: string, to: string) {
+  const span = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
+  if (span < 1)
+    throw new AgentError("Choose a start date on or before the end date.");
+  if (span > historyLimit)
+    throw new AgentError(`Choose a range of up to ${historyLimit} days.`);
+  return span;
+}
+
 export async function getHistory(
   owner: string,
   input: { from: string; to?: string },
 ) {
   const a = account(await loadRecords(owner));
   const to = input.to ?? a.today;
-  const span =
-    Math.round(
-      (Date.parse(to + "T00:00:00Z") - Date.parse(input.from + "T00:00:00Z")) /
-        86400000,
-    ) + 1;
-  if (span < 1)
-    throw new AgentError("Choose a start date on or before the end date.");
-  if (span > historyLimit)
-    throw new AgentError(`Choose a range of up to ${historyLimit} days.`);
+  const span = historySpan(input.from, to);
   const days = [];
   for (let offset = 0; offset < span; offset++) {
     const date = addDays(input.from, offset);
@@ -291,6 +365,38 @@ export async function getHistory(
     });
   }
   return { ...summary(a), days };
+}
+
+export async function getProteinSummary(
+  owner: string,
+  input: { from: string; to?: string },
+) {
+  const a = account(await loadRecords(owner));
+  const to = input.to ?? a.today;
+  const days = historySpan(input.from, to);
+  const proteinByDay = new Map<string, number>();
+  for (const { data } of a.records) {
+    if (data.kind === "meal" && data.date >= input.from && data.date <= to)
+      proteinByDay.set(
+        data.date,
+        (proteinByDay.get(data.date) ?? 0) + data.protein,
+      );
+  }
+  const target = a.settings?.protein ?? null;
+  return {
+    from: input.from,
+    to,
+    timezone: a.timezone,
+    targetGrams: target,
+    daysWithMeals: proteinByDay.size,
+    daysWithoutMeals: days - proteinByDay.size,
+    daysAtTarget:
+      target === null
+        ? null
+        : [...proteinByDay.values()].filter(
+            (grams) => roundedTargetRemaining(target, grams) <= 0,
+          ).length,
+  };
 }
 
 function savedMealView(record: RecordEntry) {
@@ -311,6 +417,318 @@ function savedMeals(records: RecordEntry[]) {
 
 export async function listSavedMeals(owner: string) {
   return { savedMeals: savedMeals(await loadRecords(owner)) };
+}
+
+type DateRange = { from?: string; to?: string };
+type PageInput = { limit?: number; cursor?: string };
+
+function dateRange({ from, to }: DateRange) {
+  if (from && to && from > to)
+    throw new AgentError("Choose a start date on or before the end date.");
+  return { from: from ?? null, to: to ?? null };
+}
+
+function inRange(date: string, { from, to }: ReturnType<typeof dateRange>) {
+  return (from === null || date >= from) && (to === null || date <= to);
+}
+
+function searchText(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+
+function matchName(query: string) {
+  const pattern = new RegExp(RegExp.escape(query), "iu");
+  return (...values: string[]) =>
+    values.some((value) => pattern.test(searchText(value)));
+}
+
+export const pageCursorLimit = 512;
+const pageCursor = z.object({
+  scope: z.string(),
+  key: z.string(),
+  hashed: z.boolean().optional(),
+});
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("base64url");
+}
+
+function encodeCursor(scope: string, key: string) {
+  const encode = (cursor: z.infer<typeof pageCursor>) =>
+    Buffer.from(JSON.stringify(cursor)).toString("base64url");
+  const full = encode({ scope, key });
+  return full.length <= pageCursorLimit
+    ? full
+    : encode({ scope, key: digest(key), hashed: true });
+}
+
+/** A cursor marks the last sort key read for the same owner and filters. */
+function page<T>(
+  rows: { key: string; value: T }[],
+  filters: unknown[],
+  { limit = 10, cursor }: PageInput,
+  order: "ascending" | "descending",
+) {
+  const scope = digest(JSON.stringify(filters));
+  let after: string | undefined;
+  if (cursor !== undefined) {
+    try {
+      const decoded = pageCursor.parse(
+        JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
+      );
+      if (decoded.scope === scope)
+        after = decoded.hashed
+          ? rows.find(({ key }) => digest(key) === decoded.key)?.key
+          : decoded.key;
+    } catch {
+      // Invalid and out-of-scope cursors use the same recovery message.
+    }
+    if (after === undefined)
+      throw new AgentError(
+        "Use a cursor returned for the same search filters, or start again without a cursor.",
+      );
+  }
+  const compare = (left: string, right: string) => {
+    const direction = order === "ascending" ? 1 : -1;
+    return left < right ? -direction : left > right ? direction : 0;
+  };
+  const results = rows
+    .filter(({ key }) => after === undefined || compare(key, after) > 0)
+    .sort((left, right) => compare(left.key, right.key))
+    .slice(0, limit + 1);
+  const last = results[limit - 1];
+  return {
+    items: results.slice(0, limit).map(({ value }) => value),
+    ...(last && results.length > limit
+      ? { nextCursor: encodeCursor(scope, last.key) }
+      : {}),
+  };
+}
+
+export async function searchMeals(
+  owner: string,
+  input: PageInput & DateRange & { source?: "logged" | "saved"; query: string },
+) {
+  const { source = "logged" } = input;
+  const query = searchText(input.query);
+  const matches = matchName(query);
+  const range = dateRange(input);
+  if (source === "saved" && (range.from || range.to))
+    throw new AgentError("Use dates when searching logged meals.");
+  const records = await loadRecords(owner);
+  const rows = records.flatMap((record) => {
+    const { id, data } = record;
+    if (source === "saved" && data.kind === "regular" && matches(data.name))
+      return [
+        { key: `${record.updatedAt}:${id}`, value: savedMealView(record) },
+      ];
+    if (
+      source === "logged" &&
+      data.kind === "meal" &&
+      inRange(data.date, range) &&
+      matches(data.name)
+    )
+      return [
+        {
+          key: `${data.date}:${id}`,
+          value: { date: data.date, ...mealView(record) },
+        },
+      ];
+    return [];
+  });
+  const { items: meals, ...pagination } = page(
+    rows,
+    [owner, "meals", source, query, range],
+    input,
+    "descending",
+  );
+  return {
+    source,
+    ...(source === "logged" ? range : {}),
+    meals,
+    ...pagination,
+  };
+}
+
+/** The UTC timestamp without trailing fractional zeros or the Z suffix. */
+function workoutTimeKey(timestamp: string) {
+  const decimal = timestamp.indexOf(".");
+  let end = timestamp.length - 1;
+  if (decimal !== -1) {
+    while (timestamp[end - 1] === "0") end--;
+    if (end === decimal + 1) end--;
+  }
+  return timestamp.slice(0, end);
+}
+
+export async function searchWorkouts(
+  owner: string,
+  input: PageInput &
+    DateRange & {
+      name?: string;
+      exercise?: string;
+      exerciseId?: string;
+      includeSets?: boolean;
+    },
+) {
+  const { exerciseId, includeSets = false } = input;
+  const exerciseName = searchText(input.exercise ?? "");
+  const name = searchText(input.name ?? "");
+  const matchesExercise = matchName(exerciseName);
+  const matchesWorkout = matchName(name);
+  const hasExercise = Boolean(exerciseId || exerciseName);
+  if (includeSets && !hasExercise)
+    throw new AgentError("Name an exercise or give its ID to include sets.");
+  const range = dateRange(input);
+  const a = account(await loadRecords(owner));
+  const links = a.settings?.exerciseLinks;
+  const rows = trainingRecords(a.records).flatMap(({ id, data }) => {
+    if (
+      data.kind !== "workout" ||
+      !data.finishedAt ||
+      !inRange(data.date, range) ||
+      !matchesWorkout(data.name)
+    )
+      return [];
+    const exercises = hasExercise
+      ? data.exercises.flatMap(({ prescription, sets }) => {
+          const canonicalId = linkedExerciseId(prescription, links);
+          const entry = catalogueEntry(canonicalId);
+          if (
+            (exerciseId &&
+              exerciseId !== canonicalId &&
+              exerciseId !== prescription.id) ||
+            !matchesExercise(
+              prescription.name,
+              entry?.name ?? "",
+              ...(entry?.aliases ?? []),
+            ) ||
+            !sets.some((set) => set.done)
+          )
+            return [];
+          return [
+            {
+              id: canonicalId,
+              name: prescription.name,
+              mode: prescription.mode,
+              load: loadTypeOf(prescription),
+              ...(includeSets
+                ? {
+                    sets: sets.map(({ loadKg, value, right, done }) =>
+                      done
+                        ? {
+                            status: "done",
+                            loadKg,
+                            value,
+                            ...(prescription.side ? { right } : {}),
+                          }
+                        : { status: "skipped" },
+                    ),
+                  }
+                : {}),
+            },
+          ];
+        })
+      : [];
+    if (hasExercise && exercises.length === 0) return [];
+    return [
+      {
+        // The separator sorts before the decimal point and digits, so a shorter fraction sorts first.
+        key: `${data.date}:${workoutTimeKey(data.finishedAt)}!${id}`,
+        value: {
+          date: data.date,
+          id,
+          name: data.name,
+          ...(hasExercise ? { exercises } : {}),
+        },
+      },
+    ];
+  });
+  const { items: workouts, ...pagination } = page(
+    rows,
+    [owner, "workouts", range, name, exerciseName, exerciseId, includeSets],
+    input,
+    "descending",
+  );
+  return { ...range, workouts, ...pagination };
+}
+
+export async function listSchedule(
+  owner: string,
+  access: AgentConnection,
+  input: PageInput &
+    DateRange & {
+      type?: "strength" | "run";
+      status?: "planned" | "done" | "missed";
+      includeDetails?: boolean;
+    },
+) {
+  const { type, status, includeDetails = false } = input;
+  if (includeDetails && !access.plan)
+    throw new AgentError(
+      "Session details require training plan access. List sessions without includeDetails, or reconnect with training plan access.",
+    );
+  const a = account(await loadRecords(owner));
+  const from = input.from ?? a.today;
+  const to =
+    input.to ?? (from > "9999-12-25" ? "9999-12-31" : addDays(from, 6));
+  const span = historySpan(from, to);
+  const settings = a.settings;
+  if (!settings) return { from, to, timezone: a.timezone, sessions: [] };
+  const settingsRevision = a.records.find(
+    ({ id }) => id === settingsId,
+  )?.revision;
+  const activity = completedActivity(a.records);
+  const rows = Array.from({ length: span }, (_, offset) => {
+    const date = addDays(from, offset);
+    return dayInfo(settings, activity, date, a.today).sessions.flatMap(
+      ({ plan, state, name }, index) => {
+        if ((type && plan.type !== type) || (status && state !== status))
+          return [];
+        return [
+          {
+            key: `${date}:${String(index).padStart(3, "0")}`,
+            value: {
+              date,
+              id: plan.id ?? regularSessionId,
+              name,
+              type: plan.type,
+              status: state,
+              ...(includeDetails && plan.type === "run" && plan.run
+                ? { run: plan.run }
+                : {}),
+              ...(includeDetails && plan.type === "strength" && plan.routine
+                ? {
+                    routine: {
+                      ...plan.routine,
+                      exercises: plan.routine.exercises.map((exercise) =>
+                        effectivePrescription(exercise, plan.intro),
+                      ),
+                    },
+                  }
+                : {}),
+            },
+          },
+        ];
+      },
+    );
+  }).flat();
+  const { items: sessions, ...pagination } = page(
+    rows,
+    [
+      owner,
+      "schedule",
+      from,
+      to,
+      type,
+      status,
+      includeDetails,
+      settingsRevision,
+    ],
+    input,
+    "ascending",
+  );
+  return { from, to, timezone: a.timezone, sessions, ...pagination };
 }
 
 function created(data: Entity): Mutation {
@@ -439,6 +857,12 @@ type MealInput = {
   calories: number;
   protein: number;
 } & Partial<Record<Nutrient, number>>;
+type SavedMealReference = {
+  savedMealId: string;
+  revision?: number;
+  quantity?: number;
+  portion?: { grams: number; servingGrams: number };
+};
 /** Changes to a meal. A null nutrient removes its value. */
 type MealChange = {
   name?: string;
@@ -475,13 +899,54 @@ export function addMeals(
   input: {
     requestId: string;
     date?: string;
-    meals: MealInput[];
+    meals: (MealInput | SavedMealReference)[];
+    response?: "compact";
+    verbose?: boolean;
   },
 ) {
   return once(owner, access, "add_meals", input, async (change) => {
-    const date = input.date ?? account(await change.records()).today;
+    if (input.verbose && input.response === "compact")
+      throw new AgentError("Choose verbose or compact meal totals.");
+    const references = input.meals.some((meal) => "savedMealId" in meal);
+    if (references && !access.read)
+      throw new AgentError(
+        "Read access is required to log a saved meal by ID.",
+      );
+    const records = references || !input.date ? await change.records() : [];
+    const date = input.date ?? account(records).today;
     const added = [];
-    for (const meal of input.meals) {
+    for (const item of input.meals) {
+      let meal: MealInput;
+      if ("savedMealId" in item) {
+        const source = records.find(
+          ({ id, data }) => id === item.savedMealId && data.kind === "regular",
+        );
+        if (source?.data.kind !== "regular")
+          throw new AgentError(
+            "No saved meal has this ID. Search your saved meals again.",
+          );
+        if (item.revision !== undefined && item.revision !== source.revision)
+          throw new AgentError(
+            "The saved meal changed. Read it again before logging.",
+          );
+        const quantity = item.portion
+          ? item.portion.grams / item.portion.servingGrams
+          : (item.quantity ?? 1);
+        const scale = (amount: number) =>
+          quantity === 1 ? amount : round(amount * quantity);
+        const { name, calories, protein } = source.data;
+        meal = {
+          name,
+          calories: scale(calories),
+          protein: scale(protein),
+        };
+        for (const nutrient of nutrients) {
+          const amount = source.data[nutrient];
+          if (amount !== undefined) meal[nutrient] = scale(amount);
+        }
+      } else {
+        meal = item;
+      }
       const saved = await change.save(
         created(
           parsed(mealSchema, {
@@ -496,9 +961,16 @@ export function addMeals(
       );
       if (saved) added.push(mealView(saved));
     }
+    const receipt = { date, added };
+    if (!access.read) return { full: receipt, receipt };
+    const current = account(await change.records());
     return {
-      full: { date, added, food: food(account(await change.records()), date) },
-      receipt: { date, added },
+      full: {
+        date,
+        added,
+        food: input.verbose ? food(current, date) : foodTotals(current, date),
+      },
+      receipt,
     };
   });
 }
@@ -813,28 +1285,51 @@ const profileKeys = [
  * The catalogue exercises Fitness can save under the contract it serves,
  * and the equipment an account can list.
  */
-export async function listExercises() {
+export async function listExercises(input: {
+  query?: string;
+  equipment?: EquipmentType;
+  availableEquipment?: EquipmentType[];
+  muscle?: Muscle;
+  includeOptions?: boolean;
+}) {
   const contract = await minimumAppContract();
+  const matches = matchName(searchText(input.query ?? ""));
   return {
-    exercises: storedExercises(catalogue, contract).map((e) => ({
-      id: e.id,
-      name: e.name,
-      aliases: e.aliases ?? [],
-      illustrated: guideIllustrated(e.id),
-      equipment: e.equipment,
-      load: e.load,
-      pattern: e.pattern,
-      muscles: e.muscles,
-      level: e.level,
-      mode: e.mode,
-      eachSide: e.side,
-      sets: e.sets,
-      min: e.min,
-      max: e.max,
-      rest: e.rest,
-    })),
-    equipment: equipmentTypes.map((id) => ({ id, name: equipmentNames[id] })),
-    customMovements,
+    exercises: storedExercises(catalogue, contract)
+      .filter(
+        (e) =>
+          (!input.equipment || e.equipment.includes(input.equipment)) &&
+          (!input.availableEquipment ||
+            missingEquipment(e, input.availableEquipment).length === 0) &&
+          (!input.muscle || e.muscles.includes(input.muscle)) &&
+          matches(e.id, e.name, ...(e.aliases ?? [])),
+      )
+      .map((e) => ({
+        id: e.id,
+        name: e.name,
+        aliases: e.aliases ?? [],
+        illustrated: guideIllustrated(e.id),
+        equipment: e.equipment,
+        load: e.load,
+        pattern: e.pattern,
+        muscles: e.muscles,
+        level: e.level,
+        mode: e.mode,
+        eachSide: e.side,
+        sets: e.sets,
+        min: e.min,
+        max: e.max,
+        rest: e.rest,
+      })),
+    ...(input.includeOptions !== false
+      ? {
+          equipment: equipmentTypes.map((id) => ({
+            id,
+            name: equipmentNames[id],
+          })),
+          customMovements,
+        }
+      : {}),
   };
 }
 
@@ -913,63 +1408,170 @@ export async function getTrainingPlan(owner: string) {
   };
 }
 
-/**
- * Records a plan for the owner to review. The plan is checked as it would
- * apply today; errors stop it and warnings return with the proposal. A new
- * proposal replaces one still pending.
- */
-export function proposePlan(
+function checkProposal(
+  a: Account,
+  plan: StoredPlan,
+  contract: number,
+  access: AgentConnection,
+  stored = false,
+) {
+  if (!a.settings)
+    throw new AgentError("Set up Fitness in the app before proposing a plan.");
+  if (!stored && plan.profile && !planningProfileSaved())
+    throw new AgentError(
+      "Fitness can't save the planning profile yet. Propose the plan without profile.",
+    );
+  if (!stored && plan.customExercises && !customExercisesSaved())
+    throw new AgentError(
+      "Fitness can't save custom exercises yet. Propose the plan with catalogue exercises only.",
+    );
+  if (plan.additionalSessions && contract < multipleSessionsContract)
+    throw new AgentError(
+      "Additional sessions are available when Fitness stores records contract 7.",
+    );
+  if ((plan.weeklyRuns || plan.datedRuns) && contract < runningContract)
+    throw new AgentError(
+      "Structured runs are available when Fitness stores records contract 6.",
+    );
+  const check = reviewPlan(
+    a.settings,
+    plan,
+    a.today,
+    access.read ? a.records : [],
+    {
+      entries: storedExercises(catalogue, contract),
+      checkActivity: access.read,
+      stored,
+    },
+  );
+  if (check.ok && requiredContract(check.settings) > contract)
+    throw new AgentError(
+      "This plan uses fields Fitness can't save yet. Remove them and try again.",
+    );
+  return { settings: a.settings, today: a.today, check };
+}
+
+function proposalPreview(
+  plan: StoredPlan,
+  { settings, today, check }: ReturnType<typeof checkProposal>,
+  checksActivity: boolean,
+) {
+  const accepted = check.ok ? check.settings : settings;
+  const replacements = Object.entries(plan.datedRuns ?? {}).map(
+    ([date, run]) => {
+      const previous = scheduled(settings, date);
+      return {
+        date,
+        type: "run",
+        run,
+        replaces: { type: previous.type, name: sessionName(previous) },
+      };
+    },
+  );
+  const additions = proposalAdditions(accepted, plan).map(
+    ({ date, session, alongsideLabels, intro }) => {
+      const routine =
+        check.ok && session.type === "strength"
+          ? scheduledSessions(accepted, date).find(
+              ({ id }) => id === session.id,
+            )?.routine
+          : undefined;
+      return {
+        date,
+        type: session.type,
+        alongside: alongsideLabels,
+        ...(session.type === "run"
+          ? { run: session.run }
+          : {
+              routine: routine
+                ? {
+                    name: routine.name,
+                    exercises: routine.exercises.map((exercise) =>
+                      effectivePrescription(exercise, intro),
+                    ),
+                  }
+                : session.routine,
+            }),
+      };
+    },
+  );
+  const clearedOverrides = check.ok
+    ? Object.keys(settings.dayPlans ?? {})
+        .filter((date) => date >= today && !accepted.dayPlans?.[date])
+        .sort()
+        .map((date) => ({ date, name: sessionName(scheduled(settings, date)) }))
+    : [];
+  return {
+    valid: check.ok,
+    checksActivity,
+    errors: check.ok ? [] : check.errors,
+    warnings: check.warnings,
+    datedSessions: [...replacements, ...additions].sort((a, b) =>
+      a.date.localeCompare(b.date),
+    ),
+    clearedOverrides,
+    ...(check.ok && (plan.schedule || plan.routines || plan.weeklyRuns)
+      ? {
+          weekly: {
+            schedule: accepted.schedule,
+            routines: accepted.routines,
+            runs: Object.fromEntries(
+              weekdays.flatMap((day, index) => {
+                const run = accepted.weeklyRuns?.[day];
+                return accepted.schedule[index] === "run" && run
+                  ? [[day, run]]
+                  : [];
+              }),
+            ),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Checks a draft or records a proposal for the owner to review. */
+export async function proposePlan(
   owner: string,
   access: AgentConnection,
-  { requestId, ...proposal }: PlanProposal & { requestId: string },
+  {
+    requestId,
+    dryRun,
+    ...proposal
+  }: PlanProposal & { requestId?: string; dryRun?: boolean },
 ) {
+  if (dryRun) {
+    const { records, contract } = await loadServed(owner, appContract);
+    const plan = storePlan(proposal);
+    return {
+      dryRun: true,
+      preview: proposalPreview(
+        plan,
+        checkProposal(account(records), plan, contract, access),
+        access.read,
+      ),
+    };
+  }
+  if (requestId === undefined)
+    throw new AgentError("Send a request ID to save a plan proposal.");
   return once(
     owner,
     access,
     "propose_plan",
     { requestId, ...proposal },
     async (change) => {
-      const a = account(await change.records());
-      if (!a.settings)
-        throw new AgentError(
-          "Set up Fitness in the app before proposing a plan.",
-        );
-      if (proposal.profile && !planningProfileSaved())
-        throw new AgentError(
-          "Fitness can't save the planning profile yet. Propose the plan without profile.",
-        );
-      if (proposal.customExercises && !customExercisesSaved())
-        throw new AgentError(
-          "Fitness can't save custom exercises yet. Propose the plan with catalogue exercises only.",
-        );
       const plan = storePlan(proposal);
       const contract = await change.contract();
-      if (proposal.additionalSessions && contract < multipleSessionsContract)
-        throw new AgentError(
-          "Additional sessions are available when Fitness stores records contract 7.",
-        );
-      if (
-        (proposal.weeklyRuns || proposal.datedRuns) &&
-        contract < runningContract
-      )
-        throw new AgentError(
-          "Structured runs are available when Fitness stores records contract 6.",
-        );
-      // A custom exercise is refused only when the catalogue has an entry
-      // Fitness can save in its place.
-      const check = reviewPlan(a.settings, plan, a.today, a.records, {
-        entries: storedExercises(catalogue, contract),
-        checkActivity: access.read,
-      });
+      const { check } = checkProposal(
+        account(await change.records()),
+        plan,
+        contract,
+        access,
+      );
       if (!check.ok)
         throw new AgentError(
           check.errors
             .map((e) => (e.path ? `${e.path}: ${e.message}` : e.message))
             .join("\n"),
-        );
-      if (requiredContract(check.settings) > contract)
-        throw new AgentError(
-          "This plan uses fields Fitness can't save yet. Remove them and try again.",
         );
       const movements: Record<string, CustomMovement> = {};
       for (const { id, movement } of proposal.customExercises ?? []) {
@@ -988,9 +1590,27 @@ export function proposePlan(
   );
 }
 
-/** A proposal's status, by id. */
-export async function getPlanProposal(owner: string, input: { id: string }) {
-  const proposal = await proposalById(owner, input.id);
-  if (!proposal) throw new AgentError("No plan proposal has this ID.");
-  return proposalSummary(proposal);
+/** A proposal's status and, while pending, how it would change the plan now. */
+export async function getPlanProposal(
+  owner: string,
+  access: AgentConnection,
+  input: { id: string; includePreview?: boolean },
+) {
+  const result = await proposalById(owner, input.id, {
+    preview: input.includePreview !== false,
+    readActivity: access.read,
+  });
+  if (!result) throw new AgentError("No plan proposal has this ID.");
+  const { proposal, records, contract } = result;
+  const summary = proposalSummary(proposal);
+  if (proposal.status !== "pending" || input.includePreview === false)
+    return summary;
+  return {
+    ...summary,
+    preview: proposalPreview(
+      proposal.plan,
+      checkProposal(account(records), proposal.plan, contract, access, true),
+      access.read,
+    ),
+  };
 }

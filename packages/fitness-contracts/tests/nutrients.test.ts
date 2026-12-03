@@ -12,6 +12,7 @@ import {
   nutrientCoverage,
   nutrientTotals,
   regularSchema,
+  roundedTargetRemaining,
   sameNutrients,
   settingsSchema,
   targetStatus,
@@ -41,6 +42,12 @@ const meal = {
 };
 
 describe("nutrients", () => {
+  test("protein remaining uses the Food screen's whole-gram threshold", () => {
+    expect(roundedTargetRemaining(120, 119.49)).toBe(1);
+    expect(roundedTargetRemaining(120, 119.5)).toBe(1);
+    expect(roundedTargetRemaining(120, 119.8)).toBe(0);
+  });
+
   test("meals and saved meals record nutrients only when given", () => {
     expect(mealSchema.parse(meal)).toEqual(meal);
     expect(mealSchema.parse({ ...meal, carbs: 60, fat: 8, fibre: 0 })).toEqual({

@@ -19,6 +19,7 @@ import {
   nutrientNote,
   nutrientTotals,
   regularSchema,
+  roundedTargetRemaining,
   sameNutrients,
   totals,
   trackedNutrients,
@@ -172,8 +173,8 @@ export function Nutrition({
   );
   const labels = savedMealLabels(regulars, formatDate(date));
   const left = {
-    calories: Math.round(settings.calories - total.calories),
-    protein: Math.round(settings.protein - total.protein),
+    calories: roundedTargetRemaining(settings.calories, total.calories),
+    protein: roundedTargetRemaining(settings.protein, total.protein),
   };
   const recentDays = Array.from({ length: 7 }, (_, i) => addDays(date, i - 6));
   const highest = Math.max(

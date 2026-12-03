@@ -4,25 +4,29 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 
 ## Tools
 
-| Tool                          | What it does                                                                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `fitness_get_day`             | One day's meals, totals against targets, weigh-in, plan, workouts and runs                                                          |
-| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                                                                          |
-| `fitness_list_saved_meals`    | Saved meals                                                                                                                         |
-| `fitness_add_meals`           | Logs meals to a day                                                                                                                 |
-| `fitness_update_meal`         | Changes a meal                                                                                                                      |
-| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                                                                     |
-| `fitness_update_saved_meal`   | Changes a saved meal                                                                                                                |
-| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                                                      |
-| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                                                 |
-| `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                                            |
-| `fitness_log_run`             | Records a run today or earlier                                                                                                      |
-| `fitness_list_exercises`      | The exercise catalogue with other names, whether each guide has pictures, equipment, load type, movement pattern, muscles and level |
-| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal                           |
-| `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept                                 |
-| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                                                      |
+| Tool                          | What it does                                                                                              |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `fitness_get_day`             | One day's food, weigh-in, plan, workouts and runs, with optional section selection                        |
+| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                                                |
+| `fitness_search_meals`        | Logged or saved meals matching part of a name                                                             |
+| `fitness_search_workouts`     | Completed strength workouts filtered by workout or exercise, with optional matching sets                  |
+| `fitness_list_schedule`       | Scheduled strength and run sessions by date, type or status                                               |
+| `fitness_get_protein_summary` | Days with and without logged meals and days at the current protein target                                 |
+| `fitness_list_saved_meals`    | Saved meals                                                                                               |
+| `fitness_add_meals`           | Logs meals to a day, with optional compact totals                                                         |
+| `fitness_update_meal`         | Changes a meal                                                                                            |
+| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                                           |
+| `fitness_update_saved_meal`   | Changes a saved meal                                                                                      |
+| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                            |
+| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                       |
+| `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                  |
+| `fitness_log_run`             | Records a run today or earlier                                                                            |
+| `fitness_list_exercises`      | The exercise catalogue, with optional name, muscle and equipment filters                                  |
+| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal |
+| `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept       |
+| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                            |
 
-Dates use the account timezone; a tool without a date uses today. Strength workouts are read-only here, so record and correct them in the app.
+Dates use the account timezone. Single-day tools default to today. Strength workouts are read-only in MCP. Record and correct them in Fitness.
 
 `fitness_get_day` and `fitness_list_saved_meals` return each meal, saved meal, run and weigh-in with its ID and revision; `fitness_get_history` returns daily summaries only. Updates and deletions send the revision they read and fail if the entry changed since.
 
@@ -30,7 +34,20 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 
 `fitness_add_saved_meals` skips meals already saved with the same name and values when the token has `fitness:read`. A write-only token skips repeats within the list it sends.
 
+## Targeted reads
+
+- Search logged meals with `fitness_search_meals` and `query: "chicken"` to find names such as "Grilled Chicken Bowl" or "Roast chicken". The match is case-insensitive and checks the text in the name. Use `source: "saved"` for saved meals, or `from` and `to` to narrow the dates of logged meals. Each match has the ID and revision needed for an edit.
+- Use `fitness_search_workouts` with `exercise: "bench press"`, `includeSets: true` and `limit: 1` to get the sets for the latest matching session. Use the exact `exerciseId` to distinguish variants. Exercise matches require at least one completed set and use corrected workout results.
+- Use `fitness_list_schedule` with `type: "run"`, `status: "planned"` and `limit: 1` for the next run in the date range. The range defaults to seven calendar days starting today. If there are no matches, set a later `to` date to search farther ahead. Use `includeDetails: true` with `fitness:plan` for structured run steps or the strength routine.
+- Use `fitness_get_day` with `sections: ["food"]` to read meals, totals and tracked nutrients. `fitness_add_meals` returns the new entries and, with read access, the updated totals and remaining targets. Send `verbose: true` to include the full meal list.
+- Use `fitness_list_exercises` with `includeOptions: false` to get matching exercises without the lists of equipment and custom movement codes.
+- Use `fitness_get_protein_summary` for up to 62 days. It applies the current target to each date with logged meals and counts dates without meals separately.
+
+Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
+
 ## Scopes
+
+In `fitness_get_day`, selecting the `plan` section returns added-session names and types with `fitness:read` and detailed sessions with `fitness:plan`. The default full-day response also includes the saved added-session details for existing clients.
 
 | Scope             | Allows                                                                                                                                                                                                    |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,6 +63,12 @@ A write-only weigh-in receipt echoes the submitted date and weight. Check Fitnes
 A connection keeps the scopes it was approved with. To use a newer scope, remove the connection and connect again.
 
 Every request checks the token and the account's verified primary email. In invitation-only mode, that address must be on the invitation list. OAuth tokens must name the MCP endpoint as their audience. Browser cookies don't work here.
+
+## Logging a saved meal
+
+With read and write access, call `fitness_search_meals` with `source: "saved"` to find the saved meal, then pass its ID as `savedMealId` in `fitness_add_meals`. Include the `revision` to check you are logging the same version you read. Omit the portion for one saved serving, send `quantity: 0.67` for 67% of a serving, or send `portion: { "grams": 60, "servingGrams": 90 }` for 60 g of a 90 g serving. Use either `quantity` or `portion`.
+
+Fitness copies the saved name and scales calories, protein and all recorded nutrients. The grams in the saved serving come from the caller. You can mix saved meals and meals with manually entered nutrition in the same call.
 
 ## Clerk setup
 
@@ -71,6 +94,8 @@ The `set_up_training` prompt has the assistant ask about goals, experience, avai
 A plan names catalogue exercises by `id` with `sets`, `min` and `max` reps (seconds for timed exercises) and optional `rest` in seconds. A proposal adds a `summary`, the `schedule` from Monday to Sunday, and optionally a `goal`, `dumbbellsKg` and a `profile` with experience, session length, limitations, equipment, kettlebell sizes and weight increments.
 
 `fitness_propose_plan` refuses unknown fields, exercises outside the catalogue and the custom exercises, and rep ranges that aren't whole numbers, listing every problem. Warnings, such as an exercise listed twice or equipment the profile doesn't have, come back with the proposal. The owner must have set up Fitness first, so proposals fail on an account without settings. An account keeps one pending proposal; a new one replaces it.
+
+Send `dryRun: true` to check a draft and preview its dated sessions, the sessions they replace or sit alongside, and dated overrides the draft clears. Dry runs leave the pending proposal in place and can omit `requestId`. `fitness_get_plan_proposal` returns the same preview for a pending proposal or status alone with `includePreview: false`. `checksActivity` indicates whether the preview checks recorded and in-progress training. Fitness checks training history again when the owner accepts the proposal.
 
 Nothing changes until the owner opens `/proposal` and accepts. That page shows the plan, its warnings and every setting it changes. Accepting a proposal with routines or a repeating week resets future dated overrides for strength, easy runs and rest. It applies the goal, dumbbell weights and planning profile fields the proposal supplies. A supplied `incrementsKg` replaces all the weight increments, so load types it leaves out go back to their defaults. Other values it leaves out, recorded workouts, food settings and earlier plans stay as they are. Dismissing changes nothing.
 
