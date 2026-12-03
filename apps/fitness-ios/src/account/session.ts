@@ -146,9 +146,9 @@ export class Session {
 
   /**
    * Reads the saved sign-in. When a sign-out hasn't finished, it deletes the
-   * saved sign-in instead of opening it. While the sign-out record can't be
-   * read, the state stays `loading` and nothing is deleted; the app calls
-   * this again until the record can be read.
+   * saved sign-in instead of opening it. While the sign-out record or the
+   * saved token can't be read, the state stays `loading` and nothing is
+   * deleted; the app calls this again until they can be read.
    */
   async restore() {
     const generation = this.current;
@@ -160,7 +160,8 @@ export class Session {
         if (token) this.revokeLater(token);
         return { status: removed ? "signedOut" : "signOutUnfinished" };
       }
-      const refresh = await this.secrets.get(keys.refresh).catch(() => null);
+      const refresh = await this.secrets.get(keys.refresh).catch(() => undefined);
+      if (refresh === undefined) return { status: "loading" };
       const owner = await this.secrets.get(keys.owner).catch(() => null);
       if (!refresh || refresh === signedOutToken || generation !== this.current) return { status: "signedOut" };
       const voice = await this.secrets.get(keys.watchVoice).catch(() => null);
@@ -192,34 +193,17 @@ export class Session {
         this.revokeLater(refreshToken);
         throw new SessionExpired();
       }
-      // A record that can't be read counts as an unfinished sign-out here.
-      const pending = (await this.signOutPending()) !== false;
-      // A token an unfinished sign-out left is revoked before it's replaced.
-      const previous = pending ? await this.secrets.get(keys.refresh).catch(() => null) : null;
-      if (previous && previous !== refreshToken && previous !== signedOutToken) this.revokeLater(previous);
       try {
+        // A record that can't be read counts as an unfinished sign-out here.
+        // It's finished before the new token is saved, so the new token is
+        // never left where a relaunch could open it after a failed sign-in.
+        if ((await this.signOutPending()) !== false) await this.discardLeftover();
         await this.secrets.remove(keys.owner);
         await this.secrets.set(keys.refresh, refreshToken);
       } catch (error) {
         // The Keychain didn't keep the new sign-in, so nothing can use it.
         this.revokeLater(refreshToken);
         throw error;
-      }
-      if (pending) {
-        // If the record can't be cleared, the new sign-in is taken back out
-        // of the Keychain, or overwritten, and revoked.
-        try {
-          await attempt(() => this.signOuts.clear());
-        } catch {
-          this.leftover = true;
-          this.revokeLater(refreshToken);
-          await this.secrets
-            .remove(keys.refresh)
-            .catch(() => this.secrets.set(keys.refresh, signedOutToken))
-            .catch(() => undefined);
-          throw new Error("Sign-in didn't finish. Try again.");
-        }
-        this.leftover = false;
       }
       this.stored = generation;
       return this.newVoiceScope();
@@ -230,6 +214,23 @@ export class Session {
     this.access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
     this.voiceScope = voice;
     this.set({ status: "signedIn", owner: null });
+  }
+
+  /**
+   * Before a new sign-in is saved, finishes an unfinished sign-out: revokes
+   * the token it left, deletes it or overwrites it with `signedOutToken`, and
+   * only then clears the record. Runs in the credential queue.
+   */
+  private async discardLeftover() {
+    const previous = await this.secrets.get(keys.refresh).catch(() => null);
+    if (previous && previous !== signedOutToken) this.revokeLater(previous);
+    try {
+      await this.secrets.remove(keys.refresh).catch(() => this.secrets.set(keys.refresh, signedOutToken));
+      await attempt(() => this.signOuts.clear());
+    } catch {
+      throw new Error("Sign-in didn't finish. Try again.");
+    }
+    this.leftover = false;
   }
 
   /** Records the account Fitness reported for the sign-in of `generation`. */
@@ -381,13 +382,15 @@ export class Session {
   /**
    * Tries again to delete the sign-in an unfinished sign-out left, and asks
    * Clerk again to revoke it. The app calls this at launch, each time it
-   * comes to the foreground while signed out, and from Try again. Returns
-   * true once no saved sign-in is left to delete.
+   * comes to the foreground while signed out, and from Try again. It deletes
+   * only when the record or `signedOutToken` shows a sign-out is unfinished,
+   * never because the record can't be read. Returns true once no saved
+   * sign-in is left to delete.
    */
   async finishSignOut() {
     const { token, removed } = await this.exclusive(async () =>
       // A sign-in that saved its token since this retry was asked for is current.
-      this.stored !== this.current && (await this.signOutPending()) !== false
+      this.stored !== this.current && (await this.signOutPending()) === true
         ? this.removeSignIn()
         : { token: null, removed: true },
     );

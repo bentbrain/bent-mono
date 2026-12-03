@@ -673,6 +673,41 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(control.refreshed).toEqual([]);
   });
 
+  test("a saved sign-in the Keychain can't read yet is neither opened nor deleted", async () => {
+    const { oauth, control } = offlineClerk();
+    control.online = true;
+    const memory = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const broken = { keychain: true, record: false };
+    const store: SecretStore = {
+      ...memory.store,
+      get: async (key) => {
+        if (broken.keychain) throw new Error("The Keychain is locked.");
+        return memory.store.get(key);
+      },
+    };
+    const record: SignOutRecord = {
+      pending: () => {
+        if (broken.record) throw new Error("database unavailable");
+        return false;
+      },
+      set: () => undefined,
+      clear: () => undefined,
+    };
+    const session = new Session(oauth, store, Date.now, record);
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "loading" });
+    // A foreground retry while the database can't be read deletes nothing.
+    broken.keychain = false;
+    broken.record = true;
+    await session.finishSignOut();
+    expect(memory.values.get(keys.refresh)).toBe("saved");
+    broken.record = false;
+    await session.restore();
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+    await settledRevocations();
+    expect(control.revoked).toEqual([]);
+  });
+
   test("a token that can't be read, deleted or recorded is still overwritten", async () => {
     const { oauth, control } = offlineClerk();
     const memory = memorySecrets({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
@@ -709,9 +744,20 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(control.refreshed).toEqual([]);
   });
 
-  test("a sign-in that can't read or clear the record takes its token back out", async () => {
+  test("a sign-in that can't read or clear the record never saves its token", async () => {
     const { oauth, control } = offlineClerk();
-    const secrets = memorySecrets();
+    const memory = memorySecrets();
+    const written: string[] = [];
+    const secrets = {
+      ...memory,
+      store: {
+        ...memory.store,
+        set: async (key: string, value: string) => {
+          written.push(value);
+          return memory.store.set(key, value);
+        },
+      } satisfies SecretStore,
+    };
     const broken = { record: true };
     const record: SignOutRecord = {
       pending: () => {
@@ -726,6 +772,8 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     const session = new Session(oauth, secrets.store, Date.now, record);
     await expect(session.signIn()).rejects.toThrow("Sign-in didn't finish");
     expect(session.getState().status).not.toBe("signedIn");
+    // The token isn't written at all, so neither an exit nor a failed rollback can leave it.
+    expect(written).not.toContain("new-refresh");
     expect(secrets.values.has(keys.refresh)).toBe(false);
     // Clerk can't be reached to revoke it, and the database recovers by the next launch.
     broken.record = false;
