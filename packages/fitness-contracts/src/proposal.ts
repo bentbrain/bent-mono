@@ -882,6 +882,8 @@ export type ProposalWeekRun = {
   barValue?: number;
   /** An `existing` run saved for this date only, not a repeating one. */
   oneOff?: boolean;
+  /** A session beside the day's regular one, not in its place. */
+  additional?: boolean;
   /** What the repeating week normally schedules on this weekday (for dated overrides). */
   replacesLabel?: string;
   alongsideLabels?: string[];
@@ -898,6 +900,8 @@ export type ProposalOpenRun = {
   title: string;
   /** Saved for this date only, not repeating. */
   oneOff: boolean;
+  /** A session beside the day's regular one, not in its place. */
+  additional: boolean;
 };
 
 export type ProposalWeekBlock = {
@@ -1080,6 +1084,7 @@ export function proposalRunSchedule(
       run: session.run,
       source: "dated",
       timeline: runTimeline(session.run),
+      additional: true,
       alongsideLabels,
     });
     addedRuns.set(date, runs);
@@ -1225,6 +1230,7 @@ export function proposalRunSchedule(
                   source: "existing" as const,
                   timeline: runTimeline(session.run),
                   oneOff: true,
+                  additional: true,
                 },
               ]
             : [],
@@ -1280,6 +1286,7 @@ export function proposalRunSchedule(
               weekday: day.weekday,
               title: day.title,
               oneOff: Boolean(preview.dayPlans?.[day.date]),
+              additional: false,
             },
           ]
         : []),
@@ -1293,6 +1300,7 @@ export function proposalRunSchedule(
                 weekday: day.weekday,
                 title: "Easy run",
                 oneOff: true,
+                additional: true,
               },
             ],
       ),

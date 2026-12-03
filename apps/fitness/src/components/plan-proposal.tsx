@@ -802,8 +802,12 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                         const runs = week.runs.filter(
                           (item) => item.date === day.date,
                         );
+                        // Runs saved beside the day's session without steps.
+                        const easyExtras = week.openRuns.filter(
+                          (item) => item.date === day.date && item.additional,
+                        );
                         const hasRegularRun = runs.some(
-                          (item) => !item.alongsideLabels,
+                          (item) => !item.additional,
                         );
                         return (
                           <td key={day.date} className={calCellClass}>
@@ -819,13 +823,23 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                                 {day.title}
                               </span>
                             )}
-                            {day.type === "rest" && runs.length === 0 && (
+                            {easyExtras.map((item) => (
                               <span
-                                className={calDayVariants({ type: "rest" })}
+                                key={item.key}
+                                className={calDayVariants({ type: "run" })}
                               >
-                                Rest
+                                {item.title}
                               </span>
-                            )}
+                            ))}
+                            {day.type === "rest" &&
+                              runs.length === 0 &&
+                              easyExtras.length === 0 && (
+                                <span
+                                  className={calDayVariants({ type: "rest" })}
+                                >
+                                  Rest
+                                </span>
+                              )}
                             {runs.map((item) => (
                               <Button
                                 key={item.key}

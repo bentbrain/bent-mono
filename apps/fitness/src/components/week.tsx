@@ -520,7 +520,12 @@ function DayPanel({
           search={dateSearch(day, today)}
           hash={info.resultId ? `result-${info.resultId}` : undefined}
           // Apart from the day's other results link, which names its results.
-          aria-label={`View results for ${info.name}`}
+          // Without a matched result it opens the day in History.
+          aria-label={
+            info.resultId
+              ? `View results for ${info.name}`
+              : `View results for ${formatDate(day)}`
+          }
         />
       }
     >

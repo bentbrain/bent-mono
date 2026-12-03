@@ -1035,19 +1035,29 @@ test("proposalRunSchedule counts Easy runs without set steps and marks one-off e
     monday,
     extrasChecked.settings,
   ).weeks[0];
+  // Saved additional runs sit beside the day's session, not in its place.
   expect(
-    extrasWeek?.runs.map(({ date, source, oneOff }) => [date, source, oneOff]),
+    extrasWeek?.runs.map(({ date, source, oneOff, additional }) => [
+      date,
+      source,
+      oneOff,
+      additional,
+    ]),
   ).toEqual([
-    ["2026-12-02", "existing", true],
-    ["2026-12-04", "existing", true],
-    ["2026-12-05", "dated", undefined],
+    ["2026-12-02", "existing", true, true],
+    ["2026-12-04", "existing", true, undefined],
+    ["2026-12-05", "dated", undefined, undefined],
   ]);
   expect(
-    extrasWeek?.openRuns.map(({ date, oneOff }) => [date, oneOff]),
+    extrasWeek?.openRuns.map(({ date, oneOff, additional }) => [
+      date,
+      oneOff,
+      additional,
+    ]),
   ).toEqual([
-    ["2026-12-01", false],
-    ["2026-12-02", true],
-    ["2026-12-03", false],
+    ["2026-12-01", false, false],
+    ["2026-12-02", true, true],
+    ["2026-12-03", false, false],
   ]);
   expect(extrasWeek?.totalSeconds).toBeUndefined();
   // Easy runs before today stay out, like other runs.
