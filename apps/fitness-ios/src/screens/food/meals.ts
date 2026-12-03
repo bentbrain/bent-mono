@@ -11,12 +11,12 @@ import {
   nutrientCoverage,
   nutrientInfo,
   nutrientNote,
+  nutrientTone,
   nutrientTotals,
   regularSchema,
   retainedNutrition,
   roundedTargetRemaining,
   sameData,
-  targetStatus,
   totals,
   trackedNutrients,
 } from "@bent/fitness-contracts/domain";
@@ -177,27 +177,19 @@ export function daySummary(
     nutrients: trackedNutrients(settings).map((nutrient) => {
       const target = settings.nutrients?.[nutrient]?.target ?? null;
       const grams = eaten[nutrient].grams;
-      const { label, aim } = nutrientInfo[nutrient];
+      const { label } = nutrientInfo[nutrient];
       return {
         nutrient,
         label,
         value: Math.round(grams),
         target,
         progress: target === null ? null : progress(grams, target),
-        tone: nutrientTone(aim, grams, target),
+        tone: target === null ? "default" : nutrientTone(nutrient, grams, target),
         note: target === null ? "" : nutrientNote(nutrient, grams, target),
         coverage: nutrientCoverage(eaten[nutrient], eaten.meals),
       };
     }),
   };
-}
-
-/** Over a most to stay under, or a least reached. */
-function nutrientTone(aim: "most" | "least", grams: number, target: number | null): "default" | "done" | "missed" {
-  if (target === null) return "default";
-  const status = targetStatus(grams, target);
-  if (aim === "most") return status === "over" ? "missed" : "default";
-  return status === "under" ? "default" : "done";
 }
 
 function progress(value: number, target: number) {

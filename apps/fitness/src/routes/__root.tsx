@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import { Ket } from "../components/ket";
 import {
   createRootRoute,
@@ -12,7 +13,20 @@ import { readiness } from "../server/functions";
 import { FeedbackToolbar } from "../components/feedback-toolbar";
 import { isPublicPage } from "../public-pages";
 import css from "../styles.css?url";
+import {
+  readThemePreference,
+  saveThemePreference,
+  themeClass,
+  type Appearance,
+  type ThemePreference,
+  themeColors,
+  ThemePreferenceContext,
+} from "../theme";
+/** The appearances that get their own browser bar colour. */
+const schemes: Appearance[] = ["light", "dark"];
+
 export const Route = createRootRoute({
+  beforeLoad: () => ({ theme: readThemePreference() }),
   loader: () => readiness(),
   head: () => ({
     meta: [
@@ -27,7 +41,6 @@ export const Route = createRootRoute({
         content:
           "Private tracker for strength sessions, runs, food and bodyweight. Instructions for AI assistants are at /llms.txt.",
       },
-      { name: "theme-color", content: "#141612" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
     ],
     links: [
@@ -74,42 +87,82 @@ export const Route = createRootRoute({
 });
 function Root() {
   const { ready, accountServices } = Route.useLoaderData();
+  const rendered = Route.useRouteContext().theme;
+  // The server's cookie sets the first render; a change applies at once,
+  // even offline, without reloading the page's data.
+  const [theme, setTheme] = useState(rendered);
+  const themeSetting = useMemo(
+    () => ({
+      theme,
+      change: (next: ThemePreference) => {
+        saveThemePreference(next);
+        setTheme(next);
+      },
+    }),
+    [theme],
+  );
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
   return (
-    <html lang="en">
+    <html lang="en" className={themeClass(theme)}>
       <head>
         <HeadContent />
+        {/* The browser bar matches the header in each appearance. */}
+        {schemes.map((scheme) => (
+          <meta
+            key={scheme}
+            name="theme-color"
+            media={`(prefers-color-scheme: ${scheme})`}
+            data-scheme={scheme}
+            content={themeColors[theme === "system" ? scheme : theme]}
+          />
+        ))}
       </head>
       <body>
-        {isPublicPage(pathname) ? (
-          <Outlet />
-        ) : ready ||
-          (accountServices &&
-            pathname.replace(/\/$/, "") === "/delete-account") ? (
-          <ClerkProvider
-            appearance={{
-              variables: {
-                colorPrimary: "#141612",
-                colorPrimaryForeground: "#c8f53b",
-              },
-            }}
-          >
+        <ThemePreferenceContext.Provider value={themeSetting}>
+          {isPublicPage(pathname) ? (
             <Outlet />
-          </ClerkProvider>
-        ) : (
-          <main className="landing">
-            <Ket motion size={148} />
-            <div className="wordmark">bent/fitness</div>
-            <h1>Account services need setup.</h1>
-            <p>
-              The app owner needs to configure authentication, the fitness
-              database and account access.
-            </p>
-          </main>
-        )}
-        <FeedbackToolbar />
+          ) : ready ||
+            (accountServices &&
+              pathname.replace(/\/$/, "") === "/delete-account") ? (
+            <ClerkProvider
+              appearance={{
+                // Clerk's sign-in and account screens read the page's tokens,
+                // so they follow the light or dark appearance.
+                variables: {
+                  colorPrimary: "var(--emphasis)",
+                  colorPrimaryForeground: "var(--emphasis-foreground)",
+                  colorBackground: "var(--card)",
+                  colorForeground: "var(--card-foreground)",
+                  colorMuted: "var(--muted)",
+                  colorMutedForeground: "var(--muted-foreground)",
+                  colorNeutral: "var(--foreground)",
+                  colorInput: "var(--card)",
+                  colorInputForeground: "var(--foreground)",
+                  colorBorder: "var(--border-strong)",
+                  colorRing: "var(--ring)",
+                  colorDanger: "var(--destructive)",
+                  colorSuccess: "var(--done)",
+                  colorModalBackdrop: "var(--backdrop)",
+                },
+              }}
+            >
+              <Outlet />
+            </ClerkProvider>
+          ) : (
+            <main className="landing">
+              <Ket motion size={148} />
+              <div className="wordmark">bent/fitness</div>
+              <h1>Account services need setup.</h1>
+              <p>
+                The app owner needs to configure authentication, the fitness
+                database and account access.
+              </p>
+            </main>
+          )}
+          <FeedbackToolbar />
+        </ThemePreferenceContext.Provider>
         <Scripts />
       </body>
     </html>

@@ -8,6 +8,7 @@ import {
   mealFromSaved,
   nutrientList,
   nutrientNote,
+  nutrientTone,
   mealNutrientValues,
   mealSchema,
   nutrientCoverage,
@@ -191,6 +192,12 @@ describe("nutrients", () => {
     expect(nutrientNote("fat", 69.6, 70)).toBe("<1g left");
     expect(nutrientNote("fat", 70, 70)).toBe("On target");
     expect(nutrientNote("carbs", 248.6, 250)).toBe("1g left");
+    expect(nutrientTone("carbs", 200, 250)).toBe("default");
+    expect(nutrientTone("fat", 70, 70)).toBe("default");
+    expect(nutrientTone("fat", 82, 70)).toBe("missed");
+    expect(nutrientTone("fibre", 22, 30)).toBe("default");
+    expect(nutrientTone("fibre", 30, 30)).toBe("done");
+    expect(nutrientTone("fibre", 31, 30)).toBe("done");
     expect(formNutrients(["fibre"], ["carbs"])).toEqual(["carbs", "fibre"]);
     expect(formNutrients([], [])).toEqual([]);
     // Several meals can sum to a hair under the target.

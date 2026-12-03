@@ -10,15 +10,15 @@ import { cn } from "./typography";
 type Tone = "primary" | "secondary" | "tinted" | "danger" | "plain" | "bare";
 
 const surfaces: Record<Tone, string> = {
-  primary: "bg-primary",
+  primary: "bg-volt",
   secondary: "bg-card border border-border",
   tinted: "bg-primary-soft",
   danger: "bg-danger-soft",
   plain: "bg-transparent",
   bare: "bg-transparent",
 };
-const labels: Record<Tone, "inverse" | "default" | "primary" | "danger"> = {
-  primary: "inverse",
+const labels: Record<Tone, "onVolt" | "default" | "primary" | "danger"> = {
+  primary: "onVolt",
   secondary: "default",
   tinted: "primary",
   danger: "danger",
@@ -26,7 +26,7 @@ const labels: Record<Tone, "inverse" | "default" | "primary" | "danger"> = {
   bare: "default",
 };
 const icons: Record<Tone, string> = {
-  primary: "accent-primary-foreground",
+  primary: "accent-volt-foreground",
   secondary: "accent-foreground",
   tinted: "accent-primary",
   danger: "accent-danger-foreground",
@@ -62,7 +62,7 @@ export function Button({
   accessibilityLabel,
   accessibilityHint,
 }: ButtonProps) {
-  const spinner = useCSSVariable(tone === "primary" ? "--color-primary-foreground" : "--color-primary");
+  const spinner = useCSSVariable(tone === "primary" ? "--color-volt-foreground" : "--color-primary");
   return (
     <Pressable
       testID={testID}

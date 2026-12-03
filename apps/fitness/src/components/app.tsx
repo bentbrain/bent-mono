@@ -23,7 +23,8 @@ import { localDate, settingsId } from "@bent/fitness-contracts/domain";
 import { load, save } from "../server/functions";
 import { useSync } from "../sync";
 import type { Transport } from "../sync";
-import { download } from "./fields";
+import { ChoiceField, download } from "./fields";
+import { useChangeThemePreference, useThemePreference } from "../theme";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
 import { SettingsEditor } from "./settings";
@@ -36,6 +37,16 @@ import { Ket } from "./ket";
 import { PageRegion } from "./page-region";
 import type { IconName } from "./icons";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
+import { cn } from "@bent/ui/utils";
+import { Alert, AlertDescription } from "./ui/alert";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "./ui/card";
 export function AuthenticatedApp() {
   const { userId, isLoaded } = useAuth();
   const location = useLocation();
@@ -200,18 +211,33 @@ function Account({ owner }: { owner: string }) {
       }),
     [router],
   );
+  const syncState = !sync.online
+    ? "offline"
+    : sync.saving
+      ? "busy"
+      : sync.error
+        ? "error"
+        : inputPending || sync.pending || !sync.ready
+          ? "busy"
+          : "saved";
   return (
-    <div className={settings ? "app-shell" : "app-shell app-shell--setup"}>
+    <div
+      className={cn(
+        "app-shell min-h-dvh",
+        settings &&
+          "lg:grid lg:grid-cols-[var(--width-sidebar)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]",
+      )}
+    >
       <AgentBridge readSaveStatus={sync.readSaveStatus} />
       <ConfirmDialog />
       <PageRegion
         kind="banner"
         render={<header />}
-        className="app-header"
+        className="app-header sticky top-0 z-30 col-span-full flex h-[calc(var(--header)+env(safe-area-inset-top))] items-center justify-between gap-3 border-b border-ink-border bg-ink pt-[env(safe-area-inset-top)] pr-[max(var(--gutter),env(safe-area-inset-right))] pl-[max(var(--gutter),env(safe-area-inset-left))] text-ink-foreground"
         aria-label="App header"
       >
         <Button
-          className="wordmark ket-brand"
+          className="app-brand -mx-2 inline-flex min-h-11 flex-none items-center gap-2 rounded-md px-2 font-mono text-base font-semibold tracking-[-0.04em] text-ink-foreground no-underline lg:text-lg"
           render={
             <Link
               to="/"
@@ -220,27 +246,19 @@ function Account({ owner }: { owner: string }) {
             />
           }
         >
-          <Ket />
-          bent<span>/</span>fitness
+          <Ket appearance="dark" />
+          <span>
+            bent<span className="px-0.5 text-volt">/</span>fitness
+          </span>
         </Button>
         <div
-          className="account-tools"
+          className="account-tools flex min-w-0 items-center justify-end gap-1.5 sm:gap-2"
           data-feedback-private
           data-feedback-redact
         >
           <span
-            className="sync-state"
-            data-state={
-              !sync.online
-                ? "offline"
-                : sync.saving
-                  ? "busy"
-                  : sync.error
-                    ? "error"
-                    : inputPending || sync.pending || !sync.ready
-                      ? "busy"
-                      : "saved"
-            }
+            className="sync-state inline-flex min-w-0 items-center gap-1.5 rounded-full bg-ink-foreground/10 px-2.5 py-1 text-xs leading-tight font-semibold text-ink-foreground before:size-1.5 before:flex-none before:rounded-full before:bg-done before:content-[''] data-[state=busy]:before:bg-pending data-[state=error]:bg-missed-soft data-[state=error]:text-missed-soft-foreground data-[state=error]:before:bg-missed data-[state=offline]:before:bg-pending"
+            data-state={syncState}
             role="status"
           >
             {!sync.online
@@ -259,7 +277,7 @@ function Account({ owner }: { owner: string }) {
           </span>
           {settings && (
             <Button
-              className="icon-button"
+              className="grid size-10 flex-none place-items-center rounded-full text-ink-foreground transition-colors hover:bg-ink-foreground/10 aria-[current=page]:bg-volt aria-[current=page]:text-volt-foreground"
               aria-label="Settings"
               aria-current={
                 location.pathname === "/settings" ? "page" : undefined
@@ -273,82 +291,114 @@ function Account({ owner }: { owner: string }) {
         </div>
       </PageRegion>
       {settings && (
-        <PageRegion className="navigation" aria-label="Main navigation">
-          {navigation.map((item) => (
-            <Button
-              key={item.to}
-              aria-current={
-                item.paths.includes(location.pathname) ? "page" : undefined
-              }
-              render={
-                <Link
-                  to={item.to}
-                  search={{}}
-                  activeOptions={{ exact: true }}
-                />
-              }
-            >
-              <Icon name={item.icon} />
-              {item.name}
-            </Button>
-          ))}
+        <PageRegion
+          className="navigation fixed inset-x-0 bottom-0 z-30 grid h-[calc(var(--tabbar)+env(safe-area-inset-bottom))] grid-cols-4 border-t border-ink-border bg-ink px-[max(0.5rem,env(safe-area-inset-left))] pt-1.5 pb-[env(safe-area-inset-bottom)] lg:static lg:block lg:h-auto lg:border-t-0 lg:border-r lg:p-0"
+          aria-label="Main navigation"
+        >
+          <div className="contents lg:sticky lg:top-[calc(var(--header)+env(safe-area-inset-top))] lg:flex lg:flex-col lg:gap-1 lg:px-5 lg:py-6">
+            {navigation.map((item) => (
+              <Button
+                key={item.to}
+                className="group flex flex-col items-center justify-center gap-1 rounded-md text-[0.6875rem] font-semibold text-ink-muted no-underline transition-colors aria-[current=page]:text-ink-foreground lg:min-h-11 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-[0.9375rem] lg:hover:bg-ink-foreground/10 lg:hover:text-ink-foreground lg:aria-[current=page]:bg-volt lg:aria-[current=page]:text-volt-foreground"
+                aria-current={
+                  item.paths.includes(location.pathname) ? "page" : undefined
+                }
+                render={
+                  <Link
+                    to={item.to}
+                    search={{}}
+                    activeOptions={{ exact: true }}
+                  />
+                }
+              >
+                <span className="grid h-7 w-14 place-items-center rounded-full transition-colors group-aria-[current=page]:bg-volt group-aria-[current=page]:text-volt-foreground lg:size-auto lg:bg-transparent lg:group-aria-[current=page]:bg-transparent">
+                  <Icon name={item.icon} />
+                </span>
+                {item.name}
+              </Button>
+            ))}
+          </div>
         </PageRegion>
       )}
-      <main className="content">
+      <main
+        className={cn(
+          "content mx-auto w-full min-w-0 pt-6 pr-[max(var(--gutter),env(safe-area-inset-right))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+2.5rem)] pl-[max(var(--gutter),env(safe-area-inset-left))] lg:pt-8 lg:pb-16",
+          settings ? "max-w-page" : "max-w-3xl",
+        )}
+      >
         {sync.error && (
-          <div className="error" role="alert">
-            <p>{sync.error}</p>
-            {!sync.conflict && (
-              <Button appearance="outline" onClick={() => void sync.retry()}>
-                Retry connection
-              </Button>
-            )}
-            <Button
-              appearance="outline"
-              onClick={() =>
-                download("fitness-pending.json", sync.draftExport())
-              }
-            >
-              Export pending changes
-            </Button>
-          </div>
+          <Alert variant="missed" role="alert" className="mb-4">
+            <AlertDescription>
+              <p>{sync.error}</p>
+              <div className="flex flex-wrap gap-2">
+                {!sync.conflict && (
+                  <Button
+                    appearance="outline"
+                    onClick={() => void sync.retry()}
+                  >
+                    Retry connection
+                  </Button>
+                )}
+                <Button
+                  appearance="outline"
+                  onClick={() =>
+                    download("fitness-pending.json", sync.draftExport())
+                  }
+                >
+                  Export pending changes
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
         )}
         {sync.conflict && (
-          <div className="card conflict" data-feedback-private>
-            <h2>Review the conflict</h2>
-            <p>
-              Your device draft is kept until you choose. Export it first if you
-              want to keep both versions.
-            </p>
-            <Disclosure summary="Cloud version">
-              <pre>
-                {JSON.stringify(sync.conflict.current?.data ?? null, null, 2)}
-              </pre>
-            </Disclosure>
-            <Disclosure summary="Device changes">
-              <pre>{sync.draftExport()}</pre>
-            </Disclosure>
-            <Button
-              appearance="outline"
-              data-agent-confirm="Replaces this record's changes on this device with the cloud version"
-              onClick={() => void sync.useCloud()}
-            >
-              Use cloud version for this record
-            </Button>
-            <p>
+          <Card className="conflict mb-4" data-feedback-private>
+            <CardHeader>
+              <CardTitle level="h2">Review the conflict</CardTitle>
+              <CardDescription>
+                Your device draft is kept until you choose. Export it first if
+                you want to keep both versions.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Disclosure summary="Cloud version">
+                <pre className="overflow-auto text-meta">
+                  {JSON.stringify(sync.conflict.current?.data ?? null, null, 2)}
+                </pre>
+              </Disclosure>
+              <Disclosure summary="Device changes">
+                <pre className="overflow-auto text-meta">
+                  {sync.draftExport()}
+                </pre>
+              </Disclosure>
+            </CardContent>
+            <CardFooter>
+              <Button
+                appearance="outline"
+                data-agent-confirm="Replaces this record's changes on this device with the cloud version"
+                onClick={() => void sync.useCloud()}
+              >
+                Use cloud version for this record
+              </Button>
+            </CardFooter>
+            <p className="m-0 text-meta text-muted-foreground">
               To keep parts of your draft, export it, load the cloud version,
               then enter your changes again.
             </p>
-          </div>
+          </Card>
         )}
         {!sync.ready ? (
-          <div className="card">
-            <h1>Opening your plan</h1>
-            <p>
-              Your account data loads from the server. Pending changes on this
-              device stay available until they sync.
-            </p>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle level="h1" className="text-section-title">
+                Opening your plan
+              </CardTitle>
+              <CardDescription>
+                Your account data loads from the server. Pending changes on this
+                device stay available until they sync.
+              </CardDescription>
+            </CardHeader>
+          </Card>
         ) : !settings ? (
           <Onboarding
             sync={sync}
@@ -391,6 +441,7 @@ export function SettingsScreen() {
         settings={settings}
         sync={sync}
       />
+      <AppearanceSetting />
       <div className="setup-actions">
         {assistantEndpoint && (
           <Button
@@ -414,6 +465,40 @@ export function SettingsScreen() {
         </Button>
       </div>
     </>
+  );
+}
+const themeChoices = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+/** Light, dark or the device's choice, kept in this browser. */
+function AppearanceSetting() {
+  const theme = useThemePreference();
+  const changeTheme = useChangeThemePreference();
+  return (
+    <section aria-labelledby="appearance-heading" className="mt-8 grid gap-3">
+      <div>
+        <h2 id="appearance-heading" className="m-0 text-section-title">
+          Appearance
+        </h2>
+        <p className="m-0 text-meta text-muted-foreground">
+          System follows your device&apos;s light or dark setting. The choice
+          applies in this browser.
+        </p>
+      </div>
+      <ChoiceField
+        label="Theme"
+        items={themeChoices}
+        value={theme}
+        onValueChange={(value) => {
+          if (value !== "system" && value !== "light" && value !== "dark")
+            return;
+          changeTheme(value);
+        }}
+      />
+    </section>
   );
 }
 export function ScheduleScreen() {

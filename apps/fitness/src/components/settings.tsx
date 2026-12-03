@@ -1,7 +1,7 @@
 import { PageTitle } from "./page-title";
 import { useEffect, useRef, useState } from "react";
 import { Link, useBlocker } from "@tanstack/react-router";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import {
   addDays,
   displayLoad,
@@ -29,7 +29,13 @@ import { libraryExercises } from "@bent/fitness-contracts/custom";
 import type { Nutrient, Settings } from "@bent/fitness-contracts/domain";
 import { z } from "zod";
 import type { Sync } from "../sync";
-import { Checkbox } from "@bent/ui/sdk/field";
+import {
+  Checkbox,
+  selectContentClass,
+  selectItemClass,
+  selectTriggerClass,
+} from "@bent/ui/sdk/field";
+import { cn } from "@bent/ui/utils";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { ChoiceField, download, Hidden, TextField } from "./fields";
@@ -842,11 +848,13 @@ export function SettingsEditor({
                         });
                     }}
                   >
-                    <MenuTrigger className="bent-control bent-select-trigger add-exercise">
+                    <MenuTrigger
+                      className={cn(selectTriggerClass, "add-exercise")}
+                    >
                       Add an exercise<Hidden>{where}</Hidden>
                     </MenuTrigger>
                     <MenuContent
-                      className="bent-select-content"
+                      className={selectContentClass}
                       data-feedback-private
                       data-feedback-redact
                     >
@@ -859,7 +867,7 @@ export function SettingsEditor({
                             key={ex.id}
                             value={ex.id}
                             disabled={added}
-                            className="bent-select-item"
+                            className={selectItemClass}
                           >
                             {added
                               ? `${ex.name} · already in this routine`
@@ -979,7 +987,9 @@ export function SettingsEditor({
               );
             }}
           >
-            <FileInputTrigger className="bent-button bent-button--outline">
+            <FileInputTrigger
+              className={buttonVariants({ appearance: "outline" })}
+            >
               Upload equipment photo
             </FileInputTrigger>
           </FileInput>

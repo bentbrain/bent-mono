@@ -127,7 +127,7 @@ export function Bodyweight({
             <polyline
               points={points.map((w) => `${x(w.date)},${y(w.kg)}`).join(" ")}
               fill="none"
-              stroke="var(--accent)"
+              stroke="var(--chart-1)"
               strokeWidth="3"
             />
             {points.map((w) => (
@@ -136,7 +136,7 @@ export function Bodyweight({
                 cx={x(w.date)}
                 cy={y(w.kg)}
                 r="4"
-                fill="var(--accent)"
+                fill="var(--chart-1)"
               />
             ))}
             <polyline
@@ -163,10 +163,10 @@ export function Bodyweight({
       </div>
       {points.length > 0 && (
         <p className="chart-legend">
-          Blue line: each weigh-in. Dashed black line: average of up to 7
-          weigh-ins ending on that date. Dotted lines mark your highest and
-          lowest weigh-ins in this view. Hover over or tap the chart, or use the
-          arrow keys, to see each date's weigh-in, average and change.
+          Solid line: each weigh-in. Dashed line: average of up to 7 weigh-ins
+          ending on that date. Dotted lines mark your highest and lowest
+          weigh-ins in this view. Hover over or tap the chart, or use the arrow
+          keys, to see each date's weigh-in, average and change.
         </p>
       )}
       <form

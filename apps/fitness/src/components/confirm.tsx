@@ -7,7 +7,7 @@ import {
   AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import type { ComponentProps } from "react";
 import { noteStayed, startPersonQuestion } from "./agent-hooks";
 import { useEffect, useRef } from "react";
@@ -198,11 +198,13 @@ export function ConfirmDialog() {
               </AlertDialogDescription>
             )}
             <div className="agent-confirm-actions">
-              <AlertDialogClose className="bent-button bent-button--outline">
+              <AlertDialogClose
+                className={buttonVariants({ appearance: "outline" })}
+              >
                 {state.payload?.cancel ?? "Cancel"}
               </AlertDialogClose>
               <AlertDialogClose
-                className="bent-button bent-button--primary"
+                className={buttonVariants({ appearance: "primary" })}
                 value="confirm"
               >
                 {state.payload?.confirm}

@@ -4,8 +4,10 @@
 /*
  * Semantic colour tokens for bent Fitness. Screens use these names
  * (bg-card, text-foreground-muted, accent-primary, ...) rather than raw
- * colours or dark: variants, so light and dark stay in step. Light values
- * follow the Fitness website; dark values follow iOS system colours.
+ * colours or dark: variants, so light and dark stay in step. The values
+ * match the Fitness website's tokens in apps/fitness/src/styles.css, and
+ * apps/fitness/docs/design.md maps each name. Volt and ink are surface
+ * colours: volt fills with ink text, ink panels with volt highlights.
  */
 @layer theme {
   :root {
@@ -30,7 +32,7 @@
       --color-primary-soft: #edf8c7;
       --color-primary-line: #c7e378;
       --color-primary-foreground: #c8f53b;
-      --color-chart: #6ea10b;
+      --color-chart: #5f8c00;
       --color-done: #15803d;
       --color-done-foreground: #13753a;
       --color-on-done: #ffffff;
@@ -43,12 +45,23 @@
       --color-danger-foreground: #c62828;
       --color-danger-soft: #fdecec;
       --color-run-warmup: #64748b;
-      --color-run-recovery: #0ea5e9;
-      --color-run-easy: #16a34a;
-      --color-run-tempo: #d97706;
+      --color-run-recovery: #0284c7;
+      --color-run-easy: #15803d;
+      --color-run-tempo: #b45309;
       --color-run-fast: #dc2626;
       --color-run-other: #7c3aed;
       --color-backdrop: rgba(20, 22, 18, 0.32);
+      --color-volt: #c8f53b;
+      --color-volt-foreground: #141612;
+      --color-ink: #141612;
+      --color-ink-foreground: #f4f4f0;
+      --color-ink-muted: #a7ad9c;
+      --color-ink-border: #141612;
+      --color-meter-track: #141612;
+      --color-meter-fill: #c8f53b;
+      --color-pending: #b77900;
+      --color-done-border: #bfe6cd;
+      --color-missed-border: #ffc9ad;
     }
     @variant dark {
       --color-screen: #0b0c09;
@@ -70,7 +83,7 @@
       --color-primary-strong: #d8fa69;
       --color-primary-soft: #222c0c;
       --color-primary-line: #445916;
-      --color-primary-foreground: #11130e;
+      --color-primary-foreground: #141612;
       --color-chart: #c8f53b;
       --color-done: #30d158;
       --color-done-foreground: #4ade80;
@@ -90,6 +103,17 @@
       --color-run-fast: #ff5c5c;
       --color-run-other: #a78bfa;
       --color-backdrop: rgba(0, 0, 0, 0.5);
+      --color-volt: #c8f53b;
+      --color-volt-foreground: #141612;
+      --color-ink: #1c2016;
+      --color-ink-foreground: #f5f6f2;
+      --color-ink-muted: #a7ad9c;
+      --color-ink-border: #3d4a1a;
+      --color-meter-track: #272a22;
+      --color-meter-fill: #c8f53b;
+      --color-pending: #f5b83d;
+      --color-done-border: #1d5b33;
+      --color-missed-border: #6b3214;
     }
   }
 }
