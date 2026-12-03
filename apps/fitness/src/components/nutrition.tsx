@@ -10,7 +10,9 @@ import {
   formNutrients,
   formatDate,
   formatShortDate,
+  matchesSavedMeal,
   mealEntryError,
+  mealFromSaved,
   mealNutrientValues,
   mealSchema,
   nutrientCoverage,
@@ -19,8 +21,8 @@ import {
   nutrientNote,
   nutrientTotals,
   regularSchema,
+  retainedNutrition,
   roundedTargetRemaining,
-  sameNutrients,
   totals,
   trackedNutrients,
 } from "@bent/fitness-contracts/domain";
@@ -120,12 +122,19 @@ export function Nutrition({
       if (text === "") delete values[nutrient];
       else values[nutrient] = Number(text);
     }
+    const calories = Number(data.get("calories"));
+    const protein = Number(data.get("protein"));
     const result = mealSchema.safeParse({
       kind: "meal",
       date: target?.data.date ?? date,
       name: data.get("name"),
-      calories: Number(data.get("calories")),
-      protein: Number(data.get("protein")),
+      calories,
+      protein,
+      nutrition: retainedNutrition(source?.data, {
+        calories,
+        protein,
+        ...values,
+      }),
       ...values,
     });
     if (!result.success) {
@@ -144,10 +153,7 @@ export function Nutrition({
     const duplicate = sync.records.some(
       (record) =>
         record.data.kind === "regular" &&
-        record.data.name.toLowerCase() === result.data.name.toLowerCase() &&
-        record.data.calories === result.data.calories &&
-        record.data.protein === result.data.protein &&
-        sameNutrients(record.data, result.data),
+        matchesSavedMeal(record.data, result.data),
     );
     if (data.get("regular") && !duplicate)
       sync.put(
@@ -156,6 +162,7 @@ export function Nutrition({
           name: result.data.name,
           calories: result.data.calories,
           protein: result.data.protein,
+          nutrition: result.data.nutrition,
           ...mealNutrientValues(result.data),
         }),
       );
@@ -273,7 +280,7 @@ export function Nutrition({
                 className="quick-add"
                 aria-label={labels.get(r.id)?.add}
                 onClick={() => {
-                  if (sync.put({ ...r.data, kind: "meal", date }))
+                  if (sync.put(mealFromSaved(r.data, date)))
                     setNotice(`Added ${r.data.name} for ${formatDate(date)}.`);
                 }}
               >

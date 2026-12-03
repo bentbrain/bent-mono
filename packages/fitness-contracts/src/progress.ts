@@ -3,7 +3,7 @@ import {
   completedActivity,
   loadTypeOf,
   mondayOf,
-  scheduledSessions,
+  scheduledSessionsFromStart,
   sessionResults,
   trainingRecords,
   linkedExerciseId,
@@ -52,11 +52,8 @@ export function weeklySummary(
     };
     const matched = { strength: 0, runs: 0 };
     for (const day of days) {
-      // Days before the plan start date had no plan.
       const done = activity.get(day);
-      const plans = scheduledSessions(settings, day).filter(
-        ({ id }) => day >= settings.startDate || id,
-      );
+      const plans = scheduledSessionsFromStart(settings, day);
       const results = useMatchedResults
         ? sessionResults(plans, done)
         : undefined;

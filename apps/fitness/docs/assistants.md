@@ -12,6 +12,10 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 | `fitness_search_workouts`     | Completed strength workouts filtered by workout or exercise, with optional matching sets                  |
 | `fitness_list_schedule`       | Scheduled strength and run sessions by date, type or status                                               |
 | `fitness_get_protein_summary` | Days with and without logged meals and days at the current protein target                                 |
+| `fitness_get_trends`          | Two to four weeks of weight, logged intake and completed training                                         |
+| `fitness_get_weekly_training` | Weekly planned and completed runs and strength sessions                                                   |
+| `fitness_review_runs`         | Weekly pace comparisons for completed runs matched to their plans                                         |
+| `fitness_help`                | Tool schema version, usage guide and connection permissions                                               |
 | `fitness_list_saved_meals`    | Saved meals                                                                                               |
 | `fitness_add_meals`           | Logs meals to a day, with optional compact totals                                                         |
 | `fitness_update_meal`         | Changes a meal                                                                                            |
@@ -19,6 +23,7 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 | `fitness_update_saved_meal`   | Changes a saved meal                                                                                      |
 | `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                            |
 | `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                       |
+| `fitness_undo_last_addition`  | Removes a connection's latest unchanged addition batch                                                    |
 | `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                  |
 | `fitness_log_run`             | Records a run today or earlier                                                                            |
 | `fitness_list_exercises`      | The exercise catalogue, with optional name, muscle and equipment filters                                  |
@@ -43,7 +48,11 @@ Every change carries a `requestId` chosen by the assistant. Retry with the same 
 - Use `fitness_list_exercises` with `includeOptions: false` to get matching exercises without the lists of equipment and custom movement codes.
 - Use `fitness_get_protein_summary` for up to 62 days. It applies the current target to each date with logged meals and counts dates without meals separately.
 
-Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
+- Use `fitness_get_day` with `view: "food-summary"` for meal names, intake and remaining targets. If protein is still due, the summary includes how many grams remain.
+- Use `fitness_get_trends` for 2 to 4 seven-day periods ending on `to` or today. Intake averages use days with meals. Weight averages use recorded weigh-ins. Training includes completed strength sets, run distance and run duration.
+- Use `fitness_get_weekly_training` for planned and completed counts for the week containing `date`. With read and plan access, use `fitness_review_runs` to compare matched runs with their current pace targets. Plan access also includes pace comparisons in linked run receipts. A run needs a recorded distance and the same target pace range on every step for a comparison. The review counts faster runs whose planned names start with "Easy".
+
+Meal search, workout search and schedule results default to 10 matches per page. Pass `nextCursor` as `cursor` with the same filters to read the next page. Schedule listings include the repeating plan from its start date and added sessions on their own dates. After a settings edit, start a schedule listing again with the same date range and omit the cursor. Meal and workout searches cover all available dates when both date filters are omitted.
 
 ## Scopes
 
@@ -70,6 +79,12 @@ With read and write access, call `fitness_search_meals` with `source: "saved"` t
 
 Fitness copies the saved name and scales calories, protein and all recorded nutrients. The grams in the saved serving come from the caller. You can mix saved meals and meals with manually entered nutrition in the same call.
 
+When `fitness_help` reports `mealDetailsSaved: true`, a saved meal can carry `servingGrams`. Pass `grams: 140` with its saved ID to log 140 g using the saved serving weight. Use `nutrition` to record a `source` of `label`, `database` or `estimate`, with optional `low`, `medium` or `high` confidence. Copies preserve the source. An edit to the nutrition or an existing serving weight clears the source unless the edit supplies a new one. Saved meals can have separate entries for different serving weights or nutrition sources.
+
+Use `match: "similar"` when searching saved meals to match words in a different order and allow small typos. Choose the intended match before logging its ID. To repeat a logged meal, such as yesterday's breakfast, pass its `loggedMealId` and optional `revision` to `fitness_add_meals`. When a meal reaches three distinct logged days with the same name and nutrition, the receipt can suggest saving it.
+
+Use `fitness_undo_last_addition` with a new `requestId` to remove the latest addition batch from this connection. It removes all entries together when their revisions still match the original receipt.
+
 ## Clerk setup
 
 `FITNESS_MCP_URL` sets the endpoint and defaults to `https://fitness.bent.build/api/mcp`. Use `http://127.0.0.1:3025/api/mcp` in development. In each Clerk instance:
@@ -86,6 +101,8 @@ Then set `FITNESS_TARGETS_SCOPE=enabled` and `FITNESS_PLAN_SCOPE=enabled`, which
 ## `/llms.txt`
 
 `/llms.txt` tells an assistant how to connect and what each scope allows. With `FITNESS_PLAN_SCOPE=enabled` it also walks the assistant through setting up training. When the endpoint is also HTTPS on a public domain name, the website offers **Set up with an assistant** during onboarding and in Settings; for other endpoints the guide points to assistants on the same computer or network. If `FITNESS_MCP_URL` isn't a valid endpoint or account services aren't configured, the guide says the connection isn't set up.
+
+`fitness_help` returns the guide URL and current `schemaVersion`. Tool replies also carry the version in `_meta["fitness/schemaVersion"]`. Clients can refresh their tool list when the version changes.
 
 ## Plans from an assistant
 

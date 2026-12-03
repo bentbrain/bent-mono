@@ -55,9 +55,9 @@ export function dayInfo(
   activity: Map<string, DayActivity>,
   day: string,
   today: string,
+  plans = scheduledSessions(settings, day),
 ) {
   const done = activity.get(day);
-  const plans = scheduledSessions(settings, day);
   const results = sessionResults(plans, done);
   const names = plans.map(sessionName);
   const sessions = plans.map((plan, index) => {

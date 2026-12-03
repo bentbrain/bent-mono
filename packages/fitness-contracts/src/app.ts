@@ -4,7 +4,12 @@
  */
 import { z } from "zod";
 import { runningContract } from "./running";
-import { multipleSessionsContract, nutrients, recordSchema } from "./domain";
+import {
+  mealDetailsContract,
+  multipleSessionsContract,
+  nutrients,
+  recordSchema,
+} from "./domain";
 import type { Entity, Exercise, Routine } from "./domain";
 
 /**
@@ -24,13 +29,14 @@ import type { Entity, Exercise, Routine } from "./domain";
  *   written steps and tutorial video.
  * - 6: structured runs in the repeating week and on specific dates.
  * - 7: additional planned sessions on a date and their linked results.
+ * - 8: nutrition provenance and saved meal serving weights.
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
  * declares it. A build declaring a contract declares everything earlier
  * ones add.
  */
-export const appContract = 7;
+export const appContract = 8;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -162,8 +168,14 @@ function dataContract(data: Entity): number {
     if (three) return 3;
     return data.nutrients === undefined ? 1 : 2;
   }
-  if (data.kind === "meal" || data.kind === "regular")
+  if (data.kind === "meal" || data.kind === "regular") {
+    if (
+      data.nutrition !== undefined ||
+      (data.kind === "regular" && data.servingGrams !== undefined)
+    )
+      return mealDetailsContract;
     return nutrients.some((nutrient) => data[nutrient] !== undefined) ? 2 : 1;
+  }
   if (data.kind === "run" && (data.planSessionId || data.unplanned))
     return multipleSessionsContract;
   const workout =

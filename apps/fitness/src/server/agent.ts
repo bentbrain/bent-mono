@@ -8,14 +8,17 @@ import { z } from "zod";
 import {
   addDays,
   completedActivity,
+  defaultSettings,
   displayLoad,
   effectivePrescription,
   linkedExerciseId,
   loadTypeOf,
   loadWording,
   localDate,
+  matchesSavedMeal,
   mealNutrientValues,
   mealSchema,
+  mondayOf,
   multipleSessionsContract,
   nutrientTotals,
   nutrients,
@@ -25,7 +28,10 @@ import {
   runSchema,
   scheduled,
   scheduledSessions,
+  scheduledSessionsFromStart,
+  sessionResults,
   sameData,
+  sameMealAmounts,
   settingsId,
   settingsSchema,
   toKg,
@@ -39,6 +45,7 @@ import type {
   Entity,
   Mutation,
   Nutrient,
+  NutritionProvenance,
   RecordEntry,
   Settings,
 } from "@bent/fitness-contracts/domain";
@@ -62,6 +69,8 @@ import {
   storedExercises,
 } from "@bent/fitness-contracts";
 import { runningContract, weekdays } from "@bent/fitness-contracts/running";
+import type { StructuredRun } from "@bent/fitness-contracts/running";
+import { dailyWeights, weeklySummary } from "@bent/fitness-contracts/progress";
 import { dayInfo, sessionName } from "@bent/fitness-contracts/week";
 import {
   proposalAdditions,
@@ -119,6 +128,7 @@ function mealView(record: RecordEntry) {
     name: record.data.name,
     calories: record.data.calories,
     protein: record.data.protein,
+    ...(record.data.nutrition ? { nutrition: record.data.nutrition } : {}),
     ...mealNutrientValues(record.data),
   };
 }
@@ -291,13 +301,56 @@ export const daySection = z.enum([
   "runs",
 ]);
 
+function proteinNudge(a: Account, date: string) {
+  if (!a.settings) return undefined;
+  const remaining = roundedTargetRemaining(
+    a.settings.protein,
+    totals(a.records, date).protein,
+  );
+  if (remaining <= 0) return undefined;
+  const nudge = `${remaining} g protein to go.`;
+  if (date < "0000-01-15") return nudge;
+  const recent = addDays(date, -14);
+  const dinners = new Map<string, number>();
+  for (const { data } of a.records) {
+    if (
+      data.kind === "meal" &&
+      data.date >= recent &&
+      data.date < date &&
+      /\bdinner\b/i.test(data.name)
+    )
+      dinners.set(data.date, (dinners.get(data.date) ?? 0) + data.protein);
+  }
+  if (dinners.size < 3) return nudge;
+  const average = Math.round(
+    [...dinners.values()].reduce((sum, protein) => sum + protein, 0) /
+      dinners.size,
+  );
+  return `${nudge} Meals named dinner averaged ${average} g protein across ${dinners.size} recent days.`;
+}
+
 export async function getDay(
   owner: string,
   access: AgentConnection,
-  input: { date?: string; sections?: z.infer<typeof daySection>[] },
+  input: {
+    date?: string;
+    sections?: z.infer<typeof daySection>[];
+    view?: "food-summary";
+  },
 ) {
   const a = account(await loadRecords(owner));
   const date = input.date ?? a.today;
+  if (input.view === "food-summary") {
+    if (input.sections)
+      throw new AgentError("Choose the food summary or specific day sections.");
+    const { meals, ...nutrition } = food(a, date);
+    const nextStep = proteinNudge(a, date);
+    return {
+      date,
+      food: { mealNames: meals.map(({ name }) => name), ...nutrition },
+      ...(nextStep ? { nextStep } : {}),
+    };
+  }
   if (input.sections) {
     const sections = new Set(input.sections);
     const { today, timezone, units, targets, trackedNutrients } = summary(a);
@@ -399,6 +452,118 @@ export async function getProteinSummary(
   };
 }
 
+function weekStartFor(date: string, weeks = 1) {
+  const daysSinceMonday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+  if (
+    date < addDays("0000-01-01", (weeks - 1) * 7 + daysSinceMonday) ||
+    date > addDays("9999-12-31", daysSinceMonday - 6)
+  )
+    throw new AgentError(
+      "Choose a date with room for the requested calendar weeks.",
+    );
+  return mondayOf(date);
+}
+
+export async function getWeeklyTraining(
+  owner: string,
+  input: { date?: string; weeks?: number },
+) {
+  const a = account(await loadRecords(owner));
+  const date = input.date ?? a.today;
+  const weeks = input.weeks ?? 1;
+  const monday = weekStartFor(date, weeks);
+  return {
+    timezone: a.timezone,
+    planAvailable: Boolean(a.settings),
+    weeks: weeklySummary(
+      a.settings ?? defaultSettings(date, a.timezone),
+      a.records,
+      monday,
+      weeks,
+    ).map((week) =>
+      a.settings
+        ? week
+        : {
+            ...week,
+            strength: { done: week.strength.done },
+            runs: { done: week.runs.done },
+          },
+    ),
+  };
+}
+
+export async function getTrends(
+  owner: string,
+  input: { to?: string; weeks?: number },
+) {
+  const a = account(await loadRecords(owner));
+  const to = input.to ?? a.today;
+  const weeks = input.weeks ?? 4;
+  if (to > a.today || to < addDays("0000-01-01", weeks * 7 - 1))
+    throw new AgentError(
+      "Choose an end date up to today with room for the requested weeks.",
+    );
+  const records = trainingRecords(a.records);
+  const weights = dailyWeights(a.records);
+  const blocks = Array.from({ length: weeks }, (_, index) => {
+    const end = addDays(to, (index - weeks + 1) * 7);
+    const from = addDays(end, -6);
+    const includes = (date: string) => date >= from && date <= end;
+    const samples = weights.filter(({ date }) => includes(date));
+    let calories = 0,
+      protein = 0,
+      workouts = 0,
+      strengthSets = 0,
+      runs = 0,
+      distanceKm = 0,
+      minutes = 0;
+    const foodDays = new Set<string>();
+    for (const { data } of records) {
+      if (data.kind === "meal" && includes(data.date)) {
+        foodDays.add(data.date);
+        calories += data.calories;
+        protein += data.protein;
+      }
+      if (data.kind === "workout" && data.finishedAt && includes(data.date)) {
+        workouts++;
+        strengthSets += data.exercises.reduce(
+          (count, exercise) =>
+            count + exercise.sets.filter(({ done }) => done).length,
+          0,
+        );
+      }
+      if (data.kind === "run" && includes(data.date)) {
+        runs++;
+        distanceKm += data.distanceKm;
+        minutes += data.minutes;
+      }
+    }
+    return {
+      from,
+      to: end,
+      averageWeightKg: samples.length
+        ? round(
+            samples.reduce((total, { kg }) => total + kg, 0) / samples.length,
+          )
+        : null,
+      weighIns: samples.length,
+      averageCalories: foodDays.size ? round(calories / foodDays.size) : null,
+      averageProteinGrams: foodDays.size
+        ? round(protein / foodDays.size)
+        : null,
+      daysWithMeals: foodDays.size,
+      training: {
+        workouts,
+        strengthSets,
+        runs,
+        distanceKm: round(distanceKm),
+        minutes: round(minutes),
+      },
+    };
+  });
+  return { timezone: a.timezone, weeks: blocks };
+}
+
 function savedMealView(record: RecordEntry) {
   if (record.data.kind !== "regular") throw new Error("Expected a saved meal.");
   return {
@@ -407,6 +572,10 @@ function savedMealView(record: RecordEntry) {
     name: record.data.name,
     calories: record.data.calories,
     protein: record.data.protein,
+    ...(record.data.nutrition ? { nutrition: record.data.nutrition } : {}),
+    ...(record.data.servingGrams !== undefined
+      ? { servingGrams: record.data.servingGrams }
+      : {}),
     ...mealNutrientValues(record.data),
   };
 }
@@ -440,6 +609,36 @@ function matchName(query: string) {
   const pattern = new RegExp(RegExp.escape(query), "iu");
   return (...values: string[]) =>
     values.some((value) => pattern.test(searchText(value)));
+}
+
+const mealSearchFillers = new Set([
+  "a",
+  "the",
+  "my",
+  "usual",
+  "of",
+  "serving",
+  "portion",
+]);
+
+function mealSearchWords(value: string) {
+  return (
+    searchText(value)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  );
+}
+
+function withinOneEdit(query: string, candidate: string) {
+  if (Math.abs(query.length - candidate.length) > 1) return false;
+  const [shorter, longer] =
+    query.length <= candidate.length ? [query, candidate] : [candidate, query];
+  let index = 0;
+  while (index < shorter.length && shorter[index] === longer[index]) index++;
+  return (
+    shorter.slice(index + (shorter.length === longer.length ? 1 : 0)) ===
+    longer.slice(index + 1)
+  );
 }
 
 export const pageCursorLimit = 512;
@@ -507,7 +706,12 @@ function page<T>(
 
 export async function searchMeals(
   owner: string,
-  input: PageInput & DateRange & { source?: "logged" | "saved"; query: string },
+  input: PageInput &
+    DateRange & {
+      source?: "logged" | "saved";
+      query: string;
+      match?: "similar";
+    },
 ) {
   const { source = "logged" } = input;
   const query = searchText(input.query);
@@ -515,13 +719,36 @@ export async function searchMeals(
   const range = dateRange(input);
   if (source === "saved" && (range.from || range.to))
     throw new AgentError("Use dates when searching logged meals.");
+  if (input.match && source !== "saved")
+    throw new AgentError("Use similar matching with saved meals.");
+  const words = input.match
+    ? mealSearchWords(query).filter((word) => !mealSearchFillers.has(word))
+    : [];
   const records = await loadRecords(owner);
   const rows = records.flatMap((record) => {
     const { id, data } = record;
-    if (source === "saved" && data.kind === "regular" && matches(data.name))
+    if (source === "saved" && data.kind === "regular") {
+      const literal = matches(data.name);
+      const nameWords =
+        literal || !words.length ? [] : mealSearchWords(data.name);
+      const similar =
+        nameWords.length > 0 &&
+        words.every((word) =>
+          nameWords.some(
+            (candidate) =>
+              candidate.includes(word) ||
+              (word.length >= 4 && withinOneEdit(word, candidate)),
+          ),
+        );
+      if (!literal && !similar) return [];
+      const rank = input.match ? (literal ? "1:" : "0:") : "";
       return [
-        { key: `${record.updatedAt}:${id}`, value: savedMealView(record) },
+        {
+          key: `${rank}${record.updatedAt}:${id}`,
+          value: savedMealView(record),
+        },
       ];
+    }
     if (
       source === "logged" &&
       data.kind === "meal" &&
@@ -538,7 +765,14 @@ export async function searchMeals(
   });
   const { items: meals, ...pagination } = page(
     rows,
-    [owner, "meals", source, query, range],
+    [
+      owner,
+      "meals",
+      source,
+      query,
+      range,
+      ...(input.match ? [input.match] : []),
+    ],
     input,
     "descending",
   );
@@ -681,7 +915,8 @@ export async function listSchedule(
   const activity = completedActivity(a.records);
   const rows = Array.from({ length: span }, (_, offset) => {
     const date = addDays(from, offset);
-    return dayInfo(settings, activity, date, a.today).sessions.flatMap(
+    const plans = scheduledSessionsFromStart(settings, date);
+    return dayInfo(settings, activity, date, a.today, plans).sessions.flatMap(
       ({ plan, state, name }, index) => {
         if ((type && plan.type !== type) || (status && state !== status))
           return [];
@@ -780,7 +1015,11 @@ async function once(
   access: AgentConnection,
   tool: string,
   { requestId, ...input }: { requestId: string },
-  work: (change: AccountChange) => Promise<{ full: object; receipt: object }>,
+  work: (change: AccountChange) => Promise<{
+    full: object;
+    receipt: object;
+    undoEntries?: { id: string; revision: number }[];
+  }>,
 ) {
   const payload = { tool, input };
   const fingerprint = (value: object) =>
@@ -804,7 +1043,18 @@ async function once(
             ),
           },
         },
-        work,
+        async (change) => {
+          const { undoEntries, ...result } = await work(change);
+          return undoEntries?.length
+            ? {
+                ...result,
+                undo: {
+                  connectionId: access.connectionId,
+                  entries: undoEntries,
+                },
+              }
+            : result;
+        },
         access,
       ),
     );
@@ -856,32 +1106,59 @@ type MealInput = {
   name: string;
   calories: number;
   protein: number;
+  nutrition?: NutritionProvenance;
 } & Partial<Record<Nutrient, number>>;
+type SavedMealInput = MealInput & { servingGrams?: number };
 type SavedMealReference = {
   savedMealId: string;
   revision?: number;
   quantity?: number;
+  grams?: number;
   portion?: { grams: number; servingGrams: number };
 };
+type LoggedMealReference = { loggedMealId: string; revision?: number };
 /** Changes to a meal. A null nutrient removes its value. */
 type MealChange = {
   name?: string;
   calories?: number;
   protein?: number;
+  nutrition?: NutritionProvenance | null;
 } & Partial<Record<Nutrient, number | null>>;
 
 /** Matches the app: a saved meal with the same name, calories, protein and nutrients is a duplicate. */
-function sameMeal(a: MealInput, b: MealInput) {
-  return (
-    a.name.toLowerCase() === b.name.toLowerCase() &&
-    a.calories === b.calories &&
-    a.protein === b.protein &&
-    nutrients.every((n) => a[n] === b[n])
-  );
+function mealSaveSuggestions(
+  a: Account,
+  date: string,
+  added: ReturnType<typeof mealView>[],
+) {
+  const addedIds = new Set(added.map(({ id }) => id));
+  const suggestions: { mealId: string; loggedDays: number }[] = [];
+  for (const [index, meal] of added.entries()) {
+    if (added.slice(0, index).some((earlier) => sameMealAmounts(earlier, meal)))
+      continue;
+    const dates = new Set<string>();
+    let alreadySaved = false;
+    for (const { id, data } of a.records) {
+      if (data.kind === "regular" && sameMealAmounts(data, meal))
+        alreadySaved = true;
+      if (
+        data.kind === "meal" &&
+        !addedIds.has(id) &&
+        sameMealAmounts(data, meal)
+      )
+        dates.add(data.date);
+    }
+    if (!alreadySaved && dates.size === 2 && !dates.has(date))
+      suggestions.push({ mealId: meal.id, loggedDays: 3 });
+  }
+  return suggestions;
 }
 
 /** A meal or saved meal's data with `input`'s changes applied. */
-function changedMeal(data: Entity, input: MealChange) {
+function changedMeal(
+  data: Extract<Entity, { kind: "meal" | "regular" }>,
+  input: MealChange,
+) {
   const next: Record<string, unknown> = { ...data };
   for (const key of ["name", "calories", "protein"] as const)
     if (input[key] !== undefined) next[key] = input[key];
@@ -890,6 +1167,14 @@ function changedMeal(data: Entity, input: MealChange) {
     if (value === null) delete next[n];
     else if (value !== undefined) next[n] = value;
   }
+  if (input.nutrition) next.nutrition = input.nutrition;
+  else if (
+    input.nutrition === null ||
+    next.calories !== data.calories ||
+    next.protein !== data.protein ||
+    nutrients.some((key) => next[key] !== data[key])
+  )
+    delete next.nutrition;
   return next;
 }
 
@@ -899,7 +1184,7 @@ export function addMeals(
   input: {
     requestId: string;
     date?: string;
-    meals: (MealInput | SavedMealReference)[];
+    meals: (MealInput | SavedMealReference | LoggedMealReference)[];
     response?: "compact";
     verbose?: boolean;
   },
@@ -907,17 +1192,30 @@ export function addMeals(
   return once(owner, access, "add_meals", input, async (change) => {
     if (input.verbose && input.response === "compact")
       throw new AgentError("Choose verbose or compact meal totals.");
-    const references = input.meals.some((meal) => "savedMealId" in meal);
+    const references = input.meals.some(
+      (meal) => "savedMealId" in meal || "loggedMealId" in meal,
+    );
     if (references && !access.read)
-      throw new AgentError(
-        "Read access is required to log a saved meal by ID.",
-      );
+      throw new AgentError("Read access is required to log a meal by ID.");
     const records = references || !input.date ? await change.records() : [];
     const date = input.date ?? account(records).today;
     const added = [];
     for (const item of input.meals) {
       let meal: MealInput;
-      if ("savedMealId" in item) {
+      if ("loggedMealId" in item) {
+        const source = records.find(
+          ({ id, data }) => id === item.loggedMealId && data.kind === "meal",
+        );
+        if (source?.data.kind !== "meal")
+          throw new AgentError(
+            "No logged meal has this ID. Read the original day again.",
+          );
+        if (item.revision !== undefined && item.revision !== source.revision)
+          throw new AgentError(
+            "The logged meal changed. Read it again before copying.",
+          );
+        meal = source.data;
+      } else if ("savedMealId" in item) {
         const source = records.find(
           ({ id, data }) => id === item.savedMealId && data.kind === "regular",
         );
@@ -929,9 +1227,18 @@ export function addMeals(
           throw new AgentError(
             "The saved meal changed. Read it again before logging.",
           );
-        const quantity = item.portion
-          ? item.portion.grams / item.portion.servingGrams
-          : (item.quantity ?? 1);
+        const portion =
+          item.grams === undefined
+            ? item.portion
+            : { grams: item.grams, servingGrams: source.data.servingGrams };
+        let quantity = item.quantity ?? 1;
+        if (portion) {
+          if (portion.servingGrams === undefined)
+            throw new AgentError(
+              "This saved meal has no serving weight. Supply both weights in portion or set its servingGrams.",
+            );
+          quantity = portion.grams / portion.servingGrams;
+        }
         const scale = (amount: number) =>
           quantity === 1 ? amount : round(amount * quantity);
         const { name, calories, protein } = source.data;
@@ -939,6 +1246,7 @@ export function addMeals(
           name,
           calories: scale(calories),
           protein: scale(protein),
+          nutrition: source.data.nutrition,
         };
         for (const nutrient of nutrients) {
           const amount = source.data[nutrient];
@@ -955,6 +1263,7 @@ export function addMeals(
             name: meal.name,
             calories: meal.calories,
             protein: meal.protein,
+            nutrition: meal.nutrition,
             ...mealNutrientValues(meal),
           }),
         ),
@@ -962,15 +1271,19 @@ export function addMeals(
       if (saved) added.push(mealView(saved));
     }
     const receipt = { date, added };
-    if (!access.read) return { full: receipt, receipt };
+    const undoEntries = added.map(({ id, revision }) => ({ id, revision }));
+    if (!access.read) return { full: receipt, receipt, undoEntries };
     const current = account(await change.records());
+    const saveSuggestions = mealSaveSuggestions(current, date, added);
     return {
       full: {
         date,
         added,
         food: input.verbose ? food(current, date) : foodTotals(current, date),
+        ...(saveSuggestions.length ? { saveSuggestions } : {}),
       },
       receipt,
+      undoEntries,
     };
   });
 }
@@ -1048,6 +1361,29 @@ export function deleteEntries(
   });
 }
 
+export function undoLastAddition(
+  owner: string,
+  access: AgentConnection,
+  input: { requestId: string },
+) {
+  return once(owner, access, "undo_last_addition", input, async (change) => {
+    const batch = await change.latestUndo();
+    if (!batch || batch.undone)
+      throw new AgentError(
+        "There is no recent addition from this connection to undo.",
+      );
+    const a = account(await change.records());
+    const records = batch.entries.map((entry) =>
+      find(a, access, entry, ["meal", "regular", "run"]),
+    );
+    for (const record of records)
+      await change.save(changed(record, record.revision, null));
+    await change.markUndone(batch.id);
+    const result = { removed: records.map(({ id }) => id) };
+    return { full: result, receipt: result };
+  });
+}
+
 export function logWeight(
   owner: string,
   access: AgentConnection,
@@ -1096,7 +1432,7 @@ export function logWeight(
   });
 }
 
-export function logRun(
+export async function logRun(
   owner: string,
   access: AgentConnection,
   input: {
@@ -1105,24 +1441,133 @@ export function logRun(
     minutes: number;
     distanceKm: number;
     notes?: string;
+    planSessionId?: string;
   },
 ) {
-  return once(owner, access, "log_run", input, async (change) => {
-    const date = input.date ?? account(await change.records()).today;
-    const data = parsed(runSchema, {
-      kind: "run",
-      date,
-      minutes: input.minutes,
-      distanceKm: input.distanceKm,
-      notes: input.notes ?? "",
+  const outcome = await once(
+    owner,
+    access,
+    "log_run",
+    input,
+    async (change) => {
+      if (input.planSessionId && !access.read)
+        throw new AgentError("Read access is required to link a planned run.");
+      const a =
+        !input.date || input.planSessionId
+          ? account(await change.records())
+          : null;
+      const date = input.date ?? a?.today;
+      const plans =
+        input.planSessionId && date && a?.settings
+          ? scheduledSessionsFromStart(a.settings, date)
+          : [];
+      const session = plans.find(
+        ({ id }) => (id ?? regularSessionId) === input.planSessionId,
+      );
+      if (input.planSessionId && session?.type !== "run")
+        throw new AgentError("Choose a scheduled run on that date.");
+      if (
+        session &&
+        a &&
+        date &&
+        sessionResults(plans, completedActivity(a.records).get(date)).has(
+          session.id,
+        )
+      )
+        throw new AgentError(
+          "This planned session already has a result. Read the schedule again.",
+        );
+      const data = parsed(runSchema, {
+        kind: "run",
+        date,
+        minutes: input.minutes,
+        distanceKm: input.distanceKm,
+        notes: input.notes ?? "",
+        ...(input.planSessionId ? { planSessionId: input.planSessionId } : {}),
+      });
+      const saved = await change.save(created(data));
+      const result = {
+        date,
+        run: saved ? { id: saved.id, revision: saved.revision, ...data } : null,
+      };
+      const pace =
+        session && access.plan ? paceComparison(data, session.run) : null;
+      return {
+        full: { ...result, ...(pace ? { pace } : {}) },
+        receipt: result,
+        undoEntries: saved ? [{ id: saved.id, revision: saved.revision }] : [],
+      };
+    },
+  );
+  const { pace, ...receipt } = outcome;
+  return access.plan || pace === undefined ? outcome : receipt;
+}
+
+function paceComparison(
+  result: { minutes: number; distanceKm: number },
+  plan?: StructuredRun,
+) {
+  if (!result.distanceKm) return null;
+  const actual = (result.minutes * 60) / result.distanceKm;
+  if (!Number.isFinite(actual)) return null;
+  const actualSecondsPerKm = Number(actual.toFixed(2));
+  const target = plan?.steps[0]?.pace;
+  if (
+    !target ||
+    !plan?.steps.every(
+      ({ pace }) => pace?.fast === target.fast && pace.slow === target.slow,
+    )
+  )
+    return { actualSecondsPerKm, target: null, comparison: null };
+  return {
+    actualSecondsPerKm,
+    target,
+    comparison:
+      actualSecondsPerKm < target.fast
+        ? "too-fast"
+        : actualSecondsPerKm > target.slow
+          ? "too-slow"
+          : "in-range",
+  };
+}
+
+export async function reviewRuns(owner: string, input: { date?: string }) {
+  const a = account(await loadRecords(owner));
+  const date = input.date ?? a.today;
+  const monday = weekStartFor(date);
+  const settings = a.settings;
+  const activity = completedActivity(a.records);
+  const runs = Array.from({ length: 7 }, (_, offset) => {
+    const day = addDays(monday, offset);
+    if (!settings) return [];
+    const plans = scheduledSessionsFromStart(settings, day);
+    const matches = sessionResults(plans, activity.get(day));
+    return plans.flatMap((plan) => {
+      const id = matches.get(plan.id);
+      const record = id
+        ? a.records.find((record) => record.id === id)
+        : undefined;
+      if (plan.type !== "run" || record?.data.kind !== "run") return [];
+      const pace = paceComparison(record.data, plan.run);
+      return [
+        {
+          date: day,
+          name: sessionName(plan),
+          distanceKm: record.data.distanceKm,
+          minutes: record.data.minutes,
+          pace,
+        },
+      ];
     });
-    const saved = await change.save(created(data));
-    const result = {
-      date,
-      run: saved ? { id: saved.id, revision: saved.revision, ...data } : null,
-    };
-    return { full: result, receipt: result };
-  });
+  }).flat();
+  return {
+    monday,
+    runs,
+    easyRunsTooFast: runs.filter(
+      ({ name, pace }) =>
+        /^easy\b/i.test(name) && pace?.comparison === "too-fast",
+    ).length,
+  };
 }
 
 export function addSavedMeals(
@@ -1130,7 +1575,7 @@ export function addSavedMeals(
   access: AgentConnection,
   input: {
     requestId: string;
-    savedMeals: MealInput[];
+    savedMeals: SavedMealInput[];
   },
 ) {
   // Skipping meals already saved would show a write-only connection which
@@ -1145,9 +1590,13 @@ export function addSavedMeals(
         name: meal.name,
         calories: meal.calories,
         protein: meal.protein,
+        nutrition: meal.nutrition,
+        servingGrams: meal.servingGrams,
         ...mealNutrientValues(meal),
       });
-      const match = [...existing, ...added].find((m) => sameMeal(m, data));
+      const match = [...existing, ...added].find((meal) =>
+        matchesSavedMeal(meal, data),
+      );
       if (match) {
         alreadySaved.push(match);
         continue;
@@ -1164,6 +1613,7 @@ export function addSavedMeals(
           }
         : { added },
       receipt: { added },
+      undoEntries: added.map(({ id, revision }) => ({ id, revision })),
     };
   });
 }
@@ -1175,6 +1625,7 @@ export function updateSavedMeal(
     requestId: string;
     id: string;
     revision: number;
+    servingGrams?: number | null;
   } & MealChange,
 ) {
   return once(owner, access, "update_saved_meal", input, async (change) => {
@@ -1183,7 +1634,17 @@ export function updateSavedMeal(
     ]);
     if (record.data.kind !== "regular")
       throw new Error("Expected a saved meal.");
-    const data = parsed(regularSchema, changedMeal(record.data, input));
+    const next = changedMeal(record.data, input);
+    if (input.servingGrams === null) delete next.servingGrams;
+    else if (input.servingGrams !== undefined)
+      next.servingGrams = input.servingGrams;
+    if (
+      !input.nutrition &&
+      record.data.servingGrams !== undefined &&
+      record.data.servingGrams !== next.servingGrams
+    )
+      delete next.nutrition;
+    const data = parsed(regularSchema, next);
     const saved = await change.save(changed(record, input.revision, data));
     return {
       full: { updated: saved ? savedMealView(saved) : null },

@@ -3,7 +3,9 @@ import {
   foodSummary,
   formatDate,
   formatShortDate,
+  matchesSavedMeal,
   mealEntryError,
+  mealFromSaved,
   mealNutrientValues,
   mealSchema,
   nutrientCoverage,
@@ -11,9 +13,9 @@ import {
   nutrientNote,
   nutrientTotals,
   regularSchema,
+  retainedNutrition,
   roundedTargetRemaining,
   sameData,
-  sameNutrients,
   targetStatus,
   totals,
   trackedNutrients,
@@ -49,7 +51,7 @@ export function parseAmount(text: string) {
   return value === "" ? Number.NaN : Number(value);
 }
 
-type MealValues = Pick<Meal, "name" | "calories" | "protein" | Nutrient>;
+type MealValues = Pick<Meal, "name" | "calories" | "protein" | "nutrition" | Nutrient>;
 
 /** The form's text for a saved meal. A nutrient it didn't record is empty. */
 export function mealInput(meal: MealValues | undefined): MealInput {
@@ -80,27 +82,23 @@ export function parseMeal(
     if (input[nutrient].trim() === "") delete values[nutrient];
     else values[nutrient] = parseAmount(input[nutrient]);
   }
+  const calories = parseAmount(input.calories);
+  const protein = parseAmount(input.protein);
   const result = mealSchema.safeParse({
     kind: "meal",
     date,
     name: input.name,
-    calories: parseAmount(input.calories),
-    protein: parseAmount(input.protein),
+    calories,
+    protein,
+    nutrition: retainedNutrition(previous, { calories, protein, ...values }),
     ...values,
   });
   return result.success ? { meal: result.data } : { error: mealEntryError(tracked) };
 }
 
-/** Whether a saved meal with the same name (any case), calories, protein and nutrients exists. */
+/** Whether this meal already has a matching saved entry. */
 export function hasRegular(records: RecordEntry[], meal: MealValues) {
-  return records.some(
-    (record) =>
-      record.data.kind === "regular" &&
-      record.data.name.toLowerCase() === meal.name.toLowerCase() &&
-      record.data.calories === meal.calories &&
-      record.data.protein === meal.protein &&
-      sameNutrients(record.data, meal),
-  );
+  return records.some((record) => record.data.kind === "regular" && matchesSavedMeal(record.data, meal));
 }
 
 /** The saved meal to store for a meal. */
@@ -110,6 +108,7 @@ export function regularFor(meal: Meal): Regular {
     name: meal.name,
     calories: meal.calories,
     protein: meal.protein,
+    nutrition: meal.nutrition,
     ...mealNutrientValues(meal),
   });
 }
@@ -120,7 +119,10 @@ export function savedMessage(meal: Meal, updated: boolean, alreadySaved: boolean
 }
 
 /** "450 kcal · 30g protein · 40g carbs", with the tracked nutrients the meal recorded. */
-export function mealSummary(meal: Pick<Meal, "calories" | "protein" | Nutrient>, tracked: readonly Nutrient[] = []) {
+export function mealSummary(
+  meal: Pick<Meal, "calories" | "protein" | "nutrition" | Nutrient> & { servingGrams?: number },
+  tracked: readonly Nutrient[] = [],
+) {
   return foodSummary(meal, tracked);
 }
 
@@ -142,14 +144,7 @@ export function regulars(records: RecordEntry[]) {
 
 /** A saved meal recorded on `date`. */
 export function mealFromRegular(regular: Regular, date: string): Meal {
-  return {
-    kind: "meal",
-    date,
-    name: regular.name,
-    calories: regular.calories,
-    protein: regular.protein,
-    ...mealNutrientValues(regular),
-  };
+  return mealFromSaved(regular, date);
 }
 
 /** The day's totals against the calorie, protein and tracked nutrient targets. */

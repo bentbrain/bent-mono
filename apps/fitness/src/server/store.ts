@@ -135,6 +135,12 @@ export type AccountChange = {
   /** The minimum contract Fitness serves, held until the request commits. */
   contract(): Promise<number>;
   proposals: PlanProposals;
+  latestUndo(): Promise<{
+    id: string;
+    entries: { id: string; revision: number }[];
+    undone?: boolean;
+  } | null>;
+  markUndone(id: string): Promise<void>;
 };
 /** The account's plan proposals within an open transaction. */
 type PlanProposals = {
@@ -407,6 +413,31 @@ function accountChange(
     proposals: planProposals(sql, owner),
     records: () => loadRecords(owner, sql),
     contract: async () => (await storedContract(sql)).minimum,
+    async latestUndo() {
+      if (!agent) return null;
+      const { operations } = await tablesIn(sql);
+      const [row] =
+        await sql`SELECT id, result->'undo' AS undo FROM ${operations}
+        WHERE owner_id=${owner} AND result->'undo'->>'connectionId'=${agent.connectionId}
+        ORDER BY created_at DESC, id DESC LIMIT 1`;
+      if (!row) return null;
+      const undo = z
+        .object({
+          entries: z.array(
+            z.object({ id: z.uuid(), revision: z.number().int().positive() }),
+          ),
+          undone: z.boolean().optional(),
+        })
+        .parse(row.undo);
+      return { id: z.guid().parse(row.id), ...undo };
+    },
+    async markUndone(id) {
+      if (!agent)
+        throw new Error("An assistant connection is required to undo a batch.");
+      const { operations } = await tablesIn(sql);
+      await sql`UPDATE ${operations} SET result=jsonb_set(result, '{undo,undone}', 'true'::jsonb)
+        WHERE owner_id=${owner} AND id=${id} AND result->'undo'->>'connectionId'=${agent.connectionId}`;
+    },
     async save(input) {
       const request = mutationSchema.parse(input);
       if (
@@ -571,7 +602,7 @@ export async function changeOnce(
     const result = storedResult.parse(
       JSON.parse(JSON.stringify(await work(accountChange(sql, owner, agent)))),
     );
-    await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)})`;
+    await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result,created_at) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)},clock_timestamp())`;
     return result;
   });
 }

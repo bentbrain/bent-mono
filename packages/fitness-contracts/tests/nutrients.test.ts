@@ -5,6 +5,7 @@ import {
   formNutrients,
   isNutrient,
   mealEntryError,
+  mealFromSaved,
   nutrientList,
   nutrientNote,
   mealNutrientValues,
@@ -12,6 +13,7 @@ import {
   nutrientCoverage,
   nutrientTotals,
   regularSchema,
+  retainedNutrition,
   roundedTargetRemaining,
   sameNutrients,
   settingsSchema,
@@ -42,6 +44,26 @@ const meal = {
 };
 
 describe("nutrients", () => {
+  test("logs a saved serving with its source and keeps provenance through name edits", () => {
+    const saved = regularSchema.parse({
+      kind: "regular",
+      name: "Yoghurt",
+      calories: 120,
+      protein: 12,
+      servingGrams: 130,
+      nutrition: { source: "label", confidence: "high" },
+    });
+    expect(foodSummary(saved, [])).toBe(
+      "120 kcal · 12g protein · 130 g serving · Nutrition label · high confidence",
+    );
+    const copy = mealFromSaved(saved, meal.date);
+    expect(copy).not.toHaveProperty("servingGrams");
+    expect(copy.nutrition).toEqual(saved.nutrition);
+    const renamed = { ...copy, name: "Plain yoghurt" };
+    expect(retainedNutrition(copy, renamed)).toEqual(saved.nutrition);
+    expect(retainedNutrition(copy, { ...copy, protein: 15 })).toBeUndefined();
+  });
+
   test("protein remaining uses the Food screen's whole-gram threshold", () => {
     expect(roundedTargetRemaining(120, 119.49)).toBe(1);
     expect(roundedTargetRemaining(120, 119.5)).toBe(1);

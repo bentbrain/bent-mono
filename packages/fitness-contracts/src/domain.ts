@@ -418,6 +418,13 @@ export const workoutSchema = z
       });
   });
 export type Workout = z.infer<typeof workoutSchema>;
+export const mealDetailsContract = 8;
+export const nutritionProvenanceSchema = z.strictObject({
+  source: z.enum(["label", "database", "estimate"]),
+  confidence: z.enum(["low", "medium", "high"]).optional(),
+});
+export type NutritionProvenance = z.infer<typeof nutritionProvenanceSchema>;
+export const servingGramsSchema = z.number().positive();
 export const mealSchema = z
   .object({
     kind: z.literal("meal"),
@@ -425,6 +432,7 @@ export const mealSchema = z
     name: label,
     calories: finite.max(10000),
     protein: finite.max(500),
+    nutrition: nutritionProvenanceSchema.optional(),
     ...mealNutrients,
   })
   .strict();
@@ -434,6 +442,8 @@ export const regularSchema = z
     name: label,
     calories: finite.max(10000),
     protein: finite.max(500),
+    nutrition: nutritionProvenanceSchema.optional(),
+    servingGrams: servingGramsSchema.optional(),
     ...mealNutrients,
   })
   .strict();
@@ -836,6 +846,13 @@ export function scheduledSessions(
   return base.type === "rest" ? extra : [base, ...extra];
 }
 
+/** The repeating plan counts from its start date; an added session counts on its own date. */
+export function scheduledSessionsFromStart(settings: Settings, date: string) {
+  return scheduledSessions(settings, date).filter(
+    ({ id }) => date >= settings.startDate || id,
+  );
+}
+
 export function plannedSession(settings: Settings, date: string, id: string) {
   return scheduledSessions(settings, date).find(
     (plan) => (plan.id ?? regularSessionId) === id,
@@ -1229,6 +1246,11 @@ export function withNutrient<T extends Pick<Settings, "nutrients">>(
   return Object.keys(next).length ? { ...rest, nutrients: next } : rest;
 }
 type MealValues = Partial<Record<Nutrient, number>>;
+type MealNutrition = {
+  calories: number;
+  protein: number;
+  nutrition?: NutritionProvenance;
+} & MealValues;
 /** The nutrient values a meal or saved meal records. */
 export function mealNutrientValues(meal: MealValues): MealValues {
   const values: MealValues = {};
@@ -1241,6 +1263,57 @@ export function mealNutrientValues(meal: MealValues): MealValues {
 /** Whether two meals record the same nutrient values. */
 export function sameNutrients(a: MealValues, b: MealValues) {
   return nutrients.every((nutrient) => a[nutrient] === b[nutrient]);
+}
+
+type NamedMeal = MealNutrition & { name: string; servingGrams?: number };
+
+export function sameMealAmounts(a: NamedMeal, b: NamedMeal) {
+  return (
+    a.name.toLowerCase() === b.name.toLowerCase() &&
+    a.calories === b.calories &&
+    a.protein === b.protein &&
+    sameNutrients(a, b)
+  );
+}
+
+/** Explicit serving weights and sources distinguish saved meals with the same amounts. */
+export function matchesSavedMeal(saved: NamedMeal, meal: NamedMeal) {
+  return (
+    sameMealAmounts(saved, meal) &&
+    (meal.servingGrams === undefined ||
+      saved.servingGrams === meal.servingGrams) &&
+    (meal.nutrition === undefined ||
+      (saved.nutrition?.source === meal.nutrition.source &&
+        saved.nutrition.confidence === meal.nutrition.confidence))
+  );
+}
+
+/** Keep the nutrition source while the recorded nutrition still matches it. */
+export function retainedNutrition(
+  previous: MealNutrition | undefined,
+  next: MealNutrition,
+) {
+  return previous?.calories === next.calories &&
+    previous.protein === next.protein &&
+    sameNutrients(previous, next)
+    ? previous.nutrition
+    : undefined;
+}
+
+/** Copies a saved serving as a logged meal. The serving weight belongs to the saved entry. */
+export function mealFromSaved(
+  saved: Extract<Entity, { kind: "regular" }>,
+  date: string,
+): Extract<Entity, { kind: "meal" }> {
+  return {
+    kind: "meal",
+    date,
+    name: saved.name,
+    calories: saved.calories,
+    protein: saved.protein,
+    ...mealNutrientValues(saved),
+    ...(saved.nutrition ? { nutrition: saved.nutrition } : {}),
+  };
 }
 export type NutrientTotal = {
   /** Grams eaten across the meals that recorded it. */
@@ -1320,7 +1393,7 @@ export function formNutrients(
 }
 /** "450 kcal · 30g protein · 40g carbs", listing the tracked nutrients the meal recorded. */
 export function foodSummary(
-  meal: { calories: number; protein: number } & MealValues,
+  meal: MealNutrition & { servingGrams?: number },
   tracked: readonly Nutrient[],
 ) {
   return [
@@ -1332,6 +1405,21 @@ export function foodSummary(
         ? []
         : [`${Math.round(value)}g ${nutrientInfo[n].label.toLowerCase()}`];
     }),
+    ...(meal.servingGrams === undefined
+      ? []
+      : [`${meal.servingGrams} g serving`]),
+    ...(meal.nutrition
+      ? [
+          {
+            label: "Nutrition label",
+            database: "Nutrition database",
+            estimate: "Estimated nutrition",
+          }[meal.nutrition.source],
+          ...(meal.nutrition.confidence
+            ? [`${meal.nutrition.confidence} confidence`]
+            : []),
+        ]
+      : []),
   ].join(" · ");
 }
 /** The message for a meal form that doesn't validate. */
