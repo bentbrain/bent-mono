@@ -518,6 +518,10 @@ export function reviewPlan(
       });
   }
   if (errors.length) return { ok: false, errors, warnings: [] };
+  // A new repeating week replaces moved days from today on. A date with
+  // added sessions keeps its whole session list, since the person chose
+  // those sessions for that date: its regular slot can hold an added
+  // session or mark a removed one.
   const datedPlans = {
     ...Object.fromEntries(
       Object.entries(current.dayPlans ?? {}).filter(
@@ -525,7 +529,8 @@ export function reviewPlan(
           keepRepeating ||
           date < today ||
           day.run !== undefined ||
-          occupied.has(date),
+          occupied.has(date) ||
+          Boolean(current.extraSessions?.[date]?.length),
       ),
     ),
     ...Object.fromEntries(

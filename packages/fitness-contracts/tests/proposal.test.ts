@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { defaultSettings, settingsSchema } from "../src/domain";
+import {
+  defaultSettings,
+  maximumExtraSessions,
+  plannedSession,
+  regularSessionId,
+  scheduledSessions,
+  settingsSchema,
+} from "../src/domain";
 import type { Settings } from "../src/domain";
 import {
   planChanges,
@@ -10,6 +17,7 @@ import {
   storedPlanSchema,
 } from "../src/proposal";
 import type { PlanProposal } from "../src/proposal";
+import { removeDaySession, saveExtraSession } from "../src/week";
 
 const today = "2026-11-30";
 const proposal: PlanProposal = {
@@ -354,4 +362,53 @@ test("the planning profile lists the fields settings hold", () => {
       value: "barbell default (2.5 kg), machine 1 kg, cable default (2.5 kg)",
     },
   ]);
+});
+
+test("a new repeating week keeps the regular session on dates with added sessions", () => {
+  const base = defaultSettings("2026-11-02", "UTC");
+  const routine = base.routines[0];
+  if (!routine) throw Error("Expected a routine");
+  // Thursday is a rest day in the repeating week, Friday a strength day.
+  const full = "2026-12-03";
+  const edited = "2026-12-04";
+  const runs = (count: number) =>
+    Array.from({ length: count }, () => ({
+      id: crypto.randomUUID(),
+      type: "run" as const,
+    }));
+  const withExtras: Settings = {
+    ...base,
+    extraSessions: {
+      [full]: runs(maximumExtraSessions),
+      [edited]: runs(1),
+    },
+  };
+  // The eighth session on a full date goes in the regular slot.
+  const eighth = saveExtraSession(withExtras, full, today, [], {
+    add: { id: crypto.randomUUID(), type: "strength", routine },
+  });
+  if ("error" in eighth) throw Error(eighth.error);
+  // Edit sessions removes Friday's regular session, leaving the added run.
+  const regular = plannedSession(eighth.settings, edited, regularSessionId);
+  if (!regular) throw Error("Expected a regular session");
+  const removed = removeDaySession(eighth.settings, edited, today, [], {
+    id: regularSessionId,
+    plan: regular,
+  });
+  if ("error" in removed) throw Error(removed.error);
+  const settings = removed.settings;
+  const before = [full, edited].map((date) =>
+    scheduledSessions(settings, date),
+  );
+
+  const check = reviewPlan(settings, storePlan(proposal, ids), today);
+  if (!check.ok) throw new Error(JSON.stringify(check.errors));
+  expect(check.settings.dayPlans?.[full]).toEqual(settings.dayPlans?.[full]);
+  expect(check.settings.dayPlans?.[edited]).toEqual({
+    type: "rest",
+    routine: null,
+  });
+  expect(
+    [full, edited].map((date) => scheduledSessions(check.settings, date)),
+  ).toEqual(before);
 });
