@@ -1655,6 +1655,7 @@ async function readProjectProductionDomains(projectId, vercel) {
       "The project's production domains could not be read, so the pull requests this release adds cannot be checked.",
     );
   const names = new Set();
+  const cursors = new Set();
   let until = null;
   for (let page = 0; page < DOMAIN_PAGE_LIMIT; page++) {
     const query = new URLSearchParams({ limit: "100" });
@@ -1671,9 +1672,11 @@ async function readProjectProductionDomains(projectId, vercel) {
       if (!domain.gitBranch && !domain.customEnvironmentId)
         names.add(domain.name);
     }
-    const next = reply.pagination?.next ?? null;
+    // Only an explicit null cursor ends the list.
+    const next = reply.pagination?.next;
     if (next === null) return [...names].sort();
-    if (!Number.isSafeInteger(next) || next === until) unreadable();
+    if (!Number.isSafeInteger(next) || cursors.has(next)) unreadable();
+    cursors.add(next);
     until = next;
   }
   return unreadable();

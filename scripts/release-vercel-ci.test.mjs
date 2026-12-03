@@ -3067,6 +3067,21 @@ test("the range covers every production domain of the Vercel project", async () 
       /production domains could not be read/,
     ],
     [{ pagination: { next: null } }, /production domains could not be read/],
+    // A full page without pagination metadata doesn't end the list.
+    [
+      {
+        domains: Array.from({ length: 100 }, (_, index) =>
+          index === 0
+            ? { name: "fitness.bent.build" }
+            : { name: `alias-${index}.example.bent.build` },
+        ),
+      },
+      /production domains could not be read/,
+    ],
+    [
+      { domains: [{ name: "fitness.bent.build" }], pagination: {} },
+      /production domains could not be read/,
+    ],
   ]) {
     const refused = mockReleaseHarness();
     await assert.rejects(
@@ -3105,6 +3120,29 @@ test("the range covers every production domain of the Vercel project", async () 
     },
   );
   assert.deepEqual(endless.posts, []);
+
+  // A cursor that returns to an earlier page stops the release at once.
+  const cycling = mockReleaseHarness();
+  const cycle = [1700, 1800, 1700];
+  let domainReads = 0;
+  await assert.rejects(
+    releaseVercelInCi(options, {
+      ...cycling,
+      vercel: async (path, method, body) =>
+        path.startsWith(domainsPath)
+          ? {
+              domains: [{ name: "fitness.bent.build" }],
+              pagination: { next: cycle[domainReads++ % cycle.length] },
+            }
+          : cycling.vercel(path, method, body),
+    }),
+    {
+      code: "REVIEW_CHECK_FAILED",
+      message: /production domains could not be read/,
+    },
+  );
+  assert.equal(domainReads, 3);
+  assert.deepEqual(cycling.posts, []);
 
   // A production domain added while the candidate builds stops promotion.
   const added = mockReleaseHarness();
