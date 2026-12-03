@@ -33,48 +33,33 @@ export type AgentAccess = {
 };
 /**
  * The scopes and stable identity of one authenticated MCP connection.
- * `connectionId` names whose receipts, undo batches and write-only entries
- * the connection uses. `otherConnectionIds` are the earlier and sibling
- * identities of the same OAuth application, whose receipts a retry must
- * not repeat.
+ * `connectionId` names whose undo batches and write-only entries the
+ * connection uses, and receipts record it. `requestScope` is where its
+ * request IDs are kept, by default the connection itself.
  */
 export type AgentConnection = AgentAccess & {
   connectionId: string;
-  otherConnectionIds?: string[];
+  requestScope?: string;
 };
 
 /** The access a connection ID names, in this order. */
 const accessNames = ["read", "write", "targets", "plan"] as const;
-const accessTag = (access: AgentAccess) =>
-  accessNames.filter((name) => access[name]).join("+");
 /**
  * The connection an OAuth token belongs to: its OAuth application and the
  * access its scopes grant. Clerk gives no grant ID that stays the same
  * across token refreshes, so the grants one application holds for an
  * account with the same access are one connection, and a grant with other
- * access is another. `otherConnectionIds` lists the application's other
- * access sets and the ID earlier releases gave every grant of the
- * application.
+ * access is another. The client ID and access are encoded as a tuple
+ * under a prefix earlier releases never used, so no client ID can name
+ * another connection. Request IDs stay with the application, as earlier
+ * releases kept them, so a request one grant saved is never repeated by
+ * another grant or by an earlier release.
  */
 export function oauthConnection(clientId: string, access: AgentAccess) {
-  const application = `oauth_token:${clientId}`;
-  const connectionId = `${application}:${accessTag(access)}`;
-  // Every non-empty set of access names, in accessNames order.
-  const tags = accessNames
-    .reduce<string[][]>(
-      (sets, name) => [...sets, ...sets.map((set) => [...set, name])],
-      [[]],
-    )
-    .filter((set) => set.length > 0)
-    .map((set) => set.join("+"));
+  const granted = accessNames.filter((name) => access[name]);
   return {
-    connectionId,
-    otherConnectionIds: [
-      application,
-      ...tags
-        .map((tag) => `${application}:${tag}`)
-        .filter((id) => id !== connectionId),
-    ],
+    connectionId: `oauth_access:${JSON.stringify([clientId, granted])}`,
+    requestScope: `oauth_token:${clientId}`,
   };
 }
 

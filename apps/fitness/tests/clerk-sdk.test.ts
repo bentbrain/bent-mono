@@ -364,13 +364,9 @@ test("names an OAuth connection by its application and the access it was granted
     write: true,
     targets: false,
     plan: false,
-    connectionId: `oauth_token:${iosClient}:write`,
+    connectionId: `oauth_access:${JSON.stringify([iosClient, ["write"]])}`,
+    requestScope: `oauth_token:${iosClient}`,
   });
-  expect(access.otherConnectionIds).toContain(`oauth_token:${iosClient}`);
-  expect(access.otherConnectionIds).toContain(
-    `oauth_token:${iosClient}:read+write`,
-  );
-  expect(access.otherConnectionIds).not.toContain(access.connectionId);
 });
 
 test("calls a create rejected only on Clerk's own validation errors", () => {

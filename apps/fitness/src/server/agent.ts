@@ -1042,18 +1042,28 @@ async function once(
         owner,
         {
           id: receiptId(
-            JSON.stringify(["fitness-agent", access.connectionId, requestId]),
+            JSON.stringify([
+              "fitness-agent",
+              access.requestScope ?? access.connectionId,
+              requestId,
+            ]),
           ),
-          fingerprint: fingerprint({ ...payload, read: access.read }),
+          // The connection is part of the change, so a retry from another
+          // grant of the same application, or from an earlier release,
+          // fails instead of repeating or returning it.
+          fingerprint: fingerprint({
+            ...payload,
+            read: access.read,
+            connection: access.connectionId,
+          }),
+          // Receipts saved before they recorded the connection.
+          earlierFingerprint: fingerprint({ ...payload, read: access.read }),
           legacy: {
             id: receiptId(`fitness-agent:${requestId}`),
             fingerprints: legacyTools.map((name) =>
               fingerprint({ tool: name, input }),
             ),
           },
-          others: (access.otherConnectionIds ?? []).map((other) =>
-            receiptId(JSON.stringify(["fitness-agent", other, requestId])),
-          ),
         },
         async (change) => {
           const { undoEntries, ...result } = await work(change);

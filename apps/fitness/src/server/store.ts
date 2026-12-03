@@ -570,13 +570,9 @@ export async function changeOnce(
   receipt: {
     id: string;
     fingerprint: string;
+    /** A fingerprint the same change had before `fingerprint`'s form. */
+    earlierFingerprint?: string;
     legacy?: { id: string; fingerprints: string[] };
-    /**
-     * Receipts of the same request ID under the assistant's other
-     * connections: its OAuth application with other access, or as earlier
-     * releases named it. Any of them refuses the request.
-     */
-    others?: string[];
   },
   work: (change: AccountChange) => Promise<object>,
   agent?: AgentWriter,
@@ -587,20 +583,14 @@ export async function changeOnce(
     const [previous] =
       await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
     if (previous) {
-      if (previous.fingerprint !== receipt.fingerprint)
+      if (
+        previous.fingerprint !== receipt.fingerprint &&
+        previous.fingerprint !== receipt.earlierFingerprint
+      )
         throw new StoreRuleError(
           "This request ID was already used for a different change. Use a new request ID.",
         );
       return storedResult.parse(previous.result);
-    }
-    if (receipt.others?.length) {
-      const [used] = await sql`
-        SELECT 1 FROM ${t.operations}
-        WHERE owner_id=${owner} AND id = ANY(${receipt.others}::uuid[])`;
-      if (used)
-        throw new StoreRuleError(
-          "This assistant already used this request ID with other access or before a Fitness update. Check the entry in Fitness, then send any change with a new request ID.",
-        );
     }
     if (receipt.legacy) {
       // Older receipts have no connection. An exact retry must not repeat

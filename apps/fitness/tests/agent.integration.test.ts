@@ -2246,20 +2246,24 @@ test("an OAuth connection is its application with the access it was granted", ()
   const writeOnly = { read: false, write: true, targets: false, plan: false };
   const both = oauthConnection("client_identity", full);
   const writer = oauthConnection("client_identity", writeOnly);
-  expect(both.connectionId).toBe(
-    "oauth_token:client_identity:read+write+targets",
+  expect(both).toEqual({
+    connectionId: 'oauth_access:["client_identity",["read","write","targets"]]',
+    requestScope: "oauth_token:client_identity",
+  });
+  expect(writer.connectionId).toBe(
+    'oauth_access:["client_identity",["write"]]',
   );
-  expect(writer.connectionId).toBe("oauth_token:client_identity:write");
+  expect(writer.requestScope).toBe(both.requestScope);
   expect(oauthConnection("client_identity", writeOnly)).toEqual(writer);
-  // Every other access set of the application, and its earlier ID.
-  expect(writer.otherConnectionIds).toHaveLength(15);
-  expect(new Set(writer.otherConnectionIds).size).toBe(15);
-  expect(writer.otherConnectionIds).toContain("oauth_token:client_identity");
-  expect(writer.otherConnectionIds).toContain(both.connectionId);
-  expect(writer.otherConnectionIds).not.toContain(writer.connectionId);
-  expect(
-    oauthConnection("client_other", writeOnly).otherConnectionIds,
-  ).not.toContain("oauth_token:client_identity");
+  // No client ID names another client's connection, or one an earlier
+  // release named oauth_token:<client ID>.
+  const url = "https://client.example/metadata";
+  expect(oauthConnection(url, writeOnly).connectionId).not.toBe(
+    oauthConnection(`${url}:write`, writeOnly).connectionId,
+  );
+  expect(oauthConnection(url, writeOnly).connectionId).not.toMatch(
+    /^oauth_token:/,
+  );
 });
 
 test.skipIf(!configured)(
@@ -2327,24 +2331,45 @@ test.skipIf(!configured)(
     const repeated = meals("Grant dinner");
     await readWrite.call("fitness_add_meals", repeated, receipt);
     expect(await writer.failure("fitness_add_meals", repeated)).toContain(
-      "already used this request ID",
+      "already used for a different change",
     );
-    // So is one stored under the ID earlier releases gave the application.
+    expect(await loadRecords(identityOwner)).toHaveLength(before + 1);
+    // Its receipt stays where earlier releases look for the application's
+    // request IDs, and records the connection, so an earlier release
+    // refuses the retry too rather than saving the meal again.
+    const [saved] = await database()`
+      SELECT fingerprint FROM fitness_operations
+      WHERE owner_id=${identityOwner}
+        AND id=${connectionReceipt("oauth_token:client_identity", repeated.requestId)}`;
+    expect(saved?.fingerprint).toEqual(expect.any(String));
+    // A receipt an earlier release saved for the application still
+    // answers an exact retry.
     const earlier = key();
+    const earlierInput = meals("Grant snack");
+    const earlierResult = { date, added: [] };
     await changeOnce(
       identityOwner,
       {
         id: connectionReceipt("oauth_token:client_identity", earlier),
-        fingerprint: "earlier",
+        fingerprint: createHash("sha256")
+          .update(
+            JSON.stringify({
+              tool: "add_meals",
+              input: { date, meals: earlierInput.meals },
+              read: true,
+            }),
+          )
+          .digest("hex"),
       },
-      async () => ({ full: {}, receipt: {} }),
+      async () => ({ full: earlierResult, receipt: earlierResult }),
     );
     expect(
-      await readWrite.failure("fitness_add_meals", {
-        ...meals("Grant snack"),
-        requestId: earlier,
-      }),
-    ).toContain("already used this request ID");
+      await readWrite.call(
+        "fitness_add_meals",
+        { date, meals: earlierInput.meals, requestId: earlier },
+        anything,
+      ),
+    ).toEqual(earlierResult);
     expect(await loadRecords(identityOwner)).toHaveLength(before + 1);
     const stored = await loadRecords(identityOwner);
     expect(stored.find(({ id }) => id === sharedMeal.id)?.data).toMatchObject({
