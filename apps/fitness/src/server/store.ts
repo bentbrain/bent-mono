@@ -440,18 +440,21 @@ function accountChange(
     },
     async save(input) {
       const request = mutationSchema.parse(input);
-      if (
-        agent &&
-        !agent.read &&
-        request.revision > 0 &&
-        request.id !== settingsId
-      ) {
+      // A connection owns an entry while it made the latest change to it.
+      // The mark names the connection and the revision it saved, so any
+      // other change, including one from an older deployment that kept the
+      // mark, ends it. A write-only connection then can't replace a value
+      // the person corrected elsewhere. Marks without a revision, from
+      // before this rule, grant nothing.
+      let owned = false;
+      if (agent && request.revision > 0 && request.id !== settingsId) {
         const { records } = await tablesIn(sql);
-        const [owned] = await sql`
+        const [row] = await sql`
           SELECT 1 FROM ${records}
-          WHERE owner_id=${owner} AND id=${request.id}
-            AND deleted=false AND mcp_connection=${agent.connectionId}`;
-        if (!owned)
+          WHERE owner_id=${owner} AND id=${request.id} AND deleted=false
+            AND mcp_connection=${agent.connectionId}::text || ':' || revision::text`;
+        owned = Boolean(row);
+        if (!owned && !agent.read)
           throw new ConnectionEntryDenied(
             request.data === null
               ? connectionRemovalUnavailable
@@ -463,16 +466,21 @@ function accountChange(
         throw new BatchConflict(outcome.current);
       if (
         agent &&
-        request.revision === 0 &&
+        (request.revision === 0 || owned) &&
         outcome.record &&
         request.id !== settingsId
       ) {
         const { records } = await tablesIn(sql);
-        await sql`UPDATE ${records} SET mcp_connection=${agent.connectionId} WHERE owner_id=${owner} AND id=${request.id}`;
+        await sql`UPDATE ${records} SET mcp_connection=${connectionMark(agent.connectionId, outcome.record.revision)}
+          WHERE owner_id=${owner} AND id=${request.id} AND revision=${outcome.record.revision}`;
       }
       return outcome.record;
     },
   };
+}
+/** Marks an entry as last changed by a connection at a revision. */
+function connectionMark(connectionId: string, revision: number) {
+  return `${connectionId}:${revision}`;
 }
 const linkRow = z.object({
   sample: z.string(),
@@ -1514,7 +1522,7 @@ async function saveWithin(
   const nextRevision = revision + 1;
   const data = request.data;
   const [saved] =
-    await sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${request.id},${nextRevision},${sql.json(data)},${data === null}) ON CONFLICT(owner_id,id) DO UPDATE SET revision=EXCLUDED.revision,data=EXCLUDED.data,deleted=EXCLUDED.deleted,updated_at=now() RETURNING id,revision,data,updated_at`;
+    await sql`INSERT INTO ${t.records}(owner_id,id,revision,data,deleted) VALUES(${owner},${request.id},${nextRevision},${sql.json(data)},${data === null}) ON CONFLICT(owner_id,id) DO UPDATE SET revision=EXCLUDED.revision,data=EXCLUDED.data,deleted=EXCLUDED.deleted,mcp_connection=NULL,updated_at=now() RETURNING id,revision,data,updated_at`;
   const result: SaveResult = {
     status: "saved",
     record: data ? entry(saved) : null,
