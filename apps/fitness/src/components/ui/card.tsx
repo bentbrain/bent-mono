@@ -93,7 +93,7 @@ export function CardContent({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
-      className={cn("grid gap-3", className)}
+      className={cn("grid grid-cols-1 gap-3", className)}
       {...props}
     />
   );

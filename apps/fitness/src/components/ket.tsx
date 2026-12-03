@@ -70,7 +70,11 @@ export function Ket({
   const appearance = set ?? shown;
   const img = (
     <img
-      className={cn("ket inline-block flex-none align-middle", className)}
+      data-slot={motion ? "ket-image" : "ket"}
+      className={cn(
+        "ket inline-block flex-none align-middle",
+        !motion && className,
+      )}
       data-ket={expression}
       src={assets[set ?? "light"][expression]}
       width={size}
@@ -96,6 +100,7 @@ export function Ket({
       size={size}
       continuous={continuous}
       appearance={appearance}
+      className={className}
     >
       {image}
     </LiveKet>
@@ -109,12 +114,14 @@ function LiveKet({
   size,
   continuous,
   appearance,
+  className,
   children,
 }: {
   expression: KetExpression;
   size: KetSize;
   continuous: boolean;
   appearance: KetAppearance;
+  className?: string;
   children: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -207,14 +214,17 @@ function LiveKet({
 
   return (
     <span
+      data-slot="ket"
       className={cn(
         "ket-live relative inline-flex flex-none [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:size-full [&>canvas]:touch-pan-y",
         sizes[size],
+        className,
       )}
     >
       <span hidden={ready}>{children}</span>
       <canvas
         ref={canvas}
+        data-slot="ket-animation"
         width={size * 2}
         height={size * 2}
         data-ket-live={expression}
