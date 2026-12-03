@@ -39,7 +39,11 @@ const { contractGuardState, guardedTables } =
   await import("../src/server/tables");
 const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
-const { forgetContractForTests, storeContractForTests } =
+const {
+  forgetContractForTests,
+  rewriteContractForTests,
+  storeContractForTests,
+} =
   await import("./stored-contract");
 const { github, run, sha } = await import("./raise-fakes");
 // Fitness from before records contract 5, as main had it: its own store,
@@ -1403,6 +1407,211 @@ test.skipIf(!configured)(
   },
 );
 
+/** Thrown to roll a test's transaction back once its checks have run. */
+const rolledBack = "rolled back";
+const rollBack = () => Object.assign(new Error(rolledBack), { code: rolledBack });
+
+test.skipIf(!configured)(
+  "the placeholders leave the records, receipts and proposals tables' columns free to change",
+  async () => {
+    const sql = database();
+    for (const statement of [
+      "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+      "ALTER TABLE fitness_records RENAME COLUMN updated_at TO changed_at",
+      "ALTER TABLE fitness_operations ALTER COLUMN fingerprint TYPE varchar(100)",
+      "ALTER TABLE fitness_plan_proposals ALTER COLUMN plan_details TYPE json",
+      "ALTER TABLE fitness_plan_proposals DROP COLUMN custom_exercise_movements",
+    ])
+      expect(
+        await outcome(
+          sql.begin(async (tx) => {
+            await tx`SELECT fitness_reserve_renamed(7)`;
+            await tx.unsafe(statement);
+            // A raise reserves its target's names after such a change.
+            await tx`SELECT fitness_reserve_renamed(8)`;
+            await applySchema(tx);
+            throw rollBack();
+          }),
+        ),
+      ).toBe(rolledBack);
+  },
+);
+
+test.skipIf(!configured)(
+  "schema.sql replaces placeholders that took the current tables' columns once, and they still refuse earlier code",
+  async () => {
+    const sql = database();
+    const columns = async (tx: postgres.TransactionSql, view: string) =>
+      (
+        await tx`SELECT column_name FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = ${view}
+          ORDER BY ordinal_position`
+      ).map((row) => String(row.column_name));
+    const refuser = async (tx: postgres.TransactionSql, view: string) => {
+      const [row] = await tx`
+        SELECT p.oid::int AS oid, p.prorettype::regtype::text AS returns
+        FROM pg_proc p
+        WHERE p.oid = to_regprocedure(${view + "_refuse()"})`;
+      return row;
+    };
+    expect(
+      await outcome(
+        sql.begin(async (tx) => {
+          // The placeholders as main created them before this release.
+          for (const base of [
+            "fitness_records",
+            "fitness_operations",
+            "fitness_plan_proposals",
+          ])
+            await tx.unsafe(`
+              DROP VIEW ${base}_c5;
+              DROP FUNCTION ${base}_c5_refuse();
+              CREATE FUNCTION ${base}_c5_refuse() RETURNS SETOF ${base} LANGUAGE plpgsql
+                AS $read$ BEGIN RAISE EXCEPTION 'Earlier placeholder' USING ERRCODE = 'FC001'; END $read$;
+              CREATE VIEW ${base}_c5 AS SELECT * FROM ${base}_c5_refuse();
+              CREATE TRIGGER fitness_refuse_renamed INSTEAD OF INSERT OR UPDATE OR DELETE ON ${base}_c5
+                FOR EACH ROW EXECUTE FUNCTION fitness_refuse_renamed();`);
+          expect(
+            await outcome(
+              tx.savepoint((inner) =>
+                inner.unsafe(
+                  "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+                ),
+              ),
+            ),
+          ).toBe("2BP01");
+          await applySchema(tx);
+          const replaced = await refuser(tx, "fitness_records_c5");
+          expect(replaced?.returns).toBe("record");
+          expect(await columns(tx, "fitness_records_c5")).toEqual([
+            "owner_id",
+            "id",
+            "revision",
+            "data",
+            "mcp_connection",
+            "deleted",
+            "updated_at",
+          ]);
+          expect(await columns(tx, "fitness_operations_c5")).toEqual([
+            "owner_id",
+            "id",
+            "fingerprint",
+            "result",
+            "created_at",
+          ]);
+          expect(await columns(tx, "fitness_plan_proposals_c5")).toEqual([
+            "owner_id",
+            "id",
+            "status",
+            "plan",
+            "plan_details",
+            "custom_exercise_movements",
+            "created_at",
+            "decided_at",
+          ]);
+          // Applying it again keeps the replacements.
+          await applySchema(tx);
+          expect((await refuser(tx, "fitness_records_c5"))?.oid).toBe(
+            replaced?.oid,
+          );
+          for (const statement of [
+            "SELECT * FROM fitness_records_c5",
+            "SELECT owner_id, data FROM fitness_records_c5",
+            `INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('x',gen_random_uuid(),1,'{}')`,
+            "UPDATE fitness_operations_c5 SET result = '{}'",
+            "DELETE FROM fitness_plan_proposals_c5",
+          ])
+            expect(
+              await outcome(tx.savepoint((inner) => inner.unsafe(statement))),
+            ).toBe(contractGuardState);
+          expect(
+            await outcome(
+              tx.savepoint((inner) =>
+                inner.unsafe(
+                  "ALTER TABLE fitness_records DROP COLUMN mcp_connection",
+                ),
+              ),
+            ),
+          ).toBe("done");
+          throw rollBack();
+        }),
+      ),
+    ).toBe(rolledBack);
+  },
+);
+
+test.skipIf(!configured)(
+  "the stored contract only rises and the database's identity never changes, whatever UPDATE grants the role holds",
+  async () => {
+    const runtime = await roleWith(runtimeGrants);
+    const stored = async () => {
+      const [row] =
+        await database()`SELECT contract, database_id FROM fitness_records_contract WHERE singleton`;
+      return row;
+    };
+    try {
+      const before = await stored();
+      for (const sql of [database(), runtime.sql]) {
+        expect(
+          await outcome(
+            sql`UPDATE fitness_records_contract SET contract = 3 WHERE singleton`,
+          ),
+        ).toBe("FC003");
+        expect(
+          await outcome(
+            sql`UPDATE fitness_records_contract SET database_id = gen_random_uuid() WHERE singleton`,
+          ),
+        ).toBe("FC003");
+        expect(
+          await outcome(
+            sql`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 1)
+              ON CONFLICT (singleton) DO UPDATE SET contract = EXCLUDED.contract`,
+          ),
+        ).not.toBe("done");
+      }
+      expect(await stored()).toEqual(before);
+      // Changes that keep both still go through, as a raise's do.
+      expect(
+        await outcome(
+          database()`UPDATE fitness_records_contract SET raise_nonce = gen_random_uuid(), contract = contract + 1 WHERE singleton`,
+        ),
+      ).toBe("done");
+      expect(await stored()).toEqual({ ...before, contract: 5 });
+    } finally {
+      await runtime.end();
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "every function schema.sql defines searches pg_catalog first",
+  async () => {
+    expect(
+      await outcome(
+        database().begin(async (tx) => {
+          // Earlier schema.sql files that other tests apply set other paths.
+          await applySchema(tx);
+          await tx`SELECT fitness_reserve_renamed(6)`;
+          const rows = await tx`
+            SELECT p.proname AS name, p.proconfig AS config
+            FROM pg_proc p
+            WHERE p.pronamespace = current_schema()::regnamespace
+              AND p.proname LIKE 'fitness%'
+              AND p.proname <> 'fitness_contract_floor'
+            ORDER BY p.proname`;
+          expect(rows.length).toBeGreaterThan(8);
+          for (const row of rows)
+            expect({ name: row.name, config: row.config }).toEqual({
+              name: row.name,
+              config: ["search_path=pg_catalog, pg_temp"],
+            });
+          throw rollBack();
+        }),
+      ),
+    ).toBe(rolledBack);
+  },
+);
+
 test.skipIf(!configured)(
   "without the stored contract's row every write is refused, and the migration stops instead of starting again at 4",
   async () => {
@@ -1705,7 +1914,11 @@ test.skipIf(!configured)(
     });
     try {
       await applySchema(original);
-      await original`UPDATE fitness_records_contract SET database_id=${await databaseId()}`;
+      const identity = await databaseId();
+      await rewriteContractForTests(
+        original,
+        (tx) => tx`UPDATE fitness_records_contract SET database_id=${identity}`,
+      );
       const production = async () => {
         setDatabaseForTests(original);
         try {
@@ -2231,8 +2444,13 @@ test.skipIf(!configured)(
     try {
       // A copy of the stored contract, identity included, in another schema
       // that production is configured to read.
-      await admin.unsafe(
-        `UPDATE ${shadow}.fitness_records_contract SET database_id = (SELECT database_id FROM ${suiteSchema()}.fitness_records_contract)`,
+      await rewriteContractForTests(
+        admin,
+        (tx) =>
+          tx.unsafe(
+            `UPDATE ${shadow}.fitness_records_contract SET database_id = (SELECT database_id FROM ${suiteSchema()}.fitness_records_contract)`,
+          ),
+        `${shadow}.fitness_records_contract`,
       );
       const production = async () => {
         setDatabaseForTests(isolated.pool(), shadow);
@@ -2352,7 +2570,8 @@ test.skipIf(!configured)(
         ]),
       );
       expect(await objectsIn(suiteSchema())).toEqual(suiteBefore);
-      // The deletion trigger's function keeps that search_path.
+      // The deletion trigger's function searches pg_catalog first, whatever
+      // the migration's search_path.
       const [config] = await admin`
         SELECT p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = ${fresh} AND p.proname = 'fitness_prevent_deleted_account_insert'`;
@@ -2361,9 +2580,7 @@ test.skipIf(!configured)(
         `SELECT contract FROM ${fresh}.fitness_records_contract`,
       );
       expect(fresh4?.contract).toBe(4);
-      expect(config?.proconfig).toEqual([
-        `search_path=${fresh}, pg_catalog, pg_temp`,
-      ]);
+      expect(config?.proconfig).toEqual(["search_path=pg_catalog, pg_temp"]);
       const refused = await migrate(missing);
       expect(refused.code).not.toBe(0);
       expect(refused.err).toContain(

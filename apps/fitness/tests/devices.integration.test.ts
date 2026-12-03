@@ -44,6 +44,7 @@ const { completedActivity, defaultSettings, regularSessionId, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { dayInfo, recordedText } = await import("@bent/fitness-contracts/week");
 const { raiseStored } = await import("../scripts/contract-raise");
+const { storeContractForTests } = await import("./stored-contract");
 
 const owner = syntheticOwner.id;
 const timezone = "Australia/Brisbane";
@@ -3434,7 +3435,7 @@ describe("device import", () => {
         });
         expect((await post("ak_contract", body(4))).status).toBe(503);
       } finally {
-        await sql`INSERT INTO fitness_records_contract(singleton, contract) VALUES (true, 4) ON CONFLICT (singleton) DO UPDATE SET contract = 4`;
+        await storeContractForTests(4);
       }
       expect(await loadRecords(owner)).toHaveLength(before);
     },
