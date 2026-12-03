@@ -1012,6 +1012,44 @@ test("proposalRunSchedule counts Easy runs without set steps and marks one-off e
   // The Easy runs have no length, so the week shows no partial total.
   expect(week?.totalSeconds).toBeUndefined();
   expect(week?.totalDistanceMetres).toBeUndefined();
+  // Additional runs the plan already has on a date count too, and an Easy
+  // one leaves the total unknown.
+  const extras = settingsSchema.parse({
+    ...current,
+    extraSessions: {
+      "2026-12-02": [
+        {
+          id: "00000000-0000-4000-8000-0000000000e1",
+          type: "run",
+          run: easyTime,
+        },
+        { id: "00000000-0000-4000-8000-0000000000e2", type: "run" },
+      ],
+    },
+  });
+  const extrasChecked = reviewPlan(extras, plan, monday);
+  if (!extrasChecked.ok) throw new Error(JSON.stringify(extrasChecked.errors));
+  const extrasWeek = proposalRunSchedule(
+    extras,
+    plan,
+    monday,
+    extrasChecked.settings,
+  ).weeks[0];
+  expect(
+    extrasWeek?.runs.map(({ date, source, oneOff }) => [date, source, oneOff]),
+  ).toEqual([
+    ["2026-12-02", "existing", true],
+    ["2026-12-04", "existing", true],
+    ["2026-12-05", "dated", undefined],
+  ]);
+  expect(
+    extrasWeek?.openRuns.map(({ date, oneOff }) => [date, oneOff]),
+  ).toEqual([
+    ["2026-12-01", false],
+    ["2026-12-02", true],
+    ["2026-12-03", false],
+  ]);
+  expect(extrasWeek?.totalSeconds).toBeUndefined();
   // Easy runs before today stay out, like other runs.
   const later = proposalRunSchedule(
     current,

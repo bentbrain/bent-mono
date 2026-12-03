@@ -1064,10 +1064,12 @@ export function proposalRunSchedule(
   );
   const datedEntries = Object.entries(plan.datedRuns ?? {});
   const addedRuns = new Map<string, ProposalWeekRun[]>();
+  const proposedIds = new Set<string>();
   for (const { date, session, alongsideLabels } of proposalAdditions(
     preview,
     plan,
   )) {
+    proposedIds.add(session.id);
     const weekday = runWeekday(date);
     if (!weekday || session.type !== "run") continue;
     const runs = addedRuns.get(date) ?? [];
@@ -1200,8 +1202,34 @@ export function proposalRunSchedule(
       };
     });
 
+    // Additional runs the current plan already has on a date stay in it.
+    const savedExtras = (date: string) =>
+      date < today
+        ? []
+        : (preview.extraSessions?.[date] ?? []).flatMap((session) =>
+            session.type === "run" && !proposedIds.has(session.id)
+              ? [session]
+              : [],
+          );
     const runs: ProposalWeekRun[] = days.flatMap((day, index) => {
-      const additions = addedRuns.get(day.date) ?? [];
+      const additions = [
+        ...(addedRuns.get(day.date) ?? []),
+        ...savedExtras(day.date).flatMap((session) =>
+          session.run
+            ? [
+                {
+                  key: `e:${day.date}:${session.id}`,
+                  date: day.date,
+                  weekday: day.weekday,
+                  run: session.run,
+                  source: "existing" as const,
+                  timeline: runTimeline(session.run),
+                  oneOff: true,
+                },
+              ]
+            : [],
+        ),
+      ];
       if (
         !day.run ||
         !day.runSource ||
@@ -1243,8 +1271,8 @@ export function proposalRunSchedule(
       ];
     });
 
-    const openRuns: ProposalOpenRun[] = days.flatMap((day) =>
-      day.type === "run" && !day.run && day.date >= today
+    const openRuns: ProposalOpenRun[] = days.flatMap((day) => [
+      ...(day.type === "run" && !day.run && day.date >= today
         ? [
             {
               key: `o:${day.date}`,
@@ -1254,8 +1282,21 @@ export function proposalRunSchedule(
               oneOff: Boolean(preview.dayPlans?.[day.date]),
             },
           ]
-        : [],
-    );
+        : []),
+      ...savedExtras(day.date).flatMap((session) =>
+        session.run
+          ? []
+          : [
+              {
+                key: `o:${day.date}:${session.id}`,
+                date: day.date,
+                weekday: day.weekday,
+                title: "Easy run",
+                oneOff: true,
+              },
+            ],
+      ),
+    ]);
     // A run without a set length leaves the week's total unknown.
     const allHaveDistance =
       runs.length > 0 &&

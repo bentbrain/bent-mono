@@ -446,8 +446,7 @@ function ResumePanel({ record }: { record: RecordEntry }) {
 
 /**
  * Results recorded on the day that no session card shows, such as an Apple
- * Health run on a strength day. View results opens the one result, or the
- * day when there are several.
+ * Health run on a strength day. View results opens the first of them.
  */
 function RecordedPanel({
   day,
@@ -469,9 +468,8 @@ function RecordedPanel({
             <Link
               to="/history"
               search={dateSearch(day, today)}
-              hash={
-                resultIds.length === 1 ? `result-${resultIds[0]}` : undefined
-              }
+              hash={resultIds[0] ? `result-${resultIds[0]}` : undefined}
+              aria-label={`View results: ${text}`}
             />
           }
         >
@@ -521,6 +519,8 @@ function DayPanel({
           to="/history"
           search={dateSearch(day, today)}
           hash={info.resultId ? `result-${info.resultId}` : undefined}
+          // Apart from the day's other results link, which names its results.
+          aria-label={`View results for ${info.name}`}
         />
       }
     >

@@ -301,6 +301,44 @@ function PlainRunRow({
   );
 }
 
+/**
+ * A week's runs, with and without set steps, in date order. The bars and the
+ * rows both read this order.
+ */
+function weekRunEntries(week: ProposalWeekBlock) {
+  return [...week.runs, ...week.openRuns].sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
+}
+
+/** One of a week's runs: its steps, or a plain row when it has none. */
+function WeekRunRow({
+  item,
+}: {
+  item: ReturnType<typeof weekRunEntries>[number];
+}) {
+  return "run" in item ? (
+    <ProposalRunRow
+      when={formatDate(item.date)}
+      whenTone={item.source}
+      run={item.run}
+      timeline={item.timeline}
+      note={proposedRunNote(item)}
+    />
+  ) : (
+    <PlainRunRow
+      when={formatDate(item.date)}
+      tone={item.oneOff ? "existing" : "weekly"}
+      title={item.title}
+      note={
+        item.oneOff
+          ? "Planned for this date · no set length"
+          : `Repeating every ${item.weekday} · no set length`
+      }
+    />
+  );
+}
+
 function WeeklyRunsList({
   items,
   hasDatedBlock,
@@ -507,20 +545,13 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
   }
 
   if (schedule.mode === "dated-compact") {
-    const runs = schedule.weeks.flatMap((week) => week.runs);
+    const runs = schedule.weeks.flatMap(weekRunEntries);
     return (
       <Section data-slot="proposal-runs">
         <PhaseHead title="Scheduled runs">{legend}</PhaseHead>
         <RunsCard>
           {runs.map((item) => (
-            <ProposalRunRow
-              key={item.key}
-              when={formatDate(item.date)}
-              whenTone={item.source}
-              run={item.run}
-              timeline={item.timeline}
-              note={proposedRunNote(item)}
-            />
+            <WeekRunRow key={item.key} item={item} />
           ))}
         </RunsCard>
       </Section>
@@ -632,7 +663,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       className="flex h-7.5 items-end justify-center gap-0.75"
                       aria-hidden="true"
                     >
-                      {[...week.runs, ...week.openRuns].map((item) => {
+                      {weekRunEntries(week).map((item) => {
                         // Every bar uses the schedule's one measure; a run
                         // with no set length gets a short neutral bar.
                         if (!("run" in item))
@@ -710,32 +741,9 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                       {formatShortDate(week.sunday)} · {formatWeekTotal(week)}
                     </span>
                   </div>
-                  {[...week.runs, ...week.openRuns]
-                    .sort((a, b) => a.date.localeCompare(b.date))
-                    .map((item) =>
-                      "run" in item ? (
-                        <ProposalRunRow
-                          key={item.key}
-                          when={formatDate(item.date)}
-                          whenTone={item.source}
-                          run={item.run}
-                          timeline={item.timeline}
-                          note={proposedRunNote(item)}
-                        />
-                      ) : (
-                        <PlainRunRow
-                          key={item.key}
-                          when={formatDate(item.date)}
-                          tone={item.oneOff ? "existing" : "weekly"}
-                          title={item.title}
-                          note={
-                            item.oneOff
-                              ? "Planned for this date · no set length"
-                              : `Repeating every ${item.weekday} · no set length`
-                          }
-                        />
-                      ),
-                    )}
+                  {weekRunEntries(week).map((item) => (
+                    <WeekRunRow key={item.key} item={item} />
+                  ))}
                 </RunsCard>
               </Fragment>
             ))}

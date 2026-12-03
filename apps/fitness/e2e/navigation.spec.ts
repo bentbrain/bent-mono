@@ -1060,7 +1060,9 @@ test("history corrects, removes and restores workouts without changing the origi
   await page
     .getByRole("link", { name: "Mon 5 Jan 2026: Strength A, Done" })
     .click();
-  await page.getByRole("link", { name: "View results", exact: true }).click();
+  await page
+    .getByRole("link", { name: "View results for Strength A", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/history\?date=2026-01-05/);
   // Runs can be edited and removed.
   await page.goto("/run?date=2026-01-06");
