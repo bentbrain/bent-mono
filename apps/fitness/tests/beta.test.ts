@@ -66,3 +66,22 @@ test("exposes the configured TestFlight invitation after eligible sign-in only",
     expect(closed.headers.get("location")).toBeNull();
   }
 });
+
+test("an outage while checking the account answers 503, not ineligible", async () => {
+  process.env.FITNESS_PUBLIC_SIGNUP = "enabled";
+  process.env.FITNESS_TESTFLIGHT_URL = appleInvite;
+  fake.browserUser = newcomer;
+  // The unit database is unreachable, so the deletion check fails.
+  const unreachable = await joinBeta();
+  expect(unreachable.status).toBe(503);
+  expect(unreachable.headers.get("location")).toBeNull();
+  fake.usersDown = true;
+  const clerkDown = await joinBeta();
+  expect(clerkDown.status).toBe(503);
+  expect(clerkDown.headers.get("location")).toBeNull();
+  fake.usersDown = false;
+  delete process.env.DATABASE_URL;
+  const unconfigured = await joinBeta();
+  expect(unconfigured.status).toBe(503);
+  expect(unconfigured.headers.get("retry-after")).toBe("30");
+});

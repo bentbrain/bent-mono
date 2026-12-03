@@ -83,15 +83,20 @@ async function eligibleOwner(userId: string) {
   return (await eligibleEmail(userId)) ? userId : null;
 }
 
+/** The signed-in browser has no eligible Fitness account. */
+export class OwnerAccessError extends Error {}
+
 export async function requireOwner() {
+  // Missing configuration is Fitness's problem, not the person's access.
   if (!configurationReady())
     throw new Error(
       "Account services need configuration. Contact the app owner.",
     );
   const { userId } = await auth();
-  if (!userId) throw new Error("Sign in to access your fitness data.");
+  if (!userId)
+    throw new OwnerAccessError("Sign in to access your fitness data.");
   const owner = await eligibleOwner(userId);
-  if (!owner) throw new Error(accountAccessMessage());
+  if (!owner) throw new OwnerAccessError(accountAccessMessage());
   return owner;
 }
 

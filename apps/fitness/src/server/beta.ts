@@ -1,5 +1,5 @@
 import { hasPendingDeletion } from "./account-deletion";
-import { requireOwner } from "./auth";
+import { OwnerAccessError, requireOwner } from "./auth";
 import { testFlightInvite } from "./config";
 
 export async function joinBeta() {
@@ -17,7 +17,12 @@ export async function joinBeta() {
         status: 302,
         headers: { ...headers, Location: "/delete-account" },
       });
-  } catch {
+  } catch (error) {
+    if (!(error instanceof OwnerAccessError))
+      return new Response(
+        "Fitness couldn't check your account. Try again shortly.",
+        { status: 503, headers: { ...headers, "Retry-After": "30" } },
+      );
     return new Response(
       "Sign in with an eligible Fitness account and verify your primary email to join.",
       { status: 403, headers },
