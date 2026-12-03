@@ -64,6 +64,7 @@ describe("account session", () => {
     expect(changed).not.toBe(voice);
     await reopened.signOut();
     expect(reopened.watchVoiceScope()).toBeNull();
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
     await reopened.signIn();
     expect(reopened.watchVoiceScope()).not.toBe(changed);
@@ -133,6 +134,7 @@ describe("account session", () => {
     behaviour.refresh = "rejected";
     await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
     expect(session.getState()).toMatchObject({ status: "signedOut" });
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
     await expect(session.token()).rejects.toBeInstanceOf(SessionExpired);
   });
@@ -144,6 +146,7 @@ describe("account session", () => {
     await session.restore();
     await session.signOut();
     expect(calls.revoke).toEqual(["saved"]);
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
     expect(session.getState()).toEqual({ status: "signedOut" });
   });
@@ -176,6 +179,7 @@ describe("account session", () => {
     await session.signOut();
     release();
     await expect(pending).rejects.toBeInstanceOf(SessionExpired);
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
     expect(revoked.sort()).toEqual(["late-refresh", "saved"]);
     const restored = new Session(oauth, secrets.store);
@@ -210,6 +214,7 @@ describe("account session", () => {
     release();
     await signingOut;
     expect(refreshes).toBe(0);
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
   });
 
@@ -267,9 +272,10 @@ describe("account session", () => {
     const secrets = memorySecrets({ [keys.refresh]: "a-saved", [keys.owner]: "user_a" });
     const session = new Session(oauth, secrets.store);
     await session.restore();
-    // Revocation is still waiting for Clerk when sign-out returns.
+    // Revocation is still waiting for Clerk when sign-out returns, so only
+    // the copy kept to revoke is left.
     await session.signOut();
-    expect(secrets.values.size).toBe(0);
+    expect([...secrets.values.keys()]).toEqual([revokeKeys.list]);
     const relaunched = new Session(oauth, secrets.store);
     await relaunched.restore();
     expect(relaunched.getState()).toEqual({ status: "signedOut" });
@@ -1035,6 +1041,7 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     await session.restore();
     await session.signOut();
     expect(session.getState()).toEqual({ status: "signedOut" });
+    await settledRevocations();
     expect(secrets.values.size).toBe(0);
     expect(await record.pending()).toBe(false);
     expect(calls.revoke).toEqual(["saved"]);
@@ -1242,6 +1249,66 @@ describe("keeping a token to revoke before it's overwritten", () => {
     const relaunched = new Session(oauth, keychain.store, Date.now, record);
     await relaunched.restore();
     expect(relaunched.getState().status).not.toBe("signedIn");
+  });
+
+  test("an offline sign-out keeps the token until Clerk revokes it at a later launch", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b" });
+    keychain.faults.remove = false;
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.has(keys.refresh)).toBe(false);
+    expect(keychain.values.get(revokeKeys.list)).toBe(JSON.stringify(["token-b"]));
+
+    control.online = true;
+    await new Session(oauth, keychain.store, Date.now, record).restore();
+    await settledRevocations();
+    expect(control.revoked).toEqual(["token-b"]);
+    expect(keychain.values.size).toBe(0);
+  });
+
+  test("a retry that deletes the token while Clerk is offline keeps it to revoke", async () => {
+    const { oauth, control } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b", [revokeKeys.next]: "token-a" });
+    keychain.faults.read.add(revokeKeys.list);
+    const record = memorySignOutRecord();
+    const session = new Session(oauth, keychain.store, Date.now, record);
+    await session.restore();
+    await session.signOut();
+    expect(keychain.values.get(keys.refresh)).toBe("token-b");
+
+    // The Keychain recovers before Clerk can be reached.
+    keychain.heal();
+    const retried = new Session(oauth, keychain.store, Date.now, record);
+    await retried.restore();
+    expect(retried.getState()).toEqual({ status: "signedOut" });
+    expect(keychain.values.has(keys.refresh)).toBe(false);
+
+    control.online = true;
+    await new Session(oauth, keychain.store, Date.now, record).restore();
+    await settledRevocations();
+    expect(new Set(control.revoked)).toEqual(new Set(["token-a", "token-b"]));
+    expect(keychain.values.size).toBe(0);
+  });
+
+  test("a record set earlier keeps a token that can't be kept in place when it can't be written again", async () => {
+    const { oauth } = offlineClerk();
+    const keychain = faultyKeychain({ [keys.refresh]: "token-b", [revokeKeys.next]: "token-a" });
+    keychain.faults.read.add(revokeKeys.list);
+    const record: SignOutRecord = {
+      pending: () => true,
+      set: () => {
+        throw new Error("database is read-only");
+      },
+      clear: () => undefined,
+    };
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(keychain.values.get(keys.refresh)).toBe("token-b");
   });
 
   test("signing in waits while the token an unfinished sign-out left can't be kept", async () => {

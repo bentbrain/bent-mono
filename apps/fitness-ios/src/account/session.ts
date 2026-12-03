@@ -269,11 +269,12 @@ export class Session {
   }
 
   /**
-   * Asks Clerk again to revoke each token kept from an earlier sign-out, and
+   * Asks Clerk again to revoke each token kept from an earlier sign-out,
+   * except `except`, which the caller revokes itself, and
    * moves a token kept on its own into the list once the list can take it.
    * Runs in the credential queue.
    */
-  private async revokeKept() {
+  private async revokeKept(except: string | null = null) {
     const next = await this.secrets.get(keys.revokeNext).catch(() => null);
     if (
       next &&
@@ -284,7 +285,7 @@ export class Session {
     )
       await this.secrets.remove(keys.revokeNext).catch(() => undefined);
     const kept = await this.kept().catch(() => []);
-    for (const token of new Set(next ? [...kept, next] : kept)) this.revokeLater(token);
+    for (const token of new Set(next ? [...kept, next] : kept)) if (token !== except) this.revokeLater(token);
   }
 
   /**
@@ -440,8 +441,10 @@ export class Session {
   private async end(message = "Your Fitness sign-in ended. Sign in again to continue.") {
     this.close({ status: "signingOut" });
     const generation = this.current;
-    const { removed } = await this.exclusive(() => this.removeSignIn());
+    const { token, removed } = await this.exclusive(() => this.removeSignIn());
     if (generation === this.current) this.set({ status: removed ? "signedOut" : "signOutUnfinished", message });
+    // Clerk already refused it; revoking it lets the app forget the copy kept to revoke.
+    if (token) this.revokeLater(token);
   }
 
   /**
@@ -466,28 +469,40 @@ export class Session {
    */
   private async removeSignIn(): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
-    // stays closed. If it can't be written, deleting the token may still work.
+    // stays closed. A record set earlier counts when it can't be written
+    // again. Without either, deleting the token may still work.
     const recorded = await attempt(() => this.signOuts.set()).then(
       () => true,
-      () => false,
+      () =>
+        attempt(() => this.signOuts.pending()).then(
+          (pending) => pending,
+          () => false,
+        ),
     );
     const saved = await this.secrets.get(keys.refresh).then(
       (value) => value,
       () => undefined,
     );
     const token = saved && !isMarker(saved) ? saved : null;
+    // The token is kept to ask Clerk again to revoke it before it's deleted
+    // or overwritten, so it's never lost before Clerk revokes it. While a
+    // token can't be read or kept, it stays in place and the record keeps
+    // this build signed out until a later attempt keeps it. Without the
+    // record, it's deleted or overwritten anyway.
+    const kept = token ? await this.stage(token) : saved !== undefined;
+    if (!kept && recorded) {
+      this.leftover = true;
+      await this.revokeKept(token);
+      return { token, removed: false };
+    }
     try {
       await this.secrets.remove(keys.refresh);
     } catch {
       this.leftover = true;
-      // The token is kept to ask Clerk again to revoke it, then overwritten,
-      // so neither a relaunch nor an older build, which doesn't read the
-      // record, can use it. A token that can't be read or kept stays as the
-      // only copy until a later attempt keeps it, while the record keeps
-      // this build signed out. Without the record, it's overwritten anyway.
-      const kept = token ? await this.stage(token) : saved !== undefined;
-      if (kept || !recorded) await this.overwriteToken().catch(() => undefined);
-      await this.revokeKept();
+      // Overwritten, so neither a relaunch nor an older build, which doesn't
+      // read the record, can use it.
+      await this.overwriteToken().catch(() => undefined);
+      await this.revokeKept(token);
       return { token, removed: false };
     }
     this.leftover = false;
@@ -495,7 +510,7 @@ export class Session {
     await this.secrets.remove(keys.watchVoice).catch(() => undefined);
     // A record left after the token is gone stops nothing; the next attempt clears it.
     await attempt(() => this.signOuts.clear()).catch(() => undefined);
-    await this.revokeKept();
+    await this.revokeKept(token);
     return { token, removed: true };
   }
 
