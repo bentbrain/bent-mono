@@ -484,6 +484,39 @@ describe("signing out when the Keychain can't delete the sign-in", () => {
     expect(relaunched.getState()).toEqual({ status: "signedOut" });
   });
 
+  test("while the sign-out is unfinished, the Watch gets no speech scope", async () => {
+    const { oauth } = offlineClerk();
+    const voiceKey = "fitness.account.watch-voice.v1";
+    const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a", [voiceKey]: "voice" });
+    const record = memorySignOutRecord();
+    await new Session(oauth, keychain.store, Date.now, record).signOut();
+
+    const relaunched = new Session(oauth, keychain.store, Date.now, record);
+    await relaunched.restore();
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(relaunched.watchVoiceScope()).toBeNull();
+    keychain.control.failing = false;
+    expect(await relaunched.finishSignOut()).toBe(true);
+    expect(keychain.values.has(voiceKey)).toBe(false);
+  });
+
+  test("a sign-in the Keychain can't keep is revoked", async () => {
+    const { oauth, control } = offlineClerk();
+    control.online = true;
+    const memory = memorySecrets();
+    const store: SecretStore = {
+      ...memory.store,
+      set: async () => {
+        throw new Error("The Keychain could not add the item.");
+      },
+    };
+    const session = new Session(oauth, store, Date.now, memorySignOutRecord());
+    await expect(session.signIn()).rejects.toThrow("could not add");
+    expect(session.getState().status).not.toBe("signedIn");
+    await settledRevocations();
+    expect(control.revoked).toEqual(["new-refresh"]);
+  });
+
   test("a relaunch that can delete the sign-in shows the sign-in screen", async () => {
     const { oauth, control } = offlineClerk();
     const keychain = keychainRefusingDeletes({ [keys.refresh]: "saved", [keys.owner]: "user_a" });

@@ -17,6 +17,12 @@ export function openAssistantSetup(owner: string) {
 
 const cleanup = deviceCleanup(session);
 
+/** Signed out, including while an unfinished sign-out keeps the account closed. */
+const signedOut = () => {
+  const { status } = session.getState();
+  return status === "signedOut" || status === "signOutUnfinished";
+};
+
 export function signOutAndClearAccount(owner: string, sync: Sync) {
   return signOutAndForget(session, owner, cleanup, sync.stop);
 }
@@ -26,15 +32,12 @@ function forgetSignedOutAccount(owner: string) {
   return forgetDeviceAccount(owner, {
     ...cleanup,
     clearWidget: () =>
-      session.generation() === generation && session.getState().status === "signedOut"
-        ? cleanup.clearWidget()
-        : Promise.resolve("failed"),
+      session.generation() === generation && signedOut() ? cleanup.clearWidget() : Promise.resolve("failed"),
   });
 }
 
 export async function clearSignedOutCopy(handoff: DeletionHandoff) {
-  if (session.getState().status !== "signedOut")
-    throw new Error("Sign out before clearing this iPhone's offline copy.");
+  if (!signedOut()) throw new Error("Sign out before clearing this iPhone's offline copy.");
   await forgetSignedOutAccount(handoff.owner);
   deletionHandoffs.remove(handoff);
 }
@@ -65,7 +68,7 @@ export async function openAccountDeletion(owner: string, sync?: Sync) {
       const current = session.getState();
       if (sync && generation === session.generation() && current.status === "signedIn" && current.owner === owner)
         return signOutAndClearAccount(owner, sync);
-      if (current.status !== "signedOut") return false;
+      if (!signedOut()) return false;
       sync?.stop();
       return forgetSignedOutAccount(owner);
     },
