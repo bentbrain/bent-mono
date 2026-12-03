@@ -27,7 +27,6 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private let heartRateType = HKQuantityType(.heartRate)
   private let activeEnergyType = HKQuantityType(.activeEnergyBurned)
   private let bpmUnit = HKUnit.count().unitDivided(by: .minute())
-  private let suppressedKey = "build.bent.fitness.suppressedStrengthWorkoutId"
 
   private var state: StrengthSessionState
   private var session: HKWorkoutSession?
@@ -54,7 +53,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 
   init(coordinator: WatchSessionCoordinator) {
     self.coordinator = coordinator
-    state = StrengthSessionState(suppressedWorkoutId: UserDefaults.standard.string(forKey: suppressedKey))
+    state = StrengthSessionState.saved()
     super.init()
     coordinator.onIdle { [weak self] in
       self?.reconcile()
@@ -103,8 +102,10 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
         freshness: delivery.freshness
       )
     }
+    // Before a returning sign-in's scope replaces the recording's own.
+    if pendingRecovery != nil { state.noteStop(observation: observation) }
     state.syncIdentity(from: observation)
-    persistSuppression()
+    state.save()
     if !ending, pendingRecovery == nil,
       let workoutId = state.activeWorkoutId, let scope = state.activeScope, session != nil {
       saveCheckpoint(workoutId: workoutId, scope: scope, fromPendingFinish: awaitingFinishConfirmation)
@@ -123,7 +124,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       return
     }
     state.allowRestart(for: start.workoutId)
-    persistSuppression()
+    state.save()
     await startSession(workoutId: start.workoutId, scope: start.scope, mode: .phoneLaunch)
   }
 
@@ -131,7 +132,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     guard let workoutId = observation?.workoutId, let scope = observation?.scope else { return }
     message = nil
     state.allowRestart(for: workoutId)
-    persistSuppression()
+    state.save()
     Task { await startSession(workoutId: workoutId, scope: scope, mode: .manual) }
   }
 
@@ -139,7 +140,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     guard session != nil, !ending else { return }
     if let workoutId = state.activeWorkoutId {
       state.suppress(workoutId: workoutId)
-      persistSuppression()
+      state.save()
     }
     suppressOnEnd = true
     endSession(save: true)
@@ -184,15 +185,14 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
     startedAt = start
     let saved = loadCheckpoint().flatMap { abs($0.startedAt.timeIntervalSince(start)) < 1 ? $0 : nil }
     let recoveredId = saved?.workoutId ?? (live.metadata["build.bent.fitness.workoutId"] as? String)
-    state.markRecovered(
-      workoutId: recoveredId,
-      scope: saved?.scope
-    )
+    state.markRecovered(workoutId: recoveredId, scope: saved?.scope)
+    let stopped = workout.state == .ended || workout.state == .stopped
+    if stopped { state.noteStop(observation: observation) }
     state.syncIdentity(from: observation)
-    persistSuppression()
+    state.save()
     refreshMetrics(from: live)
 
-    if workout.state == .ended || workout.state == .stopped {
+    if stopped {
       collecting = false
       let fromFinish = saved?.fromPendingFinish == true
       let endDate = saved?.endDate ?? state.resolvedEndDate(
@@ -244,14 +244,20 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       }
     case .start(let workoutId, let scope):
       Task { await startSession(workoutId: workoutId, scope: scope, mode: .automatic) }
-    case .end(let save):
+    case .end(let save, let suppressRestart):
       dispositionTask?.cancel()
       dispositionTask = nil
-      suppressOnEnd = false
+      if suppressRestart, let workoutId = state.activeWorkoutId {
+        state.keepAtSignOut(workoutId)
+        state.save()
+      }
+      suppressOnEnd = suppressRestart
       endSession(save: save)
     case .stopAndAwaitConfirmation:
       dispositionTask?.cancel()
       dispositionTask = nil
+      state.noteStop(observation: observation)
+      state.save()
       stopAndAwaitConfirmation()
     case .resolveDisposition(let workoutId):
       scheduleDispositionRefresh(workoutId: workoutId)
@@ -317,7 +323,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
 
     guard HKHealthStore.isHealthDataAvailable() else {
       state.suppress(workoutId: workoutId)
-      persistSuppression()
+      state.save()
       message = "Apple Health is unavailable on this Watch."
       return
     }
@@ -329,7 +335,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       )
       guard health.authorizationStatus(for: workoutType) == .sharingAuthorized else {
         state.suppress(workoutId: workoutId)
-        persistSuppression()
+        state.save()
         message = "Allow Fitness to save workouts in Apple Health to record heart rate."
         return
       }
@@ -344,7 +350,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       let start = Date()
       startedAt = start
       state.markStarted(workoutId: workoutId, scope: activeScope)
-      persistSuppression()
+      state.save()
       saveCheckpoint(workoutId: workoutId, scope: activeScope)
       heartRate = nil
       activeCalories = nil
@@ -365,7 +371,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
       session?.end()
       builder?.discardWorkout()
       state.suppress(workoutId: workoutId)
-      persistSuppression()
+      state.save()
       reset(suppressCurrent: false)
       message = "Apple Health recording could not start."
     }
@@ -427,7 +433,7 @@ final class StrengthWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegat
   private func reset(suppressCurrent: Bool) {
     clearCheckpoint()
     state.markEnded(suppressCurrent: suppressCurrent)
-    persistSuppression()
+    state.save()
     pendingRecoveryTask?.cancel()
     pendingRecoveryTask = nil
     pendingLookupRetry.reset()
@@ -614,17 +620,17 @@ private extension StrengthWorkout {
     )
     if suppressRestart {
       state.suppress(workoutId: workoutId)
-      persistSuppression()
+      state.save()
     }
   }
 
   func finalizeStoppedRecovery(
     _ builder: HKLiveWorkoutBuilder, at endDate: Date, save: Bool, suppressRestart: Bool
   ) async {
-    if suppressRestart, let activeWorkoutId = state.activeWorkoutId {
+    if suppressRestart, state.activeWorkoutId != nil {
       suppressOnEnd = true
-      state.suppress(workoutId: activeWorkoutId)
-      persistSuppression()
+      state.suppressAfterRecovery(observation: observation)
+      state.save()
     }
     await finalizeWorkout(builder, at: endDate, save: save)
   }
@@ -648,10 +654,6 @@ private extension StrengthWorkout {
         guard stillNeedsLookup, WatchConnection.shared.reachable else { return }
       }
     }
-  }
-
-  func persistSuppression() {
-    UserDefaults.standard.set(state.suppressedWorkoutId, forKey: suppressedKey)
   }
 
   func refreshMetrics(from builder: HKLiveWorkoutBuilder) {

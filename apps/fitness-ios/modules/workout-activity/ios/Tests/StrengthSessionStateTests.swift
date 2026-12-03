@@ -86,7 +86,7 @@ final class StrengthSessionStateTests: XCTestCase {
     XCTAssertNil(state.recoveredStoppedDecision(for: cachedSignedOut, checkpointDecision: nil))
   }
 
-  func testSavesWhenFinishedAndDiscardsWhenDeletedOrSignedOut() {
+  func testSavesWhenFinishedOrSignedOutAndDiscardsWhenDeleted() {
     var state = StrengthSessionState()
     state.markStarted(workoutId: workout1, scope: scopeA)
 
@@ -108,15 +108,29 @@ final class StrengthSessionStateTests: XCTestCase {
     )
     XCTAssertEqual(state.action(for: discarded, isForeground: false, sessionBusy: true), .end(save: false))
 
+    // Ending the iPhone's sign-in, or Fitness ending it, keeps the Apple Health recording.
     let signedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false
     )
-    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(
+      state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: true, suppressRestart: true)
+    )
 
+    // Another sign-in's records can't say the workout was discarded, so the person chooses.
     let switchedAccount = StrengthSnapshotObservation(
       scope: scopeB, workoutId: workout2, finishedWorkoutIds: [], isReady: true
     )
-    XCTAssertEqual(state.action(for: switchedAccount, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(
+      state.action(for: switchedAccount, isForeground: false, sessionBusy: true), .stopAndAwaitConfirmation
+    )
+    XCTAssertNil(state.recoveredStoppedDecision(for: switchedAccount, checkpointDecision: nil, fromPendingFinish: true))
+    let finishedInOtherSignIn = StrengthSnapshotObservation(
+      scope: scopeB, workoutId: nil, finishedWorkoutIds: [workout1], isReady: true
+    )
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: finishedInOtherSignIn, checkpointDecision: nil, fromPendingFinish: true),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
+    )
   }
 
   func testPendingAndOfflineFinishAndTruncatedHistoryDisposition() {
@@ -288,10 +302,13 @@ final class StrengthSessionStateTests: XCTestCase {
     let olderPhoneSignedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, freshness: .legacyReply
     )
-    XCTAssertEqual(state.action(for: olderPhoneSignedOut, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(
+      state.action(for: olderPhoneSignedOut, isForeground: false, sessionBusy: true),
+      .end(save: true, suppressRestart: true)
+    )
     XCTAssertEqual(
       state.recoveredStoppedDecision(for: olderPhoneSignedOut, checkpointDecision: nil),
-      StoppedRecoveryDecision(save: false, suppressRestart: false)
+      StoppedRecoveryDecision(save: true, suppressRestart: true)
     )
   }
 
@@ -373,7 +390,9 @@ final class StrengthSessionStateTests: XCTestCase {
     let signedOut = StrengthSnapshotObservation(
       scope: nil, workoutId: nil, finishedWorkoutIds: nil, isReady: false, freshness: .confirmed
     )
-    XCTAssertEqual(state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: false))
+    XCTAssertEqual(
+      state.action(for: signedOut, isForeground: false, sessionBusy: true), .end(save: true, suppressRestart: true)
+    )
   }
 
   func testSessionLockBlocksConcurrentStartsAndHandsOffRecoveryAtomically() {
@@ -449,7 +468,14 @@ final class StrengthSessionStateTests: XCTestCase {
     )
     XCTAssertEqual(
       state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil),
-      StoppedRecoveryDecision(save: false, suppressRestart: false)
+      StoppedRecoveryDecision(save: true, suppressRestart: true)
+    )
+    // A finish or discard still waiting on the iPhone waits for the next
+    // sign-in, or for the person to choose on the Watch.
+    XCTAssertNil(state.recoveredStoppedDecision(for: signedOut, checkpointDecision: nil, fromPendingFinish: true))
+    XCTAssertEqual(
+      state.recoveredStoppedDecision(for: finished, checkpointDecision: nil, fromPendingFinish: true),
+      StoppedRecoveryDecision(save: true, suppressRestart: false)
     )
   }
 

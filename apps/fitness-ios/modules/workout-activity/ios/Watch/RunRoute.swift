@@ -23,7 +23,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   }
 
   enum SaveResult: Equatable {
-    case saved, partial, notRecorded, failed, pending
+    case saved, partial, notRecorded, failed
   }
 
   private let manager = CLLocationManager()
@@ -220,14 +220,11 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     await insertion?.value
   }
 
-  func finish(with workout: HKWorkout?) async -> SaveResult {
-    guard let builder, hasLocations else { return insertionFailed ? .failed : .notRecorded }
-    guard let workout else { return .pending }
-    do {
-      _ = try await builder.finishRoute(with: workout, metadata: nil)
-      return insertionFailed || coverageInterrupted ? .partial : .saved
-    } catch {
-      return .failed
-    }
+  /// What was saved of the route. The builder comes from the workout builder's
+  /// `seriesBuilder(for:)`, so finishing the workout finishes and attaches the
+  /// route; calling `finishRoute(with:metadata:)` on it again fails.
+  func result() -> SaveResult {
+    guard builder != nil, hasLocations else { return insertionFailed ? .failed : .notRecorded }
+    return insertionFailed || coverageInterrupted ? .partial : .saved
   }
 }

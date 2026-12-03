@@ -549,3 +549,23 @@ test("a delayed watch refresh that reconciles after the native reply deadline st
   expect(published).toBe(2);
   expect(replies).toEqual([]);
 });
+
+test("an account still being set up tells the watch its records have loaded", () => {
+  const { context } = setup();
+  // Another account signed in: its records loaded, and it has no settings yet.
+  const state = { ...context.state, settings: undefined, records: [] };
+  const snap = watchSnapshot(state, scope, null, now);
+  expect(snap).toEqual({
+    version: 1,
+    scope,
+    title: "Open Fitness on iPhone",
+    cloudLoaded: true,
+    finishedWorkoutIds: [],
+  });
+  // Before the records load, it says nothing about them.
+  expect(watchSnapshot({ ...state, ready: false }, scope, null, now)).toEqual({
+    version: 1,
+    scope,
+    title: "Open Fitness on iPhone",
+  });
+});
