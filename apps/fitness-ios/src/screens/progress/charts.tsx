@@ -38,7 +38,7 @@ export function TrendChart({
   const selection = useSelectionColors();
   const colors = {
     ...selection,
-    line: useColor("--color-primary"),
+    line: useColor("--color-chart"),
     average: useColor("--color-foreground"),
     guide: useColor("--color-foreground-muted"),
   };

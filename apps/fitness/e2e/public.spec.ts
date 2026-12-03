@@ -203,6 +203,48 @@ test("serves the privacy policy without provider configuration", async ({
   ).toHaveCount(0);
 });
 
+test("renders the light or dark appearance on the server from the Appearance cookie", async ({
+  browser,
+  baseURL,
+}) => {
+  const background = async (scheme: "light" | "dark", cookie?: string) => {
+    const context = await browser.newContext({ colorScheme: scheme });
+    if (cookie)
+      await context.addCookies([
+        { name: "fitness-theme", value: cookie, url: baseURL ?? "" },
+      ]);
+    const page = await context.newPage();
+    const response = await page.goto("/privacy");
+    const html = (await response?.text()) ?? "";
+    const color = await page.evaluate(
+      () => getComputedStyle(document.body).backgroundColor,
+    );
+    const themeColors = await page
+      .locator('meta[name="theme-color"]')
+      .evaluateAll((metas) =>
+        metas.map((meta) => meta.getAttribute("content")),
+      );
+    await context.close();
+    return { html, color, themeColors };
+  };
+  // System: the device's setting picks the colours, and the server adds no class.
+  const systemDark = await background("dark");
+  expect(systemDark.html).toMatch(/<html lang="en">/);
+  expect(systemDark.color).toBe("rgb(11, 12, 9)");
+  expect(systemDark.themeColors).toEqual(["#141612", "#1c2016"]);
+  expect((await background("light")).color).toBe("rgb(244, 244, 240)");
+  // A saved choice wins over the device, in the server's HTML.
+  const dark = await background("light", "dark");
+  expect(dark.html).toMatch(/<html lang="en" class="dark">/);
+  expect(dark.color).toBe("rgb(11, 12, 9)");
+  expect(dark.themeColors).toEqual(["#1c2016", "#1c2016"]);
+  const light = await background("dark", "light");
+  expect(light.html).toMatch(/<html lang="en" class="light">/);
+  expect(light.color).toBe("rgb(244, 244, 240)");
+  // Anything else follows the device.
+  expect((await background("dark", "sepia")).html).toMatch(/<html lang="en">/);
+});
+
 test("keeps iPhone sync routes closed without provider configuration", async ({
   request,
 }, testInfo) => {

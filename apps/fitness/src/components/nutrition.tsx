@@ -19,6 +19,7 @@ import {
   nutrientInfo,
   nutrientList,
   nutrientNote,
+  nutrientTone,
   nutrientTotals,
   regularSchema,
   retainedNutrition,
@@ -203,6 +204,7 @@ export function Nutrition({
           <span>of {settings.calories} kcal</span>
           <Meter
             aria-label="Calories toward the daily target"
+            tone={left.calories < 0 ? "missed" : "default"}
             value={total.calories}
             max={settings.calories}
             getValueLabel={() =>
@@ -220,6 +222,7 @@ export function Nutrition({
           <span>of {settings.protein}g protein</span>
           <Meter
             aria-label="Protein toward the daily target"
+            tone={left.protein > 0 ? "default" : "done"}
             value={total.protein}
             max={settings.protein}
             getValueLabel={() =>
@@ -254,6 +257,7 @@ export function Nutrition({
                 {target !== null && (
                   <Meter
                     aria-label={`${label} toward the daily target`}
+                    tone={nutrientTone(nutrient, grams, target)}
                     value={grams}
                     max={target}
                     getValueLabel={() => `${Math.round(grams)}g of ${target}g`}

@@ -124,7 +124,7 @@ function Bodyweight() {
       </Card>
       {chart.points.length > 0 ? (
         <AppText textRole="footnote" tone="muted" className="px-1">
-          Blue line: each weigh-in. Dashed line: average of up to 7 weigh-ins ending on that date. Dotted lines mark
+          Solid line: each weigh-in. Dashed line: average of up to 7 weigh-ins ending on that date. Dotted lines mark
           your highest and lowest weigh-ins in this view.
         </AppText>
       ) : null}

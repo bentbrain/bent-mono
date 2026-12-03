@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { cn } from "@bent/ui/utils";
+import { useAppearance, useThemePreference } from "../theme";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
 import type {
   KetAppearance,
@@ -17,6 +19,19 @@ import restDark from "@bent/fitness-contracts/ket-assets/ket-rest-dark.png";
 import winkDark from "@bent/fitness-contracts/ket-assets/ket-wink-dark.png";
 import celebrateDark from "@bent/fitness-contracts/ket-assets/ket-celebrate-dark.png";
 
+/** Ket's sizes in pixels, each with its Tailwind size class. */
+const sizes = {
+  28: "size-7",
+  36: "size-9",
+  40: "size-10",
+  48: "size-12",
+  68: "size-17",
+  104: "size-26",
+  112: "size-28",
+  148: "size-37",
+};
+type KetSize = keyof typeof sizes;
+
 const assets: Record<KetAppearance, Record<KetExpression, string>> = {
   light: { default: neutral, nudge, focus, rest, wink, celebrate },
   dark: {
@@ -29,29 +44,63 @@ const assets: Record<KetAppearance, Record<KetExpression, string>> = {
   },
 };
 
-/** Decorative artwork. The surrounding labels carry the state and action. */
+/**
+ * Decorative artwork. The surrounding labels carry the state and action.
+ * Ket follows the page's light or dark appearance unless `appearance` sets
+ * one, as on the ink header.
+ */
 export function Ket({
   expression = "default",
   size = 28,
   motion = false,
   continuous = false,
-  appearance = "light",
+  appearance: fixed,
+  className,
 }: {
   expression?: KetExpression;
-  size?: number;
+  size?: KetSize;
   motion?: boolean;
   continuous?: boolean;
   appearance?: KetAppearance;
+  className?: string;
 }) {
-  const image = (
+  const theme = useThemePreference();
+  const shown = useAppearance();
+  const set = fixed ?? (theme === "system" ? undefined : theme);
+  const appearance = set ?? shown;
+  // The root box carries the size, the slot and any class override. Inside
+  // the animated wrapper, the still artwork fills the same box as the canvas.
+  const root = cn(
+    "ket inline-block flex-none align-middle",
+    sizes[size],
+    className,
+  );
+  const fill = "block size-full";
+  const img = (
     <img
-      className="ket"
+      data-slot={motion || !set ? "ket-image" : "ket"}
+      className={motion ? cn("ket", fill) : set ? root : fill}
       data-ket={expression}
-      src={assets[appearance][expression]}
+      src={assets[set ?? "light"][expression]}
       width={size}
       height={size}
       alt=""
     />
+  );
+  // Following the device, the browser picks the artwork before the page runs.
+  const image = set ? (
+    img
+  ) : (
+    <picture
+      data-slot={motion ? "ket-picture" : "ket"}
+      className={motion ? fill : root}
+    >
+      <source
+        media="(prefers-color-scheme: dark)"
+        srcSet={assets.dark[expression]}
+      />
+      {img}
+    </picture>
   );
   return motion ? (
     <LiveKet
@@ -59,6 +108,7 @@ export function Ket({
       size={size}
       continuous={continuous}
       appearance={appearance}
+      className={className}
     >
       {image}
     </LiveKet>
@@ -72,12 +122,14 @@ function LiveKet({
   size,
   continuous,
   appearance,
+  className,
   children,
 }: {
   expression: KetExpression;
-  size: number;
+  size: KetSize;
   continuous: boolean;
   appearance: KetAppearance;
+  className?: string;
   children: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -169,15 +221,25 @@ function LiveKet({
   }, [expression, continuous, appearance]);
 
   return (
-    <span className="ket-live" style={{ width: size, height: size }}>
-      <span hidden={ready}>{children}</span>
+    <span
+      data-slot="ket"
+      className={cn(
+        "ket-live relative inline-flex flex-none [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:size-full [&>canvas]:touch-pan-y",
+        sizes[size],
+        className,
+      )}
+    >
+      <span hidden={ready} className="absolute inset-0">
+        {children}
+      </span>
       <canvas
         ref={canvas}
+        data-slot="ket-animation"
         width={size * 2}
         height={size * 2}
         data-ket-live={expression}
         aria-hidden="true"
-        style={{ visibility: ready ? "visible" : "hidden" }}
+        className={ready ? "visible" : "invisible"}
         onPointerMove={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect();
           look.current = {

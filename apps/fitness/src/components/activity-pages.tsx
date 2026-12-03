@@ -3,7 +3,7 @@ import { workoutCompletedTitle } from "@bent/fitness-contracts/ket";
 import { Ket } from "./ket";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import { z } from "zod";
 import {
   dateSearch,
@@ -183,7 +183,7 @@ export function PlanScreen({
           <>
             <p className="action-note">You have a workout in progress.</p>
             <Button
-              className="bent-button bent-button--primary"
+              className={buttonVariants({ appearance: "primary" })}
               render={<Link to="/workout" search={{ workoutId: active.id }} />}
             >
               Resume workout

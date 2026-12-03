@@ -8,7 +8,7 @@ import { sessionName } from "@bent/fitness-contracts/week";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button } from "@bent/ui/sdk/button";
+import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import {
   addDays,
   completedActivity,
@@ -247,7 +247,7 @@ function ResumePanel({ record }: { record: RecordEntry }) {
       </div>
       <div className="now-actions">
         <Button
-          className="bent-button bent-button--primary"
+          className={buttonVariants({ appearance: "primary" })}
           render={<Link to="/workout" search={{ workoutId: record.id }} />}
         >
           Resume workout
@@ -289,7 +289,7 @@ function DayPanel({
   const done = info.state === "done";
   const results = (
     <Button
-      className="bent-button bent-button--outline"
+      className={buttonVariants({ appearance: "outline" })}
       render={
         <Link
           to="/history"
@@ -358,7 +358,7 @@ function DayPanel({
             <div className="now-actions">
               {day === today && (
                 <Button
-                  className="bent-button bent-button--primary"
+                  className={buttonVariants({ appearance: "primary" })}
                   disabled={starting || Boolean(active)}
                   onClick={() => start(routine, today, linkedId)}
                 >
@@ -366,7 +366,9 @@ function DayPanel({
                 </Button>
               )}
               <Button
-                className={`bent-button ${day === today ? "bent-button--outline" : "bent-button--primary"}`}
+                className={buttonVariants({
+                  appearance: day === today ? "outline" : "primary",
+                })}
                 render={
                   <Link
                     to="/plan"
@@ -408,7 +410,7 @@ function DayPanel({
                 )}
                 <div className="now-actions">
                   <Button
-                    className="bent-button bent-button--primary"
+                    className={buttonVariants({ appearance: "primary" })}
                     render={
                       <Link
                         to="/run"
@@ -455,7 +457,7 @@ function DayPanel({
             {day <= today && (
               <div className="now-actions">
                 <Button
-                  className="bent-button bent-button--outline"
+                  className={buttonVariants({ appearance: "outline" })}
                   render={<Link to="/run" search={dateSearch(day, today)} />}
                 >
                   Record an unscheduled run

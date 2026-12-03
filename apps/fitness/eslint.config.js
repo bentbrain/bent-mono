@@ -43,7 +43,7 @@ export default ts.config(
         ]),
         {
           selector:
-            "ImportExpression[source.value=/^(@base-ui\\/|@bent\\/ui\\/(button|field)$)/]",
+            "ImportExpression[source.value=/^(@base-ui\\/|@radix-ui\\/|radix-ui$|@bent\\/ui\\/(button|field)$)/]",
           message:
             "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
         },
@@ -53,7 +53,13 @@ export default ts.config(
         {
           patterns: [
             {
-              group: ["@base-ui/*", "@bent/ui/button", "@bent/ui/field"],
+              group: [
+                "@base-ui/*",
+                "@radix-ui/*",
+                "radix-ui",
+                "@bent/ui/button",
+                "@bent/ui/field",
+              ],
               message:
                 "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
             },

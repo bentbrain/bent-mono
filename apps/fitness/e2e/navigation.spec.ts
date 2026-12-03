@@ -238,7 +238,7 @@ test("main navigation returns to today and the date picker adds browser history 
   await expect(
     page.getByRole("heading", { level: 1, name: "Your week" }),
   ).toBeVisible();
-  await page.locator(".wordmark").click();
+  await page.locator(".app-brand").click();
   await expect(page).toHaveURL(/\/$/);
 });
 test("starting a workout runs elapsed time and preserves timers and draft across navigation", async ({
@@ -667,6 +667,49 @@ async function workoutData(page: Page, id: string) {
   return record.data;
 }
 
+test("the Appearance setting switches light and dark and the server keeps it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const theme = page.getByRole("radiogroup", { name: "Theme" });
+  await expect(theme.getByRole("radio", { name: "System" })).toBeChecked();
+  await theme.getByRole("radio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveClass("dark");
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgb(11, 12, 9)",
+  );
+  const html = await (await page.request.get("/settings")).text();
+  expect(html).toMatch(/<html lang="en" class="dark">/);
+  await page.reload();
+  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", {
+      name: "Dark",
+    }),
+  ).toBeChecked();
+  await page
+    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radio", { name: "System" })
+    .click();
+  await expect(page.locator("html")).not.toHaveClass(/dark|light/);
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgb(244, 244, 240)",
+  );
+  // The choice applies offline too, and Settings stays open.
+  await page.context().setOffline(true);
+  await page
+    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radio", { name: "Light" })
+    .click();
+  await expect(page.locator("html")).toHaveClass("light");
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  await page.context().setOffline(false);
+});
 test("week days link to each day, and future plans start today", async ({
   page,
 }) => {
