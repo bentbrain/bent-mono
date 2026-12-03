@@ -16,12 +16,17 @@ import {
   saveRecord,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
+import { storeContractForTests } from "./stored-contract";
 import {
   addDays,
+  createWorkout,
   defaultSettings,
   localDate,
+  mondayOf,
   settingsId,
+  settingsSchema,
 } from "@bent/fitness-contracts/domain";
+import { structuredRunSchema } from "@bent/fitness-contracts/running";
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
   throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
@@ -29,7 +34,9 @@ if (configured)
   process.env.DATABASE_URL = process.env.FITNESS_TEST_DATABASE_URL;
 const ownerA = "integration:" + crypto.randomUUID(),
   ownerB = "integration:" + crypto.randomUUID(),
-  ownerC = "integration:" + crypto.randomUUID();
+  ownerC = "integration:" + crypto.randomUUID(),
+  searchOwner = "integration:" + crypto.randomUUID(),
+  scheduleOwner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 beforeAll(async () => {
@@ -51,7 +58,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of [ownerA, ownerB, ownerC]) {
+  for (const owner of [ownerA, ownerB, ownerC, searchOwner, scheduleOwner]) {
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
@@ -89,7 +96,11 @@ const day = z.object({
     }),
   ),
 });
-const added = z.object({ date: z.string(), added: z.array(meal), food });
+const added = z.object({
+  date: z.string(),
+  added: z.array(meal),
+  food: food.omit({ meals: true }),
+});
 const updated = z.object({ updated: meal, food });
 const deleted = z.object({
   deleted: z.array(
@@ -211,6 +222,7 @@ test.skipIf(!configured)(
         "fitness_add_meals",
         {
           requestId: key(),
+          verbose: true,
           meals: [
             {
               name: "Oats",
@@ -753,7 +765,7 @@ test("instructions mention only the tools and results a grant includes", () => {
   expect(writer).toContain("receipts");
   const both = instructions(full);
   expect(both).toContain("fitness_get_day");
-  expect(both).toContain("fitness_list_saved_meals");
+  expect(both).toContain("fitness_search_meals");
   expect(both).toContain("totals");
 });
 
@@ -769,7 +781,11 @@ test.skipIf(!configured)(
     expect(await reader.tools()).toEqual([
       "fitness_get_day",
       "fitness_get_history",
+      "fitness_get_protein_summary",
       "fitness_list_saved_meals",
+      "fitness_list_schedule",
+      "fitness_search_meals",
+      "fitness_search_workouts",
     ]);
     expect(
       await reader.failure("fitness_add_meals", {
@@ -969,9 +985,14 @@ test.skipIf(!configured)(
     const shared = {
       requestId: key(),
       date,
+      verbose: true,
       meals: [{ name: "Tea", calories: 5, protein: 0 }],
     };
-    const full = await owner.call("fitness_add_meals", shared, added);
+    const full = await owner.call(
+      "fitness_add_meals",
+      shared,
+      added.extend({ food }),
+    );
     expect(full.food.meals.map((m) => m.name)).toContain("Private dinner");
     const writerResult = await writer.call(
       "fitness_add_meals",
@@ -1296,5 +1317,574 @@ test.skipIf(!configured)(
       await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
       await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
     }
+  },
+);
+
+test.skipIf(!configured)(
+  "partial meal search, pagination and compact food reads",
+  async () => {
+    const { call, failure } = await connect(searchOwner);
+    const yesterday = addDays(today, -1);
+    const from = addDays(today, -2);
+    await saveRecord(searchOwner, {
+      operationId: key(),
+      id: settingsId,
+      revision: 0,
+      data: defaultSettings(from, timezone),
+    });
+    await call(
+      "fitness_add_meals",
+      {
+        requestId: key(),
+        date: yesterday,
+        meals: [{ name: "Roast chicken", calories: 240, protein: 119.49 }],
+      },
+      added,
+    );
+    await call(
+      "fitness_add_meals",
+      {
+        requestId: key(),
+        date: today,
+        meals: [{ name: "Rice", calories: 300, protein: 5 }],
+      },
+      added,
+    );
+
+    const compactInput = {
+      requestId: key(),
+      date: today,
+      response: "compact",
+      meals: [{ name: "Grilled Chicken Bowl", calories: 600, protein: 114.8 }],
+    };
+    const compact = z.object({
+      date: z.string(),
+      added: z.array(meal),
+      food: z.strictObject({
+        totals: amounts,
+        remaining: amounts,
+        recordedIn: z.object({}),
+      }),
+    });
+    const receipt = await call("fitness_add_meals", compactInput, compact);
+    expect(receipt.food.totals).toEqual({ calories: 900, protein: 119.8 });
+    expect(await call("fitness_add_meals", compactInput, compact)).toEqual(
+      receipt,
+    );
+
+    const foodOnly = await call(
+      "fitness_get_day",
+      { date: today, sections: ["food"] },
+      anything,
+    );
+    expect(Object.keys(foodOnly).sort()).toEqual([
+      "date",
+      "food",
+      "targets",
+      "timezone",
+      "today",
+      "trackedNutrients",
+    ]);
+    expect(z.object({ food }).parse(foodOnly).food.meals).toHaveLength(2);
+
+    const matches = z.object({
+      meals: z.array(meal.extend({ date: z.string() })),
+      nextCursor: z.string().optional(),
+    });
+    const args = { query: "cHiCkEn", from, to: today, limit: 1 };
+    const first = await call("fitness_search_meals", args, matches);
+    expect(first.meals).toEqual(
+      receipt.added.map((entry) => ({ date: today, ...entry })),
+    );
+    if (!first.nextCursor) throw new Error("Expected a second page.");
+    const second = await call(
+      "fitness_search_meals",
+      { ...args, cursor: first.nextCursor },
+      matches,
+    );
+    expect(second.meals.map(({ name }) => name)).toEqual(["Roast chicken"]);
+    expect(second.nextCursor).toBeUndefined();
+    expect(
+      await failure("fitness_search_meals", {
+        ...args,
+        query: "rice",
+        cursor: first.nextCursor,
+      }),
+    ).toContain("same search filters");
+    expect(
+      await failure("fitness_search_meals", {
+        query: "chicken",
+        cursor: "invalid",
+      }),
+    ).toContain("cursor");
+    expect(
+      await failure("fitness_search_meals", {
+        query: "chicken",
+        from: today,
+        to: yesterday,
+      }),
+    ).toContain("start date");
+
+    await call(
+      "fitness_add_saved_meals",
+      {
+        requestId: key(),
+        savedMeals: [
+          { name: "Chicken wrap", calories: 400, protein: 30 },
+          { name: "ΟΣΑ", calories: 100, protein: 5 },
+          { name: "Yoghurt", calories: 130, protein: 15 },
+        ],
+      },
+      savedAdded,
+    );
+    const saved = await call(
+      "fitness_search_meals",
+      { query: "chicken", source: "saved" },
+      z.object({ meals: z.array(meal) }),
+    );
+    expect(saved.meals.map(({ name }) => name)).toEqual(["Chicken wrap"]);
+    expect(
+      (
+        await call(
+          "fitness_search_meals",
+          { query: "ΟΣ", source: "saved" },
+          z.object({ meals: z.array(meal) }),
+        )
+      ).meals.map(({ name }) => name),
+    ).toEqual(["ΟΣΑ"]);
+    expect(
+      await failure("fitness_search_meals", {
+        query: "chicken",
+        source: "saved",
+        from,
+      }),
+    ).toContain("logged meals");
+    const other = await connect(ownerB);
+    expect(
+      (await other.call("fitness_search_meals", args, matches)).meals,
+    ).toEqual([]);
+    expect(
+      await other.failure("fitness_search_meals", {
+        ...args,
+        cursor: first.nextCursor,
+      }),
+    ).toContain("same search filters");
+
+    expect(
+      await call("fitness_get_protein_summary", { from, to: today }, anything),
+    ).toEqual({
+      from,
+      to: today,
+      timezone,
+      targetGrams: 120,
+      daysWithMeals: 2,
+      daysWithoutMeals: 1,
+      daysAtTarget: 1,
+    });
+  },
+);
+
+test.skipIf(!configured)(
+  "workout and catalogue filters recognise aliases and read corrected results",
+  async () => {
+    const { call } = await connect(searchOwner, { ...full, plan: true });
+    const yesterday = addDays(today, -1);
+    const correctedDate = addDays(yesterday, -1);
+    const settings = defaultSettings(yesterday, timezone);
+    const routine = settings.routines[0];
+    if (!routine) throw new Error("Expected a strength routine.");
+    const draft = createWorkout(settings, routine, yesterday, false, []);
+    const workout = {
+      ...draft,
+      startedAt: `${correctedDate}T08:00:00Z`,
+      finishedAt: `${correctedDate}T09:00:00.9009Z`,
+      notes: "Note outside the search result",
+      exercises: draft.exercises.map((exercise) => ({
+        ...exercise,
+        sets: exercise.sets.map((set) => ({ ...set, done: true, loadKg: 15 })),
+      })),
+    };
+    const workoutId = "10000000-0000-4000-8000-000000000001";
+    const earlier = [
+      { id: key(), time: `09:00:00.9008${"1".repeat(530)}Z` },
+      { id: "10000000-0000-4000-8000-000000000002", time: "09:00:00.9001Z" },
+      { id: key(), time: "09:00:00Z" },
+    ];
+    for (const { id, time } of earlier)
+      await saveRecord(searchOwner, {
+        operationId: key(),
+        id,
+        revision: 0,
+        data: {
+          ...workout,
+          date: correctedDate,
+          finishedAt: `${correctedDate}T${time}`,
+        },
+      });
+    await saveRecord(searchOwner, {
+      operationId: key(),
+      id: workoutId,
+      revision: 0,
+      data: workout,
+    });
+    await saveRecord(searchOwner, {
+      operationId: key(),
+      id: key(),
+      revision: 0,
+      data: {
+        kind: "workoutCorrection",
+        workoutId,
+        reason: "Correct the date and recorded weight",
+        replacement: {
+          ...workout,
+          date: correctedDate,
+          exercises: workout.exercises.map((exercise) =>
+            exercise.prescription.id === "bench"
+              ? {
+                  ...exercise,
+                  sets: exercise.sets.map((set) => ({ ...set, loadKg: 20 })),
+                }
+              : exercise,
+          ),
+        },
+      },
+    });
+    const result = z.object({
+      nextCursor: z.string().optional(),
+      workouts: z.array(
+        z.strictObject({
+          id: z.string(),
+          date: z.string(),
+          name: z.string(),
+          exercises: z.array(
+            z.object({
+              id: z.string(),
+              sets: z.array(z.object({ loadKg: z.number() })),
+            }),
+          ),
+        }),
+      ),
+    });
+    const args = {
+      exercise: "Flat dumbbell press",
+      includeSets: true,
+      limit: 1,
+    };
+    let page = await call("fitness_search_workouts", args, result);
+    expect(page.workouts).toEqual([
+      {
+        id: workoutId,
+        date: correctedDate,
+        name: workout.name,
+        exercises: [
+          {
+            id: "bench",
+            sets: [{ loadKg: 20 }, { loadKg: 20 }, { loadKg: 20 }],
+          },
+        ],
+      },
+    ]);
+    for (const { id } of earlier) {
+      if (!page.nextCursor) throw new Error("Expected another workout.");
+      page = await call(
+        "fitness_search_workouts",
+        { ...args, cursor: page.nextCursor },
+        result,
+      );
+      expect(page.workouts.map((workout) => workout.id)).toEqual([id]);
+    }
+    expect(page.nextCursor).toBeUndefined();
+    expect(
+      (
+        await call(
+          "fitness_search_workouts",
+          { ...args, from: yesterday },
+          result,
+        )
+      ).workouts,
+    ).toEqual([]);
+
+    const list = z.object({ exercises: z.array(z.object({ id: z.string() })) });
+    const filter = {
+      query: "Flat dumbbell press",
+      muscle: "chest",
+      equipment: "dumbbells",
+    };
+    expect(
+      (
+        await call(
+          "fitness_list_exercises",
+          { ...filter, availableEquipment: ["dumbbells", "adjustable-bench"] },
+          list,
+        )
+      ).exercises,
+    ).toEqual([{ id: "bench" }]);
+    expect(
+      await call(
+        "fitness_list_exercises",
+        {
+          ...filter,
+          availableEquipment: ["dumbbells"],
+          includeOptions: false,
+        },
+        z.strictObject(list.shape),
+      ),
+    ).toEqual({ exercises: [] });
+  },
+);
+
+test.skipIf(!configured)(
+  "schedule reads apply overrides and additional sessions and scope their details",
+  async () => {
+    const date = mondayOf(today);
+    const next = addDays(date, 1);
+    const future = addDays(date, 7);
+    const addedRunId = key();
+    const completedRun = structuredRunSchema.parse({
+      name: "Tempo",
+      steps: [{ name: "Run", metric: "time", target: 600 }],
+    });
+    const addedRun = { ...completedRun, name: "Easy strides" };
+    const settings = settingsSchema.parse({
+      ...defaultSettings(date, timezone),
+      dayPlans: {
+        [date]: { type: "run", routine: null, run: completedRun },
+        [next]: { type: "rest", routine: null },
+      },
+      extraSessions: {
+        [date]: [{ id: addedRunId, type: "run", run: addedRun }],
+        [future]: [{ id: addedRunId, type: "run", run: addedRun }],
+      },
+    });
+    await storeContractForTests(7);
+    try {
+      await saveRecord(scheduleOwner, {
+        operationId: key(),
+        id: settingsId,
+        revision: 0,
+        data: settings,
+      });
+      const { call, failure } = await connect(scheduleOwner);
+      await call(
+        "fitness_log_run",
+        { requestId: key(), date, distanceKm: 2, minutes: 10 },
+        run,
+      );
+      const result = z.object({
+        sessions: z.array(anything),
+        nextCursor: z.string().optional(),
+      });
+      const args = { from: date, to: next, type: "run", limit: 1 };
+      const first = await call("fitness_list_schedule", args, result);
+      expect(first.sessions).toEqual([
+        expect.objectContaining({ date, name: "Tempo", status: "done" }),
+      ]);
+      expect(first.sessions[0]).not.toHaveProperty("run");
+      if (!first.nextCursor) throw new Error("Expected an additional session.");
+      const second = await call(
+        "fitness_list_schedule",
+        { ...args, cursor: first.nextCursor },
+        result,
+      );
+      expect(second.sessions).toEqual([
+        expect.objectContaining({ date, id: addedRunId, name: "Easy strides" }),
+      ]);
+      expect(second.nextCursor).toBeUndefined();
+      expect(
+        await failure("fitness_list_schedule", {
+          ...args,
+          includeDetails: true,
+        }),
+      ).toContain("training plan access");
+      const planner = await connect(scheduleOwner, { ...full, plan: true });
+      const dayPlan = z.object({
+        plan: z.object({ additionalSessions: z.array(anything) }),
+      });
+      expect(
+        (await call("fitness_get_day", { date, sections: ["plan"] }, dayPlan))
+          .plan.additionalSessions,
+      ).toEqual([{ id: addedRunId, type: "run", name: "Easy strides" }]);
+      const additional = [{ id: addedRunId, type: "run", run: addedRun }];
+      expect(
+        (
+          await planner.call(
+            "fitness_get_day",
+            { date, sections: ["plan"] },
+            dayPlan,
+          )
+        ).plan.additionalSessions,
+      ).toEqual(additional);
+      expect(
+        (await call("fitness_get_day", { date }, dayPlan)).plan
+          .additionalSessions,
+      ).toEqual(additional);
+      expect(
+        (
+          await planner.call(
+            "fitness_list_schedule",
+            { ...args, status: "done", includeDetails: true },
+            result,
+          )
+        ).sessions,
+      ).toEqual([
+        expect.objectContaining({
+          date,
+          name: "Tempo",
+          status: "done",
+          run: completedRun,
+        }),
+      ]);
+      const futureArgs = {
+        from: future,
+        to: future,
+        includeDetails: true,
+        limit: 1,
+      };
+      const futurePage = await planner.call(
+        "fitness_list_schedule",
+        futureArgs,
+        result,
+      );
+      const routine = z.object({
+        routine: z.object({
+          exercises: z.array(z.object({ sets: z.number() })),
+        }),
+      });
+      expect(
+        routine.parse(futurePage.sessions[0]).routine.exercises[0]?.sets,
+      ).toBe(2);
+      if (!futurePage.nextCursor)
+        throw new Error("Expected a second schedule page.");
+      const edit = await saveRecord(scheduleOwner, {
+        operationId: key(),
+        id: settingsId,
+        revision: 1,
+        data: {
+          ...settings,
+          dayPlans: {
+            ...settings.dayPlans,
+            [future]: { type: "rest", routine: null },
+          },
+        },
+      });
+      expect(edit.status).toBe("saved");
+      expect(
+        await planner.failure("fitness_list_schedule", {
+          ...futureArgs,
+          cursor: futurePage.nextCursor,
+        }),
+      ).toContain("start again without a cursor");
+      expect(
+        (await planner.call("fitness_list_schedule", futureArgs, result))
+          .sessions,
+      ).toEqual([
+        expect.objectContaining({ date: future, id: addedRunId, type: "run" }),
+      ]);
+      const writer = await connect(scheduleOwner, {
+        read: false,
+        write: true,
+        plan: false,
+        targets: false,
+      });
+      expect(
+        await writer.failure("fitness_search_meals", { query: "chicken" }),
+      ).toContain("not found");
+      expect(await writer.failure("fitness_list_schedule", args)).toContain(
+        "not found",
+      );
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "saved meal references scale nutrition and roll back a rejected batch",
+  async () => {
+    const { call, failure } = await connect(searchOwner);
+    const portionDate = addDays(today, -9);
+    const saved = await call(
+      "fitness_add_saved_meals",
+      {
+        requestId: key(),
+        savedMeals: [
+          { name: "Granola (90 g)", calories: 450, protein: 12, fibre: 6 },
+        ],
+      },
+      savedAdded,
+    );
+    const template = saved.added[0];
+    if (!template) throw new Error("Expected a saved serving.");
+    const reference = { savedMealId: template.id, revision: template.revision };
+    const input = {
+      requestId: key(),
+      date: portionDate,
+      meals: [
+        { ...reference, portion: { grams: 60, servingGrams: 90 } },
+        { ...reference, quantity: 0.67 },
+        { name: "Milk", calories: 75, protein: 5 },
+      ],
+    };
+    const scaledReceipt = added.extend({
+      added: z.array(meal.extend({ fibre: z.number().optional() })),
+    });
+    const result = await call("fitness_add_meals", input, scaledReceipt);
+    expect(result.added).toMatchObject([
+      { name: "Granola (90 g)", calories: 300, protein: 8, fibre: 4 },
+      { name: "Granola (90 g)", calories: 301.5, protein: 8.04, fibre: 4.02 },
+      { name: "Milk", calories: 75, protein: 5 },
+    ]);
+    expect(result.food.totals).toEqual({ calories: 676.5, protein: 21.04 });
+    await call(
+      "fitness_update_saved_meal",
+      {
+        requestId: key(),
+        id: template.id,
+        revision: template.revision,
+        calories: 465,
+      },
+      anything,
+    );
+    expect(await call("fitness_add_meals", input, anything)).toMatchObject(
+      result,
+    );
+    expect(
+      (await call("fitness_add_meals", input, anything)).food,
+    ).not.toHaveProperty("meals");
+
+    const missing = await failure("fitness_add_meals", {
+      ...input,
+      requestId: key(),
+      meals: [
+        { name: "Toast", calories: 80, protein: 3 },
+        { savedMealId: key() },
+      ],
+    });
+    expect(missing).toContain("No saved meal");
+    expect(
+      await failure("fitness_add_meals", {
+        ...input,
+        requestId: key(),
+        meals: [reference],
+      }),
+    ).toContain("saved meal changed");
+    expect(
+      (await call("fitness_get_day", { date: portionDate }, day)).food.meals,
+    ).toHaveLength(3);
+    const writer = await connect(searchOwner, { ...full, read: false });
+    const writerInput = {
+      requestId: key(),
+      date: portionDate,
+      meals: [reference],
+    };
+    expect(await writer.failure("fitness_add_meals", writerInput)).toEqual(
+      await writer.failure("fitness_add_meals", {
+        ...writerInput,
+        meals: [{ ...reference, savedMealId: key() }],
+      }),
+    );
+    expect(
+      (await call("fitness_get_day", { date: portionDate }, day)).food.meals,
+    ).toHaveLength(3);
   },
 );

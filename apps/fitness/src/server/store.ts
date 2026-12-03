@@ -211,13 +211,32 @@ export async function pendingProposal(owner: string, sql?: TransactionSql) {
     return row ? proposalOf(row) : null;
   });
 }
-/** One of the account's plan proposals, by id. */
-export async function proposalById(owner: string, id: string) {
+/** One proposal and its preview records from the same database snapshot. */
+export async function proposalById(
+  owner: string,
+  id: string,
+  { preview, readActivity }: { preview: boolean; readActivity: boolean },
+) {
   return within(undefined, async (tx) => {
     const t = await tablesIn(tx);
+    const contract = (await storedContract(tx)).minimum;
     const [row] =
-      await tx`SELECT ${proposalColumns(tx)} FROM ${t.proposals} WHERE owner_id=${owner} AND id=${id}`;
-    return row ? proposalOf(row) : null;
+      await tx`SELECT ${proposalColumns(tx)}, CASE WHEN ${preview} AND p.status='pending' THEN (
+        SELECT jsonb_agg(jsonb_build_object('id', r.id, 'revision', r.revision, 'data', r.data, 'updated_at', r.updated_at) ORDER BY r.updated_at DESC)
+        FROM ${t.records} AS r
+        WHERE r.owner_id=p.owner_id AND r.deleted=false
+          AND (r.id=${settingsId} OR (${readActivity} AND r.data->>'kind' IN ('run', 'workout', 'workoutCorrection')))
+      ) END AS records FROM ${t.proposals} AS p WHERE p.owner_id=${owner} AND p.id=${id}`;
+    return row
+      ? {
+          proposal: proposalOf(row),
+          records: z
+            .array(z.unknown())
+            .parse(row.records ?? [])
+            .map(entry),
+          contract,
+        }
+      : null;
   });
 }
 /** The account's runs, workouts and corrections, including hidden workouts. */

@@ -11,6 +11,7 @@ import {
   nutrientNote,
   nutrientTotals,
   regularSchema,
+  roundedTargetRemaining,
   sameData,
   sameNutrients,
   targetStatus,
@@ -160,8 +161,8 @@ export function daySummary(
   const total = totals(records, date);
   const eaten = nutrientTotals(records, date);
   const left = {
-    calories: Math.round(settings.calories - total.calories),
-    protein: Math.round(settings.protein - total.protein),
+    calories: roundedTargetRemaining(settings.calories, total.calories),
+    protein: roundedTargetRemaining(settings.protein, total.protein),
   };
   return {
     calories: {

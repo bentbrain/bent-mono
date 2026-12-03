@@ -22,6 +22,7 @@ import { storeContractForTests } from "./stored-contract";
 import { exportResponse } from "../src/server/export";
 import {
   addDays,
+  createWorkout,
   defaultSettings,
   localDate,
   mondayOf,
@@ -30,6 +31,7 @@ import {
 } from "@bent/fitness-contracts/domain";
 import type { CustomExercise, Settings } from "@bent/fitness-contracts/domain";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
+import { customPrescription } from "@bent/fitness-contracts/custom";
 import { storedExercises } from "@bent/fitness-contracts";
 import {
   proposalAdditions,
@@ -59,6 +61,7 @@ const [
   writer,
   additive,
 ] = owners as [string, string, string, string, string, string, string, string];
+const previewOwner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
 const yesterday = addDays(today, -1);
@@ -90,6 +93,7 @@ beforeAll(async () => {
     refused,
     writer,
     additive,
+    previewOwner,
   ])
     await saveRecord(owner, {
       operationId: crypto.randomUUID(),
@@ -102,7 +106,7 @@ afterEach(() => setMinimumAppContractForTests());
 afterAll(async () => {
   if (!configured) return;
   const sql = database();
-  for (const owner of owners) {
+  for (const owner of [...owners, previewOwner]) {
     await sql`DELETE FROM fitness_plan_proposals WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
     await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
@@ -885,6 +889,35 @@ test.skipIf(!configured)(
         datedRuns: { [next]: run },
       };
       const canRead = await connect(planner, { ...plan, read: true });
+      const activityPreview = z.object({
+        preview: z.object({
+          valid: z.boolean(),
+          checksActivity: z.boolean(),
+          errors: z.array(z.object({ message: z.string() })),
+        }),
+      });
+      const preview = await canRead.call(
+        "fitness_propose_plan",
+        { ...occupied, dryRun: true },
+        activityPreview,
+      );
+      expect(preview.preview.valid).toBe(false);
+      expect(preview.preview.errors[0]?.message).toContain(
+        "started workout or recorded run",
+      );
+      expect(
+        (
+          await call(
+            "fitness_propose_plan",
+            { ...occupied, dryRun: true },
+            activityPreview,
+          )
+        ).preview,
+      ).toEqual({
+        valid: true,
+        checksActivity: false,
+        errors: [],
+      });
       expect(await canRead.failure("fitness_propose_plan", occupied)).toContain(
         "started workout or recorded run",
       );
@@ -1028,6 +1061,223 @@ test.skipIf(!configured)(
       expect(exported.planProposals).toEqual([
         expect.objectContaining({ status: "accepted", plan: pending.plan }),
       ]);
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "a draft previews upcoming replacements and additions without saving",
+  async () => {
+    const date = mondayOf(addDays(today, 14));
+    const run = {
+      name: "Easy intervals",
+      steps: [{ name: "Jog", metric: "time", target: 600 }],
+    };
+    const draft = {
+      requestId: key(),
+      summary: "Preview a run and an added strength session.",
+      datedRuns: { [date]: run },
+      additionalSessions: {
+        [date]: [
+          {
+            type: "strength",
+            routine: {
+              name: "Extra lifting",
+              exercises: [{ id: "row", sets: 2, min: 10, max: 12 }],
+            },
+          },
+        ],
+      },
+    };
+    const schema = z.object({
+      preview: z.object({
+        valid: z.boolean(),
+        checksActivity: z.boolean(),
+        errors: z.array(z.unknown()),
+        datedSessions: z.array(z.record(z.string(), z.unknown())),
+      }),
+    });
+    await storeContractForTests(7);
+    try {
+      const { call } = await connect(refused, { ...plan, read: true });
+      const pending = await pendingProposal(refused);
+      const before = await settingsOf(refused);
+      const preview = await call(
+        "fitness_propose_plan",
+        { ...draft, dryRun: true },
+        schema,
+      );
+      expect(preview.preview).toMatchObject({
+        valid: true,
+        checksActivity: true,
+        errors: [],
+        datedSessions: [
+          { date, type: "run", run, replaces: { type: "strength" } },
+          {
+            date,
+            type: "strength",
+            alongside: ["Easy intervals"],
+            routine: {
+              name: "Extra lifting",
+              exercises: [
+                { id: "row", name: "Supported one-arm row", sets: 2 },
+              ],
+            },
+          },
+        ],
+      });
+      expect(await pendingProposal(refused)).toEqual(pending);
+      expect(await settingsOf(refused)).toEqual(before);
+
+      const saved = await call("fitness_propose_plan", draft, proposed);
+      const byId = { id: saved.proposal.id };
+      expect(await call("fitness_get_plan_proposal", byId, schema)).toEqual(
+        preview,
+      );
+      const status = await call(
+        "fitness_get_plan_proposal",
+        { ...byId, includePreview: false },
+        z.record(z.string(), z.unknown()),
+      );
+      expect(status).not.toHaveProperty("preview");
+
+      const other = await connect(refused);
+      expect(
+        (await other.call("fitness_get_plan_proposal", byId, schema)).preview
+          .checksActivity,
+      ).toBe(false);
+      const invalid = await call(
+        "fitness_propose_plan",
+        { dryRun: true, summary: "No sessions yet." },
+        schema,
+      );
+      expect(invalid.preview.valid).toBe(false);
+      expect(invalid.preview.errors).not.toHaveLength(0);
+      expect((await pendingProposal(refused))?.id).toBe(saved.proposal.id);
+      await decideProposal(refused, saved.proposal.id, {
+        status: "accepted",
+        reviewedRevision: before?.revision ?? 0,
+      });
+      const accepted = await call(
+        "fitness_get_plan_proposal",
+        byId,
+        z.record(z.string(), z.unknown()),
+      );
+      expect(accepted.status).toBe("accepted");
+      expect(accepted).not.toHaveProperty("preview");
+    } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "plan previews respect workout history access and show only active weekly runs",
+  async () => {
+    const run: StructuredRun = {
+      name: "Weekly easy run",
+      steps: [{ name: "Jog", metric: "time", target: 600 }],
+    };
+    const previous = settings();
+    const history = createWorkout(
+      previous,
+      {
+        id: key(),
+        name: "Completed workout",
+        exercises: [
+          customPrescription({ ...sledPush, name: "Historical-only exercise" }),
+        ],
+      },
+      yesterday,
+      false,
+      [],
+    );
+    const previewShape = z.object({
+      preview: z.object({
+        valid: z.boolean(),
+        checksActivity: z.boolean(),
+        errors: z.array(z.object({ message: z.string() })),
+        weekly: z
+          .object({ runs: z.record(z.string(), z.unknown()) })
+          .optional(),
+      }),
+    });
+    await storeContractForTests(6);
+    try {
+      await saveRecord(previewOwner, {
+        operationId: key(),
+        id: settingsId,
+        revision: 1,
+        data: {
+          ...previous,
+          schedule: [
+            "run",
+            "rest",
+            "strength",
+            "run",
+            "strength",
+            "rest",
+            "rest",
+          ],
+          weeklyRuns: { Monday: run, Thursday: run },
+        },
+      });
+      await saveRecord(previewOwner, {
+        operationId: key(),
+        id: key(),
+        revision: 0,
+        data: {
+          ...history,
+          finishedAt: history.startedAt,
+          exercises: history.exercises.map((exercise) => ({
+            ...exercise,
+            sets: exercise.sets.map((set) => ({ ...set, done: true })),
+          })),
+        },
+      });
+
+      const canPlan = await connect(previewOwner);
+      const canRead = await connect(previewOwner, { ...plan, read: true });
+      const dryRun = await canPlan.call(
+        "fitness_propose_plan",
+        { ...withCustom, dryRun: true },
+        previewShape,
+      );
+      expect(dryRun.preview).toMatchObject({
+        valid: true,
+        checksActivity: false,
+        errors: [],
+      });
+      expect(dryRun.preview.weekly?.runs).toEqual({ Thursday: run });
+      const checked = await canRead.call(
+        "fitness_propose_plan",
+        { ...withCustom, dryRun: true },
+        previewShape,
+      );
+      expect(checked.preview.valid).toBe(false);
+      expect(checked.preview.errors[0]?.message).toContain(
+        "Historical-only exercise",
+      );
+
+      const saved = await canPlan.call(
+        "fitness_propose_plan",
+        { ...withCustom, requestId: key() },
+        proposed,
+      );
+      const id = { id: saved.proposal.id };
+      expect(
+        (await canPlan.call("fitness_get_plan_proposal", id, previewShape))
+          .preview,
+      ).toEqual(dryRun.preview);
+      expect(
+        (await canRead.call("fitness_get_plan_proposal", id, previewShape))
+          .preview.valid,
+      ).toBe(false);
+      await expect(accept(previewOwner, id.id)).rejects.toThrow(
+        "Historical-only exercise",
+      );
     } finally {
       await storeContractForTests(4);
     }

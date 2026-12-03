@@ -1206,6 +1206,11 @@ export function totals(records: RecordEntry[], date: string) {
 export function trackedNutrients(settings: Pick<Settings, "nutrients">) {
   return nutrients.filter((nutrient) => settings.nutrients?.[nutrient]);
 }
+
+/** The calorie or protein difference shown in whole units on the Food screen. */
+export function roundedTargetRemaining(target: number, total: number) {
+  return Math.round(target - total);
+}
 /**
  * Settings that track `nutrient` with `target` grams a day (null for no
  * target), or stop tracking it with `false`. Settings that track none leave
