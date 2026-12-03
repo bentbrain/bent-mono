@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   automationBypassSecret,
+  CURRENT_MAIN_STEP_NAME,
   checkPriorMutationIntent,
   formatPublicResult,
   HISTORY_LIMIT_TOKEN,
@@ -19,6 +20,37 @@ import {
   STAGE_STEP_NAME,
   verifyLiveProduction,
 } from "./release-vercel-ci.mjs";
+
+// Step shapes of the Deploy <app> job in deploy-vercel.yml.
+const jobSteps = (release, retrySafe) => [
+  { name: CURRENT_MAIN_STEP_NAME, status: "completed", conclusion: "success" },
+  { name: RELEASE_STEP_NAME, status: "completed", conclusion: release },
+  ...(retrySafe
+    ? [
+        {
+          name: RETRY_SAFE_STEP_NAME,
+          status: "completed",
+          conclusion: retrySafe,
+        },
+      ]
+    : []),
+];
+// Released, or confirmed live production and skipped an unchanged app.
+const RELEASED_STEPS = jobSteps("success");
+// Failed after a stage or promote request may have reached Vercel.
+const UNCERTAIN_STEPS = jobSteps("failure", "failure");
+// Failed before any Vercel request, or after one with a known outcome.
+const RETRY_SAFE_STEPS = jobSteps("failure", "success");
+// Failed before the release step started.
+const NOT_STARTED_STEPS = jobSteps("skipped");
+
+// Fields of a canonical main run of deploy-vercel.yml.
+const MAIN_RUN = {
+  head_branch: "main",
+  path: ".github/workflows/deploy-vercel.yml",
+  repository: { full_name: "bentbrain/bent-mono" },
+  head_repository: { full_name: "bentbrain/bent-mono" },
+};
 
 const sha = "a".repeat(40);
 const prevSha = "9".repeat(40);
@@ -60,6 +92,7 @@ function mockReleaseHarness({
   secondaryAliasDeploymentId = aliasDeploymentId,
   secondaryRedirectLocation = "https://www.bent.build/",
   hasBypass = true,
+  commandForIgnoringBuildStep,
   stageStates = ["BUILDING", "READY"],
   affected = true,
   promoteFails = false,
@@ -75,6 +108,7 @@ function mockReleaseHarness({
     nodeVersion: "24.x",
     sourceFilesOutsideRootDirectory: true,
     autoAssignCustomDomains: false,
+    commandForIgnoringBuildStep,
     ...(hasBypass
       ? {
           protectionBypass: {
@@ -115,6 +149,7 @@ function mockReleaseHarness({
   const fetches = [];
   let stateIdx = 0;
   let stagedCreated = false;
+  let canceledByIgnoreCommand = false;
   let promoted = false;
   let currentAliasId = aliasDeploymentId;
   let currentSecondaryAliasId = secondaryAliasDeploymentId;
@@ -125,6 +160,9 @@ function mockReleaseHarness({
       posts.push({ path, body });
       if (path === "/v13/deployments") {
         stagedCreated = true;
+        canceledByIgnoreCommand =
+          Boolean(commandForIgnoringBuildStep) &&
+          body.projectSettings?.commandForIgnoringBuildStep !== "exit 1";
         return { id: "dpl_staged", secretBlob: "never-leak-raw-vercel-body" };
       }
       if (
@@ -157,8 +195,9 @@ function mockReleaseHarness({
       };
     }
     if (path.startsWith("/v13/deployments/dpl_staged")) {
-      const readyState =
-        stageStates[Math.min(stateIdx++, stageStates.length - 1)];
+      const readyState = canceledByIgnoreCommand
+        ? "CANCELED"
+        : stageStates[Math.min(stateIdx++, stageStates.length - 1)];
       return {
         id: "dpl_staged",
         url: `${app.project.replace(".", "")}-staged.vercel.app`,
@@ -407,6 +446,27 @@ test("skips unaffected apps without staging or promoting, and verifies live read
     rerun.fetches.some((f) => f.href === "https://bent.build/"),
     true,
   );
+});
+
+test("builds a selected app even when the Vercel Git ignore command would cancel its candidate", async () => {
+  const options = { app: wwwApp, sha, projectConfig };
+  const commandForIgnoringBuildStep = "exit 0";
+  const unchanged = mockReleaseHarness({
+    app: wwwApp,
+    affected: false,
+    commandForIgnoringBuildStep,
+  });
+  assert.equal((await releaseVercelInCi(options, unchanged)).status, "skipped");
+  assert.deepEqual(unchanged.posts, []);
+
+  const selected = mockReleaseHarness({
+    app: wwwApp,
+    commandForIgnoringBuildStep,
+  });
+  assert.equal((await releaseVercelInCi(options, selected)).status, "promoted");
+  assert.deepEqual(selected.posts[0].body.projectSettings, {
+    commandForIgnoringBuildStep: "exit 1",
+  });
 });
 
 test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitness deployment", async () => {
@@ -970,11 +1030,11 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
       if (path.includes("/workflows/deploy-vercel.yml/runs")) {
         return {
           workflow_runs: [
-            { id: 103, run_attempt: 1, status: "queued" },
-            { id: 102, run_attempt: 1, status: "in_progress" },
-            { id: 101, run_attempt: 1, status: "completed" },
-            { id: 100, run_attempt: 1, status: "completed" },
-            { id: 99, run_attempt: 1, status: "completed" },
+            { ...MAIN_RUN, id: 103, run_attempt: 1, status: "queued" },
+            { ...MAIN_RUN, id: 102, run_attempt: 1, status: "in_progress" },
+            { ...MAIN_RUN, id: 101, run_attempt: 1, status: "completed" },
+            { ...MAIN_RUN, id: 100, run_attempt: 1, status: "completed" },
+            { ...MAIN_RUN, id: 99, run_attempt: 1, status: "completed" },
           ],
         };
       }
@@ -994,18 +1054,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
               name: "Deploy fitness",
               status: "completed",
               conclusion: "failure",
-              steps: [
-                {
-                  name: STAGE_STEP_NAME,
-                  status: "completed",
-                  conclusion: "skipped",
-                },
-                {
-                  name: PROMOTE_STEP_NAME,
-                  status: "completed",
-                  conclusion: "skipped",
-                },
-              ],
+              steps: NOT_STARTED_STEPS,
             },
           ],
         };
@@ -1018,18 +1067,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
               name: "Deploy fitness",
               status: "completed",
               conclusion: "failure",
-              steps: [
-                {
-                  name: STAGE_STEP_NAME,
-                  status: "completed",
-                  conclusion: "failure",
-                },
-                {
-                  name: PROMOTE_STEP_NAME,
-                  status: "completed",
-                  conclusion: "skipped",
-                },
-              ],
+              steps: UNCERTAIN_STEPS,
             },
           ],
         };
@@ -1042,7 +1080,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
               name: "Deploy fitness",
               status: "completed",
               conclusion: "success",
-              steps: [],
+              steps: RELEASED_STEPS,
             },
           ],
         };
@@ -1107,8 +1145,8 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
       if (path.includes("/workflows/deploy-vercel.yml/runs")) {
         return {
           workflow_runs: [
-            { id: 100, run_attempt: 2, status: "in_progress" },
-            { id: 99, run_attempt: 1, status: "completed" },
+            { ...MAIN_RUN, id: 100, run_attempt: 2, status: "in_progress" },
+            { ...MAIN_RUN, id: 99, run_attempt: 1, status: "completed" },
           ],
         };
       }
@@ -1157,9 +1195,9 @@ test("allows automatic retry after an earlier failed qualification", async () =>
       if (path.includes("/workflows/deploy-vercel.yml/runs")) {
         return {
           workflow_runs: [
-            { id: 202, run_attempt: 1, status: "in_progress" },
-            { id: 201, run_attempt: 1, status: "in_progress" },
-            { id: 200, run_attempt: 1, status: "completed" },
+            { ...MAIN_RUN, id: 202, run_attempt: 1, status: "in_progress" },
+            { ...MAIN_RUN, id: 201, run_attempt: 1, status: "in_progress" },
+            { ...MAIN_RUN, id: 200, run_attempt: 1, status: "completed" },
           ],
         };
       }
@@ -1243,6 +1281,7 @@ test("catches a failed rerun of an older run that executed after a newer success
       return {
         workflow_runs: [
           {
+            ...MAIN_RUN,
             id: 103,
             run_attempt: 1,
             status: "in_progress",
@@ -1250,6 +1289,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             ...(omitUpdatedAt ? {} : { updated_at: "2026-06-01T06:00:00Z" }),
           },
           {
+            ...MAIN_RUN,
             id: 102,
             run_attempt: 1,
             status: "completed",
@@ -1257,6 +1297,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             ...(omitUpdatedAt ? {} : { updated_at: t3 }),
           },
           {
+            ...MAIN_RUN,
             id: 101,
             run_attempt: 2,
             status: "completed",
@@ -1264,6 +1305,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             ...(omitUpdatedAt ? {} : { updated_at: t5 }),
           },
           {
+            ...MAIN_RUN,
             id: 100,
             run_attempt: 1,
             status: "completed",
@@ -1283,6 +1325,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             conclusion: "success",
             started_at: "2026-06-01T02:55:00Z",
             completed_at: t3,
+            steps: RELEASED_STEPS,
           },
         ],
       };
@@ -1297,18 +1340,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             conclusion: "failure",
             started_at: "2026-06-01T04:55:00Z",
             completed_at: t5,
-            steps: [
-              {
-                name: STAGE_STEP_NAME,
-                status: "completed",
-                conclusion: "success",
-              },
-              {
-                name: PROMOTE_STEP_NAME,
-                status: "completed",
-                conclusion: "failure",
-              },
-            ],
+            steps: UNCERTAIN_STEPS,
           },
         ],
       };
@@ -1323,18 +1355,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             conclusion: "failure",
             started_at: "2026-06-01T01:55:00Z",
             completed_at: "2026-06-01T02:00:00Z",
-            steps: [
-              {
-                name: STAGE_STEP_NAME,
-                status: "completed",
-                conclusion: "skipped",
-              },
-              {
-                name: PROMOTE_STEP_NAME,
-                status: "completed",
-                conclusion: "skipped",
-              },
-            ],
+            steps: NOT_STARTED_STEPS,
           },
         ],
       };
@@ -1349,18 +1370,7 @@ test("catches a failed rerun of an older run that executed after a newer success
             conclusion: "failure",
             started_at: "2026-06-01T00:55:00Z",
             completed_at: t1,
-            steps: [
-              {
-                name: STAGE_STEP_NAME,
-                status: "completed",
-                conclusion: "failure",
-              },
-              {
-                name: PROMOTE_STEP_NAME,
-                status: "completed",
-                conclusion: "skipped",
-              },
-            ],
+            steps: UNCERTAIN_STEPS,
           },
         ],
       };
@@ -1390,6 +1400,7 @@ test("catches a failed rerun of an older run that executed after a newer success
 test("skips single-attempt skipped runs, allows history-limit reconciliation, and ignores queued/pending jobs regardless of run ID", async () => {
   // 25 skipped runs when deployment was disabled do not exhaust lookup budget.
   const skippedRuns = Array.from({ length: 25 }, (_, i) => ({
+    ...MAIN_RUN,
     id: 500 - i,
     run_attempt: 1,
     status: "completed",
@@ -1411,6 +1422,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
   // 21 unrelated runs exhaust maxJobLookups=20; automatic run fails with history-limit,
   // manual workflow_dispatch with reconciled_run=history-limit establishes baseline.
   const unrelatedRuns = Array.from({ length: 21 }, (_, i) => ({
+    ...MAIN_RUN,
     id: 600 - i,
     run_attempt: 1,
     status: "completed",
@@ -1435,6 +1447,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
       currentRunAttempt: 1,
       eventName: "workflow_run",
       github: unrelatedGithub,
+      maxJobLookups: 20,
     }),
     (error) => {
       assert.equal(error.code, "PRIOR_MUTATION_UNRESOLVED");
@@ -1449,6 +1462,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
     eventName: "workflow_dispatch",
     reconciledRun: HISTORY_LIMIT_TOKEN,
     github: unrelatedGithub,
+    maxJobLookups: 20,
   });
   assert.equal(reconciled.reconciled, true);
 
@@ -1459,11 +1473,11 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
       return {
         workflow_runs: [
           ...(includeInProgress
-            ? [{ id: 704, run_attempt: 1, status: "in_progress" }]
+            ? [{ ...MAIN_RUN, id: 704, run_attempt: 1, status: "in_progress" }]
             : []),
-          { id: 703, run_attempt: 1, status: "queued" },
-          { id: 701, run_attempt: 1, status: "in_progress" },
-          { id: 700, run_attempt: 1, status: "queued" },
+          { ...MAIN_RUN, id: 703, run_attempt: 1, status: "queued" },
+          { ...MAIN_RUN, id: 701, run_attempt: 1, status: "in_progress" },
+          { ...MAIN_RUN, id: 700, run_attempt: 1, status: "queued" },
         ],
       };
     }
@@ -1629,6 +1643,7 @@ test("never serializes malformed provider deployment IDs into the failure summar
 test("reads page-two reruns, skips queued first-attempt runs without spending budget, and emits history-limit beyond maxRunPages", async () => {
   // 21 queued first-attempt runs spend 0 job lookups and do not trigger history-limit.
   const queuedRuns = Array.from({ length: 21 }, (_, i) => ({
+    ...MAIN_RUN,
     id: 800 - i,
     run_attempt: 1,
     status: "queued",
@@ -1649,6 +1664,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
   // Two-page workflow history: page 1 has 100 runs with run 200 succeeding at T3,
   // page 2 has an older run 10 rerun as 10-2 at T5 > T3 that failed during promote.
   const page1Runs = Array.from({ length: 100 }, (_, i) => ({
+    ...MAIN_RUN,
     id: 200 - i,
     run_attempt: 1,
     status: "completed",
@@ -1658,6 +1674,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
   }));
   const page2Runs = [
     {
+      ...MAIN_RUN,
       id: 10,
       run_attempt: 2,
       status: "completed",
@@ -1683,18 +1700,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
             conclusion: "failure",
             started_at: "2026-06-01T04:55:00Z",
             completed_at: "2026-06-01T05:00:00Z",
-            steps: [
-              {
-                name: STAGE_STEP_NAME,
-                status: "completed",
-                conclusion: "success",
-              },
-              {
-                name: PROMOTE_STEP_NAME,
-                status: "completed",
-                conclusion: "failure",
-              },
-            ],
+            steps: UNCERTAIN_STEPS,
           },
         ],
       };
@@ -1709,6 +1715,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
             conclusion: "success",
             started_at: "2026-05-15T01:00:00Z",
             completed_at: "2026-05-15T01:05:00Z",
+            steps: RELEASED_STEPS,
           },
         ],
       };
@@ -1723,6 +1730,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
             conclusion: "success",
             started_at: "2026-06-01T02:55:00Z",
             completed_at: "2026-06-01T03:00:00Z",
+            steps: RELEASED_STEPS,
           },
         ],
       };
@@ -1766,6 +1774,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
 test("checks incomplete history, preflight no-mutation markers, reconciliation inputs, and first-release recovery", async () => {
   // 1. Empty page 2 with total_count: 102 keeps history incomplete -> emits history-limit.
   const page1Full = Array.from({ length: 100 }, (_, i) => ({
+    ...MAIN_RUN,
     id: 1000 - i,
     run_attempt: 1,
     status: "completed",
@@ -1784,6 +1793,19 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           return { total_count: 101, workflow_runs: page1Full };
         if (path.endsWith("&page=2"))
           return { total_count: 100, workflow_runs: [] };
+        if (path.includes("/runs/1000/attempts/1/jobs"))
+          return {
+            total_count: 1,
+            jobs: [
+              {
+                name: "Deploy fitness",
+                status: "completed",
+                conclusion: "success",
+                completed_at: "2026-06-01T03:00:00Z",
+                steps: RELEASED_STEPS,
+              },
+            ],
+          };
         assert.fail("A shifting history cannot resolve prior mutation intent");
       },
     }),
@@ -1815,6 +1837,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
                 conclusion: "success",
                 started_at: "2026-06-01T02:55:00Z",
                 completed_at: "2026-06-01T03:00:00Z",
+                steps: RELEASED_STEPS,
               },
             ],
           };
@@ -1829,53 +1852,148 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
     },
   );
 
-  // 2a. A full listing below GitHub's cap is usable. At the cap it may be truncated.
-  const readHistory = (count) =>
-    checkPriorMutationIntent({
-      appName: "fitness",
-      currentRunId: 2001,
-      currentRunAttempt: 1,
-      eventName: "workflow_run",
-      github: async (path) => {
-        const pageMatch = /&page=(\d+)$/.exec(path);
-        if (pageMatch) {
-          const page = Number(pageMatch[1]);
-          const runs = Array.from(
-            { length: page === 10 ? count - 900 : 100 },
-            (_, i) => {
-              const idx = (page - 1) * 100 + i;
-              return {
-                id: 2000 - idx,
-                run_attempt: 1,
-                status: "completed",
-                conclusion: idx === 0 ? "success" : "skipped",
-                created_at: "2026-06-01T02:00:00Z",
-                updated_at:
-                  idx === 0 ? "2026-06-01T03:00:00Z" : "2026-06-01T02:00:00Z",
-              };
+  // 2a. Long histories stay usable: reading stops once the unread runs are too
+  // old to have run after the newest release (GitHub re-runs a run only within
+  // 30 days and stops any run after 35).
+  const hourMs = 60 * 60 * 1000;
+  const newestMs = Date.parse("2026-06-01T03:00:00Z");
+  const iso = (ms) => new Date(ms).toISOString();
+  const longHistory = ({
+    count,
+    spacingMs,
+    rerun,
+    maxJobLookups,
+    listed = count,
+    reportedTotal = count,
+  }) => {
+    const pages = [];
+    const runAt = (idx) => {
+      const createdMs = newestMs - hourMs - idx * spacingMs;
+      const rerunHere = rerun?.index === idx;
+      return {
+        ...MAIN_RUN,
+        id: 50_000 - idx,
+        run_attempt: rerunHere ? 2 : 1,
+        status: "completed",
+        conclusion: idx === 0 || rerunHere ? "success" : "skipped",
+        created_at: iso(createdMs),
+        updated_at: iso(
+          rerunHere ? newestMs + hourMs : idx === 0 ? newestMs : createdMs,
+        ),
+      };
+    };
+    const github = async (path) => {
+      const pageMatch = /&page=(\d+)$/.exec(path);
+      if (pageMatch) {
+        assert.ok(!path.includes("branch="), "the listing is not capped");
+        const page = Number(pageMatch[1]);
+        pages.push(page);
+        const size = Math.max(0, Math.min(100, listed - (page - 1) * 100));
+        const runs = Array.from({ length: size }, (_, i) =>
+          runAt((page - 1) * 100 + i),
+        );
+        return { total_count: reportedTotal, workflow_runs: runs };
+      }
+      if (path.includes("/runs/50000/attempts/1/jobs")) {
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              name: "Deploy fitness",
+              status: "completed",
+              conclusion: "success",
+              completed_at: iso(newestMs),
+              steps: RELEASED_STEPS,
             },
-          );
-          return { total_count: count, workflow_runs: runs };
-        }
-        if (path.includes("/runs/2000/attempts/1/jobs")) {
-          return {
-            total_count: 1,
-            jobs: [
-              {
-                name: "Deploy fitness",
-                status: "completed",
-                conclusion: "success",
-                started_at: "2026-06-01T02:55:00Z",
-                completed_at: "2026-06-01T03:00:00Z",
-              },
-            ],
-          };
-        }
-        throw new Error(`Unexpected path: ${path}`);
-      },
-    });
-  await readHistory(999);
-  await assert.rejects(readHistory(1_000), {
+          ],
+        };
+      }
+      if (rerun && path.includes(`/runs/${50_000 - rerun.index}/attempts/2/`)) {
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              name: "Deploy fitness",
+              status: "completed",
+              conclusion: "failure",
+              completed_at: iso(newestMs + hourMs),
+              steps: UNCERTAIN_STEPS,
+            },
+          ],
+        };
+      }
+      if (rerun && path.includes(`/runs/${50_000 - rerun.index}/attempts/1/`)) {
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              name: "Deploy fitness",
+              status: "completed",
+              conclusion: "failure",
+              steps: RETRY_SAFE_STEPS,
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    };
+    const check = () =>
+      checkPriorMutationIntent({
+        appName: "fitness",
+        currentRunId: 50_001,
+        currentRunAttempt: 1,
+        eventName: "workflow_run",
+        github,
+        ...(maxJobLookups ? { maxJobLookups } : {}),
+      });
+    return { check, pages };
+  };
+  // 5,000 runs two hours apart: about 800 of them fall inside the window.
+  const spaced = longHistory({ count: 5_000, spacingMs: 2 * hourMs });
+  assert.deepEqual(await spaced.check(), { unresolved: [], reconciled: false });
+  assert.deepEqual(spaced.pages, [1, 2, 3, 4, 5, 6, 7, 8]);
+  // 1,500 runs inside the window are read to the end.
+  const dense = longHistory({ count: 1_500, spacingMs: 60_000 });
+  assert.deepEqual(await dense.check(), { unresolved: [], reconciled: false });
+  assert.equal(dense.pages.length, 15);
+  // A rerun of a run created 60 days earlier is still found and blocks.
+  const lateRerun = longHistory({
+    count: 5_000,
+    spacingMs: 2 * hourMs,
+    rerun: { index: 720 },
+  });
+  await assert.rejects(lateRerun.check(), {
+    code: "PRIOR_MUTATION_UNRESOLVED",
+    message: /49280-2/,
+  });
+  // More runs inside the window than the page budget covers leave the history
+  // unresolved for an operator.
+  const busy = longHistory({ count: 4_000, spacingMs: 30 * 60_000 });
+  await assert.rejects(busy.check(), {
+    code: "PRIOR_MUTATION_UNRESOLVED",
+    message: /history-limit/,
+  });
+  assert.equal(busy.pages.length, 30);
+  // An uncertain attempt found in the budget is reported with the limit.
+  const busyFound = longHistory({
+    count: 4_000,
+    spacingMs: 30 * 60_000,
+    rerun: { index: 2_500 },
+  });
+  await assert.rejects(busyFound.check(), (error) => {
+    assert.equal(error.code, "PRIOR_MUTATION_UNRESOLVED");
+    assert.match(error.message, /history-limit/);
+    assert.match(error.message, /47500-2/);
+    return true;
+  });
+  // A listing that ends early with a mismatched total is unresolved.
+  const short = longHistory({
+    count: 4_000,
+    spacingMs: 30 * 60_000,
+    listed: 150,
+    reportedTotal: 4_000,
+  });
+  await assert.rejects(short.check(), {
     code: "PRIOR_MUTATION_UNRESOLVED",
     message: /history-limit/,
   });
@@ -1891,6 +2009,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
       github: async (path) => {
         if (path.includes("&page=1")) {
           const runs = Array.from({ length: 100 }, (_, i) => ({
+            ...MAIN_RUN,
             id: 3000 - i,
             run_attempt: 1,
             status: "completed",
@@ -1912,6 +2031,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
                 conclusion: "success",
                 started_at: "2026-06-01T02:55:00Z",
                 completed_at: "2026-06-01T03:00:00Z",
+                steps: RELEASED_STEPS,
               },
             ],
           };
@@ -1982,6 +2102,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
             total_count: 1,
             workflow_runs: [
               {
+                ...MAIN_RUN,
                 id: 5001,
                 run_attempt: 1,
                 status: "completed",
@@ -2154,4 +2275,285 @@ test("an acknowledged stage with a failed retry marker write requires reconcilia
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a superseded job that skipped its release does not settle an earlier uncertain attempt", async () => {
+  const history = (latestSteps) => async (path) => {
+    if (path.includes("/workflows/deploy-vercel.yml/runs")) {
+      return {
+        workflow_runs: [
+          {
+            ...MAIN_RUN,
+            id: 31,
+            run_attempt: 1,
+            status: "completed",
+            updated_at: "2026-06-01T03:00:00Z",
+          },
+          {
+            ...MAIN_RUN,
+            id: 30,
+            run_attempt: 1,
+            status: "completed",
+            updated_at: "2026-06-01T02:00:00Z",
+          },
+        ],
+      };
+    }
+    if (path.includes("/runs/31/attempts/1/jobs")) {
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            name: "Deploy fitness",
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-06-01T03:00:00Z",
+            steps: latestSteps,
+          },
+        ],
+      };
+    }
+    if (path.includes("/runs/30/attempts/1/jobs")) {
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            name: "Deploy fitness",
+            status: "completed",
+            conclusion: "failure",
+            completed_at: "2026-06-01T02:00:00Z",
+            steps: UNCERTAIN_STEPS,
+          },
+        ],
+      };
+    }
+    throw new Error(`Unexpected GitHub path: ${path}`);
+  };
+  const check = (steps) =>
+    checkPriorMutationIntent({
+      appName: "fitness",
+      currentRunId: 32,
+      eventName: "workflow_run",
+      github: history(steps),
+    });
+  await assert.rejects(check(jobSteps("skipped")), {
+    code: "PRIOR_MUTATION_UNRESOLVED",
+    message: /30-1/,
+  });
+  // A job without its release step is not a release either.
+  await assert.rejects(check([]), { message: /30-1/ });
+  assert.deepEqual(await check(RELEASED_STEPS), {
+    unresolved: [],
+    reconciled: false,
+  });
+});
+
+test("history checks name the steps deploy-vercel.yml runs, and superseded jobs skip them", async () => {
+  const source = await readFile(
+    new URL("../.github/workflows/deploy-vercel.yml", import.meta.url),
+    "utf8",
+  );
+  const deploy = source.split("\n  deploy:\n")[1];
+  assert.ok(deploy);
+  const steps = deploy.split("\n      - ").slice(1);
+  const step = (name) => {
+    const matches = steps.filter((item) => item.startsWith(`name: ${name}\n`));
+    assert.equal(matches.length, 1, name);
+    return matches[0];
+  };
+  assert.ok(steps[0].startsWith(`name: ${CURRENT_MAIN_STEP_NAME}\n`));
+  assert.match(step(CURRENT_MAIN_STEP_NAME), /\n        id: current\n/);
+  const current = "if: steps.current.outputs.is_current_main == 'true'";
+  for (const name of [
+    "Recheck exact-head release qualification before using Vercel credentials",
+    RELEASE_STEP_NAME,
+  ])
+    assert.ok(step(name).includes(`\n        ${current}\n`), name);
+  assert.match(step(RELEASE_STEP_NAME), /\n        id: release\n/);
+  assert.match(
+    step(RETRY_SAFE_STEP_NAME),
+    /if: failure\(\) && steps\.release\.outcome == 'failure'/,
+  );
+});
+
+test("runs from other refs neither settle nor block Vercel releases", async () => {
+  const history = (branch) => async (path) => {
+    if (path.includes("/workflows/deploy-vercel.yml/runs"))
+      return {
+        workflow_runs: [
+          {
+            ...MAIN_RUN,
+            head_branch: branch,
+            id: 41,
+            run_attempt: 1,
+            status: "completed",
+            updated_at: "2026-06-01T03:00:00Z",
+          },
+          {
+            ...MAIN_RUN,
+            id: 40,
+            run_attempt: 1,
+            status: "completed",
+            updated_at: "2026-06-01T02:00:00Z",
+          },
+        ],
+      };
+    const id = /\/runs\/(\d+)\//.exec(path)?.[1];
+    return {
+      total_count: 1,
+      jobs: [
+        id === "41"
+          ? {
+              name: "Deploy fitness",
+              status: "completed",
+              conclusion: "success",
+              completed_at: "2026-06-01T03:00:00Z",
+              steps: RELEASED_STEPS,
+            }
+          : {
+              name: "Deploy fitness",
+              status: "completed",
+              conclusion: "failure",
+              completed_at: "2026-06-01T02:00:00Z",
+              steps: UNCERTAIN_STEPS,
+            },
+      ],
+    };
+  };
+  const check = (branch) =>
+    checkPriorMutationIntent({
+      appName: "fitness",
+      currentRunId: 42,
+      eventName: "workflow_run",
+      github: history(branch),
+    });
+  assert.deepEqual(await check("main"), { unresolved: [], reconciled: false });
+  await assert.rejects(check("feature"), {
+    code: "PRIOR_MUTATION_UNRESOLVED",
+    message: /40-1/,
+  });
+});
+
+test("a long rollback pause or queue backlog still reaches the last release", async () => {
+  const failures = Array.from({ length: 40 }, (_, i) => ({
+    ...MAIN_RUN,
+    id: 700 - i,
+    run_attempt: 1,
+    status: "completed",
+    created_at: "2026-06-02T00:00:00Z",
+    updated_at: `2026-06-02T${String(23 - Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "00" : "30"}:00Z`,
+  }));
+  const runs = [
+    ...failures,
+    {
+      ...MAIN_RUN,
+      id: 600,
+      run_attempt: 1,
+      status: "completed",
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "2026-06-01T01:00:00Z",
+    },
+  ];
+  const github = async (path) => {
+    if (path.includes("/workflows/deploy-vercel.yml/runs"))
+      return { total_count: runs.length, workflow_runs: runs };
+    const id = Number(/\/runs\/(\d+)\//.exec(path)?.[1]);
+    if (id === 600)
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            name: "Deploy fitness",
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-06-01T01:00:00Z",
+            steps: RELEASED_STEPS,
+          },
+        ],
+      };
+    // Refused (for example PRODUCTION_ROLLED_BACK) or superseded, never mutating.
+    return {
+      total_count: 1,
+      jobs: [
+        {
+          name: "Deploy fitness",
+          status: "completed",
+          conclusion: id % 2 ? "failure" : "success",
+          steps: id % 2 ? RETRY_SAFE_STEPS : jobSteps("skipped"),
+        },
+      ],
+    };
+  };
+  assert.deepEqual(
+    await checkPriorMutationIntent({
+      appName: "fitness",
+      currentRunId: 701,
+      eventName: "workflow_dispatch",
+      github,
+    }),
+    { unresolved: [], reconciled: false },
+  );
+});
+
+test("lookups wait for runs a later page could put ahead of them", async () => {
+  // Page one holds 100 recent runs of other apps. Page two holds an older
+  // run whose Fitness rerun finished after all of them.
+  const pageOne = Array.from({ length: 100 }, (_, i) => ({
+    ...MAIN_RUN,
+    id: 900 - i,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    created_at: "2026-06-02T00:00:00Z",
+    updated_at: `2026-06-02T0${Math.floor(i / 20)}:${String(i % 20).padStart(2, "0")}:00Z`,
+  }));
+  const rerun = {
+    ...MAIN_RUN,
+    id: 700,
+    run_attempt: 2,
+    status: "completed",
+    conclusion: "success",
+    created_at: "2026-06-01T00:00:00Z",
+    updated_at: "2026-06-03T00:00:00Z",
+  };
+  const lookups = [];
+  const github = async (path) => {
+    if (path.includes("/workflows/deploy-vercel.yml/runs")) {
+      const page = Number(/&page=(\d+)$/.exec(path)[1]);
+      return {
+        total_count: 101,
+        workflow_runs: page === 1 ? pageOne : page === 2 ? [rerun] : [],
+      };
+    }
+    lookups.push(path);
+    if (path.includes("/runs/700/attempts/2/"))
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            name: "Deploy fitness",
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-06-03T00:00:00Z",
+            steps: RELEASED_STEPS,
+          },
+        ],
+      };
+    return {
+      total_count: 1,
+      jobs: [
+        { name: "Deploy www", status: "completed", conclusion: "success" },
+      ],
+    };
+  };
+  assert.deepEqual(
+    await checkPriorMutationIntent({
+      appName: "fitness",
+      currentRunId: 901,
+      eventName: "workflow_run",
+      github,
+    }),
+    { unresolved: [], reconciled: false },
+  );
+  assert.equal(lookups.length, 1);
 });
