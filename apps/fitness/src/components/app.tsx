@@ -24,7 +24,7 @@ import { load, save } from "../server/functions";
 import { useSync } from "../sync";
 import type { Transport } from "../sync";
 import { ChoiceField, download } from "./fields";
-import { saveThemePreference, useThemePreference } from "../theme";
+import { useChangeThemePreference, useThemePreference } from "../theme";
 import { Nutrition } from "./nutrition";
 import { Bodyweight } from "./bodyweight";
 import { SettingsEditor } from "./settings";
@@ -476,7 +476,7 @@ const themeChoices = [
 /** Light, dark or the device's choice, kept in this browser. */
 function AppearanceSetting() {
   const theme = useThemePreference();
-  const router = useRouter();
+  const changeTheme = useChangeThemePreference();
   return (
     <section aria-labelledby="appearance-heading" className="mt-8 grid gap-3">
       <div>
@@ -495,8 +495,7 @@ function AppearanceSetting() {
         onValueChange={(value) => {
           if (value !== "system" && value !== "light" && value !== "dark")
             return;
-          saveThemePreference(value);
-          void router.invalidate();
+          changeTheme(value);
         }}
       />
     </section>

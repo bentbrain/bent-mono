@@ -63,6 +63,9 @@ const shared: Record<string, string> = {
   "run-other": "run-other",
 };
 
+type Variant = "light" | "dark";
+const variants: readonly Variant[] = ["light", "dark"];
+
 describe("theme", () => {
   test("light and dark use the Chalk & Volt Fitness palette", () => {
     expect(token("light", "primary")).toBe("#141612");
@@ -76,7 +79,7 @@ describe("theme", () => {
     expect(token("dark", "volt")).toBe("#c8f53b");
   });
 
-  for (const variant of ["light", "dark"] as const)
+  for (const variant of variants)
     test(`${variant} tokens match the website's`, () => {
       for (const [ios, web] of Object.entries(shared)) {
         expect({ ios, web, value: token(variant, ios) }).toEqual({ ios, web, value: webToken(variant, web) });

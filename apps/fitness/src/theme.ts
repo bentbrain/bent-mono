@@ -36,11 +36,20 @@ export function themeClass(theme: ThemePreference) {
   return theme === "system" ? undefined : theme;
 }
 
-/** The Appearance setting the page rendered with. The root route provides it. */
-export const ThemePreferenceContext = createContext<ThemePreference>("system");
+/** The Appearance setting and how to change it. The root route provides it. */
+export const ThemePreferenceContext = createContext<{
+  theme: ThemePreference;
+  change: (theme: ThemePreference) => void;
+}>({ theme: "system", change: saveThemePreference });
 
+/** The Appearance setting the page shows now. */
 export function useThemePreference() {
-  return useContext(ThemePreferenceContext);
+  return useContext(ThemePreferenceContext).theme;
+}
+
+/** Changes the Appearance setting without reloading the page's data. */
+export function useChangeThemePreference() {
+  return useContext(ThemePreferenceContext).change;
 }
 
 const changeEvent = "fitness-theme-change";

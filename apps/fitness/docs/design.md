@@ -47,9 +47,45 @@ In shadcn's naming, `X-foreground` is the colour for text on an `X` background. 
 
 Every text pair meets WCAG AA: 4.5:1 for text, 3:1 for icons, borders, focus outlines and chart marks.
 
-{table}
+| Foreground | Background | Use | Light | Dark |
+| --- | --- | --- | --- | --- |
+| `foreground` | `background` | text | 16.5:1 | 18.1:1 |
+| `foreground` | `card` | text | 18.2:1 | 16.3:1 |
+| `muted-foreground` | `background` | text | 5.4:1 | 6.6:1 |
+| `muted-foreground` | `card` | text | 6.0:1 | 6.0:1 |
+| `muted-foreground` | `muted` | text | 5.2:1 | 5.3:1 |
+| `secondary-foreground` | `secondary` | text | 9.1:1 | 10.2:1 |
+| `secondary-foreground` | `card` | text | 11.1:1 | 11.9:1 |
+| `primary-foreground` | `primary` | text | 14.4:1 | 14.4:1 |
+| `emphasis-foreground` | `emphasis` | text | 14.4:1 | 14.4:1 |
+| `emphasis` | `background` | text | 16.5:1 | 15.5:1 |
+| `emphasis` | `card` | text | 18.2:1 | 14.0:1 |
+| `ink-foreground` | `ink` | text | 16.5:1 | 15.3:1 |
+| `ink-muted` | `ink` | text | 7.9:1 | 7.2:1 |
+| `volt` | `ink` | text | 14.4:1 | 13.1:1 |
+| `accent-foreground` | `accent` | text | 16.3:1 | 12.4:1 |
+| `done-soft-foreground` | `done-soft` | text | 5.2:1 | 8.5:1 |
+| `missed-soft-foreground` | `missed-soft` | text | 5.5:1 | 7.8:1 |
+| `destructive` | `card` | text | 5.6:1 | 6.4:1 |
+| `done-foreground` | `done` | icon | 5.0:1 | 8.8:1 |
+| `missed-foreground` | `missed` | icon | 4.3:1 | 8.0:1 |
+| `input` | `card` | border | 4.1:1 | 3.7:1 |
+| `ring` | `background` | focus | 16.5:1 | 15.5:1 |
+| `chart-1` | `card` | chart | 4.0:1 | 14.0:1 |
+| `meter-fill` | `meter-track` | meter | 14.4:1 | 11.5:1 |
+| `meter-fill` | `card` | meter | 1.3:1 | 14.0:1 |
+| `done` | `card` | status | 5.0:1 | 8.8:1 |
+| `missed` | `card` | status | 4.3:1 | 7.6:1 |
+| `chart-4` | `card` | chart | 4.1:1 | 8.3:1 |
+| `chart-5` | `card` | chart | 5.0:1 | 8.2:1 |
+| `run-warmup` | `muted` | run step | 4.1:1 | 5.5:1 |
+| `run-recovery` | `muted` | run step | 3.6:1 | 7.3:1 |
+| `run-easy` | `muted` | run step | 4.3:1 | 7.7:1 |
+| `run-tempo` | `muted` | run step | 4.4:1 | 7.2:1 |
+| `run-fast` | `muted` | run step | 4.2:1 | 5.1:1 |
+| `run-other` | `muted` | run step | 4.9:1 | 5.7:1 |
 
-White icons on the orange `missed` fill reach 4.3:1. Use that fill for icons and marks, and put missed text on `missed-soft`. A light-mode meter's fill sits on its ink track rather than the card, at 14.4:1. In dark mode the volt fill stands out from the card at 14.0:1.
+White icons on the orange `missed` fill reach 4.3:1. Use that fill for icons and marks, and put missed text on `missed-soft`. A light-mode meter's fill sits on its ink track rather than the card, at 14.4:1. For the same reason, use `chart-2` (volt) on an ink surface in light mode. In dark mode the volt fill stands out from the card at 14.0:1.
 
 ## Dark mode
 

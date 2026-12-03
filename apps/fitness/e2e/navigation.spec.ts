@@ -698,6 +698,17 @@ test("the Appearance setting switches light and dark and the server keeps it", a
     "background-color",
     "rgb(244, 244, 240)",
   );
+  // The choice applies offline too, and Settings stays open.
+  await page.context().setOffline(true);
+  await page
+    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radio", { name: "Light" })
+    .click();
+  await expect(page.locator("html")).toHaveClass("light");
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  await page.context().setOffline(false);
 });
 test("week days link to each day, and future plans start today", async ({
   page,

@@ -10,7 +10,7 @@ export type AppTextProps = TextProps & {
   textRole?: TextRole;
   /** Medium, semibold or bold weight. */
   weight?: "regular" | "medium" | "semibold" | "bold" | "heavy";
-  tone?: "default" | "secondary" | "muted" | "primary" | "done" | "onDone" | "missed" | "danger" | "inverse";
+  tone?: "default" | "secondary" | "muted" | "primary" | "done" | "onDone" | "missed" | "danger" | "inverse" | "onVolt";
 };
 
 const weights = {
@@ -30,6 +30,7 @@ const tones = {
   missed: "text-missed-foreground",
   danger: "text-danger-foreground",
   inverse: "text-primary-foreground",
+  onVolt: "text-volt-foreground",
 } as const;
 
 /** Text in one of the app's roles, coloured by a semantic tone. */

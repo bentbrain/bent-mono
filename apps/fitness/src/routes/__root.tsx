@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import { Ket } from "../components/ket";
 import {
   createRootRoute,
@@ -14,8 +15,10 @@ import { isPublicPage } from "../public-pages";
 import css from "../styles.css?url";
 import {
   readThemePreference,
+  saveThemePreference,
   themeClass,
   type Appearance,
+  type ThemePreference,
   themeColors,
   ThemePreferenceContext,
 } from "../theme";
@@ -84,7 +87,20 @@ export const Route = createRootRoute({
 });
 function Root() {
   const { ready, accountServices } = Route.useLoaderData();
-  const { theme } = Route.useRouteContext();
+  const rendered = Route.useRouteContext().theme;
+  // The server's cookie sets the first render; a change applies at once,
+  // even offline, without reloading the page's data.
+  const [theme, setTheme] = useState(rendered);
+  const themeSetting = useMemo(
+    () => ({
+      theme,
+      change: (next: ThemePreference) => {
+        saveThemePreference(next);
+        setTheme(next);
+      },
+    }),
+    [theme],
+  );
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -104,7 +120,7 @@ function Root() {
         ))}
       </head>
       <body>
-        <ThemePreferenceContext.Provider value={theme}>
+        <ThemePreferenceContext.Provider value={themeSetting}>
           {isPublicPage(pathname) ? (
             <Outlet />
           ) : ready ||
