@@ -44,5 +44,6 @@ export default defineConfig({
     tailwindcss(),
     serverOnlyModules(),
   ],
+  resolve: { tsconfigPaths: true },
   server: { port: 3025 },
 });

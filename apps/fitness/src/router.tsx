@@ -3,3 +3,10 @@ import { routeTree } from "./routeTree.gen";
 export function getRouter() {
   return createRouter({ routeTree, scrollRestoration: true });
 }
+
+/** Gives route hooks, links and loaders the types of this app's routes. */
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof getRouter>;
+  }
+}

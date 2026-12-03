@@ -15,9 +15,13 @@ import css from "../styles.css?url";
 import {
   readThemePreference,
   themeClass,
+  type Appearance,
   themeColors,
   ThemePreferenceContext,
 } from "../theme";
+/** The appearances that get their own browser bar colour. */
+const schemes: Appearance[] = ["light", "dark"];
+
 export const Route = createRootRoute({
   beforeLoad: () => ({ theme: readThemePreference() }),
   loader: () => readiness(),
@@ -89,7 +93,7 @@ function Root() {
       <head>
         <HeadContent />
         {/* The browser bar matches the header in each appearance. */}
-        {(["light", "dark"] as const).map((scheme) => (
+        {schemes.map((scheme) => (
           <meta
             key={scheme}
             name="theme-color"
@@ -111,8 +115,8 @@ function Root() {
                 // Clerk's sign-in and account screens read the page's tokens,
                 // so they follow the light or dark appearance.
                 variables: {
-                  colorPrimary: "var(--primary)",
-                  colorPrimaryForeground: "var(--primary-foreground)",
+                  colorPrimary: "var(--emphasis)",
+                  colorPrimaryForeground: "var(--emphasis-foreground)",
                   colorBackground: "var(--card)",
                   colorForeground: "var(--card-foreground)",
                   colorMuted: "var(--muted)",
