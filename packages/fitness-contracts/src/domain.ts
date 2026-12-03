@@ -1381,6 +1381,20 @@ export function nutrientNote(
     : `${amount(grams - target)} over`;
 }
 /**
+ * How a nutrient's meter reads against its target: orange once a nutrient to
+ * keep under goes over, green once a nutrient to reach is reached.
+ */
+export function nutrientTone(
+  nutrient: Nutrient,
+  grams: number,
+  target: number,
+): "default" | "done" | "missed" {
+  const status = targetStatus(grams, target);
+  if (nutrientInfo[nutrient].aim === "most")
+    return status === "over" ? "missed" : "default";
+  return status === "under" ? "default" : "done";
+}
+/**
  * The nutrient fields a meal form shows: every one it has shown since it
  * opened, and those tracked now. A field stays until the form resets, so a
  * tracking change elsewhere never drops a typed value.

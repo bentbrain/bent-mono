@@ -18,28 +18,28 @@ Status colours keep their meaning on both platforms: done is green, missed is or
 
 `src/styles.css` defines every token as a CSS variable with shadcn names, with light values in `:root` and dark values in its `@variant dark` block. Tailwind exposes each one as a colour, so `bg-card`, `text-muted-foreground` and `border-ink-border` work everywhere. The iPhone app's `global.css` holds the same values, and `apps/fitness-ios/tests/theme.test.ts` fails when the two differ.
 
-| Website token | iPhone token | Role |
-| --- | --- | --- |
-| `background` | `screen` | Page background |
-| `foreground` | `foreground` | Body text |
-| `card`, `card-foreground` | `card` | Cards, sheets and fields |
-| `popover` | | Menus and popups |
-| `primary`, `primary-foreground` | `volt`, `volt-foreground` | Volt fill with ink text: primary buttons, selected segments, checked boxes |
-| `secondary`, `secondary-foreground` | `foreground-secondary` | Segment tracks and secondary text |
-| `muted`, `muted-foreground` | `card-alt`, `foreground-muted` | Quiet surfaces and meta text |
-| `accent`, `accent-foreground`, `accent-border` | `primary-soft`, `primary-line` | Tinted volt surfaces and hover states |
-| `emphasis`, `emphasis-foreground` | `primary`, `primary-foreground` | Coloured text and marks that must read on the page: ink in light mode, volt in dark mode |
-| `ink`, `ink-foreground`, `ink-muted`, `ink-border` | `ink`, `ink-foreground`, `ink-muted`, `ink-border` | Header, navigation and hero panels |
-| `border`, `border-strong` | `border`, `border-strong` | Dividers and outlines |
-| `input` | | Field borders |
-| `ring`, `ring-offset` | | Focus outline: ink with a volt band in light mode, volt in dark mode |
-| `chart-1` to `chart-5` | `chart` | Chart marks. `chart-1` is the main series |
-| `meter-track`, `meter-fill` | `meter-track`, `meter-fill` | Progress bars: volt on an ink track |
-| `done`, `done-foreground`, `done-soft`, `done-soft-foreground`, `done-border` | `done`, `on-done`, `done-soft`, `done-foreground`, `done-border` | Completed |
-| `missed`, `missed-foreground`, `missed-soft`, `missed-soft-foreground`, `missed-border` | `missed`, `on-missed`, `missed-soft`, `missed-foreground`, `missed-border` | Missed |
-| `pending` | `pending` | Saving or offline |
-| `destructive` | `danger` | Deleting and errors |
-| `run-warmup` … `run-other` | `run-warmup` … `run-other` | Run step zones |
+| Website token                                                                           | iPhone token                                                               | Role                                                                                     |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `background`                                                                            | `screen`                                                                   | Page background                                                                          |
+| `foreground`                                                                            | `foreground`                                                               | Body text                                                                                |
+| `card`, `card-foreground`                                                               | `card`                                                                     | Cards, sheets and fields                                                                 |
+| `popover`                                                                               |                                                                            | Menus and popups                                                                         |
+| `primary`, `primary-foreground`                                                         | `volt`, `volt-foreground`                                                  | Volt fill with ink text: primary buttons, selected segments, checked boxes               |
+| `secondary`, `secondary-foreground`                                                     | `foreground-secondary`                                                     | Segment tracks and secondary text                                                        |
+| `muted`, `muted-foreground`                                                             | `card-alt`, `foreground-muted`                                             | Quiet surfaces and meta text                                                             |
+| `accent`, `accent-foreground`, `accent-border`                                          | `primary-soft`, `primary-line`                                             | Tinted volt surfaces and hover states                                                    |
+| `emphasis`, `emphasis-foreground`                                                       | `primary`, `primary-foreground`                                            | Coloured text and marks that must read on the page: ink in light mode, volt in dark mode |
+| `ink`, `ink-foreground`, `ink-muted`, `ink-border`                                      | `ink`, `ink-foreground`, `ink-muted`, `ink-border`                         | Header, navigation and hero panels                                                       |
+| `border`, `border-strong`                                                               | `border`, `border-strong`                                                  | Dividers and outlines                                                                    |
+| `input`                                                                                 |                                                                            | Field borders                                                                            |
+| `ring`, `ring-offset`                                                                   |                                                                            | Focus outline: ink with a volt band in light mode, volt in dark mode                     |
+| `chart-1` to `chart-5`                                                                  | `chart`                                                                    | Chart marks. `chart-1` is the main series                                                |
+| `meter-track`, `meter-fill`                                                             | `meter-track`, `meter-fill`                                                | Progress bars: volt on an ink track                                                      |
+| `done`, `done-foreground`, `done-soft`, `done-soft-foreground`, `done-border`           | `done`, `on-done`, `done-soft`, `done-foreground`, `done-border`           | Completed                                                                                |
+| `missed`, `missed-foreground`, `missed-soft`, `missed-soft-foreground`, `missed-border` | `missed`, `on-missed`, `missed-soft`, `missed-foreground`, `missed-border` | Missed                                                                                   |
+| `pending`                                                                               | `pending`                                                                  | Saving or offline                                                                        |
+| `destructive`                                                                           | `danger`                                                                   | Deleting and errors                                                                      |
+| `run-warmup` … `run-other`                                                              | `run-warmup` … `run-other`                                                 | Run step zones                                                                           |
 
 In shadcn's naming, `X-foreground` is the colour for text on an `X` background. A `*-soft-foreground` colour is text on the matching soft surface, and it also reads on the page and on cards.
 
@@ -47,43 +47,43 @@ In shadcn's naming, `X-foreground` is the colour for text on an `X` background. 
 
 Every text pair meets WCAG AA: 4.5:1 for text, 3:1 for icons, borders, focus outlines and chart marks.
 
-| Foreground | Background | Use | Light | Dark |
-| --- | --- | --- | --- | --- |
-| `foreground` | `background` | text | 16.5:1 | 18.1:1 |
-| `foreground` | `card` | text | 18.2:1 | 16.3:1 |
-| `muted-foreground` | `background` | text | 5.4:1 | 6.6:1 |
-| `muted-foreground` | `card` | text | 6.0:1 | 6.0:1 |
-| `muted-foreground` | `muted` | text | 5.2:1 | 5.3:1 |
-| `secondary-foreground` | `secondary` | text | 9.1:1 | 10.2:1 |
-| `secondary-foreground` | `card` | text | 11.1:1 | 11.9:1 |
-| `primary-foreground` | `primary` | text | 14.4:1 | 14.4:1 |
-| `emphasis-foreground` | `emphasis` | text | 14.4:1 | 14.4:1 |
-| `emphasis` | `background` | text | 16.5:1 | 15.5:1 |
-| `emphasis` | `card` | text | 18.2:1 | 14.0:1 |
-| `ink-foreground` | `ink` | text | 16.5:1 | 15.3:1 |
-| `ink-muted` | `ink` | text | 7.9:1 | 7.2:1 |
-| `volt` | `ink` | text | 14.4:1 | 13.1:1 |
-| `accent-foreground` | `accent` | text | 16.3:1 | 12.4:1 |
-| `done-soft-foreground` | `done-soft` | text | 5.2:1 | 8.5:1 |
-| `missed-soft-foreground` | `missed-soft` | text | 5.5:1 | 7.8:1 |
-| `destructive` | `card` | text | 5.6:1 | 6.4:1 |
-| `done-foreground` | `done` | icon | 5.0:1 | 8.8:1 |
-| `missed-foreground` | `missed` | icon | 4.3:1 | 8.0:1 |
-| `input` | `card` | border | 4.1:1 | 3.7:1 |
-| `ring` | `background` | focus | 16.5:1 | 15.5:1 |
-| `chart-1` | `card` | chart | 4.0:1 | 14.0:1 |
-| `meter-fill` | `meter-track` | meter | 14.4:1 | 11.5:1 |
-| `meter-fill` | `card` | meter | 1.3:1 | 14.0:1 |
-| `done` | `card` | status | 5.0:1 | 8.8:1 |
-| `missed` | `card` | status | 4.3:1 | 7.6:1 |
-| `chart-4` | `card` | chart | 4.1:1 | 8.3:1 |
-| `chart-5` | `card` | chart | 5.0:1 | 8.2:1 |
-| `run-warmup` | `muted` | run step | 4.1:1 | 5.5:1 |
-| `run-recovery` | `muted` | run step | 3.6:1 | 7.3:1 |
-| `run-easy` | `muted` | run step | 4.3:1 | 7.7:1 |
-| `run-tempo` | `muted` | run step | 4.4:1 | 7.2:1 |
-| `run-fast` | `muted` | run step | 4.2:1 | 5.1:1 |
-| `run-other` | `muted` | run step | 4.9:1 | 5.7:1 |
+| Foreground               | Background    | Use      | Light  | Dark   |
+| ------------------------ | ------------- | -------- | ------ | ------ |
+| `foreground`             | `background`  | text     | 16.5:1 | 18.1:1 |
+| `foreground`             | `card`        | text     | 18.2:1 | 16.3:1 |
+| `muted-foreground`       | `background`  | text     | 5.4:1  | 6.6:1  |
+| `muted-foreground`       | `card`        | text     | 6.0:1  | 6.0:1  |
+| `muted-foreground`       | `muted`       | text     | 5.2:1  | 5.3:1  |
+| `secondary-foreground`   | `secondary`   | text     | 9.1:1  | 10.2:1 |
+| `secondary-foreground`   | `card`        | text     | 11.1:1 | 11.9:1 |
+| `primary-foreground`     | `primary`     | text     | 14.4:1 | 14.4:1 |
+| `emphasis-foreground`    | `emphasis`    | text     | 14.4:1 | 14.4:1 |
+| `emphasis`               | `background`  | text     | 16.5:1 | 15.5:1 |
+| `emphasis`               | `card`        | text     | 18.2:1 | 14.0:1 |
+| `ink-foreground`         | `ink`         | text     | 16.5:1 | 15.3:1 |
+| `ink-muted`              | `ink`         | text     | 7.9:1  | 7.2:1  |
+| `volt`                   | `ink`         | text     | 14.4:1 | 13.1:1 |
+| `accent-foreground`      | `accent`      | text     | 16.3:1 | 12.4:1 |
+| `done-soft-foreground`   | `done-soft`   | text     | 5.2:1  | 8.5:1  |
+| `missed-soft-foreground` | `missed-soft` | text     | 5.5:1  | 7.8:1  |
+| `destructive`            | `card`        | text     | 5.6:1  | 6.4:1  |
+| `done-foreground`        | `done`        | icon     | 5.0:1  | 8.8:1  |
+| `missed-foreground`      | `missed`      | icon     | 4.3:1  | 8.0:1  |
+| `input`                  | `card`        | border   | 4.1:1  | 3.7:1  |
+| `ring`                   | `background`  | focus    | 16.5:1 | 15.5:1 |
+| `chart-1`                | `card`        | chart    | 4.0:1  | 14.0:1 |
+| `meter-fill`             | `meter-track` | meter    | 14.4:1 | 11.5:1 |
+| `meter-fill`             | `card`        | meter    | 1.3:1  | 14.0:1 |
+| `done`                   | `card`        | status   | 5.0:1  | 8.8:1  |
+| `missed`                 | `card`        | status   | 4.3:1  | 7.6:1  |
+| `chart-4`                | `card`        | chart    | 4.1:1  | 8.3:1  |
+| `chart-5`                | `card`        | chart    | 5.0:1  | 8.2:1  |
+| `run-warmup`             | `muted`       | run step | 4.1:1  | 5.5:1  |
+| `run-recovery`           | `muted`       | run step | 3.6:1  | 7.3:1  |
+| `run-easy`               | `muted`       | run step | 4.3:1  | 7.7:1  |
+| `run-tempo`              | `muted`       | run step | 4.4:1  | 7.2:1  |
+| `run-fast`               | `muted`       | run step | 4.2:1  | 5.1:1  |
+| `run-other`              | `muted`       | run step | 4.9:1  | 5.7:1  |
 
 White icons on the orange `missed` fill reach 4.3:1. Use that fill for icons and marks, and put missed text on `missed-soft`. A light-mode meter's fill sits on its ink track rather than the card, at 14.4:1. For the same reason, use `chart-2` (volt) on an ink surface in light mode. In dark mode the volt fill stands out from the card at 14.0:1.
 
@@ -99,14 +99,14 @@ The iPhone app follows the system appearance.
 
 Headings follow one hierarchy on every screen. `h1`, `h2` and `h3` take the first three sizes by default.
 
-| Role | Tailwind class | Size | Weight | iPhone role |
-| --- | --- | --- | --- | --- |
-| Page title | `text-page-title` | 28 to 36px, by screen width | 800 | `largeTitle` |
-| Section title | `text-section-title` | 20px | 700 | `title` |
-| Card title | `text-card-title` | 17px | 650 | `headline` |
-| Body | `text-body` | 16px, line height 1.5 | 400 | `body` |
-| Meta | `text-meta` | 13px | 500 | `label` |
-| Eyebrow | `text-eyebrow` | 12px, uppercase, wide tracking | 700 | `caption` |
+| Role          | Tailwind class       | Size                           | Weight | iPhone role  |
+| ------------- | -------------------- | ------------------------------ | ------ | ------------ |
+| Page title    | `text-page-title`    | 28 to 36px, by screen width    | 800    | `largeTitle` |
+| Section title | `text-section-title` | 20px                           | 700    | `title`      |
+| Card title    | `text-card-title`    | 17px                           | 650    | `headline`   |
+| Body          | `text-body`          | 16px, line height 1.5          | 400    | `body`       |
+| Meta          | `text-meta`          | 13px                           | 500    | `label`      |
+| Eyebrow       | `text-eyebrow`       | 12px, uppercase, wide tracking | 700    | `caption`    |
 
 Meta text uses `text-muted-foreground`. Numbers that change in place use `tabular-nums`.
 
@@ -125,12 +125,19 @@ The app shell, in `src/components/app.tsx`, has an ink header with the wordmark,
 
 ## Components
 
-- **Controls come from UI SDK.** Buttons, fields, selects, segments, checkboxes, radios, disclosures, dialogs and meters come from `@bent/ui/sdk/*` or `@ui-sdk/react`, so browser agents can find them. `bun run lint` refuses raw controls and Base UI or Radix imports. UI SDK parts carry `data-*` state attributes, so style states with variants such as `data-checked:` and `data-open:`.
+Every component follows the same rules:
+
+- **Components live in the project, in shadcn style.** Website components are source files in `src/components/ui`. Shared UI SDK controls for every bent.build app are in `packages/ui/src/sdk`, imported as `@bent/ui/sdk/*`.
+- **Build from UI SDK parts.** When UI SDK has a part, such as a button, field, select, segmented control, checkbox, radio, separator, dialog or meter, the component wraps it, so browser agents can find and use it. `bun run lint` refuses raw controls and Base UI or Radix imports. UI SDK parts carry `data-*` state attributes, so style states with variants such as `data-checked:` and `data-open:`.
+- **Style with Tailwind classes only.** Give variants with `cva`, merge classes with `cn()` from `@bent/ui/utils` (clsx and tailwind-merge), accept a `className` prop for overrides and put a `data-slot` attribute on each part. Use no inline `style` objects, CSS modules or new CSS rules.
+- **Read tokens from the theme.** Colours, radii, shadows, spacing and type sizes are CSS variables that `src/styles.css` maps into Tailwind's theme. `src/styles.css` is the only stylesheet: the Tailwind import, the tokens and the base layer. `src/screens.css` holds older screen styles that read the same tokens. Move a screen's rules to Tailwind classes when you change that screen, and delete the file once it's empty.
+
+The parts available now:
+
 - **Button appearances.** `Button` takes `appearance` (`primary`, `outline`, `ghost`, `ink`) and `size` (`default`, `sm`, `icon`). Use `buttonVariants()` on other UI SDK parts that look like buttons, such as a dialog's close part or a link. Keep one volt primary button in view at a time, for the screen's main action.
 - **Field looks.** `controlClass`, `selectTriggerClass`, `selectContentClass` and `selectItemClass` from `@bent/ui/sdk/field` style menu triggers and popups to match the fields.
-- **Presentation comes from shadcn.** `src/components/ui` holds `Card` (with `tone="ink"` for hero panels and `tone="accent"` for tinted ones), `Badge`, `Alert`, `Separator` and `Skeleton`. Add more shadcn components there as source, built without Radix or Base UI parts, and merge classes with `cn()` from `@bent/ui/utils`.
+- **Presentation.** `src/components/ui` holds `Card` (with `tone="ink"` for hero panels and `tone="accent"` for tinted ones), `Badge`, `Alert`, `Skeleton`, and `Separator`, which wraps UI SDK's separator.
 - **Icons** are the line icons in `src/components/icons.tsx`.
-- **Styling is Tailwind only.** `src/screens.css` holds older screen styles, which read the same tokens. Move a screen's rules to Tailwind classes when you change that screen.
 
 ## Loading
 

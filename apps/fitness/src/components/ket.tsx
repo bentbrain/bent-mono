@@ -19,6 +19,19 @@ import restDark from "@bent/fitness-contracts/ket-assets/ket-rest-dark.png";
 import winkDark from "@bent/fitness-contracts/ket-assets/ket-wink-dark.png";
 import celebrateDark from "@bent/fitness-contracts/ket-assets/ket-celebrate-dark.png";
 
+/** Ket's sizes in pixels, each with its Tailwind size class. */
+const sizes = {
+  28: "size-7",
+  36: "size-9",
+  40: "size-10",
+  48: "size-12",
+  68: "size-17",
+  104: "size-26",
+  112: "size-28",
+  148: "size-37",
+};
+type KetSize = keyof typeof sizes;
+
 const assets: Record<KetAppearance, Record<KetExpression, string>> = {
   light: { default: neutral, nudge, focus, rest, wink, celebrate },
   dark: {
@@ -45,7 +58,7 @@ export function Ket({
   className,
 }: {
   expression?: KetExpression;
-  size?: number;
+  size?: KetSize;
   motion?: boolean;
   continuous?: boolean;
   appearance?: KetAppearance;
@@ -99,7 +112,7 @@ function LiveKet({
   children,
 }: {
   expression: KetExpression;
-  size: number;
+  size: KetSize;
   continuous: boolean;
   appearance: KetAppearance;
   children: React.ReactNode;
@@ -194,8 +207,10 @@ function LiveKet({
 
   return (
     <span
-      className="ket-live relative inline-flex flex-none [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:size-full [&>canvas]:touch-pan-y"
-      style={{ width: size, height: size }}
+      className={cn(
+        "ket-live relative inline-flex flex-none [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:size-full [&>canvas]:touch-pan-y",
+        sizes[size],
+      )}
     >
       <span hidden={ready}>{children}</span>
       <canvas
@@ -204,7 +219,7 @@ function LiveKet({
         height={size * 2}
         data-ket-live={expression}
         aria-hidden="true"
-        style={{ visibility: ready ? "visible" : "hidden" }}
+        className={ready ? "visible" : "invisible"}
         onPointerMove={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect();
           look.current = {

@@ -164,9 +164,9 @@ export function Bodyweight({
       {points.length > 0 && (
         <p className="chart-legend">
           Solid line: each weigh-in. Dashed line: average of up to 7 weigh-ins
-          ending on that date. Dotted lines mark your highest and
-          lowest weigh-ins in this view. Hover over or tap the chart, or use the
-          arrow keys, to see each date's weigh-in, average and change.
+          ending on that date. Dotted lines mark your highest and lowest
+          weigh-ins in this view. Hover over or tap the chart, or use the arrow
+          keys, to see each date's weigh-in, average and change.
         </p>
       )}
       <form

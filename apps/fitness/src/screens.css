@@ -1927,9 +1927,6 @@
 .food-total .bent-meter {
   margin: 12px 0 8px;
 }
-.food-total + .food-total .bent-meter {
-  --bent-meter-fill: var(--done);
-}
 .food-total small {
   font-size: 0.8125rem;
   font-weight: 600;
@@ -3238,7 +3235,7 @@ legend {
     width: 64px;
   }
   .now-actions .bent-button {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
   }
   .exercise-page .exercise-detail:not(.is-text) {
     grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
