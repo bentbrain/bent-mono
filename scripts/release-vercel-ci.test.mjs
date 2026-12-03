@@ -2494,3 +2494,66 @@ test("a long rollback pause or queue backlog still reaches the last release", as
     { unresolved: [], reconciled: false },
   );
 });
+
+test("lookups wait for runs a later page could put ahead of them", async () => {
+  // Page one holds 100 recent runs of other apps. Page two holds an older
+  // run whose Fitness rerun finished after all of them.
+  const pageOne = Array.from({ length: 100 }, (_, i) => ({
+    ...MAIN_RUN,
+    id: 900 - i,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    created_at: "2026-06-02T00:00:00Z",
+    updated_at: `2026-06-02T0${Math.floor(i / 20)}:${String(i % 20).padStart(2, "0")}:00Z`,
+  }));
+  const rerun = {
+    ...MAIN_RUN,
+    id: 700,
+    run_attempt: 2,
+    status: "completed",
+    conclusion: "success",
+    created_at: "2026-06-01T00:00:00Z",
+    updated_at: "2026-06-03T00:00:00Z",
+  };
+  const lookups = [];
+  const github = async (path) => {
+    if (path.includes("/workflows/deploy-vercel.yml/runs")) {
+      const page = Number(/&page=(\d+)$/.exec(path)[1]);
+      return {
+        total_count: 101,
+        workflow_runs: page === 1 ? pageOne : page === 2 ? [rerun] : [],
+      };
+    }
+    lookups.push(path);
+    if (path.includes("/runs/700/attempts/2/"))
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            name: "Deploy fitness",
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-06-03T00:00:00Z",
+            steps: RELEASED_STEPS,
+          },
+        ],
+      };
+    return {
+      total_count: 1,
+      jobs: [
+        { name: "Deploy www", status: "completed", conclusion: "success" },
+      ],
+    };
+  };
+  assert.deepEqual(
+    await checkPriorMutationIntent({
+      appName: "fitness",
+      currentRunId: 901,
+      eventName: "workflow_run",
+      github,
+    }),
+    { unresolved: [], reconciled: false },
+  );
+  assert.equal(lookups.length, 1);
+});

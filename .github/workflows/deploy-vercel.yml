@@ -132,7 +132,7 @@ jobs:
       RECONCILED_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.reconciled_run || '' }}
     steps:
       # A job can wait in the deploy queue while a newer commit merges. It then
-      # leaves the release to the newer commit's run instead of failing.
+      # skips its release instead of failing; current main's run releases it.
       - name: Check whether release commit is still current main
         id: current
         env:
@@ -141,7 +141,7 @@ jobs:
           set -euo pipefail
           main_sha="$(gh api repos/bentbrain/bent-mono/git/ref/heads/main --jq .object.sha)"
           if [ "$main_sha" != "$RELEASE_SHA" ]; then
-            echo "::notice title=Superseded release::$RELEASE_SHA is no longer current main ($main_sha); the newer commit's run releases $DEPLOY_APP."
+            echo "::notice title=Superseded release::$RELEASE_SHA is no longer current main ($main_sha), so this job skipped releasing $DEPLOY_APP. Dispatch a forced or reconciling release again against current main."
             echo "is_current_main=false" >> "$GITHUB_OUTPUT"
           else
             echo "is_current_main=true" >> "$GITHUB_OUTPUT"

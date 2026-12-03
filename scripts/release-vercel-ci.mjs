@@ -1001,6 +1001,7 @@ async function inspectAttempts({
   runAttempt,
   appName,
   lookupJobs,
+  horizonMs = Number.NEGATIVE_INFINITY,
 }) {
   const normalizedRuns = normalizeWorkflowRuns(workflowRuns, runId);
   const attemptsToCheck = [];
@@ -1047,6 +1048,11 @@ async function inspectAttempts({
       entry.runUpdatedMs !== null &&
       entry.runUpdatedMs < latestSuccessMs
     ) {
+      break;
+    }
+    // A run not read yet may have activity up to the horizon, so attempts at
+    // or before it wait until the history is read further.
+    if (entry.runUpdatedMs !== null && entry.runUpdatedMs <= horizonMs) {
       break;
     }
     // Earlier attempts of the same run always preceded a later successful attempt
@@ -1191,13 +1197,14 @@ export async function checkPriorMutationIntent({
     jobCache.set(key, jobs);
     return jobs;
   };
-  const inspect = (workflowRuns) =>
+  const inspect = (workflowRuns, horizonMs) =>
     inspectAttempts({
       workflowRuns,
       runId,
       runAttempt,
       appName,
       lookupJobs,
+      horizonMs,
     });
 
   // GitHub lists runs newest first by creation time. Reading stops once the
@@ -1274,7 +1281,15 @@ export async function checkPriorMutationIntent({
       historyCovered = !hasTotalCount || workflowRuns.length === totalCount;
       break;
     }
-    inspection = await inspect(workflowRuns);
+    // Runs on later pages were created earlier, so their activity ends by
+    // the oldest creation time read plus the activity window. Only attempts
+    // after that are inspected in order now.
+    inspection = await inspect(
+      workflowRuns,
+      creationOrderKnown
+        ? oldestCreatedMs + RUN_ACTIVITY_WINDOW_MS
+        : Number.POSITIVE_INFINITY,
+    );
     if (inspection.budgetExceeded) break;
     if (
       creationOrderKnown &&
