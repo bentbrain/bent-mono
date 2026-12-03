@@ -489,7 +489,8 @@ BEGIN
       -- and refusers stay, with their owners, privileges and triggers. Each
       -- view now calls its refuser for whole rows and returns its columns
       -- as typed NULLs, so reading it needs the same privileges and fails
-      -- the same way, and the table's columns are free.
+      -- the same way, and the table's columns are free. OFFSET 0 keeps a
+      -- query's filter on those NULLs from skipping the refuser.
       PERFORM 1
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
@@ -510,7 +511,7 @@ BEGIN
           FROM pg_catalog.unnest(pg_catalog.string_to_array(columns, ', ')) AS declared;
         END IF;
         EXECUTE format(
-          'CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT %s FROM (SELECT {{schema}}.%I() AS earlier) refused',
+          'CREATE OR REPLACE VIEW {{schema}}.%I AS SELECT %s FROM (SELECT {{schema}}.%I() AS earlier) refused OFFSET 0',
           name, earlier_columns, name || '_refuse'
         );
       ELSE

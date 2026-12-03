@@ -1458,7 +1458,7 @@ test.skipIf(!configured)(
         await tx`SELECT p.proconfig FROM pg_proc p
           WHERE p.pronamespace = current_schema()::regnamespace
             AND p.proname ~ '_c5_refuse$'`
-      ).map((row) => row.proconfig as string[] | null);
+      ).map((row) => row.proconfig);
     const role = () =>
       "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
     await rolledBack(async (tx) => {
@@ -1539,8 +1539,16 @@ test.skipIf(!configured)(
         legacy: await as(legacy, "SELECT * FROM fitness_records_c5"),
         column: await as(column, "SELECT owner_id FROM fitness_operations_c5"),
         extra: await as(extra, "SELECT * FROM fitness_operations_c5"),
+        filtered: await as(
+          extra,
+          "SELECT * FROM fitness_operations_c5 WHERE owner_id = 'x'",
+        ),
         grantee: await as(grantee, "SELECT * FROM fitness_plan_proposals_c5"),
         forwarder: await as(forwarder, `SELECT * FROM ${forwarder}.records`),
+        forwarded: await as(
+          forwarder,
+          `SELECT * FROM ${forwarder}.records WHERE owner_id = 'x'`,
+        ),
       });
       const granted = await privileges();
       const allowed = await access();
@@ -1548,8 +1556,10 @@ test.skipIf(!configured)(
         legacy: contractGuardState,
         column: contractGuardState,
         extra: "42501",
+        filtered: "42501",
         grantee: contractGuardState,
         forwarder: contractGuardState,
+        forwarded: contractGuardState,
       });
       expect(
         await outcome(
@@ -1601,6 +1611,11 @@ test.skipIf(!configured)(
       for (const statement of [
         "SELECT * FROM fitness_records_c5",
         "SELECT owner_id, data FROM fitness_records_c5",
+        // A filter on the placeholder's columns still reaches the refuser.
+        "SELECT * FROM fitness_records_c5 WHERE owner_id = 'x'",
+        "SELECT count(*) FROM fitness_operations_c5 WHERE id IS NOT NULL",
+        "UPDATE fitness_operations_c5 SET result = '{}' WHERE owner_id = 'x'",
+        "DELETE FROM fitness_plan_proposals_c5 WHERE owner_id = 'x'",
         `INSERT INTO fitness_records_c5(owner_id,id,revision,data) VALUES('x',gen_random_uuid(),1,'{}')`,
         "UPDATE fitness_operations_c5 SET result = '{}'",
         "DELETE FROM fitness_plan_proposals_c5",
