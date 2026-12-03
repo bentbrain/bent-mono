@@ -68,13 +68,18 @@ export function Ket({
   const shown = useAppearance();
   const set = fixed ?? (theme === "system" ? undefined : theme);
   const appearance = set ?? shown;
+  // The root box carries the size, the slot and any class override. Inside
+  // the animated wrapper, the still artwork fills the same box as the canvas.
+  const root = cn(
+    "ket inline-block flex-none align-middle",
+    sizes[size],
+    className,
+  );
+  const fill = "block size-full";
   const img = (
     <img
-      data-slot={motion ? "ket-image" : "ket"}
-      className={cn(
-        "ket inline-block flex-none align-middle",
-        !motion && className,
-      )}
+      data-slot={motion || !set ? "ket-image" : "ket"}
+      className={motion ? cn("ket", fill) : set ? root : fill}
       data-ket={expression}
       src={assets[set ?? "light"][expression]}
       width={size}
@@ -86,7 +91,10 @@ export function Ket({
   const image = set ? (
     img
   ) : (
-    <picture className="contents">
+    <picture
+      data-slot={motion ? "ket-picture" : "ket"}
+      className={motion ? fill : root}
+    >
       <source
         media="(prefers-color-scheme: dark)"
         srcSet={assets.dark[expression]}
@@ -221,7 +229,9 @@ function LiveKet({
         className,
       )}
     >
-      <span hidden={ready}>{children}</span>
+      <span hidden={ready} className="absolute inset-0">
+        {children}
+      </span>
       <canvas
         ref={canvas}
         data-slot="ket-animation"
