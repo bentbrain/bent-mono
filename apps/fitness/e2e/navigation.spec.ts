@@ -22,7 +22,9 @@ import {
   mondayOf,
   localDate,
   scheduled,
+  scheduledSessions,
   recordSchema,
+  unplannedWorkoutSessionId,
   settingsId,
   settingsSchema,
 } from "@bent/fitness-contracts/domain";
@@ -778,9 +780,12 @@ test("week days link to each day, and future plans start today", async ({
     (record) => record.data.kind === "settings",
   )?.data;
   if (settings?.kind !== "settings") throw Error("Missing settings");
-  expect((await workoutData(page, workoutId)).date).toBe(
-    localDate(settings.timezone),
-  );
+  // The workout is the future plan's routine, recorded today as unplanned
+  // activity, so it completes none of today's sessions.
+  const started = await workoutData(page, workoutId);
+  expect(started.date).toBe(localDate(settings.timezone));
+  expect(started.routineId).toBe(scheduled(settings, "2030-01-09").routine?.id);
+  expect(started.planSessionId).toBe(unplannedWorkoutSessionId);
   await page.getByRole("link", { name: "Food", exact: true }).click();
   await expect(page).toHaveURL(/\/food$/);
   await expect(page.getByRole("link", { name: /^Back to today/ })).toHaveCount(
@@ -790,9 +795,16 @@ test("week days link to each day, and future plans start today", async ({
   await expect(
     page.getByRole("link", { name: "Resume workout", exact: true }),
   ).toBeVisible();
+  // Today's own strength sessions stay planned with their plan links, so
+  // the count depends on the weekday. The workout's date comes from the
+  // same app clock as Week's today.
   await expect(
     page.getByRole("link", { name: "View workout plan", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(
+    scheduledSessions(settings, started.date).filter(
+      ({ type }) => type === "strength",
+    ).length,
+  );
 });
 
 test("typed set values save when leaving the set, invalid text stays, sets can be skipped and rest end is announced", async ({
