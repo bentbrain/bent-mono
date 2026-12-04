@@ -79,7 +79,7 @@ export default {
             if (variable)
               return variable.defs.flatMap((definition) =>
                 definition.node.type === "VariableDeclarator"
-                  ? objectsOf(definition.node.init, seen)
+                  ? bound(definition.node, definition.name, seen)
                   : [],
               );
             scope = scope.upper;
@@ -89,6 +89,26 @@ export default {
         default:
           return [];
       }
+    };
+
+    /**
+     * The objects a declarator gives a name: its whole initialiser, or for
+     * `const { a, ...rest } = init`, the initialiser's objects unless the
+     * pattern takes `style` out before the rest.
+     */
+    const bound = (declarator, name, seen) => {
+      if (declarator.id === name) return objectsOf(declarator.init, seen);
+      const pattern = declarator.id;
+      if (pattern.type !== "ObjectPattern") return [];
+      const rest = pattern.properties.find(
+        (property) =>
+          property.type === "RestElement" && property.argument === name,
+      );
+      if (!rest) return [];
+      const takesStyle = pattern.properties.some(
+        (property) => keyName(property) === "style",
+      );
+      return takesStyle ? [] : objectsOf(declarator.init, seen);
     };
 
     /** Reports a style property in each object, including nested spreads. */

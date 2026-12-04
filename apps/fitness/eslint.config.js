@@ -49,7 +49,7 @@ const anyCase = (word) =>
 /**
  * A class whose own arbitrary value or property holds a literal colour, as
  * Tailwind reads it: any letter case, with underscores for spaces. Quoted
- * content and arbitrary variant selectors are left alone.
+ * content, url() arguments and arbitrary variant selectors are left alone.
  */
 const literalColour = (() => {
   const before = "(?<![a-zA-Z0-9-])";
@@ -66,7 +66,11 @@ const literalColour = (() => {
     "color",
   ].map(anyCase);
   const colour = `(?:${before}(?:${namedColours.map(anyCase).join("|")})${after}|#[0-9a-fA-F]{3,8}${after}|${before}(?:${functions.join("|")})\\()`;
-  return `(?:^|:)!?(?:[a-z][a-z0-9-]*-)?\\[(?![&@])[^\\]'"]*?${colour}[^\\]'"]*\\](?:\\/[^\\s:]+)?!?$`;
+  // A url() argument or a quoted string is passed over whole: it names an
+  // asset or content, not a colour.
+  const url = `${anyCase("url")}\\(`;
+  const part = `(?:${url}[^)]*\\)|'[^']*'|"[^"]*"|(?!${url})[^\\]'"])`;
+  return `(?:^|:)!?(?:[a-z][a-z0-9-]*-)?\\[(?![&@])${part}*?${colour}${part}*\\](?:\\/[^\\s:]+)?!?$`;
 })();
 
 export default ts.config(

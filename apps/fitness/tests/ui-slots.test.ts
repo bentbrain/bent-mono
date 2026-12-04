@@ -26,8 +26,24 @@ function files(folder: string): string[] {
  */
 function roots(fn: ts.Node): ts.Node[] {
   const values: ts.Node[] = [];
-  const bindings = new Map<string, ts.Expression | undefined>();
   const seen = new Set<ts.Node>();
+  /** The const a name refers to where it is used, from its nearest block. */
+  const resolve = (name: ts.Identifier) => {
+    for (let node: ts.Node = name; node !== fn; node = node.parent) {
+      if (!ts.isBlock(node)) continue;
+      for (const statement of node.statements)
+        if (
+          ts.isVariableStatement(statement) &&
+          statement.declarationList.flags & ts.NodeFlags.Const
+        )
+          for (const declaration of statement.declarationList.declarations)
+            if (
+              ts.isIdentifier(declaration.name) &&
+              declaration.name.text === name.text
+            )
+              return declaration;
+    }
+  };
   const add = (node: ts.Node | undefined): void => {
     if (!node || seen.has(node)) return;
     seen.add(node);
@@ -39,7 +55,8 @@ function roots(fn: ts.Node): ts.Node[] {
     )
       return add(node.expression);
     if (ts.isIdentifier(node)) {
-      if (bindings.has(node.text)) return add(bindings.get(node.text));
+      const declaration = resolve(node);
+      if (declaration) return add(declaration.initializer);
       values.push(node);
       return;
     }
@@ -76,18 +93,6 @@ function roots(fn: ts.Node): ts.Node[] {
       ? fn.body
       : fn;
   if (!body) return values;
-  // Names the function body binds once, outside nested functions.
-  body.forEachChild(function collect(node) {
-    if (ts.isFunctionLike(node)) return;
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      ts.isVariableDeclarationList(node.parent) &&
-      node.parent.flags & ts.NodeFlags.Const
-    )
-      bindings.set(node.name.text, node.initializer);
-    node.forEachChild(collect);
-  });
   if (!ts.isBlock(body)) add(body);
   else
     body.forEachChild(function visit(node) {
@@ -186,6 +191,8 @@ export const Slotted = () => <div data-slot="ok" />;
 export function Bound() { const root = <div />; return root; }
 export function BoundEither({ a }: { a: boolean }) { const root = <div />; return a ? root : <div data-slot="b" />; }
 export function BoundSlotted() { const root = <div data-slot="bound" />; return root; }
+export function Shadowed({ a }: { a: boolean }) { const root = <div />; if (a) { const root = <div data-slot="active" />; return root; } return root; }
+export function ShadowedSlotted({ a }: { a: boolean }) { const root = <div data-slot="outer" />; if (a) { const root = <div data-slot="inner" />; return root; } return root; }
 export const Passthrough = ({ children }: { children: unknown }) => children as never;`,
   );
   expect(Object.fromEntries(verdicts.map((v) => [v.name, v.slotted]))).toEqual({
@@ -200,6 +207,8 @@ export const Passthrough = ({ children }: { children: unknown }) => children as 
     Bound: false,
     BoundEither: false,
     BoundSlotted: true,
+    Shadowed: false,
+    ShadowedSlotted: true,
     Passthrough: false,
   });
 });
