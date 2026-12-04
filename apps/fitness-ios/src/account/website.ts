@@ -12,6 +12,7 @@ import {
   finishDeviceCleanup,
   forgetDeviceAccount,
   keepAccountData,
+  noCleanupRequest,
   openSavedSignIn,
   SignOutNotStarted,
   signOutAndForget,
@@ -61,9 +62,14 @@ export async function signIn() {
   await session.signIn();
 }
 
-/** Whether `owner`'s account can open: data a failed sign-out left for it now stays. */
+/** Whether no sign-out left a request for `owner`, so the account opens at once. */
+export function accountDataClear(owner: string) {
+  return noCleanupRequest(owner, cleanupRequests);
+}
+
+/** Whether `owner`'s account can open, after deleting data a failed sign-out left for it. */
 export function keepOpenedAccount(owner: string) {
-  return keepAccountData(owner, cleanupRequests);
+  return keepAccountData(owner, cleanupRequests, cleanup);
 }
 
 /** Tries again to delete the data a sign-out left, while signed out. */

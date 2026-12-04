@@ -489,8 +489,6 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
         key(owner),
         `sign-out:${id}`,
       ),
-    opened: (owner) =>
-      void db().runSync("DELETE FROM device WHERE key = ? AND substr(value, 1, 5) = 'data:'", key(owner)),
     remove: ({ owner, id }) =>
       void db().runSync(
         "DELETE FROM device WHERE key = ? AND value IN (?, ?)",

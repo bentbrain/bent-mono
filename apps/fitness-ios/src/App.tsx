@@ -5,7 +5,13 @@ import { Alert, AppState, ScrollView, View } from "react-native";
 import { SafeAreaListener, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
-import { keepOpenedAccount, openSavedAccount, retryDeviceCleanup, signOutAndClearAccount } from "./account/website";
+import {
+  accountDataClear,
+  keepOpenedAccount,
+  openSavedAccount,
+  retryDeviceCleanup,
+  signOutAndClearAccount,
+} from "./account/website";
 import { ApiError } from "./data/api";
 import {
   accountErrorSignOutNote,
@@ -118,12 +124,26 @@ function Root() {
 }
 
 /**
- * Opens the account once data a failed sign-out left for it is kept, so a
- * later launch can't delete what it saves now.
+ * Opens the account. When a sign-out couldn't delete its data, that data is
+ * deleted first, so the account's sync never sends changes discarded by
+ * signing out. With no such request, it opens at once.
  */
 function OpenAccount({ owner }: { owner: string }) {
-  const [kept, setKept] = useState(() => keepOpenedAccount(owner));
-  if (!kept)
+  const [state, setState] = useState<"checking" | "open" | "failed">(() =>
+    accountDataClear(owner) ? "open" : "checking",
+  );
+  useEffect(() => {
+    if (state !== "checking") return;
+    let active = true;
+    void keepOpenedAccount(owner).then((kept) => {
+      if (active) setState(kept ? "open" : "failed");
+    });
+    return () => {
+      active = false;
+    };
+  }, [owner, state]);
+  if (state === "checking") return <WeekSkeleton label="Opening your account" />;
+  if (state === "failed")
     return (
       <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-storage">
         <Ket size={40} />
@@ -131,7 +151,7 @@ function OpenAccount({ owner }: { owner: string }) {
           Your account didn't open
         </AppText>
         <Notice tone="danger">Fitness couldn't update this iPhone's storage. Try again.</Notice>
-        <Button label="Try again" onPress={() => setKept(keepOpenedAccount(owner))} />
+        <Button label="Try again" onPress={() => setState("checking")} />
         <Button label="Sign out" tone="plain" onPress={() => void signOutFromAccountError(session)} />
         <AppText textRole="footnote" tone="muted">
           {accountErrorSignOutNote}

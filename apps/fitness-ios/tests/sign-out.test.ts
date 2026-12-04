@@ -1,7 +1,7 @@
 import { Database as SQLite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { defaultSettings, settingsId } from "@bent/fitness-contracts/domain";
-import type { RecordEntry } from "@bent/fitness-contracts/domain";
+import type { Mutation, RecordEntry } from "@bent/fitness-contracts/domain";
 import { Session } from "../src/account/session";
 import type { OAuthClient, SecretStore } from "../src/account/session";
 import {
@@ -10,6 +10,7 @@ import {
   finishDeviceCleanup,
   forgetDeviceAccount,
   keepAccountData,
+  noCleanupRequest,
   openSavedSignIn,
   SignOutNotStarted,
   signOutAndForget,
@@ -27,6 +28,7 @@ import {
   tableStorage,
 } from "../src/data/tables";
 import type { Database } from "../src/data/tables";
+import { SyncEngine } from "../src/data/sync-engine";
 import type { Pending } from "../src/data/sync-engine";
 
 const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
@@ -286,7 +288,6 @@ function faulty(requests: CleanupRequests) {
     list: () => (check("list"), requests.list()),
     add: (owner) => (check("add"), requests.add(owner)),
     signedOut: (request) => (check("signedOut"), requests.signedOut(request)),
-    opened: (owner) => (check("opened"), requests.opened(owner)),
     remove: (request) => (check("remove"), requests.remove(request)),
   };
   return Object.assign(wrapped, { faults });
@@ -619,11 +620,13 @@ describe("a sign-out that iOS ends midway", () => {
     expect(requests.list().every((request) => !request.signOut)).toBe(true);
   });
 
-  test("an account with no request opens without writing, even when storage refuses writes", () => {
+  test("an account with no request opens without writing, even when storage refuses writes", async () => {
     const { db } = device();
     const requests = faulty(tableCleanupRequests(() => db));
-    requests.faults.add("opened");
-    expect(keepAccountData("user_a", requests)).toBe(true);
+    requests.faults.add("remove");
+    requests.faults.add("signedOut");
+    expect(noCleanupRequest("user_a", requests)).toBe(true);
+    expect(await keepAccountData("user_a", requests, cleanupOf(db).cleanup)).toBe(true);
   });
 
   test("photo picker copies that can't be deleted keep the request for a retry", async () => {
@@ -672,25 +675,60 @@ describe("a sign-out that iOS ends midway", () => {
     expect(values.get(keys.refresh)).toBe("refresh-new");
   });
 
-  test("an account opens again only once its request is dropped, so a later launch keeps what it saves", async () => {
+  test("signing back in after a failed deletion deletes the old queue first, so its changes are never sent", async () => {
     const { db, kept } = device();
     const requests = faulty(tableCleanupRequests(() => db));
-    requests.add("user_a");
-    // A request still ending the sign-out isn't dropped.
-    expect(keepAccountData("user_a", requests)).toBe(false);
-    const [request] = requests.list();
-    if (!request) throw new Error("The request should be saved.");
-    requests.signedOut(request);
-    requests.faults.add("opened");
-    expect(keepAccountData("user_a", requests)).toBe(false);
-    requests.faults.delete("opened");
-    expect(keepAccountData("user_a", requests)).toBe(true);
+    const { session } = await signedIn("user_a");
+    // Signing out can't delete the account's rows.
+    const { cleanup } = cleanupOf(db);
+    const refusing: DeviceCleanup = {
+      ...cleanup,
+      forget: () => {
+        throw new Error("The database is busy.");
+      },
+    };
+    expect(await signOutAndForget(session, "user_a", refusing, requests)).toBe(false);
+    expect(kept().pending).toEqual(["user_a", "user_b"]);
+    const [left] = tableStorage(() => db).readPending("user_a");
+    if (!left) throw new Error("The old change should still be queued.");
+
+    // The same account signs in again; while the deletion still fails, the account stays closed.
+    expect(noCleanupRequest("user_a", requests)).toBe(false);
+    expect(await keepAccountData("user_a", requests, refusing)).toBe(false);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false }]);
+    // A request still ending a sign-out keeps it closed too.
+    const other = tableCleanupRequests(() => db);
+    const signingOut = other.add("user_c");
+    expect(await keepAccountData("user_c", other, cleanup)).toBe(false);
+    other.remove(signingOut);
+
+    // Once it succeeds, the request goes and the account's sync starts with no old change.
+    expect(await keepAccountData("user_a", requests, cleanup)).toBe(true);
     expect(requests.list()).toEqual([]);
-    const { secrets } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
-    const { session, steps } = await relaunch(db, secrets);
-    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+    expect(kept().pending).toEqual(["user_b"]);
+    const sent: Mutation[] = [];
+    const engine = new SyncEngine({
+      owner: "user_a",
+      storage: tableStorage(() => db),
+      transport: {
+        load: async () => ({ owner: "user_a", records }),
+        save: async (request) => {
+          sent.push(request);
+          return { status: "saved", record: null, first: true };
+        },
+      },
+    });
+    await engine.start();
+    await engine.flush();
+    expect(sent).toEqual([]);
+    expect(sent.map((request) => request.operationId)).not.toContain(left.request.operationId);
+    // The widget is left to the new sign-in.
+    const { session: relaunched, steps } = await relaunch(
+      db,
+      keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" }).secrets,
+    );
+    expect(relaunched.getState()).toEqual({ status: "signedIn", owner: "user_a" });
     expect(steps).toEqual([]);
-    expect(kept().snapshots).toEqual(["user_a", "user_b"]);
   });
 
   test("a retry that finishes late never removes a newer request for the same account", () => {
@@ -714,7 +752,8 @@ describe("a sign-out that iOS ends midway", () => {
     expect(app).toContain("void openSavedAccount();");
     expect(app).toContain("void retryDeviceCleanup();");
     expect(app).toContain("<OpenAccount key={state.owner} owner={state.owner} />");
-    expect(app).toContain("useState(() => keepOpenedAccount(owner))");
+    expect(app).toContain('accountDataClear(owner) ? "open" : "checking"');
+    expect(app).toContain("void keepOpenedAccount(owner).then(");
     // The storage error screen offers the same sign-out as the account error screen.
     const gate = app.slice(app.indexOf("function OpenAccount("), app.indexOf("function FindAccount()"));
     expect(gate).toContain(

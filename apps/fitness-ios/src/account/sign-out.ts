@@ -47,8 +47,6 @@ export type CleanupRequests = {
   add(owner: string): CleanupRequest;
   /** The sign-out has finished; only the account's data is left to delete. */
   signedOut(request: CleanupRequest): void;
-  /** The account opened again on this iPhone, so its data stays. */
-  opened(owner: string): void;
   remove(request: CleanupRequest): void;
 };
 
@@ -237,18 +235,32 @@ export async function finishDeviceCleanup(
   }
 }
 
+/** Whether no request names `owner`; false when the requests can't be read. */
+export function noCleanupRequest(owner: string, requests: CleanupRequests) {
+  try {
+    return !requests.list().some((request) => request.owner === owner);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Keeps the account's data on this iPhone now that it's open again, by
- * dropping a request a failed sign-out left for it. Returns false when the
- * request can't be dropped, so the account stays closed: a later launch
- * would delete what it saves. With no request, it writes nothing.
+ * Run before an account's sync starts. When a sign-out couldn't delete the
+ * account's data, it deletes it now, so changes the person discarded by
+ * signing out are never sent, and drops the request only once that
+ * succeeds. The widget is left to the new sign-in. Returns false when the
+ * data can't be deleted or a sign-out is still recorded, so the account
+ * stays closed. With no request, it writes nothing.
  */
-export function keepAccountData(owner: string, requests: CleanupRequests) {
+export async function keepAccountData(owner: string, requests: CleanupRequests, cleanup: DeviceCleanup) {
   try {
     const own = () => requests.list().filter((request) => request.owner === owner);
+    const pending = own();
     // Most launches have no request, so nothing is written.
-    if (!own().length) return true;
-    requests.opened(owner);
+    if (!pending.length) return true;
+    if (pending.some((request) => request.signOut)) return false;
+    await forgetDeviceAccount(owner, { ...cleanup, clearWidget: async () => "cleared" });
+    for (const request of pending) requests.remove(request);
     return !own().length;
   } catch {
     return false;
