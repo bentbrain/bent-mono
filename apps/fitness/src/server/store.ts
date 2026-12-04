@@ -630,11 +630,21 @@ export async function changeOnce(
       JSON.parse(JSON.stringify(await work(accountChange(sql, owner, agent)))),
     );
     await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result,created_at) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)},clock_timestamp())`;
+    const batch = undoConnection.safeParse(result.undo);
+    if (batch.success) {
+      // Undo reads only the connection's newest batch, so a marker that
+      // kept the batch before this one keeps only its ID and fingerprint.
+      await sql`UPDATE ${t.operations} SET result='{"compacted":true}'::jsonb
+        WHERE owner_id=${owner} AND result ? 'undo' AND NOT (result ? 'full')
+          AND result->'undo'->>'connectionId'=${batch.data.connectionId}
+          AND id<>${receipt.id}`;
+    }
     await compactReceipts(sql, owner);
     return result;
   });
 }
 const storedResult = z.record(z.string(), z.json());
+const undoConnection = z.object({ connectionId: z.string() });
 const savedEarlier =
   "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.";
 
@@ -674,7 +684,8 @@ function supersededBatch(sql: TransactionSql) {
  *   `receiptRetentionDays`, unless it stays. The index leaves out results
  *   that stay, so saves never read them.
  * - `fitness_operations_undo_markers`: a marker whose undo batch a newer
- *   batch of its connection replaced.
+ *   batch of its connection replaced. A new batch compacts its
+ *   connection's marker as it saves, so only the backfill looks for these.
  */
 function compactableKinds(sql: TransactionSql) {
   return [
@@ -716,18 +727,20 @@ export function compactedReceipt(sql: TransactionSql) {
  * returns how many. A replay of a record save then answers with the record
  * as Fitness has it now, and an assistant request's retry fails. Call it
  * with the account lock held, so no request reads a receipt while it
- * changes.
+ * changes. `markers` also compacts markers whose undo batch a newer batch
+ * replaced, which only the backfill needs.
  */
 async function compactReceipts(
   sql: TransactionSql,
   owner: string,
   limit = compactPerSave,
+  markers = false,
 ): Promise<number> {
   const { operations } = await tablesIn(sql);
   const rows = await sql`
     UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
     WHERE receipt.owner_id=${owner} AND receipt.id IN (
-      ${compactionCandidates(sql, owner, limit)})
+      ${compactionCandidates(sql, owner, limit, markers)})
     RETURNING receipt.id`;
   return rows.length;
 }
@@ -735,25 +748,30 @@ async function compactReceipts(
  * The IDs of up to `limit` of the account's receipts to compact, oldest
  * first, as a query. Each kind reads its own partial index in index order,
  * so the query reads about `limit` receipts of each kind however many the
- * account keeps.
+ * account keeps. Saves leave out superseded markers (`markers`), since a
+ * new batch compacts its connection's marker as it saves.
  */
 export function compactionCandidates(
   sql: TransactionSql,
   owner: string,
   limit: number,
+  markers = false,
 ) {
   const operations = relation(sql, "fitness_operations");
-  const [records, results, batches] = compactableKinds(sql).map(
+  const [records, results, batches] = compactableKinds(sql);
+  const kinds = markers ? [records, results, batches] : [records, results];
+  const queries = kinds.map(
     (kind) => sql`(
       SELECT receipt.id, receipt.created_at FROM ${operations} receipt
       WHERE receipt.owner_id=${owner} AND ${kind}
       ORDER BY receipt.created_at, receipt.id
       LIMIT ${limit})`,
   );
+  const candidates = queries
+    .slice(1)
+    .reduce((all, query) => sql`${all} UNION ALL ${query}`, queries[0]);
   return sql`
-    SELECT candidate.id FROM (
-      ${records} UNION ALL ${results} UNION ALL ${batches}
-    ) candidate
+    SELECT candidate.id FROM (${candidates}) candidate
     ORDER BY candidate.created_at, candidate.id
     LIMIT ${limit}`;
 }
@@ -774,7 +792,7 @@ export async function compactAccountReceipts(
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
       const [held] =
         await sql`SELECT 1 FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
-      return held ? compactReceipts(sql, owner, limit) : 0;
+      return held ? compactReceipts(sql, owner, limit, true) : 0;
     },
     pool ? { pool } : undefined,
   );

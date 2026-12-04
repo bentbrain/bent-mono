@@ -397,6 +397,8 @@ test.skipIf(!configured)(
     const thirdBatch = added.parse(
       await assistant.call("fitness_add_meals", meals("Soup")),
     );
+    // The new batch compacts the second batch's marker as it saves.
+    expect(await batchReceipt(secondBatch)).toBeUndefined();
     expect(
       await assistant.call("fitness_undo_last_addition", {
         requestId: key(),
@@ -660,6 +662,13 @@ test.skipIf(!configured)(
             'receipt', jsonb_build_object('reviewUrl', 'https://fitness.bent.build/plan')),
           now() - make_interval(days => ${receiptRetentionDays + 2}, secs => n)
         FROM generate_series(1, 1000) AS n`;
+      // Markers that keep the newest undo batch of 500 connections.
+      await sql()`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+        SELECT ${owner}, gen_random_uuid(), 'synthetic',
+          jsonb_build_object('compacted', true,
+            'undo', jsonb_build_object('connectionId', 'kept-' || n, 'ids', '[]'::jsonb)),
+          now() - make_interval(days => ${receiptRetentionDays + 3}, secs => n)
+        FROM generate_series(1, 500) AS n`;
     }
     await sql()`ANALYZE fitness_operations`;
     type Node = {
@@ -694,7 +703,8 @@ test.skipIf(!configured)(
     if (!plan) throw new Error("EXPLAIN returned no plan.");
     expect(scans(plan)).not.toContain("Seq Scan");
     expect(read(plan)).toBe(0);
-    // The account still compacts nothing, and keeps every receipt.
+    // The backfill also checks markers, and compacts none of these, since
+    // each holds its connection's newest batch.
     expect(await compactAccountReceipts(owner, 20)).toBe(0);
   },
 );
