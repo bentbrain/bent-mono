@@ -32,6 +32,7 @@ jobs:
     outputs:
       should_deploy: ${{ steps.scope.outputs.should_deploy }}
       sha: ${{ steps.current.outputs.sha }}
+      previous_sha: ${{ steps.previous.outputs.sha }}
     env:
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
@@ -85,11 +86,24 @@ jobs:
       - name: Confirm unchanged deployment (${{ steps.scope.outputs.base_sha }})
         if: steps.scope.outputs.base_sha != ''
         run: echo "JP inputs are unchanged since the deployed commit."
-      - name: Qualify exact main source before credentials
+      - name: Find the previous release
+        id: previous
         if: steps.scope.outputs.should_deploy == 'true'
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/release-scope.mjs --previous-release-from deploy-jp.yml
+          --deploy-step "Deploy without replacing provisioned runtime secrets"
+          --github-output "$GITHUB_OUTPUT"
+      - name: Previous release (${{ steps.previous.outputs.sha }})
+        if: steps.previous.outputs.sha != ''
+        run: echo "This release checks every pull request merged since the previous release."
+      - name: Qualify exact main source before credentials
+        if: steps.scope.outputs.should_deploy == 'true'
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app jp --previous "$PREVIOUS_RELEASE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: ${{ steps.previous.outputs.sha }}
   deploy:
     needs: qualify
     if: needs.qualify.outputs.should_deploy == 'true'
@@ -104,6 +118,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -125,9 +140,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Recheck source immediately before release
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app jp --previous "$PREVIOUS_RELEASE"
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: ${{ needs.qualify.outputs.previous_sha }}
       - name: Deploy without replacing provisioned runtime secrets
         working-directory: apps/jp
         run: node scripts/deploy-verified.mjs --preserve-existing-secrets

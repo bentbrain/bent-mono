@@ -9,6 +9,11 @@ on:
         description: The full 40-character main commit to release
         required: true
         type: string
+      previous_release:
+        description: Only when the run cannot find the previous release, the full commit of the newest TestFlight release
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
   actions: read
@@ -52,11 +57,20 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.18.0
+      - name: Find the previous release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMED_RELEASE: ${{ inputs.previous_release }}
+        run: >-
+          node scripts/release-scope.mjs --previous-release-from deploy-fitness-ios.yml
+          --deploy-step "Submit the build to TestFlight" --out "$RUNNER_TEMP/previous-release.txt"
+          --named-release "$NAMED_RELEASE"
       - name: Qualify exact main source before installing
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-initial.json"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous "$(cat "$RUNNER_TEMP/previous-release.txt")" > "$RUNNER_TEMP/quality-initial.json"
       - name: Check the release config and install the pinned EAS CLI and local build plugin
         timeout-minutes: 10
         run: |
@@ -268,7 +282,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-submit.json"
+          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous "$(cat "$RUNNER_TEMP/previous-release.txt")" > "$RUNNER_TEMP/quality-submit.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-submit.json"
       - name: Submit the build to TestFlight
         timeout-minutes: 60
@@ -328,3 +342,4 @@ jobs:
           "$RUNNER_TEMP/eas-env-post.txt" "$RUNNER_TEMP/eas-env-post.err" "$RUNNER_TEMP/eas-submit.out"
           "$RUNNER_TEMP/eas-submit.err" "$RUNNER_TEMP/eas-submission-query.json" "$RUNNER_TEMP/eas-submitted.json"
           "$RUNNER_TEMP/oauth.json" "$RUNNER_TEMP/eas-cli" "$RUNNER_TEMP/eas-plugin" "$RUNNER_TEMP/eas-static"
+          "$RUNNER_TEMP/previous-release.txt"

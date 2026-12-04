@@ -42,6 +42,8 @@ jobs:
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      previous_sha: ${{ steps.previous.outputs.sha }}
     steps:
       - name: Validate operation and exact main input
         shell: bash
@@ -75,14 +77,36 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.18.0
+      # Each operation starts from its own previous release: a raise does not
+      # apply the schema, so it cannot anchor the next migration.
+      - name: Find the previous release
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            migrate) step="Apply and verify the production schema" ;;
+            raise) step="Raise the active records contract" ;;
+            *) exit 1 ;;
+          esac
+          node scripts/release-scope.mjs --previous-release-from deploy-fitness-database.yml \
+            --deploy-step "$step" --anchor "Previous $OPERATION release" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Previous ${{ inputs.operation }} release (${{ steps.previous.outputs.sha }})
+        if: steps.previous.outputs.sha != ''
+        run: echo "This release checks every pull request merged since the previous release of this operation."
       - name: Qualify exact main before production approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+          PREVIOUS_RELEASE: ${{ steps.previous.outputs.sha }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app fitness --previous "$PREVIOUS_RELEASE"
   release:
     needs: qualify
     runs-on: ubuntu-latest
@@ -94,12 +118,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Recheck exact main before the database operation
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA"
+          PREVIOUS_RELEASE: ${{ needs.qualify.outputs.previous_sha }}
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --app fitness --previous "$PREVIOUS_RELEASE"
       - name: Apply and verify the production schema
         if: inputs.operation == 'migrate'
         working-directory: apps/fitness

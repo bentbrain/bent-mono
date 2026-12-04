@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPOSITORY = "bentbrain/bent-mono";
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW = ".github/workflows/quality.yml";
 const SHA = /^[a-f0-9]{40}$/;
 const JOBS = [
@@ -22,7 +23,7 @@ const JOBS = [
   "fitness-ios-native",
   "Release qualification",
 ];
-class QualificationError extends Error {}
+export class QualificationError extends Error {}
 const fail = (message) => {
   throw new QualificationError(message);
 };
@@ -237,16 +238,23 @@ export function needsReview(files) {
   });
 }
 
-export async function requireReviewedHead({ sha, pullRequest }, api) {
+// With reviewRequired, the caller has already found reviewed code in the pull
+// request's merge commit, so its file list cannot exempt it.
+export async function requireReviewedHead(
+  { sha, pullRequest, reviewRequired = false },
+  api,
+) {
   if (!isId(pullRequest))
     fail("GitHub returned a malformed pull request number.");
   const prefix = `/repos/${REPOSITORY}`;
-  const files = await pages(
-    api,
-    `${prefix}/pulls/${pullRequest}/files`,
-    undefined,
-    "the pull request files",
-  );
+  const files = reviewRequired
+    ? null
+    : await pages(
+        api,
+        `${prefix}/pulls/${pullRequest}/files`,
+        undefined,
+        "the pull request files",
+      );
   const checks = await pages(
     api,
     `${prefix}/commits/${sha}/check-runs?filter=latest`,
@@ -267,7 +275,7 @@ export async function requireReviewedHead({ sha, pullRequest }, api) {
       "Native CodeQL security analysis has not passed for the reviewed PR head.",
     );
   }
-  if (!needsReview(files)) return;
+  if (!reviewRequired && !needsReview(files)) return;
   const statuses = await pages(
     api,
     `${prefix}/commits/${sha}/statuses`,
@@ -288,21 +296,11 @@ export async function requireReviewedHead({ sha, pullRequest }, api) {
   }
 }
 
-export async function requireReleaseChecks(sha, api) {
-  if (!SHA.test(sha)) fail("Release source must be a full commit SHA.");
-  const prefix = `/repos/${REPOSITORY}`;
-  const main = await api(`${prefix}/git/ref/heads/main`, "the main branch");
-  if (main.object?.sha !== sha)
-    fail("Release source is no longer current main.");
-  const workflow = await qualityWorkflow(api);
-  const run = await requireQualityChecks(
-    { sha, branch: "main", event: "push" },
-    api,
-    workflow,
-  );
+// The one pull request whose merge into canonical main produced the commit.
+async function mergedPullRequest(sha, api) {
   const pulls = await pages(
     api,
-    `${prefix}/commits/${sha}/pulls`,
+    `/repos/${REPOSITORY}/commits/${sha}/pulls`,
     undefined,
     "the pull requests",
   );
@@ -315,12 +313,133 @@ export async function requireReleaseChecks(sha, api) {
       pr.head?.repo?.full_name === REPOSITORY &&
       SHA.test(pr.head.sha),
   );
-  if (merged.length !== 1)
+  if (merged.length !== 1) return null;
+  if (!isId(merged[0].number))
+    fail("GitHub returned a malformed pull request number.");
+  return merged[0];
+}
+
+const APPLICATION_TREE = /^(?:apps|packages|products)\//;
+
+// Whether a commit in a release needs the review evidence of its pull request.
+// Any input of the released application counts, root build inputs included,
+// and so does release code outside the application trees. With affectsApp,
+// application-tree files count only when the released application builds
+// them. An empty list says nothing, so it counts.
+export function rangeCommitNeedsReview(files, affectsApp) {
+  if (!Array.isArray(files) || files.length === 0) return true;
+  return files.some(
+    (name) =>
+      Boolean(affectsApp?.(name)) ||
+      (REVIEWED.some((pattern) => pattern.test(name)) &&
+        (!affectsApp || !APPLICATION_TREE.test(name))),
+  );
+}
+
+const gitIn = (root) => (args) =>
+  execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
+
+/**
+ * Production receives every commit between its previous release and the
+ * release commit, not only the release commit's pull request. Every merged
+ * pull request in that range whose changes need review must carry the same
+ * exact-head CodeQL and independent review evidence as the release commit's.
+ * The release commit is included: requireReleaseChecks qualifies it, and its
+ * own changes to the application's inputs need the same review evidence.
+ */
+export async function requireReleaseRange(
+  { previous, sha, affectsApp, root = ROOT, git = gitIn(root) },
+  api,
+) {
+  // A first release has no previous release; its own commit is checked.
+  if ((previous !== null && !SHA.test(previous ?? "")) || !SHA.test(sha ?? ""))
+    fail("The release range requires full commit SHAs.");
+  if (previous === sha) return [];
+  let commits;
+  try {
+    if (previous === null) {
+      commits = [git(["rev-parse", "--verify", `${sha}^{commit}`]).trim()];
+    } else {
+      git(["merge-base", "--is-ancestor", previous, sha]);
+      commits = git([
+        "rev-list",
+        "--first-parent",
+        "--reverse",
+        `${previous}..${sha}`,
+      ])
+        .split("\n")
+        .filter(Boolean);
+    }
+  } catch {
+    fail(
+      "The previous release is not an ancestor of the release commit in this checkout.",
+    );
+  }
+  if (commits.at(-1) !== sha || commits.some((commit) => !SHA.test(commit)))
+    fail("The release range could not be read from this checkout.");
+  const reviewed = [];
+  for (const commit of commits) {
+    let files;
+    try {
+      files = git([
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        `${commit}^1`,
+        commit,
+      ])
+        .split("\0")
+        .filter(Boolean);
+    } catch {
+      fail(`The changes of release commit ${commit} could not be read.`);
+    }
+    if (!rangeCommitNeedsReview(files, affectsApp)) continue;
+    const pr = await mergedPullRequest(commit, api);
+    if (!pr)
+      fail(
+        `Release commit ${commit} reached main without a merged pull request.`,
+      );
+    try {
+      await requireReviewedHead(
+        { sha: pr.head.sha, pullRequest: pr.number, reviewRequired: true },
+        api,
+      );
+    } catch (error) {
+      if (error instanceof QualificationError)
+        fail(`Pull request #${pr.number} in this release: ${error.message}`);
+      throw error;
+    }
+    reviewed.push(pr.number);
+  }
+  return reviewed;
+}
+
+export async function requireReleaseChecks(sha, api) {
+  if (!SHA.test(sha)) fail("Release source must be a full commit SHA.");
+  const prefix = `/repos/${REPOSITORY}`;
+  const main = await api(`${prefix}/git/ref/heads/main`, "the main branch");
+  if (main.object?.sha !== sha)
+    fail("Release source is no longer current main.");
+  const workflow = await qualityWorkflow(api);
+  const run = await requireQualityChecks(
+    { sha, branch: "main", event: "push" },
+    api,
+    workflow,
+  );
+  const pullRequest = await mergedPullRequest(sha, api);
+  if (!pullRequest)
     fail(
       "Release source must be a reviewed pull request merged into canonical main.",
     );
-  if (!isId(merged[0].number))
-    fail("GitHub returned a malformed pull request number.");
+  const merged = [pullRequest];
   // GitHub publishes its native code-scanning check on PR heads, not on the
   // squash-main commit. Main must pass the complete raw-SARIF Quality gate;
   // the merged PR must also have passed the native security check.
@@ -386,15 +505,67 @@ export async function githubApi(path, label = "a GitHub endpoint") {
   return parseReply(await response.text(), label);
 }
 
-/** The commit from `--sha <full-sha>`, given exactly once. */
+const USAGE =
+  "Usage: node scripts/require-release-checks.mjs --sha <full-sha> [--previous <full-sha> [--app <name>]]";
+const OPTION_KEYS = {
+  "--sha": "sha",
+  "--app": "app",
+  "--previous": "previous",
+};
+
+/**
+ * The release commit from `--sha`, and optionally the previous release
+ * from `--previous`, which adds a check of every pull request merged since.
+ * `--app` limits that check to changes the application builds.
+ */
 export function releaseArguments(args) {
-  if (args.length !== 2 || args[0] !== "--sha")
-    fail("Usage: node scripts/require-release-checks.mjs --sha <full-sha>");
-  return { sha: args[1] };
+  const options = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const [name, value] = [args[index], args[index + 1]];
+    const key = OPTION_KEYS[name];
+    if (
+      typeof value !== "string" ||
+      !value ||
+      !key ||
+      options[key] !== undefined
+    )
+      fail(USAGE);
+    options[key] = value;
+  }
+  if (
+    options.sha === undefined ||
+    (options.app !== undefined && options.previous === undefined)
+  )
+    fail(USAGE);
+  if (options.previous !== undefined && !SHA.test(options.previous))
+    fail("The previous release must be a full commit SHA.");
+  if (options.app !== undefined && !/^[a-z][a-z0-9-]*$/.test(options.app))
+    fail(USAGE);
+  return options;
+}
+
+export function requireSameQualification(first, final) {
+  if (
+    final.sha !== first.sha ||
+    final.qualityRunId !== first.qualityRunId ||
+    final.qualityAttempt !== first.qualityAttempt ||
+    final.pullRequest !== first.pullRequest
+  )
+    fail("Release qualification changed during inspection.");
+}
+
+async function applicationFilter(name) {
+  const { appInputDirectories, fileAffectsApp, loadApplications } =
+    await import("./release-scope.mjs");
+  const app = loadApplications(ROOT).find((item) => item.name === name);
+  if (!app) fail("Unknown release application.");
+  const inputDirs = appInputDirectories(app, ROOT);
+  return (file) => fileAffectsApp(file, { app, inputDirs });
 }
 
 async function main() {
-  const { sha } = releaseArguments(process.argv.slice(2));
+  const options = releaseArguments(process.argv.slice(2));
+  const { sha } = options;
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim();
@@ -411,7 +582,25 @@ async function main() {
       ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"))
       : {};
   validateReleaseEvent(process.env, event, sha);
-  console.log(JSON.stringify(await requireReleaseChecks(sha, githubApi)));
+  const result = await requireReleaseChecks(sha, githubApi);
+  const previous = options.previous ?? null;
+  if (previous) {
+    result.previousRelease = previous;
+    result.rangePullRequests = await requireReleaseRange(
+      {
+        previous,
+        sha,
+        affectsApp: options.app ? await applicationFilter(options.app) : null,
+      },
+      githubApi,
+    );
+    // The range check takes many requests; main or Quality may have moved.
+    requireSameQualification(
+      result,
+      await requireReleaseChecks(sha, githubApi),
+    );
+  }
+  console.log(JSON.stringify(result));
 }
 
 if (

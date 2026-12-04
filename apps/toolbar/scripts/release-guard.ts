@@ -18,11 +18,19 @@ export function toolbarReleaseSource(environment: NodeJS.ProcessEnv) {
   return releaseShaSchema.parse(environment.RELEASE_SHA);
 }
 
+// The shared gate validates the actual event file, clean checkout, current
+// main, authoritative Quality attempt and the review and security evidence of
+// every pull request merged since the previous release.
+export function toolbarReleaseCheckArgs(environment: NodeJS.ProcessEnv) {
+  const sha = toolbarReleaseSource(environment);
+  const previous = releaseShaSchema.parse(environment.PREVIOUS_RELEASE);
+  return ['--sha', sha, '--app', 'toolbar', '--previous', previous];
+}
+
 export async function requireToolbarRelease() {
   const sha = toolbarReleaseSource(process.env);
-  // The shared gate validates the actual event file, clean checkout, current
-  // main, authoritative Quality attempt and merged PR review/security evidence.
-  await invoke(process.execPath, ['scripts/require-release-checks.mjs', '--sha', sha], {
+  const args = toolbarReleaseCheckArgs(process.env);
+  await invoke(process.execPath, ['scripts/require-release-checks.mjs', ...args], {
     cwd: root,
     env: process.env,
     timeout: 120_000,

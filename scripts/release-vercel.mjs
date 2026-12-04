@@ -24,6 +24,11 @@ const id = (value, prefix) =>
   typeof value === "string" && identifiers[prefix].test(value);
 const SHA = /^[a-f0-9]{40}$/;
 const TERMINAL_STATES = new Set(["READY", "ERROR", "CANCELED"]);
+export const PENDING_ALIAS_STATUSES = new Set([
+  "pending",
+  "in-progress",
+  "queued",
+]);
 
 export function isProductionGitDeployment(deployment, deploymentId, project) {
   const source = deployment?.gitSource;
@@ -405,6 +410,33 @@ async function releaseJournal(path) {
   return open(path, "wx", 0o600);
 }
 
+// Production builds come only from the release routes. A Git push to main
+// would otherwise build production, and while automatic domain assignment was
+// on (as promoting out of a rollback can leave it) that build would go live
+// unchecked. Vercel builds a branch when any matching rule enables it, so
+// every rule must disable deployments and one must name main.
+export function gitProductionBuildsDisabled(vercelConfig) {
+  const enabled = vercelConfig?.git?.deploymentEnabled;
+  return (
+    enabled === false ||
+    (enabled !== null &&
+      typeof enabled === "object" &&
+      !Array.isArray(enabled) &&
+      enabled.main === false &&
+      Object.values(enabled).every((value) => value === false))
+  );
+}
+
+async function readVercelConfig(app) {
+  try {
+    return JSON.parse(
+      await readFile(resolve(root, app.directory, "vercel.json"), "utf8"),
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function releaseVercel(
   {
     action,
@@ -416,8 +448,16 @@ export async function releaseVercel(
     sha,
     recordsContract,
     useWorkflowBuildSelection = false,
+    expectedAliasRequest,
   },
-  { vercel, qualify, checkout },
+  {
+    vercel,
+    qualify,
+    checkout,
+    readAppConfig = readVercelConfig,
+    sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+    now = Date.now,
+  },
 ) {
   if (
     !["inspect", "stage", "promote"].includes(action) ||
@@ -432,6 +472,13 @@ export async function releaseVercel(
   )
     fail("Unsupported release target, journal or action.");
   await checkout(sha);
+  if (
+    action !== "inspect" &&
+    !gitProductionBuildsDisabled(await readAppConfig(app))
+  )
+    fail(
+      `Git deployments of main must be off for ${app.name}: set "git": { "deploymentEnabled": { "main": false } } in its vercel.json.`,
+    );
   const quality = await qualify(sha);
   const project = await vercel(
     `/v9/projects/${config.projectId}?rollbackInfo=true`,
@@ -554,7 +601,11 @@ export async function releaseVercel(
     productionId(finalProject) !== config.expectedProductionId ||
     finalProject.autoAssignCustomDomains !== false ||
     (finalProject.lastAliasRequest &&
-      finalProject.lastAliasRequest.jobStatus !== "succeeded")
+      finalProject.lastAliasRequest.jobStatus !== "succeeded") ||
+    // A rollback or promotion since the release was checked.
+    (expectedAliasRequest !== undefined &&
+      canonical(finalProject.lastAliasRequest ?? null) !==
+        canonical(expectedAliasRequest))
   )
     fail("Release settings or production changed during admission.");
   if (action === "promote") {
@@ -582,6 +633,52 @@ export async function releaseVercel(
     });
   }
   await checkout(sha);
+  // Promoting out of an Instant Rollback can turn automatic production domain
+  // assignment back on. Git builds of main are off, and every release refuses
+  // to stage or promote while assignment is on, so this restores the setting
+  // for the next release rather than guarding this one. A read can lag the
+  // promotion, so after waiting up to a minute for the promotion's own alias
+  // request to finish, assignment is turned off whatever a read shows.
+  const restoreManualAssignment = async (handle) => {
+    // Each read and pause fits in the time left, so the update goes out
+    // within the minute.
+    const deadline = now() + 60_000;
+    const remaining = () => Math.max(0, deadline - now());
+    while (remaining() > 0) {
+      const project = await vercel(
+        `/v9/projects/${config.projectId}?rollbackInfo=true`,
+        "GET",
+        undefined,
+        { timeoutMs: remaining() },
+      ).catch(() => null);
+      const request = project?.lastAliasRequest;
+      if (
+        request?.toDeploymentId === deploymentId &&
+        !PENDING_ALIAS_STATUSES.has(request.jobStatus)
+      )
+        break;
+      const pause = Math.min(3_000, remaining());
+      if (pause > 0) await sleep(pause);
+    }
+    await handle.writeFile(
+      JSON.stringify({ status: "auto-assignment-restore-intent" }) + "\n",
+    );
+    await handle.sync();
+    await vercel(`/v9/projects/${config.projectId}`, "PATCH", {
+      autoAssignCustomDomains: false,
+    });
+    const restored = await vercel(
+      `/v9/projects/${config.projectId}?rollbackInfo=true`,
+    );
+    if (restored?.autoAssignCustomDomains !== false)
+      fail(
+        "Automatic production domain assignment stayed on after promotion; turn it off in the Vercel project before the next release.",
+      );
+    await handle.writeFile(
+      JSON.stringify({ status: "auto-assignment-restored" }) + "\n",
+    );
+    await handle.sync();
+  };
   const handle = await releaseJournal(journalPath);
   try {
     await handle.writeFile(
@@ -616,11 +713,17 @@ export async function releaseVercel(
             `/v10/projects/${config.projectId}/promote/${deploymentId}`,
             "POST",
             {},
-          );
+          ).catch(async (error) => {
+            // A promotion whose reply was lost may still have happened. The
+            // attempt stays unresolved for an operator either way.
+            await restoreManualAssignment(handle).catch(() => {});
+            throw error;
+          });
     await handle.writeFile(
       JSON.stringify({ status: "accepted-readback-required", result }) + "\n",
     );
     await handle.sync();
+    if (action === "promote") await restoreManualAssignment(handle);
     const stagedId =
       action === "stage" ? (result?.id ?? result?.uid) : undefined;
     return {
@@ -633,7 +736,12 @@ export async function releaseVercel(
   }
 }
 
-export async function vercelApi(path, method = "GET", body) {
+export async function vercelApi(
+  path,
+  method = "GET",
+  body,
+  { timeoutMs = 30_000 } = {},
+) {
   const token = process.env.VERCEL_TOKEN;
   const team = process.env.VERCEL_ORG_ID;
   if (!token || !id(team, "team") || !path.startsWith("/v"))
@@ -648,12 +756,15 @@ export async function vercelApi(path, method = "GET", body) {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, timeoutMs))),
     },
   );
   if (!response.ok)
-    fail(
-      `Vercel request failed with HTTP ${response.status}; inspect any recorded release intent before retrying.`,
+    throw Object.assign(
+      new Error(
+        `Vercel request failed with HTTP ${response.status}; inspect any recorded release intent before retrying.`,
+      ),
+      { status: response.status },
     );
   if (response.status === 204) return {};
   const text = await response.text();
