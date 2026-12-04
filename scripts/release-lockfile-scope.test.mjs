@@ -294,3 +294,102 @@ test("unlinked workspace keys release every app", () => {
   });
   assert.equal(lockfileChangeAffects(before, after, map), true);
 });
+
+test("an alias's string bin competes under the alias name", () => {
+  const start = fixture();
+  start.packages["probe-tool"] = [
+    "probe-tool@1.0.0",
+    "",
+    { bin: { "release-probe": "cli.js" } },
+    "sha512-probe",
+  ];
+  start.workspaces["apps/map"].dependencies["probe-tool"] = "1.0.0";
+  start.packages["release-probe"] = [
+    "@babel/parser@7.28.4",
+    "",
+    { bin: "./bin/parser.js" },
+    "sha512-parser4",
+  ];
+  start.workspaces["apps/blog"].dependencies["release-probe"] =
+    "npm:@babel/parser@7.28.4";
+  const upgraded = structuredClone(start);
+  upgraded.packages["release-probe"][0] = "@babel/parser@7.28.5";
+  upgraded.workspaces["apps/blog"].dependencies["release-probe"] =
+    "npm:@babel/parser@7.28.5";
+  assert.equal(
+    lockfileChangeAffects(bunLock(start), bunLock(upgraded), map),
+    true,
+  );
+});
+
+test("a peer declared as an npm alias reaches the target package", () => {
+  const start = fixture();
+  start.packages.vite[2].peerDependencies = {
+    "peer-alt": "npm:is-number@>=6 <8",
+  };
+  start.packages["is-number"] = ["is-number@7.0.0", "", {}, "sha512-n7"];
+  const downgraded = structuredClone(start);
+  downgraded.packages["is-number"] = ["is-number@6.0.0", "", {}, "sha512-n6"];
+  assert.equal(
+    lockfileChangeAffects(bunLock(start), bunLock(downgraded), map),
+    true,
+  );
+});
+
+test("root dependencies resolve from the top level whatever the root is named", () => {
+  const start = fixture();
+  start.workspaces[""].dependencies = { "is-number": "7.0.0" };
+  start.packages["is-number"] = ["is-number@7.0.0", "", {}, "sha512-n7"];
+  start.packages["repo-tools"] = [
+    "repo-tools@1.0.0",
+    "",
+    { dependencies: { "is-number": "6.0.0" } },
+    "sha512-tools",
+  ];
+  start.packages["repo-tools/is-number"] = ["is-number@6.0.0", "", {}, "sha"];
+  start.workspaces[""].name = "repo-tools";
+  // The root is named like a package row, so the layout is unattributable.
+  const changed = structuredClone(start);
+  changed.packages["is-number"] = ["is-number@7.0.1", "", {}, "sha512-n71"];
+  assert.equal(
+    lockfileChangeAffects(bunLock(start), bunLock(changed), blog),
+    true,
+  );
+  // The root's own declaration resolves to the bare row, not the copy nested
+  // under the package that shares the root's name.
+  const { keys } = reachable(start, []);
+  assert.equal(keys.has("is-number"), true);
+  assert.equal(keys.has("repo-tools/is-number"), false);
+});
+
+test("unsupported layouts release every app", () => {
+  const layouts = {
+    "tarball that looks like a workspace link": (lock) => {
+      lock.packages["external-pkg"] = [
+        "external-pkg@../../artifact@workspace:stage.tgz",
+        "",
+        {},
+        "sha",
+      ];
+    },
+    "registry row named like a workspace": (lock) => {
+      lock.packages.blog = ["blog@1.0.0", "", {}, "sha512-blog"];
+    },
+    "spec without a version": (lock) => {
+      lock.packages.astro[0] = "missing-version-delimiter";
+    },
+    "git source": (lock) => {
+      lock.packages.astro[0] = "astro@github:withastro/astro#main";
+    },
+    "file dependency": (lock) => {
+      lock.workspaces["apps/blog"].dependencies.local = "file:../local";
+    },
+    "short registry row": (lock) => {
+      lock.packages.astro = ["astro@5.0.0", ""];
+    },
+  };
+  for (const [name, edit] of Object.entries(layouts)) {
+    const [before, after] = change(edit);
+    assert.equal(lockfileChangeAffects(before, after, map), true, name);
+  }
+});

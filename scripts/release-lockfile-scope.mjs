@@ -9,7 +9,10 @@ const RESOLVED_SECTIONS = [
   "optionalDependencies",
 ];
 const PEER_SECTION = "peerDependencies";
-const WORKSPACE_LINK = /@workspace:(.+)$/;
+const ALL_SECTIONS = [...RESOLVED_SECTIONS, PEER_SECTION];
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+// "npm:<name>@<range>", the alias form whose target installs under the alias.
+const NPM_ALIAS = /^npm:((?:@[^/@\s]+\/)?[^/@\s]+)@[^:/]*$/;
 
 const isRecord = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -90,9 +93,81 @@ function metadata(entry) {
 }
 
 // "name@version", "@scope/name@version" or "name@workspace:dir".
-function packageName(spec) {
+function splitSpec(spec) {
   const at = spec.indexOf("@", 1);
-  return at < 0 ? spec : spec.slice(0, at);
+  return at < 0
+    ? null
+    : { name: spec.slice(0, at), resolution: spec.slice(at + 1) };
+}
+
+const packageName = (spec) => splitSpec(spec)?.name ?? spec;
+
+function workspaceLink(entry) {
+  const resolution = splitSpec(entry[0])?.resolution;
+  return resolution?.startsWith("workspace:")
+    ? resolution.slice("workspace:".length)
+    : null;
+}
+
+// The folder a package row installs to, which is also an alias's name.
+const folderName = (key) => keySegments(key).at(-1) ?? key;
+
+function dependencyValues(record) {
+  const values = [];
+  if (!isRecord(record)) return values;
+  for (const section of ALL_SECTIONS) {
+    const deps = record[section];
+    if (isRecord(deps)) values.push(...Object.values(deps));
+  }
+  return values;
+}
+
+// True when the lockfile uses only layouts this module attributes exactly:
+// registry packages at plain versions (aliases included), workspace links to
+// known workspaces, and dependency ranges, npm aliases or workspace
+// specifiers. Tarballs, git, file and link sources, unlinked or shadowed
+// workspaces and unknown row shapes return false, so the caller releases.
+function supportedLayout(lock) {
+  const workspaceDirs = new Map();
+  for (const [dir, workspace] of Object.entries(lock.workspaces)) {
+    if (typeof workspace.name === "string")
+      workspaceDirs.set(workspace.name, dir);
+  }
+  for (const [key, entry] of Object.entries(lock.packages)) {
+    if (key.startsWith("./")) return false;
+    const spec = splitSpec(entry[0]);
+    if (!spec) return false;
+    const linked = workspaceLink(entry);
+    if (linked !== null) {
+      if (entry.length !== 1 || !Object.hasOwn(lock.workspaces, linked))
+        return false;
+    } else if (
+      entry.length !== 4 ||
+      typeof entry[1] !== "string" ||
+      !isRecord(entry[2]) ||
+      typeof entry[3] !== "string" ||
+      !SEMVER.test(spec.resolution)
+    )
+      return false;
+    // A package row named like a workspace must be that workspace's link.
+    if (workspaceDirs.has(key) && linked !== workspaceDirs.get(key))
+      return false;
+    for (const value of dependencyValues(metadata(entry))) {
+      if (!supportedSpecifier(value)) return false;
+    }
+  }
+  for (const workspace of Object.values(lock.workspaces)) {
+    for (const value of dependencyValues(workspace)) {
+      if (!supportedSpecifier(value)) return false;
+    }
+  }
+  return true;
+}
+
+function supportedSpecifier(value) {
+  if (typeof value !== "string") return false;
+  if (value.startsWith("workspace:") || NPM_ALIAS.test(value)) return true;
+  return !/[:/]/.test(value);
 }
 
 // Bun stores a non-hoisted copy under its dependent's key ("parent/name") and
@@ -125,11 +200,15 @@ export function resolveKey(packages, parentKey, name) {
 // copy of the package, so a peer reaches every copy.
 export function reachable(lock, inputDirs) {
   const { packages, workspaces } = lock;
-  const byName = new Map();
+  // Every copy of a package, by package name and by installed folder name.
+  const copies = new Map();
+  const index = (name, key) => {
+    if (!copies.has(name)) copies.set(name, new Set());
+    copies.get(name).add(key);
+  };
   for (const [key, entry] of Object.entries(packages)) {
-    const name = packageName(entry[0]);
-    if (!byName.has(name)) byName.set(name, []);
-    byName.get(name).push(key);
+    index(packageName(entry[0]), key);
+    index(folderName(key), key);
   }
   const keys = new Set();
   const dirs = new Set();
@@ -143,24 +222,29 @@ export function reachable(lock, inputDirs) {
   const visit = (parentKey, entry) => {
     for (const name of names(entry, RESOLVED_SECTIONS))
       reach(resolveKey(packages, parentKey, name));
-    for (const name of names(entry, [PEER_SECTION])) {
+    const peers = isRecord(entry) ? entry[PEER_SECTION] : undefined;
+    for (const [name, value] of Object.entries(isRecord(peers) ? peers : {})) {
       reach(resolveKey(packages, parentKey, name));
-      for (const key of byName.get(name) ?? []) reach(key);
+      for (const key of copies.get(name) ?? []) reach(key);
+      const target = typeof value === "string" ? NPM_ALIAS.exec(value) : null;
+      for (const key of (target && copies.get(target[1])) ?? []) reach(key);
     }
   };
   const enterWorkspace = (dir, parentKey) => {
     if (dirs.has(dir)) return;
     dirs.add(dir);
     const workspace = workspaces[dir];
-    if (workspace) visit(workspace.name ?? parentKey ?? "", workspace);
+    // The root's dependencies resolve from the top level, whatever its name.
+    if (workspace)
+      visit(dir === "" ? "" : (workspace.name ?? parentKey ?? ""), workspace);
   };
   for (const dir of ["", ...inputDirs]) enterWorkspace(dir);
   while (queue.length > 0) {
     const key = queue.shift();
     const entry = packages[key];
     if (!entry) continue;
-    const link = WORKSPACE_LINK.exec(entry[0]);
-    if (link) enterWorkspace(link[1], key);
+    const link = workspaceLink(entry);
+    if (link !== null) enterWorkspace(link, key);
     else visit(key, metadata(entry));
   }
   return { keys, dirs };
@@ -170,12 +254,14 @@ const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
 // The command names a package or workspace links, or null when Bun links a
 // whole directory and the names are unknown.
-function commands(record, name) {
+// A string bin links under the installed folder's name, which is the alias for
+// an aliased package.
+function commands(record, folder) {
   if (!isRecord(record)) return [];
   if (record.binDir !== undefined) return null;
   if (isRecord(record.bin)) return Object.keys(record.bin);
   if (typeof record.bin === "string")
-    return [name.slice(name.lastIndexOf("/") + 1)];
+    return [folder.slice(folder.lastIndexOf("/") + 1)];
   return [];
 }
 
@@ -197,7 +283,7 @@ function contestedProviders(lock) {
   };
   for (const [key, entry] of Object.entries(lock.packages)) {
     if (keySegments(key).length === 1)
-      add(`package:${key}`, commands(metadata(entry), packageName(entry[0])));
+      add(`package:${key}`, commands(metadata(entry), folderName(key)));
   }
   for (const [dir, workspace] of Object.entries(lock.workspaces))
     add(`workspace:${dir}`, commands(workspace, workspace.name ?? dir));
@@ -272,12 +358,7 @@ export function lockfileChangeAffects(beforeText, afterText, inputDirs) {
     if (!same(before[key], after[key])) return true;
   }
 
-  // Bun keys an unlinked workspace's private dependencies as "./<workspace>/…".
-  // Treat that layout as unattributable.
-  for (const lock of [before, after]) {
-    if (Object.keys(lock.packages).some((key) => key.startsWith("./")))
-      return true;
-  }
+  if (!supportedLayout(before) || !supportedLayout(after)) return true;
 
   const changedKeys = new Set();
   for (const key of new Set([
