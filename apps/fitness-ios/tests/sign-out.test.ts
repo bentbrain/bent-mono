@@ -31,11 +31,7 @@ import type { Database } from "../src/data/tables";
 import { SyncEngine } from "../src/data/sync-engine";
 import type { Pending } from "../src/data/sync-engine";
 
-const keys = {
-  refresh: "fitness.account.refresh.v1",
-  owner: "fitness.account.owner.v1",
-  voice: "fitness.account.watch-voice.v1",
-};
+const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
 const records: RecordEntry[] = [
   {
     id: settingsId,
@@ -113,9 +109,9 @@ function device() {
 function cleanupOf(db: Database, widget = "cleared") {
   const steps: string[] = [];
   const cleanup: DeviceCleanup = {
-    forget: (owner) => {
+    forget: (owner, also) => {
       steps.push(`forget ${owner}`);
-      forgetAccountIn(db, owner);
+      forgetAccountIn(db, owner, also);
     },
     clearPickerCopies: () => void steps.push("picker copies"),
     clearExports: () => void steps.push("exports"),
@@ -293,7 +289,7 @@ function faulty(requests: CleanupRequests) {
     add: (owner, tag) => (check("add"), requests.add(owner, tag)),
     signedOut: (request) => (check("signedOut"), requests.signedOut(request)),
     rowsDeleted: (request) => (check("rowsDeleted"), requests.rowsDeleted(request)),
-    reopenedBy: (request, tag) => (check("reopenedBy"), requests.reopenedBy(request, tag)),
+    ending: (request, token) => (check("ending"), requests.ending(request, token)),
     remove: (request) => (check("remove"), requests.remove(request)),
   };
   return Object.assign(wrapped, { faults });
@@ -340,7 +336,7 @@ describe("a sign-out that iOS ends midway", () => {
     void signOutAndForget(
       {
         getState: session.getState,
-        watchVoiceScope: session.watchVoiceScope,
+        savedFingerprint: session.savedFingerprint,
         signOut: () => session.signOut(() => (interrupted(), new Promise<void>(() => undefined))),
       },
       "user_a",
@@ -425,7 +421,8 @@ describe("a sign-out that iOS ends midway", () => {
     expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false }]);
 
     // Another account signs in before the next launch.
-    await session.signIn(beforeSignIn(requests));
+    beforeSignIn(requests);
+    await session.signIn();
     await session.setOwner("user_b", session.generation());
     const { session: relaunched, steps } = await relaunch(db, secrets);
     // The account's rows are already gone, so only the rest is cleared again.
@@ -502,10 +499,8 @@ describe("a sign-out that iOS ends midway", () => {
     if (!request) throw new Error("The request should be listed.");
     expect(request).toMatchObject({ owner: "user_a", signOut: true });
     expect(request.id).toMatch(/^[0-9a-f-]{36}$/);
-    const tag = beforeSignIn(requests);
-    expect(requests.list()).toEqual([
-      { owner: "user_a", id: request.id, signOut: false, rows: true, tag: null, reopen: tag },
-    ]);
+    beforeSignIn(requests);
+    expect(requests.list()).toEqual([{ owner: "user_a", id: request.id, signOut: false, rows: true, token: null }]);
     // While a mark doesn't take, the sign-in waits.
     db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', '')");
     expect(() => beforeSignIn(faultyMarks(requests))).toThrow("Sign-in didn't finish. Try again.");
@@ -780,18 +775,17 @@ describe("a sign-out that iOS ends midway", () => {
 
 /**
  * An older build, installed over this one, signing in to `owner`: it saves
- * its own token and a new tag, and finishes this build's sign-out record.
+ * its own token and finishes this build's sign-out record.
  */
 function olderBuildSignsIn(db: Database, values: Map<string, string>, owner: string) {
   values.set(keys.refresh, "older");
   values.set(keys.owner, owner);
-  values.set(keys.voice, "older-tag");
   db.runSync("DELETE FROM device WHERE key = 'sign-out-unfinished'");
 }
 
 describe("an older build installed over this one", () => {
   for (const failure of ["widget", "rows"] as const)
-    test(`signing in there keeps its data from a leftover request when this build returns (${failure} left)`, async () => {
+    test(`after a sign-out that left the ${failure}, signing in there and returning ${failure === "widget" ? "keeps that build's data" : "deletes the discarded data before sync"}`, async () => {
       const { db } = device();
       const { secrets, values } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
       const requests = tableCleanupRequests(() => db);
@@ -820,11 +814,18 @@ describe("an older build installed over this one", () => {
       olderBuildSignsIn(db, values, "user_a");
       tableDrafts(() => db).set("user_a", "typed", "34");
       const { session: relaunched, steps } = await relaunch(db, secrets);
-      expect(steps).toEqual([]);
       expect(relaunched.getState()).toEqual({ status: "signedIn", owner: "user_a" });
       expect(values.get(keys.refresh)).toBe("older");
       expect(requests.list()).toEqual([]);
-      expect(tableDrafts(() => db).get("user_a", "typed")).toBe("34");
+      if (failure === "widget") {
+        // The rows went at sign-out, so only the rest is cleared again.
+        expect(steps).toEqual(["picker copies", "exports", "images", "widget"]);
+        expect(tableDrafts(() => db).get("user_a", "typed")).toBe("34");
+      } else {
+        // The discarded queue is still there, so the rows go before sync starts.
+        expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget"]);
+        expect(tableStorage(() => db).readPending("user_a")).toEqual([]);
+      }
     });
 
   for (const owner of ["user_a", "user_b"])
@@ -852,8 +853,8 @@ describe("an older build installed over this one", () => {
       expect(values.get(keys.refresh)).toBe("older");
       expect(tableDrafts(() => db).get(owner, "typed")).toBe("34");
       expect(requests.list()).toEqual([]);
-      // For another account, the rest of user_a's data is cleared; its rows are already gone.
-      expect(steps).toEqual(owner === "user_a" ? [] : ["picker copies", "exports", "images", "widget"]);
+      // The request deletes the rest of user_a's data; its rows are already gone.
+      expect(steps).toEqual(["picker copies", "exports", "images", "widget"]);
       expect(kept().snapshots).toEqual(["user_b"]);
     });
 
@@ -875,7 +876,8 @@ describe("an older build installed over this one", () => {
     expect(await signOutAndForget(session, "user_a", { ...cleanup, forget: busy }, requests)).toBe(false);
 
     // The account signs in again here, and iOS ends the app before the account opens.
-    await session.signIn(beforeSignIn(requests));
+    beforeSignIn(requests);
+    await session.signIn();
     await session.setOwner("user_a", session.generation());
     const { session: relaunched, steps } = await relaunch(db, secrets);
     expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget"]);
@@ -894,5 +896,36 @@ describe("an older build installed over this one", () => {
     expect(db.getAllSync(nul)).toHaveLength(1);
     expect(requests.list()).toEqual([other]);
     expect(db.getAllSync(nul)).toEqual([]);
+  });
+
+  test("rows are recorded as deleted only with the deletion: when the record fails, the rows stay", async () => {
+    const { db, kept } = device();
+    const { session } = await signedIn("user_a");
+    const requests = faulty(tableCleanupRequests(() => db));
+    requests.faults.add("rowsDeleted");
+    expect(await signOutAndForget(session, "user_a", cleanupOf(db).cleanup, requests)).toBe(false);
+    expect(kept().snapshots).toEqual(["user_a", "user_b"]);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", rows: true }]);
+  });
+
+  test("a stored request with a repeated field is rewritten, so SQL and the app name the same ID", () => {
+    const { db } = device();
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    db.runSync(
+      "INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', ?)",
+      `{"id":"${first}","signOut":true,"rows":true,"token":null,"id":"${second}"}`,
+    );
+    const requests = tableCleanupRequests(() => db);
+    const [request] = requests.list();
+    if (!request) throw new Error("The request should be listed.");
+    expect([first, second]).not.toContain(request.id);
+    beforeSignIn(requests);
+    expect(requests.list()).toEqual([{ ...request, signOut: false }]);
+  });
+
+  test("listing no requests writes nothing, so a database that refuses writes still opens", () => {
+    const { db } = device();
+    db.execSync("PRAGMA query_only = ON");
+    expect(tableCleanupRequests(() => db).list()).toEqual([]);
   });
 });

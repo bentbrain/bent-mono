@@ -5,7 +5,8 @@ import type { Session } from "./session";
  * deletes an account's records, queue, drafts and stored contract.
  */
 export type DeviceCleanup = {
-  forget(owner: string): void;
+  /** `also` runs in the same transaction, so its changes are kept only with the deletion. */
+  forget(owner: string, also?: () => void): void;
   /** Deletes the photo picker's temporary copies; throws when they're still there. */
   clearPickerCopies(): void;
   /** Deletes export files a share sheet left, including full exports with photos. */
@@ -31,19 +32,11 @@ class CleanupStopped extends Error {
  * An account whose data signing out still has to delete from this iPhone.
  * `signOut` stays true until the sign-out that saved it has removed the
  * sign-in or kept it closed, and `rows` until the account's records, queue
- * and drafts are deleted. `tag` names the sign-in the request ends, and
- * `reopen` a later sign-in of this build, which deletes the data before its
- * sync starts; both are the per-sign-in tag in the Keychain. `id` tells one
- * request for an account from a later one.
+ * and drafts are deleted. `token` is the fingerprint of the sign-in the
+ * request ends, or null when it couldn't be read. `id` tells one request for
+ * an account from a later one.
  */
-export type CleanupRequest = {
-  owner: string;
-  id: string;
-  signOut: boolean;
-  rows: boolean;
-  tag: string | null;
-  reopen: string | null;
-};
+export type CleanupRequest = { owner: string; id: string; signOut: boolean; rows: boolean; token: string | null };
 
 /**
  * The cleanup requests kept on this iPhone. A request is saved before the
@@ -53,14 +46,14 @@ export type CleanupRequest = {
  */
 export type CleanupRequests = {
   list(): CleanupRequest[];
-  /** Saves a request before signing out of the sign-in tagged `tag` and returns it. */
-  add(owner: string, tag?: string | null): CleanupRequest;
+  /** Saves a request before signing out of the sign-in fingerprinted `token` and returns it. */
+  add(owner: string, token?: string | null): CleanupRequest;
+  /** Names the fingerprint of the sign-in the sign-out is removing. */
+  ending(request: CleanupRequest, token: string): void;
   /** The sign-out has finished; only the account's data is left to delete. */
   signedOut(request: CleanupRequest): void;
   /** The account's records, queue and drafts are gone. */
   rowsDeleted(request: CleanupRequest): void;
-  /** A sign-in of this build, tagged `tag`, is starting after the request. */
-  reopenedBy(request: CleanupRequest, tag: string): void;
   remove(request: CleanupRequest): void;
 };
 
@@ -90,17 +83,16 @@ export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup)
 }
 
 /**
- * Removes what `request` asks for. The account's rows are deleted only until
- * the request records that they're gone, so a later retry, after an older
- * build signed in to the account again, never deletes that build's data.
+ * Removes what `request` asks for. The account's rows are deleted only while
+ * the request says they're there, and the request records that they're gone
+ * in the deletion's own transaction, so a later retry, after an older build
+ * signed in to the account again, never deletes that build's data.
  */
 function forgetRequest(request: CleanupRequest, requests: CleanupRequests, cleanup: DeviceCleanup) {
   return forgetDeviceAccount(request.owner, {
     ...cleanup,
     forget: (owner) => {
-      if (!request.rows) return;
-      cleanup.forget(owner);
-      requests.rowsDeleted(request);
+      if (request.rows) cleanup.forget(owner, () => requests.rowsDeleted(request));
     },
   });
 }
@@ -152,9 +144,14 @@ async function signOutAndForgetAll(
   requests: CleanupRequests,
 ) {
   let cleared = false;
-  await session.signOut(async () => {
-    cleared = await forgetRequested(pending, requests, cleanup, () => false);
-  });
+  await session.signOut(
+    async () => {
+      cleared = await forgetRequested(pending, requests, cleanup, () => false);
+    },
+    (token) => {
+      for (const request of pending) if (request.signOut) requests.ending(request, token);
+    },
+  );
   // Changes name each request's ID, so the list isn't read again.
   if (session.getState().status === "signedOut")
     for (const request of pending)
@@ -181,15 +178,17 @@ export class SignOutNotStarted extends Error {
  * throws `SignOutNotStarted`. `beforeSignOut` then stops syncing.
  */
 export async function signOutAndForget(
-  session: Pick<Session, "getState" | "signOut" | "watchVoiceScope">,
+  session: Pick<Session, "getState" | "signOut" | "savedFingerprint">,
   owner: string,
   cleanup: DeviceCleanup,
   requests: CleanupRequests,
   beforeSignOut: () => void = () => undefined,
 ) {
+  // The sign-in's fingerprint, so a later launch ends only this sign-in.
+  const token = await session.savedFingerprint().catch(() => undefined);
   let request: CleanupRequest;
   try {
-    request = requests.add(owner, session.watchVoiceScope());
+    request = requests.add(owner, token ?? null);
   } catch {
     throw new SignOutNotStarted();
   }
@@ -209,14 +208,13 @@ export async function signOutAndForget(
  * finished is finished first: the sign-in is removed and the data deleted
  * while the app still shows it's opening, so no screen shows that account.
  * Data left by a sign-out that did finish is deleted again before the saved
- * sign-in opens. A request saved before an older build, installed over this
- * one, signed in again applies only to that account's data and never ends
- * that sign-in; one for the account it signed in to is dropped, since its
- * data is now that sign-in's. While the requests or the Keychain can't be
- * read, the state stays `loading` and the app calls this again.
+ * sign-in opens. A request ends only the sign-in it names: one saved after
+ * it, as by an older build installed over this one, stays, and the request
+ * deletes only the account's data. While the requests or the Keychain can't
+ * be read, the state stays `loading` and the app calls this again.
  */
 export async function openSavedSignIn(
-  session: Pick<Session, "getState" | "restore" | "signOut" | "savedSignIn">,
+  session: Pick<Session, "getState" | "restore" | "signOut" | "savedFingerprint">,
   requests: CleanupRequests,
   cleanup: DeviceCleanup,
 ) {
@@ -224,20 +222,14 @@ export async function openSavedSignIn(
   let pending: CleanupRequest[];
   try {
     pending = requests.list();
-    if (pending.length) {
-      const saved = await session.savedSignIn();
+    if (pending.some((request) => request.signOut)) {
+      const saved = await session.savedFingerprint();
       if (saved === undefined || session.getState().status !== "loading") return;
-      pending = pending.flatMap((request) => {
-        // A sign-in whose tag the request doesn't name started after it in
-        // another build. Without a tag on either side, the request applies.
-        const tag = saved?.tag;
-        if (!tag || !request.tag || request.tag === tag || request.reopen === tag) return [request];
-        if (saved.owner === null || saved.owner === request.owner) {
-          requests.remove(request);
-          return [];
-        }
-        if (request.signOut) requests.signedOut(request);
-        return [{ ...request, signOut: false }];
+      // A request without a fingerprint ends whatever sign-in is saved.
+      pending = pending.map((request) => {
+        if (!request.signOut || !saved || !request.token || request.token === saved) return request;
+        requests.signedOut(request);
+        return { ...request, signOut: false };
       });
     }
   } catch {
@@ -254,22 +246,15 @@ export async function openSavedSignIn(
 /**
  * Run before signing in, which the app offers only on the sign-in screen,
  * once every earlier sign-in is gone. Marks requests still asking to sign
- * out as finished, so the next launch never ends the new sign-in, and names
- * the new sign-in's tag in every request, so its data is still deleted
- * before its sync starts. Returns the tag for the sign-in to keep. Throws
- * while any request still asks to sign out or lacks the tag; the sign-in
- * waits.
+ * out as finished, so the next launch never ends the new sign-in. Throws
+ * while any request still asks to sign out; the sign-in waits.
  */
 export function beforeSignIn(requests: CleanupRequests) {
-  const tag = crypto.randomUUID();
   try {
     markSignedOut(requests.list(), requests);
-    for (const request of requests.list()) requests.reopenedBy(request, tag);
-    if (requests.list().some((request) => request.reopen !== tag)) throw new Error("A request wasn't updated.");
   } catch {
     throw new Error("Sign-in didn't finish. Try again.");
   }
-  return tag;
 }
 
 /**

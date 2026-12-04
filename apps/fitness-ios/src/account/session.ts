@@ -73,9 +73,6 @@ export type AccountState =
   | { status: "signedOut"; message?: string }
   | { status: "signedIn"; owner: string | null };
 
-/** A sign-in saved in the Keychain; `tag` is the watch voice scope, new at each sign-in. */
-type SavedSignIn = { owner: string | null; tag: string | null };
-
 /** What `restore()` found, read in the credential queue. */
 type Restored =
   | { status: "loading" | "signedOut" | "signOutUnfinished" }
@@ -106,6 +103,12 @@ const keys = {
    */
   revokeNext: "fitness.account.revoke-next.v1",
 };
+/** SHA-256 of `text` as lowercase hex, where the runtime has Web Crypto. */
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
 
@@ -140,6 +143,11 @@ export class Session {
     private readonly secrets: SecretStore,
     private readonly now: () => number = Date.now,
     private readonly signOuts: SignOutRecord = memorySignOutRecord(),
+    /**
+     * A one-way fingerprint of a refresh token, which tells one saved
+     * sign-in from another without keeping the token outside the Keychain.
+     */
+    private readonly fingerprint: (token: string) => Promise<string> = sha256,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -203,36 +211,30 @@ export class Session {
     );
   }
 
-  /**
-   * The sign-in saved in the Keychain, read without opening it: its account,
-   * when recorded, and its tag, which is new at each sign-in. Null when none
-   * is saved; undefined while the saved token can't be read. Runs in the
-   * credential queue.
-   */
-  savedSignIn() {
-    return this.exclusive(async (): Promise<SavedSignIn | null | undefined> => {
-      const refresh = await this.secrets.get(keys.refresh).then(
-        (value) => value,
-        () => undefined,
-      );
-      if (refresh === undefined) return undefined;
-      if (!refresh || isMarker(refresh)) return null;
-      const owner = await this.secrets.get(keys.owner).catch(() => null);
-      const tag = await this.secrets.get(keys.watchVoice).catch(() => null);
-      return { owner, tag };
-    });
-  }
-
-  private async newVoiceScope(value: string = crypto.randomUUID()) {
+  private async newVoiceScope() {
+    const value = crypto.randomUUID();
     await this.secrets.set(keys.watchVoice, value).catch(() => undefined);
     return value;
   }
 
   /**
-   * Runs the sign-in and keeps its tokens, with `tag` as its tag. Throws
-   * when sign-in fails or is cancelled.
+   * The fingerprint of the sign-in saved in the Keychain, read without
+   * opening it. Null when none is saved; undefined while the saved token or
+   * its fingerprint can't be read. Runs in the credential queue.
    */
-  async signIn(tag?: string) {
+  savedFingerprint = () =>
+    this.exclusive(async (): Promise<string | null | undefined> => {
+      const saved = await this.secrets.get(keys.refresh).then(
+        (value) => value,
+        () => undefined,
+      );
+      if (saved === undefined) return undefined;
+      if (!saved || isMarker(saved)) return null;
+      return this.fingerprint(saved).catch(() => undefined);
+    });
+
+  /** Runs the sign-in and keeps its tokens. Throws when sign-in fails or is cancelled. */
+  async signIn() {
     const generation = ++this.current;
     const tokens = await this.oauth.authorize();
     if (!tokens.refreshToken)
@@ -256,7 +258,7 @@ export class Session {
         throw error;
       }
       this.stored = generation;
-      return this.newVoiceScope(tag);
+      return this.newVoiceScope();
     });
     // A sign-out during the Keychain write closed this sign-in; its own
     // cleanup, queued after the write, removes the token again.
@@ -556,7 +558,10 @@ export class Session {
    * record is written first and cleared only once the refresh token is gone.
    * Returns the token that was saved, to revoke, and whether it's gone.
    */
-  private async removeSignIn(confirmed = false): Promise<{ token: string | null; removed: boolean }> {
+  private async removeSignIn(
+    confirmed = false,
+    removing?: (fingerprint: string) => void,
+  ): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
     // stays closed. It's written on every attempt. When it can't be, a
     // record the caller read as set, or one read as set now, counts, and so
@@ -576,6 +581,9 @@ export class Session {
       () => undefined,
     );
     const token = saved && !isMarker(saved) ? saved : null;
+    // Named before the token changes, so whatever happens next, a sign-in
+    // saved later is told apart from this one.
+    if (token && removing) await this.fingerprint(token).then(removing, () => undefined);
     // The token is kept to ask Clerk again to revoke it before it's deleted
     // or overwritten, so it's never lost before Clerk revokes it. While a
     // token can't be read or kept, it stays in place and the record keeps
@@ -661,10 +669,20 @@ export class Session {
    * sign-in screen appears only once the Keychain and `cleanup` are done; if
    * `cleanup` fails, it says what was left. If the Keychain keeps the
    * sign-in, the state is `signOutUnfinished` until `finishSignOut` deletes it.
+   * `removing` gets the fingerprint of the saved sign-in before the Keychain
+   * changes; an error it throws is ignored.
    */
-  async signOut(cleanup: () => Promise<void> = async () => undefined) {
+  async signOut(cleanup: () => Promise<void> = async () => undefined, removing?: (fingerprint: string) => void) {
     this.close({ status: "signingOut" });
-    const { token: saved, removed } = await this.exclusive(() => this.removeSignIn());
+    const { token: saved, removed } = await this.exclusive(() =>
+      this.removeSignIn(false, (fingerprint) => {
+        try {
+          removing?.(fingerprint);
+        } catch {
+          // The request keeps its earlier fingerprint, or none.
+        }
+      }),
+    );
     let message: string | undefined;
     try {
       await cleanup();

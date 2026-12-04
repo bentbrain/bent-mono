@@ -438,11 +438,11 @@ const cleanupValue = z.object({
   id: z.uuid(),
   signOut: z.boolean(),
   rows: z.boolean(),
-  tag: z.string().nullable(),
-  reopen: z.string().nullable(),
+  token: z.string().nullable(),
 });
 type CleanupValue = z.infer<typeof cleanupValue>;
-const encode = ({ id, signOut, rows, tag, reopen }: CleanupValue) => JSON.stringify({ id, signOut, rows, tag, reopen });
+/** A request's stored value: JSON with its fields in this order, as SQLite's JSON functions keep it. */
+const encode = ({ id, signOut, rows, token }: CleanupValue) => JSON.stringify({ id, signOut, rows, token });
 
 /**
  * The accounts whose data signing out still has to delete from this iPhone,
@@ -456,28 +456,28 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
   /** Matches the account's row while it holds the request's ID. */
   const current = "key = ? AND CASE WHEN json_valid(value) THEN json_extract(value, '$.id') END = ?";
   /** Sets one field of the request while its ID is the one stored for the account. */
-  const set = (request: CleanupRequest, field: string, value: string) =>
+  const set = (request: CleanupRequest, field: keyof CleanupValue, value: string) =>
     void db().runSync(
       `UPDATE device SET value = json_set(value, '$.${field}', json(?)) WHERE ${current}`,
       value,
       key(request.owner),
       request.id,
     );
+  const prefixed = "substr(key, 1, ?) = ?";
   return {
     list: () => {
       // A key with a NUL reads back cut short on iOS, naming another account,
       // so such a row can't be acted on; it's removed by its stored bytes.
-      db().runSync(
-        "DELETE FROM device WHERE substr(key, 1, ?) = ? AND instr(CAST(key AS BLOB), x'00') > 0",
-        cleanupPrefix.length,
-        cleanupPrefix,
-      );
+      // Most launches have none, so nothing is written.
+      const nul = `${prefixed} AND instr(CAST(key AS BLOB), x'00') > 0`;
+      if (db().getFirstSync(`SELECT 1 FROM device WHERE ${nul}`, cleanupPrefix.length, cleanupPrefix))
+        db().runSync(`DELETE FROM device WHERE ${nul}`, cleanupPrefix.length, cleanupPrefix);
       return db()
         .getAllSync(
           // `clean` is checked in SQL, on the stored bytes: text with no NUL,
           // which reads back exactly as stored.
           `SELECT key, value, typeof(value) = 'text' AND instr(CAST(value AS BLOB), x'00') = 0 AS clean
-           FROM device WHERE substr(key, 1, ?) = ? ORDER BY key`,
+           FROM device WHERE ${prefixed} ORDER BY key`,
           cleanupPrefix.length,
           cleanupPrefix,
         )
@@ -492,14 +492,16 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
               parsed = null;
             }
             const result = cleanupValue.safeParse(parsed);
-            if (result.success) return { owner, ...result.data };
+            // Only the exact form this build writes is read, so SQL and
+            // JavaScript see the same ID; one with a repeated field isn't.
+            if (result.success && encode(result.data) === value) return { owner, ...result.data };
           }
           // A value this build can't read, of any type, asks to sign out and
           // delete the account's rows, the safer reading, under a new ID. The
           // row is rewritten by its key, since a value read back may not
           // match the stored one (iOS stops reading text at a NUL), and the
           // rewrite must change that one row before the request is listed.
-          const repaired = { id: crypto.randomUUID(), signOut: true, rows: true, tag: null, reopen: null };
+          const repaired = { id: crypto.randomUUID(), signOut: true, rows: true, token: null };
           const { changes } = changedRows.parse(
             db().runSync("UPDATE device SET value = ? WHERE key = ?", encode(repaired), key),
           );
@@ -507,8 +509,8 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
           return { owner, ...repaired };
         });
     },
-    add: (owner, tag = null) => {
-      const request = { owner, id: crypto.randomUUID(), signOut: true, rows: true, tag, reopen: null };
+    add: (owner, token = null) => {
+      const request = { owner, id: crypto.randomUUID(), signOut: true, rows: true, token };
       db().runSync(
         "INSERT INTO device (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         key(owner),
@@ -516,9 +518,9 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
       );
       return request;
     },
+    ending: (request, token) => set(request, "token", JSON.stringify(token)),
     signedOut: (request) => set(request, "signOut", "false"),
     rowsDeleted: (request) => set(request, "rows", "false"),
-    reopenedBy: (request, tag) => set(request, "reopen", JSON.stringify(tag)),
     remove: (request) => void db().runSync(`DELETE FROM device WHERE ${current}`, key(request.owner), request.id),
   };
 }
@@ -591,10 +593,15 @@ function tablesWithAccounts(db: Database) {
   return [...accountTables, ...legacy];
 }
 
-/** Deletes everything `db` keeps for the account, an older build's copy included. */
-export function forgetAccountIn(db: Database, owner: string) {
+/**
+ * Deletes everything `db` keeps for the account, an older build's copy
+ * included. `also` runs in the same transaction, so its changes are kept
+ * only with the deletion.
+ */
+export function forgetAccountIn(db: Database, owner: string, also?: () => void) {
   const tables = tablesWithAccounts(db);
   db.withTransactionSync(() => {
     for (const table of tables) db.runSync(`DELETE FROM ${table} WHERE owner = ?`, owner);
+    also?.();
   });
 }

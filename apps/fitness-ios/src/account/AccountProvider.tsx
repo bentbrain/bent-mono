@@ -1,3 +1,4 @@
+import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import Constants from "expo-constants";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
@@ -34,6 +35,7 @@ export const session = new Session(
   keychainStore,
   Date.now,
   signOutRecord,
+  (token) => digestStringAsync(CryptoDigestAlgorithm.SHA256, token),
 );
 export const api = createApi(fitnessOrigin, session);
 

@@ -87,7 +87,7 @@ export const deletionHandoffs = {
   },
 };
 
-/** Deletes everything this iPhone keeps for the account. */
-export function forgetAccount(owner: string) {
-  forgetAccountIn(database(), owner);
+/** Deletes everything this iPhone keeps for the account; `also` runs in the same transaction. */
+export function forgetAccount(owner: string, also?: () => void) {
+  forgetAccountIn(database(), owner, also);
 }
