@@ -104,9 +104,9 @@ FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_contract_forward();
 -- applies it twice. A record save's receipt keeps its status and revision;
 -- an assistant request's keeps its result for 30 days, then its ID and
 -- fingerprint, with its connection's newest undo batch. A plan proposal
--- keeps its result. fitness_operations_copies finds the receipts that may
--- still hold a copy, and fitness_operations_undo each connection's undo
--- batches.
+-- keeps its result. fitness_operations_records and
+-- fitness_operations_results find the receipts that still hold a copy, and
+-- fitness_operations_undo each connection's undo batches.
 -- fitness_plan_proposals holds training plans assistants propose for the
 -- owner to accept in the app. status is pending until the owner accepts or
 -- dismisses it, or a newer proposal replaces it; an account has at most
@@ -132,8 +132,10 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_operations (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_id,id)
 );
-CREATE INDEX IF NOT EXISTS fitness_operations_copies ON {{schema}}.fitness_operations(owner_id, created_at, id)
-  WHERE jsonb_typeof(result->'record') = 'object' OR (result ? 'full' AND NOT (result ? 'keep')) OR result ? 'undo';
+CREATE INDEX IF NOT EXISTS fitness_operations_records ON {{schema}}.fitness_operations(owner_id, created_at, id)
+  WHERE jsonb_typeof(result->'record') = 'object';
+CREATE INDEX IF NOT EXISTS fitness_operations_results ON {{schema}}.fitness_operations(owner_id, created_at, id)
+  WHERE result ? 'full' AND NOT (result ? 'keep');
 CREATE INDEX IF NOT EXISTS fitness_operations_undo ON {{schema}}.fitness_operations(owner_id, (result->'undo'->>'connectionId'), created_at, id)
   WHERE result ? 'undo';
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON {{schema}}.fitness_records(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight';

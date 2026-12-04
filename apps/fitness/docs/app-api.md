@@ -17,7 +17,7 @@ Each request sends `X-Fitness-Contract` with the highest records version the bui
 - `nonce`: the UUID the last contract raise run stored in that database, or `null`.
 - `schema`: the schema that holds Fitness's tables, which the deployment is configured to read with `FITNESS_DATABASE_SCHEMA` (`public` when unset).
 
-It answers `503` with `{"error"}` when the database holds no stored contract, holds one newer than the deployment understands, or the role it connects as lacks a privilege loads and saves need, and until `schema.sql` adds every column it reads, `database_id` and `raise_nonce` included.
+It answers `503` with `{"error"}` when the database holds no stored contract, holds one newer than the deployment understands, or the role it connects as lacks a privilege loads and saves need, and until `schema.sql` adds every column it reads, `database_id` and `raise_nonce` included, and the indexes it uses to find receipts.
 
 | Version | Adds                                                                                                                               |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |

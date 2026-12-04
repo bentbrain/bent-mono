@@ -673,21 +673,31 @@ function supersededBatch(sql: TransactionSql) {
       AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id))`;
 }
 /**
- * Receipts to compact, for a query that names the receipt `receipt`: a
- * record save from a release that kept the saved record, at any age; an
- * assistant request's result older than `receiptRetentionDays`, unless it
- * stays (`keptResult`); and an undo batch a newer batch of its connection
- * replaced. The first line matches the `fitness_operations_copies` index.
+ * The three kinds of receipt to compact, for a query that names the
+ * receipt `receipt`. Each matches one partial index in schema.sql, so a
+ * save reads only receipts it can compact:
+ *
+ * - `fitness_operations_records`: a record save from a release that kept
+ *   the saved record, at any age.
+ * - `fitness_operations_results`: an assistant request's result older than
+ *   `receiptRetentionDays`, unless it stays (`keptResult`).
+ * - `fitness_operations_undo`: a marker whose undo batch a newer batch of
+ *   its connection replaced.
  */
+function compactableKinds(sql: TransactionSql) {
+  return [
+    sql`jsonb_typeof(receipt.result->'record') = 'object'`,
+    sql`receipt.result ? 'full' AND NOT (receipt.result ? 'keep')
+      AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays})
+      AND NOT ${keptResult(sql)}`,
+    sql`receipt.result ? 'undo' AND NOT (receipt.result ? 'full')
+      AND ${supersededBatch(sql)}`,
+  ];
+}
+/** Receipts to compact, for a query that names the receipt `receipt`. */
 export function compactableReceipt(sql: TransactionSql) {
-  return sql`(jsonb_typeof(receipt.result->'record') = 'object'
-      OR (receipt.result ? 'full' AND NOT (receipt.result ? 'keep'))
-      OR receipt.result ? 'undo')
-    AND (jsonb_typeof(receipt.result->'record') = 'object'
-      OR (receipt.result ? 'full' AND NOT ${keptResult(sql)}
-        AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays}))
-      OR (NOT (receipt.result ? 'full') AND receipt.result ? 'undo'
-        AND ${supersededBatch(sql)}))`;
+  const [records, results, batches] = compactableKinds(sql);
+  return sql`((${records}) OR (${results}) OR (${batches}))`;
 }
 /**
  * A receipt's compact form, for a query that names the receipt `receipt`.
@@ -719,12 +729,20 @@ async function compactReceipts(
   limit = compactPerSave,
 ): Promise<number> {
   const { operations } = await tablesIn(sql);
+  const [records, results, batches] = compactableKinds(sql).map(
+    (kind) => sql`(
+      SELECT receipt.id, receipt.created_at FROM ${operations} receipt
+      WHERE receipt.owner_id=${owner} AND ${kind}
+      ORDER BY receipt.created_at, receipt.id
+      LIMIT ${limit})`,
+  );
   const rows = await sql`
     UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
     WHERE receipt.owner_id=${owner} AND receipt.id IN (
-      SELECT receipt.id FROM ${operations} receipt
-      WHERE receipt.owner_id=${owner} AND ${compactableReceipt(sql)}
-      ORDER BY receipt.created_at, receipt.id
+      SELECT candidate.id FROM (
+        ${records} UNION ALL ${results} UNION ALL ${batches}
+      ) candidate
+      ORDER BY candidate.created_at, candidate.id
       LIMIT ${limit})
     RETURNING receipt.id`;
   return rows.length;
