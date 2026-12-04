@@ -7,19 +7,29 @@ const exportsFolder = () => new Directory(Paths.cache, "Exports");
 /** Export files that earlier builds wrote straight into the app's caches. */
 const earlierExports = ["fitness-export.json", "fitness-pending.json", "fitness-typed-values.json"];
 
+/** Counts `clearExports` calls, so an export that started before one stops. */
+let cleared = 0;
+
 /**
  * Writes JSON text to a temporary file and opens the share sheet, so it can
  * be saved to Files or sent. The file is deleted once the sheet closes. When
  * iOS ends the app while the sheet is open, `clearExports` deletes it at the
- * next launch or sign-out.
+ * next launch or sign-out. An export still starting when `clearExports`
+ * runs, as at sign-out, writes nothing and opens no sheet.
  */
 export async function shareJson(name: string, text: string, dialogTitle: string) {
+  const started = cleared;
+  const current = () => {
+    if (cleared !== started) throw new Error("The export stopped because this iPhone's account data was removed.");
+  };
   if (!(await isAvailableAsync())) throw new Error("Sharing is not available on this iPhone.");
+  current();
   const file = new File(exportsFolder(), name);
   if (file.exists) file.delete();
   file.create({ intermediates: true });
   try {
     await file.write(text);
+    current();
     await shareAsync(file.uri, { mimeType: "application/json", UTI: "public.json", dialogTitle });
   } finally {
     if (file.exists) file.delete();
@@ -32,6 +42,7 @@ export async function shareJson(name: string, text: string, dialogTitle: string)
  * can open, and when signing out. Throws when a file is still there.
  */
 export function clearExports() {
+  cleared++;
   const folder = exportsFolder();
   if (folder.exists) folder.delete();
   for (const name of earlierExports) {

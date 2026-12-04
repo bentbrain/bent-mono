@@ -69,11 +69,17 @@ function Bodyweight() {
       setWeight("");
       setError("");
     } else if ("edit" in outcome) {
-      // A second Save replaces only the version now shown.
+      // A second Save replaces only the version now shown for the form's date.
       setEditing(outcome.edit);
       haptic("error");
       setSaved("");
-      setError(outcome.result === "changed" ? weighInMovedOn.saveChanged : weighInMovedOn.saveRemoved);
+      setError(
+        outcome.result === "exists"
+          ? weighInMovedOn.saveExists(formatDate(result.data.date))
+          : outcome.result === "changed"
+            ? weighInMovedOn.saveChanged
+            : weighInMovedOn.saveRemoved,
+      );
     } else {
       haptic("error");
       setError("This weigh-in could not be saved. Check the message above.");

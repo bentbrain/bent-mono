@@ -305,6 +305,7 @@ export const weighInMovedOn = {
   saveRemoved: "This weigh-in was removed since you opened it, so your edit wasn't saved. Save again to add it.",
   removeChanged: "This weigh-in changed since you opened it, so it wasn't removed. Check it and try again.",
   removeRemoved: "This weigh-in was already removed.",
+  saveExists: (date: string) => `There's already a weigh-in for ${date}. Save again to replace it.`,
 };
 
 /**
@@ -320,23 +321,28 @@ export function weighInEdit(records: RecordEntry[], date: string): WeighInEdit {
 }
 
 /**
- * Saves a weigh-in. An edit on its own date saves only over the version the
- * person saw: their weigh-in at its revision and contents, or no weigh-in.
- * When the date's weigh-in moved on, nothing is saved and `edit` is the
- * version now shown, which a second Save replaces only while it stays that
- * version. A new weigh-in replaces the one saved for its date.
+ * Saves a weigh-in. An edit saves only over the version of its date's
+ * weigh-in the person saw: theirs at its revision and contents, or none.
+ * When that weigh-in moved on, nothing is saved and `edit` is the version
+ * now shown, which a second Save replaces only while it stays that version.
+ * An edit moved to a date that has a weigh-in is refused as "exists" the
+ * same way, so a second Save confirms replacing it. A new weigh-in
+ * replaces the one saved for its date.
  */
 export function saveWeighIn(
   sync: WeighInSync,
   records: RecordEntry[],
   data: Weight,
   editing?: WeighInEdit,
-): { result: "saved" | "failed" } | { result: "changed" | "removed"; edit: WeighInEdit } {
-  if (!editing || editing.date !== data.date)
-    return { result: sync.put(data, replacedWeighIn(records, data.date)) ? "saved" : "failed" };
+): { result: "saved" | "failed" } | { result: "changed" | "removed" | "exists"; edit: WeighInEdit } {
+  if (!editing) return { result: sync.put(data, replacedWeighIn(records, data.date)) ? "saved" : "failed" };
+  const edit = weighInEdit(records, data.date);
+  if (editing.date !== data.date) {
+    if (edit.seen) return { result: "exists", edit };
+    return { result: sync.put(data) ? "saved" : "failed" };
+  }
   const { seen } = editing;
   const current = seen ? editStatus(seen, sync.latest(seen.id)) : "current";
-  const edit = weighInEdit(records, data.date);
   if (current !== "current" || (!seen && edit.seen)) return { result: edit.seen ? "changed" : "removed", edit };
   if (!seen) return { result: sync.put(data) ? "saved" : "failed" };
   return { result: sync.put(data, seen.id, seen.revision) ? "saved" : "failed" };

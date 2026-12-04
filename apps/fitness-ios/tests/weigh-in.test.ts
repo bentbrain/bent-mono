@@ -161,6 +161,36 @@ describe("weigh-in edits and removals", () => {
     expect(engine.getState().pending).toBe(0);
   });
 
+  test("an edit moved to a date that has a weigh-in asks before replacing it, then replaces only that version", async () => {
+    const server = fitness();
+    const nextDay = "2026-11-21";
+    const other = {
+      ...entry(1, 76),
+      id: "00000000-0000-4000-8000-000000000003",
+      data: { ...weight(76), date: nextDay },
+    };
+    server.records.set(other.id, other);
+    const engine = await engineOn(server);
+    const editing = weighInEdit(records(engine), date);
+    // A newer weigh-in for the destination arrives while the edit is open.
+    server.records.set(other.id, { ...other, revision: 2, data: { ...weight(75), date: nextDay } });
+    await engine.refresh();
+
+    const moved = { ...weight(81), date: nextDay };
+    const asked = saveWeighIn(engine, records(engine), moved, editing);
+    expect(asked).toEqual({
+      result: "exists",
+      edit: { date: nextDay, seen: { id: other.id, revision: 2, data: { ...weight(75), date: nextDay } } },
+    });
+    expect(engine.getState().pending).toBe(0);
+    if (asked.result !== "exists") throw new Error("The Save should ask first.");
+    expect(saveWeighIn(engine, records(engine), moved, asked.edit)).toEqual({ result: "saved" });
+    await engine.flush();
+    expect(server.saves.map(({ id, revision }) => ({ id, revision }))).toEqual([{ id: other.id, revision: 2 }]);
+    expect(server.records.get(other.id)?.data).toEqual(moved);
+    expect(server.records.get(weighInId)?.data).toEqual(weight(80));
+  });
+
   test("an edit or removal of the weigh-in as shown saves against the revision shown", async () => {
     const server = fitness();
     const engine = await engineOn(server);

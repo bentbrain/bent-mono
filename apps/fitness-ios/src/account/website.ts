@@ -1,6 +1,7 @@
 import { applicationId } from "expo-application";
 import { getRandomBytes } from "expo-crypto";
 import { openAuthSessionAsync, openBrowserAsync } from "expo-web-browser";
+import { Alert } from "react-native";
 import { cleanupRequests, deletionHandoffs } from "../data/storage";
 import { fitnessOrigin, session } from "./AccountProvider";
 import { runDeletionHandoff } from "./deletion-handoff";
@@ -12,6 +13,7 @@ import {
   forgetDeviceAccount,
   keepAccountData,
   openSavedSignIn,
+  SignOutNotStarted,
   signOutAndForget,
 } from "./sign-out";
 import type { Sync } from "./AccountProvider";
@@ -30,8 +32,15 @@ const signedOut = () => {
   return status === "signedOut" || status === "signOutUnfinished";
 };
 
-export function signOutAndClearAccount(owner: string, sync: Sync) {
-  return signOutAndForget(session, owner, cleanup, cleanupRequests, sync.stop);
+/** Signs out and deletes the account's data; says so and returns false when signing out couldn't start. */
+export async function signOutAndClearAccount(owner: string, sync: Sync) {
+  try {
+    return await signOutAndForget(session, owner, cleanup, cleanupRequests, sync.stop);
+  } catch (error) {
+    if (!(error instanceof SignOutNotStarted)) throw error;
+    Alert.alert("Sign-out didn't start", error.message);
+    return false;
+  }
 }
 
 let opening: Promise<void> | null = null;
@@ -62,15 +71,19 @@ export function retryDeviceCleanup() {
   if (!signedOut()) return Promise.resolve(false);
   const generation = session.generation();
   const current = () => session.generation() === generation && signedOut();
-  return finishDeviceCleanup(cleanupRequests, {
-    ...cleanup,
-    // A sign-in that started meanwhile stops the retry.
-    forget: (owner) => {
-      if (!current()) throw new Error("Signed in again.");
-      cleanup.forget(owner);
+  return finishDeviceCleanup(
+    cleanupRequests,
+    {
+      ...cleanup,
+      // A sign-in that started meanwhile stops the retry.
+      forget: (owner) => {
+        if (!current()) throw new Error("Signed in again.");
+        cleanup.forget(owner);
+      },
+      clearWidget: () => (current() ? cleanup.clearWidget() : Promise.resolve("failed")),
     },
-    clearWidget: () => (current() ? cleanup.clearWidget() : Promise.resolve("failed")),
-  });
+    () => current() && session.getState().status === "signedOut",
+  );
 }
 
 function forgetSignedOutAccount(owner: string) {

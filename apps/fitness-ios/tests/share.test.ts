@@ -47,9 +47,10 @@ class File {
 }
 
 let sheetOpened!: () => void;
+let available: () => Promise<boolean> = async () => true;
 void mock.module("expo-file-system", () => ({ Directory, File, Paths: { cache: new Directory("file:///caches") } }));
 void mock.module("expo-sharing", () => ({
-  isAvailableAsync: async () => true,
+  isAvailableAsync: () => available(),
   // The share sheet stays open: iOS ends the app before it closes.
   shareAsync: () => {
     sheetOpened();
@@ -79,6 +80,20 @@ describe("export files", () => {
     expect([...files.keys()]).toEqual(["file:///caches/unrelated.bin"]);
     // With nothing left, clearing again does nothing.
     clearExports();
+  });
+
+  test("one still starting when they're cleared, as at sign-out, writes nothing and opens no sheet", async () => {
+    let release!: () => void;
+    available = () => new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    let opened = false;
+    sheetOpened = () => void (opened = true);
+    const sharing = shareJson("fitness-export.json", exportText, "Export account data and photos");
+    clearExports();
+    release();
+    await expect(sharing).rejects.toThrow("The export stopped because this iPhone's account data was removed.");
+    expect(opened).toBe(false);
+    expect([...files.keys()].filter((key) => key.endsWith(".json"))).toEqual([]);
+    available = async () => true;
   });
 
   test("are cleared at launch and when signing out", async () => {

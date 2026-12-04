@@ -50,15 +50,22 @@ export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup)
 }
 
 /**
- * Deletes the data of each requested account, then its request. Throws
- * when any account's data is left; its request stays, to try again.
+ * Deletes the data of each requested account. A request whose sign-in is
+ * gone is then removed; one still asking to sign out stays, so the sign-in
+ * is never left without a durable record of the sign-out. Throws when any
+ * account's data is left; its request stays, to try again.
  */
-async function forgetRequested(pending: CleanupRequest[], requests: CleanupRequests, cleanup: DeviceCleanup) {
+async function forgetRequested(
+  pending: CleanupRequest[],
+  requests: CleanupRequests,
+  cleanup: DeviceCleanup,
+  signInGone: () => boolean,
+) {
   let failed: unknown = null;
   for (const request of pending) {
     try {
       await forgetDeviceAccount(request.owner, cleanup);
-      requests.remove(request);
+      if (!request.signOut || signInGone()) requests.remove(request);
     } catch (error) {
       failed ??= error;
     }
@@ -68,61 +75,62 @@ async function forgetRequested(pending: CleanupRequest[], requests: CleanupReque
 }
 
 /**
- * Records that each request's sign-out has finished, so only its data is
- * left to delete. Throws when a request still asks to sign out.
+ * Records that each request's sign-in is gone, so only its data is left to
+ * delete. Throws when a request still asks to sign out.
  */
 function markSignedOut(pending: CleanupRequest[], requests: CleanupRequests) {
-  let failed: unknown = null;
-  for (const request of pending)
-    if (request.signOut)
-      try {
-        requests.signedOut(request);
-      } catch (error) {
-        failed ??= error;
-      }
-  if (failed) throw failed;
+  for (const request of pending) if (request.signOut) requests.signedOut(request);
+  if (requests.list().some((request) => request.signOut)) throw new Error("A sign-out is still recorded.");
 }
 
 /**
  * Signs out with `session`, deleting the data of each requested account.
- * Once `session.signOut` returns, the sign-in is gone or kept closed (#156),
- * so each request left only asks for the data to be deleted.
+ * Requests stay until the sign-in is gone; while the Keychain keeps it, the
+ * state is `signOutUnfinished` and each launch ends the sign-in again.
  */
 async function signOutAndForgetAll(
-  session: Pick<Session, "signOut">,
+  session: Pick<Session, "getState" | "signOut">,
   pending: CleanupRequest[],
   cleanup: DeviceCleanup,
   requests: CleanupRequests,
 ) {
   let cleared = false;
+  const signInGone = () => session.getState().status === "signedOut";
   await session.signOut(async () => {
-    cleared = await forgetRequested(pending, requests, cleanup);
+    cleared = await forgetRequested(pending, requests, cleanup, () => false);
   });
-  if (!cleared)
+  if (signInGone()) {
+    const left = requests.list().filter((request) => pending.some((item) => item.id === request.id));
     try {
-      markSignedOut(pending, requests);
+      if (cleared) for (const request of left) requests.remove(request);
+      else markSignedOut(left, requests);
     } catch {
-      // A request left asking to sign out stops the next sign-in until it's marked; see `beforeSignIn`.
+      // A request left asking to sign out holds the next sign-in; see `beforeSignIn`.
     }
+  }
   return cleared;
+}
+
+/** Thrown when signing out can't save its request, so the account stays open. */
+export class SignOutNotStarted extends Error {
+  constructor() {
+    super("Fitness couldn't update this iPhone's storage, so you're still signed in. Try again.");
+  }
 }
 
 /**
  * Signs out from Settings and deletes what this iPhone keeps for `owner`.
- * `beforeSignOut` stops syncing first. The request to delete the data is
- * saved before the sign-in is removed and kept until the data is gone.
- * When the request can't be saved, the data is deleted before the sign-in
- * is removed instead, so no order of interruption leaves the data behind a
- * signed-out screen.
+ * The request to delete the data is saved first and kept until the sign-in
+ * and the data are gone; when it can't be saved, nothing changes and this
+ * throws `SignOutNotStarted`. `beforeSignOut` then stops syncing.
  */
 export async function signOutAndForget(
-  session: Pick<Session, "signOut">,
+  session: Pick<Session, "getState" | "signOut">,
   owner: string,
   cleanup: DeviceCleanup,
   requests: CleanupRequests,
   beforeSignOut: () => void = () => undefined,
 ) {
-  beforeSignOut();
   let request: CleanupRequest | undefined;
   try {
     requests.add(owner);
@@ -130,27 +138,18 @@ export async function signOutAndForget(
   } catch {
     request = undefined;
   }
-  if (request) return signOutAndForgetAll(session, [request], cleanup, requests);
-  let cleared = false;
-  let failed = false;
-  try {
-    cleared = await forgetDeviceAccount(owner, cleanup);
-  } catch {
-    failed = true;
-  }
-  await session.signOut(async () => {
-    if (failed) throw new Error("Some of this iPhone's data could not be removed.");
-  });
-  return cleared;
+  if (!request) throw new SignOutNotStarted();
+  beforeSignOut();
+  return signOutAndForgetAll(session, [request], cleanup, requests);
 }
 
 /**
  * Opens the saved sign-in at launch. A sign-out that iOS ended before it
- * deleted an account's data is finished first: the sign-in is removed and
- * the data deleted while the app still shows it's opening, so no screen
- * shows that account. Data left by a sign-out that did finish is deleted
- * again before the saved sign-in opens. While the requests can't be read,
- * the state stays `loading` and the app calls this again.
+ * finished is finished first: the sign-in is removed and the data deleted
+ * while the app still shows it's opening, so no screen shows that account.
+ * Data left by a sign-out that did finish is deleted again before the saved
+ * sign-in opens. While the requests can't be read, the state stays
+ * `loading` and the app calls this again.
  */
 export async function openSavedSignIn(
   session: Pick<Session, "getState" | "restore" | "signOut">,
@@ -168,15 +167,15 @@ export async function openSavedSignIn(
     await signOutAndForgetAll(session, pending, cleanup, requests);
     return;
   }
-  if (pending.length) await forgetRequested(pending, requests, cleanup).catch(() => undefined);
+  if (pending.length) await forgetRequested(pending, requests, cleanup, () => true).catch(() => undefined);
   await session.restore();
 }
 
 /**
- * Run before signing in, which the app offers only once the sign-in screen
- * shows, so every earlier sign-out has removed its sign-in. Marks requests
- * still asking to sign out as finished, so the next launch never ends the
- * new sign-in. Throws when one can't be marked; the sign-in waits.
+ * Run before signing in, which the app offers only on the sign-in screen,
+ * once every earlier sign-in is gone. Marks requests still asking to sign
+ * out as finished, so the next launch never ends the new sign-in. Throws
+ * while any request still asks to sign out; the sign-in waits.
  */
 export function beforeSignIn(requests: CleanupRequests) {
   try {
@@ -188,13 +187,18 @@ export function beforeSignIn(requests: CleanupRequests) {
 
 /**
  * Tries again to delete the data a sign-out left on this iPhone. The app
- * calls this each time it comes to the foreground while signed out. Returns
- * true once nothing is left to delete.
+ * calls this each time it comes to the foreground while signed out.
+ * `signInGone` says whether the sign-in is gone; until it is, requests
+ * asking to sign out stay. Returns true once no data is left to delete.
  */
-export async function finishDeviceCleanup(requests: CleanupRequests, cleanup: DeviceCleanup) {
+export async function finishDeviceCleanup(
+  requests: CleanupRequests,
+  cleanup: DeviceCleanup,
+  signInGone: () => boolean,
+) {
   try {
     const pending = requests.list();
-    return pending.length ? await forgetRequested(pending, requests, cleanup) : true;
+    return pending.length ? await forgetRequested(pending, requests, cleanup, signInGone) : true;
   } catch {
     return false;
   }

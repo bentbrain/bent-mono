@@ -7,8 +7,10 @@ import type { OAuthClient, SecretStore } from "../src/account/session";
 import {
   accountErrorSignOutNote,
   beforeSignIn,
+  finishDeviceCleanup,
   keepAccountData,
   openSavedSignIn,
+  SignOutNotStarted,
   signOutAndForget,
   signOutFromAccountError,
   signOutRetryFailedNote,
@@ -224,6 +226,10 @@ describe("signing out", () => {
     expect(relaunched.getState()).toEqual({ status: "signedOut" });
     expect(values.size).toBe(0);
     expect(record.pending()).toBe(false);
+    // The cleanup request stays until a retry sees the sign-in gone.
+    const requests = tableCleanupRequests(() => db);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: true }]);
+    expect(await finishDeviceCleanup(requests, cleanup, () => true)).toBe(true);
     expect(kept().device).toEqual([{ key: "reminders" }]);
   });
 
@@ -284,6 +290,11 @@ function faulty(requests: CleanupRequests) {
   return Object.assign(wrapped, { faults });
 }
 
+/** Requests whose marks change nothing, as when the database ignores the write. */
+function faultyMarks(requests: CleanupRequests): CleanupRequests {
+  return { ...requests, signedOut: () => undefined };
+}
+
 /** The app opening on `db` and `secrets`, as a relaunch does. */
 async function relaunch(db: Database, secrets: SecretStore, widget = "cleared") {
   const session = new Session(
@@ -318,7 +329,10 @@ describe("a sign-out that iOS ends midway", () => {
     let interrupted!: () => void;
     const stopped = new Promise<void>((resolve) => (interrupted = resolve));
     void signOutAndForget(
-      { signOut: () => session.signOut(() => (interrupted(), new Promise<void>(() => undefined))) },
+      {
+        getState: session.getState,
+        signOut: () => session.signOut(() => (interrupted(), new Promise<void>(() => undefined))),
+      },
       "user_a",
       cleanupOf(db).cleanup,
       tableCleanupRequests(() => db),
@@ -366,13 +380,23 @@ describe("a sign-out that iOS ends midway", () => {
     const { session } = await relaunch(db, secrets);
     expect(session.getState()).toEqual({ status: "signOutUnfinished" });
     expect(kept().snapshots).toEqual(["user_b"]);
-    expect(tableCleanupRequests(() => db).list()).toEqual([]);
+    // The request stays while the sign-in does.
+    expect(tableCleanupRequests(() => db).list()).toMatchObject([{ owner: "user_a", signOut: true }]);
     // Each later launch keeps it closed until the deletion succeeds.
     const again = await relaunch(db, secrets);
     expect(again.session.getState()).toEqual({ status: "signOutUnfinished" });
     faults.remove = false;
     expect(await again.session.finishSignOut()).toBe(true);
     expect(again.session.getState()).toEqual({ status: "signedOut" });
+    // The next foreground retry, with the sign-in gone, drops the request.
+    expect(
+      await finishDeviceCleanup(
+        tableCleanupRequests(() => db),
+        cleanupOf(db).cleanup,
+        () => true,
+      ),
+    ).toBe(true);
+    expect(tableCleanupRequests(() => db).list()).toEqual([]);
   });
 
   test("data a sign-out couldn't delete is deleted at a later launch without ending a newer sign-in", async () => {
@@ -401,46 +425,75 @@ describe("a sign-out that iOS ends midway", () => {
     expect(kept().snapshots).toEqual(["user_b"]);
   });
 
-  test("when the request can't be saved, the data is deleted before the sign-in is removed", async () => {
+  test("when the request can't be saved, signing out doesn't start and nothing changes", async () => {
     const { db, kept } = device();
-    const { secrets, values } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const before = kept();
+    const { session, values } = await signedIn("user_a");
     const requests = faulty(tableCleanupRequests(() => db));
     requests.faults.add("add");
-    const session = new Session(
-      oauth,
-      secrets,
-      () => 1_000_000,
-      tableSignOutRecord(() => db),
-    );
-    await session.restore();
-    // iOS ends the app as the sign-out starts removing the sign-in.
-    let interrupted!: () => void;
-    const stopped = new Promise<void>((resolve) => (interrupted = resolve));
-    void signOutAndForget(
-      { signOut: () => (interrupted(), new Promise<void>(() => undefined)) },
-      "user_a",
-      cleanupOf(db).cleanup,
-      requests,
-    );
-    await stopped;
-    expect(kept().snapshots).toEqual(["user_b"]);
-    // The sign-in is still there, so the next launch opens the account rather than a signed-out screen over its data.
+    const { cleanup, steps } = cleanupOf(db);
+    await expect(
+      signOutAndForget(session, "user_a", cleanup, requests, () => void steps.push("stop sync")),
+    ).rejects.toThrow(SignOutNotStarted);
+    expect(steps).toEqual([]);
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_a" });
     expect(values.get(keys.refresh)).toBe("saved");
+    expect(kept()).toEqual(before);
+    expect(new SignOutNotStarted().message).toBe(
+      "Fitness couldn't update this iPhone's storage, so you're still signed in. Try again.",
+    );
+  });
 
-    // Signed out in full, the account's data is gone and the sign-out reports a step that failed.
-    const { db: other, kept: otherKept } = device();
-    const again = await signedIn("user_a");
-    const faultyRequests = faulty(tableCleanupRequests(() => other));
-    faultyRequests.faults.add("add");
-    expect(await signOutAndForget(again.session, "user_a", cleanupOf(other).cleanup, faultyRequests)).toBe(true);
-    expect(again.session.getState()).toEqual({ status: "signedOut" });
-    expect(otherKept().snapshots).toEqual(["user_b"]);
-    const failing = await signedIn("user_a");
-    await signOutAndForget(failing.session, "user_a", cleanupOf(other, "failed").cleanup, faultyRequests);
-    expect(failing.session.getState()).toMatchObject({
-      status: "signedOut",
-      message: expect.stringContaining("could not be removed"),
-    });
+  test("the request outlasts a sign-in the Keychain keeps, even with no other record of the sign-out", async () => {
+    const { db, kept } = device();
+    const { secrets, values, faults } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    // The sign-out record can't be written either, so the request is the only durable record.
+    const record = tableSignOutRecord(() => db);
+    const unwritable = {
+      pending: record.pending,
+      set: () => {
+        throw new Error("The database is busy.");
+      },
+      clear: record.clear,
+    };
+    const writes = { set: secrets.set };
+    secrets.set = async (key, value) => {
+      if (key === keys.refresh) throw new Error("The Keychain could not save the item.");
+      return writes.set(key, value);
+    };
+    faults.remove = true;
+    const session = new Session(oauth, secrets, () => 1_000_000, unwritable);
+    await session.restore();
+    const requests = tableCleanupRequests(() => db);
+    expect(await signOutAndForget(session, "user_a", cleanupOf(db).cleanup, requests)).toBe(true);
+    expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+    expect(kept().snapshots).toEqual(["user_b"]);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: true }]);
+
+    // A foreground retry deletes data again but keeps the request while the sign-in stays.
+    expect(await finishDeviceCleanup(requests, cleanupOf(db).cleanup, () => false)).toBe(true);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: true }]);
+
+    // A relaunch ends the sign-in rather than opening it.
+    expect(values.get(keys.refresh)).toBe("saved");
+    const { session: relaunched } = await relaunch(db, secrets);
+    expect(relaunched.getState()).toEqual({ status: "signOutUnfinished" });
+    faults.remove = false;
+    const next = await relaunch(db, secrets);
+    expect(next.session.getState()).toEqual({ status: "signedOut" });
+    expect(requests.list()).toEqual([]);
+  });
+
+  test("a cleanup value this build can't read holds sign-in until it's marked", () => {
+    const { db } = device();
+    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', 'unknown')");
+    const requests = tableCleanupRequests(() => db);
+    expect(requests.list()).toEqual([{ owner: "user_a", id: "unknown", signOut: true }]);
+    beforeSignIn(requests);
+    expect(requests.list()).toEqual([{ owner: "user_a", id: "unknown", signOut: false }]);
+    // While a mark doesn't take, the sign-in waits.
+    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', 'unknown-too')");
+    expect(() => beforeSignIn(faultyMarks(requests))).toThrow("Sign-in didn't finish. Try again.");
   });
 
   test("a request left asking to sign out holds the next sign-in until it can be marked", async () => {

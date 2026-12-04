@@ -464,21 +464,24 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
         key(owner),
         `sign-out:${crypto.randomUUID()}`,
       ),
+    // A value this build can't read is its own ID, so it can be marked and removed too.
     signedOut: ({ owner, id }) =>
       void db().runSync(
-        "UPDATE device SET value = ? WHERE key = ? AND value = ?",
+        "UPDATE device SET value = ? WHERE key = ? AND value IN (?, ?)",
         `data:${id}`,
         key(owner),
         `sign-out:${id}`,
+        id,
       ),
     opened: (owner) =>
       void db().runSync("DELETE FROM device WHERE key = ? AND substr(value, 1, 5) = 'data:'", key(owner)),
     remove: ({ owner, id }) =>
       void db().runSync(
-        "DELETE FROM device WHERE key = ? AND value IN (?, ?)",
+        "DELETE FROM device WHERE key = ? AND value IN (?, ?, ?)",
         key(owner),
         `sign-out:${id}`,
         `data:${id}`,
+        id,
       ),
   };
 }
