@@ -26,7 +26,7 @@
  * writing anything.
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   linkSync,
   mkdirSync,
@@ -172,11 +172,14 @@ function localPicture(path: string, hash: string) {
   return bytes;
 }
 
-/** The file `path` names in `folder`, and the temporary name it's written to. */
+/**
+ * The file `path` names in `folder`, and a temporary name for it that no other
+ * write uses, even one running at the same time in this process.
+ */
 function pictureTarget(path: string, folder: URL) {
   const target = fileURLToPath(local(path, folder));
   mkdirSync(dirname(target), { recursive: true });
-  return { target, temporary: `${target}.${process.pid}.new` };
+  return { target, temporary: `${target}.${process.pid}.${randomUUID()}.new` };
 }
 
 /**
@@ -189,8 +192,12 @@ function createPicture(
   folder: URL = picturesDirectory,
 ) {
   const { target, temporary } = pictureTarget(path, folder);
-  writeFileSync(temporary, bytes);
-  placePicture(target, temporary, bytes);
+  try {
+    writeFileSync(temporary, bytes);
+    placePicture(target, temporary, bytes);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**
@@ -199,8 +206,12 @@ function createPicture(
  */
 async function restorePicture(path: string, bytes: Buffer, folder: URL) {
   const { target, temporary } = pictureTarget(path, folder);
-  await Bun.write(temporary, bytes);
-  placePicture(target, temporary, bytes);
+  try {
+    await Bun.write(temporary, bytes);
+    placePicture(target, temporary, bytes);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /** Gives `temporary` its final name `target` unless a file is already there. */
@@ -213,8 +224,6 @@ function placePicture(target: string, temporary: string, bytes: Buffer) {
       throw new Error(
         `${target} appeared with other bytes meanwhile. Move it aside first.`,
       );
-  } finally {
-    rmSync(temporary, { force: true });
   }
 }
 

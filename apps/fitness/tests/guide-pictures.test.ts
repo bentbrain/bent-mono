@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -306,6 +306,36 @@ test("only a missing object reads as missing; other bucket failures stop the res
   await expect(
     bucketPicture("row-aaaaaaaaaa.avif", answer(503)),
   ).rejects.toThrow("row-aaaaaaaaaa.avif answered HTTP 503.");
+});
+
+test("restores running at the same time both finish and leave no temporary files", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
+  const url = pathToFileURL(`${folder}/`);
+  const sheet = bytes("row sheet");
+  const listed: Manifest = {
+    pictures: { "row-aaaaaaaaaa.png": sha256(sheet) },
+    encoded: {},
+  };
+  const both = Promise.withResolvers<void>();
+  let waiting = 2;
+  const fromBucket = async () => {
+    // Each download returns only once both restores have started one.
+    if (--waiting === 0) both.resolve();
+    await both.promise;
+    return sheet;
+  };
+  try {
+    await Promise.all([
+      restore(undefined, { manifest: listed, folder: url, fromBucket }),
+      restore(undefined, { manifest: listed, folder: url, fromBucket }),
+    ]);
+    expect(await readFile(join(folder, "row-aaaaaaaaaa.png"), "utf8")).toBe(
+      "row sheet",
+    );
+    expect(await readdir(folder)).toEqual(["row-aaaaaaaaaa.png"]);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("restore never replaces a file that appears during a download", async () => {
