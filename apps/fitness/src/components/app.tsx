@@ -246,7 +246,7 @@ function Account({ owner }: { owner: string }) {
             />
           }
         >
-          <Ket appearance="dark" />
+          {/* Text only: each screen shows Ket once, in its page title. */}
           <span>
             bent<span className="px-0.5 text-volt">/</span>fitness
           </span>

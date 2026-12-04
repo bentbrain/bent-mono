@@ -6,56 +6,41 @@
 
 /* Spacing these screens expect from browser defaults, below Tailwind's utilities. */
 @layer base {
-  h1,
-  h2,
-  h3,
-  p {
+  :where(h1, h2, h3, p):not(:where([data-slot="page"]) *) {
     margin-top: 0;
   }
-  h1 {
+  :where(h1):not(:where([data-slot="page"]) *) {
     margin-bottom: 6px;
   }
-  h2 {
+  :where(h2):not(:where([data-slot="page"]) *) {
     margin-bottom: 12px;
   }
-  h3 {
+  :where(h3):not(:where([data-slot="page"]) *) {
     margin-bottom: 4px;
   }
-  p,
-  ul,
-  ol,
-  dl,
-  blockquote,
-  figure,
-  pre {
+  :where(p, ul, ol, dl, blockquote, figure, pre):not(
+    :where([data-slot="page"]) *
+  ) {
     margin-bottom: 1em;
   }
-  ul,
-  ol {
+  :where(ul, ol):not(:where([data-slot="page"]) *) {
     padding-inline-start: 40px;
     list-style: revert;
   }
-  ul,
-  ol,
-  dl,
-  pre {
+  :where(ul, ol, dl, pre):not(:where([data-slot="page"]) *) {
     margin-top: 1em;
   }
-  blockquote,
-  figure {
+  :where(blockquote, figure):not(:where([data-slot="page"]) *) {
     margin-inline: 40px;
   }
-  dd {
+  :where(dd):not(:where([data-slot="page"]) *) {
     margin-inline-start: 40px;
   }
-  img,
-  svg,
-  video,
-  canvas {
+  :where(img, svg, video, canvas):not(:where([data-slot="page"]) *) {
     display: inline;
     vertical-align: baseline;
   }
-  a {
+  :where(a):not(:where([data-slot="page"]) *) {
     color: var(--emphasis);
     text-decoration-line: underline;
   }
@@ -2687,7 +2672,7 @@
 .run-record-form[hidden] {
   display: none;
 }
-input[type="checkbox"] {
+:where(input[type="checkbox"]):not(:where([data-slot="page"]) *) {
   width: 20px;
   height: 20px;
   accent-color: var(--emphasis);
@@ -2695,13 +2680,13 @@ input[type="checkbox"] {
 .set.is-done input[type="checkbox"] {
   accent-color: var(--done);
 }
-label:has(> input[type="checkbox"]) {
+:where(label:has(> input[type="checkbox"])):not(:where([data-slot="page"]) *) {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
 }
-input[type="file"] {
+:where(input[type="file"]):not(:where([data-slot="page"]) *) {
   padding: 8px 0;
 }
 .row {
@@ -2715,10 +2700,10 @@ input[type="file"] {
   gap: 8px;
 }
 /* As low in priority as the details rule it replaces, so a card's own margin wins. */
-:where(.bent-disclosure) {
+:where(.bent-disclosure):not(:where([data-slot="page"]) *) {
   margin-bottom: 12px;
 }
-fieldset {
+:where(fieldset):not(:where([data-slot="page"]) *) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   margin: 0 0 12px;
@@ -2727,7 +2712,7 @@ fieldset {
   gap: 10px;
   background: var(--card);
 }
-legend {
+:where(legend):not(:where([data-slot="page"]) *) {
   font-weight: 700;
   padding: 0 6px;
 }
@@ -2962,7 +2947,7 @@ legend {
 }
 [role="alert"]:not(.edit-conflict):not(.error):not(.input-notice):not(
     .settings-error
-  ):not(.timer-error) {
+  ):not(.timer-error):not(:where([data-slot="page"]) *) {
   color: var(--missed-soft-foreground);
 }
 .loading,
@@ -3080,7 +3065,7 @@ legend {
   color: var(--foreground);
   font-weight: 600;
 }
-.content form > .bent-button--outline {
+.content form > .bent-button--outline:not(:where([data-slot="page"]) *) {
   margin: 8px 0 20px;
 }
 /* A field directly in the settings form keeps the form's 16px rhythm, with

@@ -42,6 +42,12 @@ import {
 import { RunPlanEditor, RunSteps } from "./run-plan";
 import { EditConflict, editStatus } from "./record-edit";
 import type { Opened } from "./record-edit";
+import { cn } from "@bent/ui/utils";
+import { Card, CardHeader, CardTitle, cardVariants } from "./ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyMedia } from "./ui/empty";
+import { backLinkClass, Page, PageHeader, PageTitle } from "./ui/page";
+import { onInk } from "./ui/tone";
+import { textLinkVariants } from "./ui/text-link";
 
 export function PlanScreen({
   date: suppliedDate,
@@ -85,38 +91,32 @@ export function PlanScreen({
         ? `Log workout for ${formatDate(date)}`
         : "Start workout";
   return (
-    <section
-      className="plan-preview"
-      data-feedback-private
-      data-feedback-redact
-    >
-      <Button
-        className="back-link"
-        render={<Link to="/" search={dateSearch(date, today)} />}
+    <Page data-feedback-private data-feedback-redact>
+      <PageHeader>
+        <div className="grid gap-2">
+          <BackToWeek date={date} />
+          <PageTitle
+            eyebrow={`Workout plan · ${formatDate(date)}${date === today ? " · Today" : date > today ? " · Planned" : ""}`}
+            description={`About ${sessionMinutes(routine, intro)} min · ${routine.exercises.length} exercises · ${intro ? "Introduction · up to 2 sets each" : "Full session"}`}
+          >
+            {routine.name}
+          </PageTitle>
+        </div>
+      </PageHeader>
+      <Card
+        tone="accent"
+        data-slot="plan-summary"
+        className="gap-2 text-[0.9375rem]"
       >
-        <Icon name="back" size={16} /> Back to week
-      </Button>
-      <header className="page-head">
-        <p className="eyebrow">
-          Workout plan · {formatDate(date)}
-          {date === today ? " · Today" : date > today ? " · Planned" : ""}
-        </p>
-        <h1>{routine.name}</h1>
-        <p className="subtitle">
-          About {sessionMinutes(routine, intro)} min ·{" "}
-          {routine.exercises.length} exercises ·{" "}
-          {intro ? "Introduction · up to 2 sets each" : "Full session"}
-        </p>
-      </header>
-      <div className="plan-summary input-notice">
-        <p>
+        <p className="m-0">
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in
           reserve. {loadNote(routine.exercises, settings.units)}
         </p>
         {recordedId && (
-          <p>
+          <p className="m-0">
             You recorded {routine.name} for {formatDate(date)}.{" "}
             <Button
+              className={textLinkVariants()}
               render={
                 <Link
                   to="/history"
@@ -129,8 +129,8 @@ export function PlanScreen({
             </Button>
           </p>
         )}
-      </div>
-      <div className="plan-list">
+      </Card>
+      <div className="grid gap-3">
         {routine.exercises.map((prescription, index) => {
           const exercise = effectivePrescription(prescription, intro);
           const previous = lastExercise(
@@ -141,20 +141,29 @@ export function PlanScreen({
           );
           const advice = progression(exercise, previous, settings);
           return (
-            <article className="plan-exercise" key={`${exercise.id}:${index}`}>
-              <ExerciseThumb id={exercise.id} />
-              <div>
-                <h2>
-                  <span className="number">
+            <Card
+              as="article"
+              data-slot="plan-exercise"
+              className="grid grid-cols-[4rem_minmax(0,1fr)] items-start gap-x-3.5 gap-y-3 lg:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-4"
+              key={`${exercise.id}:${index}`}
+            >
+              <div className="[&>*]:w-16 lg:[&>*]:w-24">
+                <ExerciseThumb id={exercise.id} />
+              </div>
+              <div className="grid content-start justify-items-start gap-1.5">
+                <h2 className="m-0 flex items-baseline gap-2 text-card-title">
+                  <span className="inline-grid h-7 min-w-7 flex-none place-items-center rounded-full bg-muted px-1.5 text-meta font-bold text-secondary-foreground tabular-nums">
                     {String(index + 1).padStart(2, "0")}
                   </span>{" "}
                   {exercise.name}
                 </h2>
-                <p className="prescription">{prescriptionText(exercise)}</p>
+                <p className="m-0 text-sm text-muted-foreground tabular-nums">
+                  {prescriptionText(exercise)}
+                </p>
                 <ExerciseHelp id={exercise.id} prescription={exercise} />
               </div>
-              <div>
-                <p className="previous">
+              <div className="col-span-full grid gap-1 rounded-md bg-muted px-3 py-2.5 text-sm lg:col-auto">
+                <p className="m-0 text-secondary-foreground">
                   Last time:{" "}
                   {previous
                     ? previous.sets
@@ -164,7 +173,7 @@ export function PlanScreen({
                         .join(" · ")
                     : "Your first recorded session"}
                 </p>
-                <p className="suggestion">
+                <p className="m-0 font-semibold text-done-soft-foreground">
                   {advice.text}
                   {loadWording(exercise, settings.units).weighed &&
                   advice.loadKg !== null
@@ -172,14 +181,20 @@ export function PlanScreen({
                     : ""}
                 </p>
               </div>
-            </article>
+            </Card>
           );
         })}
       </div>
-      <div className="action-bar">
+      <div
+        data-slot="plan-actions"
+        data-tone="ink"
+        className="sticky bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+0.5rem)] z-10 flex flex-wrap items-center gap-2 rounded-lg border border-ink-border bg-ink p-3 text-ink-foreground shadow-lift lg:bottom-4 [&>[data-slot=action-note]]:basis-full [&>a]:flex-auto [&>button]:flex-auto lg:[&>a]:flex-none lg:[&>button]:flex-none"
+      >
         {active ? (
           <>
-            <p className="action-note">You have a workout in progress.</p>
+            <p data-slot="action-note" className={actionNote}>
+              You have a workout in progress.
+            </p>
             <Button
               className={buttonVariants({ appearance: "primary" })}
               render={<Link to="/workout" search={{ workoutId: active.id }} />}
@@ -199,6 +214,7 @@ export function PlanScreen({
             {date < today && (
               <Button
                 appearance="outline"
+                className={onInk.outline}
                 disabled={starting}
                 onClick={() => start(routine, today, link(today))}
               >
@@ -206,7 +222,7 @@ export function PlanScreen({
               </Button>
             )}
             {date !== today && (
-              <p className="action-note">
+              <p data-slot="action-note" className={actionNote}>
                 {date > today
                   ? `This starts ${routine.name} now and records it for today, ${formatDate(today)}.${workoutIntro === intro ? "" : workoutIntro ? " Today is in your introduction weeks, so each exercise has up to 2 sets." : " Today uses full sets."}`
                   : `Log workout opens a workout dated ${formatDate(date)} for results you have already done. Do this workout today records it for ${formatDate(today)}.`}
@@ -215,7 +231,22 @@ export function PlanScreen({
           </>
         )}
       </div>
-    </section>
+    </Page>
+  );
+}
+
+const actionNote = "m-0 px-1 text-meta text-ink-muted";
+
+/** The link back to the week on the screen's date. */
+function BackToWeek({ date }: { date: string }) {
+  const { today } = useAccount();
+  return (
+    <Button
+      className={backLinkClass}
+      render={<Link to="/" search={dateSearch(date, today)} />}
+    >
+      <Icon name="back" size={16} /> Back to week
+    </Button>
   );
 }
 
@@ -235,45 +266,44 @@ export function WorkoutScreen({ workoutId }: { workoutId: string }) {
   const workoutDate = entry.data.date;
   if (entry.data.finishedAt)
     return (
-      <section className="page-head">
-        <Ket expression="celebrate" motion size={104} />
-        <h1>{workoutCompletedTitle}</h1>
-        <p>
-          View your results in History. Check the save status before closing the
-          app.
-        </p>
-        <Button
-          render={
-            <Link to="/history" search={dateSearch(workoutDate, today)} />
-          }
+      <Page>
+        <Card
+          tone="ink"
+          className="justify-items-center gap-4 px-6 py-10 text-center sm:py-12"
         >
-          Open history
-        </Button>
-      </section>
+          <Ket expression="celebrate" motion size={104} appearance="dark" />
+          <h1 className="m-0 text-page-title">{workoutCompletedTitle}</h1>
+          <p className="m-0 max-w-prose text-ink-muted">
+            View your results in History. Check the save status before closing
+            the app.
+          </p>
+          <Button
+            className={buttonVariants({ appearance: "primary" })}
+            render={
+              <Link to="/history" search={dateSearch(workoutDate, today)} />
+            }
+          >
+            Open history
+          </Button>
+        </Card>
+      </Page>
     );
   return (
-    <>
-      <Button
-        className="back-link"
-        render={<Link to="/" search={dateSearch(workoutDate, today)} />}
-      >
-        <Icon name="back" size={16} /> Back to week
-      </Button>
-      <WorkoutEditor
-        entry={{ ...entry, data: entry.data }}
-        settings={settings}
-        sync={sync}
-        onFinish={() =>
-          void navigate({
-            to: "/history",
-            search: dateSearch(workoutDate, today),
-            state: { fitnessCompletedWorkout: workoutId },
-            replace: true,
-          })
-        }
-        onDiscard={() => void navigate({ to: "/", search: {}, replace: true })}
-      />
-    </>
+    <WorkoutEditor
+      entry={{ ...entry, data: entry.data }}
+      settings={settings}
+      sync={sync}
+      back={<BackToWeek date={workoutDate} />}
+      onFinish={() =>
+        void navigate({
+          to: "/history",
+          search: dateSearch(workoutDate, today),
+          state: { fitnessCompletedWorkout: workoutId },
+          replace: true,
+        })
+      }
+      onDiscard={() => void navigate({ to: "/", search: {}, replace: true })}
+    />
   );
 }
 
@@ -396,32 +426,34 @@ export function RunScreen({
       });
   }
   return (
-    <section data-feedback-private data-feedback-redact>
-      <Button
-        className="back-link"
-        render={<Link to="/" search={dateSearch(day, today)} />}
-      >
-        <Icon name="back" size={16} /> Back to week
-      </Button>
-      <header className="page-head">
-        <p className="eyebrow">
-          {run ? "Recorded run" : "Run plan"} · {formatDate(day)}
-        </p>
-        <h1>
-          {run
-            ? "Run"
-            : ((addSession ? undefined : plan.run?.name) ??
-              (editPlan || addSession ? "Run" : "Easy run"))}
-        </h1>
-        {!run && plan.type === "run" && !plan.run && !editingPlan && (
-          <p className="subtitle">{runCopy.easy}</p>
-        )}
-      </header>
+    <Page data-feedback-private data-feedback-redact>
+      <PageHeader>
+        <div className="grid gap-2">
+          <BackToWeek date={day} />
+          <PageTitle
+            eyebrow={`${run ? "Recorded run" : "Run plan"} · ${formatDate(day)}`}
+            description={
+              !run && plan.type === "run" && !plan.run && !editingPlan
+                ? runCopy.easy
+                : undefined
+            }
+          >
+            {run
+              ? "Run"
+              : ((addSession ? undefined : plan.run?.name) ??
+                (editPlan || addSession ? "Run" : "Easy run"))}
+          </PageTitle>
+        </div>
+      </PageHeader>
       {!run && plan.run && !editingPlan && (
-        <section className="card">
-          <h2>{runCopy.steps}</h2>
+        <Card as="section">
+          <CardHeader>
+            <CardTitle level="h2" className="text-section-title">
+              {runCopy.steps}
+            </CardTitle>
+          </CardHeader>
           <RunSteps run={plan.run} />
-        </section>
+        </Card>
       )}
       {editingPlan ? (
         <RunPlanEditor
@@ -432,7 +464,7 @@ export function RunScreen({
           onClose={closePlan}
         />
       ) : canEdit ? (
-        <div className="run-plan-actions">
+        <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             ref={editButton}
@@ -447,13 +479,18 @@ export function RunScreen({
         ref={form}
         key={formVersion}
         hidden={editingPlan}
-        className="card form-grid run-record-form"
+        className={cn(
+          cardVariants(),
+          "grid gap-4 sm:grid-cols-2 [&>[role=alert]]:col-span-full [&>h2]:col-span-full",
+        )}
         onSubmit={(event) => {
           event.preventDefault();
           save(event.currentTarget, editing);
         }}
       >
-        <h2>{run ? "Edit your run" : "Record your completed run"}</h2>
+        <h2 className="m-0 text-section-title">
+          {run ? "Edit your run" : "Record your completed run"}
+        </h2>
         <TextField
           label="Date"
           name="date"
@@ -514,23 +551,47 @@ export function RunScreen({
             }}
           />
         )}
-        <Button type="submit" appearance="primary" disabled={Boolean(status)}>
+        <Button
+          type="submit"
+          appearance="primary"
+          className="w-full sm:col-span-full sm:w-fit"
+          disabled={Boolean(status)}
+        >
           {run ? "Save run changes" : "Save run"}
         </Button>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p
+            className="m-0 text-meta font-semibold text-missed-soft-foreground"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
       </form>
-    </section>
+    </Page>
   );
 }
 function Unavailable({ title }: { title: string }) {
   const { date, today } = useAccount();
   return (
-    <section>
-      <h1>{title}</h1>
-      <p>Open your current plan from your week.</p>
-      <Button render={<Link to="/" search={dateSearch(date, today)} />}>
-        Back to week
-      </Button>
-    </section>
+    <Page>
+      <Empty className="py-12">
+        <EmptyMedia>
+          <Icon name="week" />
+        </EmptyMedia>
+        <h1 className="m-0 text-section-title">{title}</h1>
+        <EmptyDescription>
+          Open your current plan from your week.
+        </EmptyDescription>
+        <EmptyContent>
+          <Button
+            className={buttonVariants({ appearance: "outline" })}
+            render={<Link to="/" search={dateSearch(date, today)} />}
+          >
+            Back to week
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </Page>
   );
 }

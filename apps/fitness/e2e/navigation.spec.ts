@@ -136,13 +136,17 @@ test("plan preview is read-only and browser back returns to Today", async ({
   await expect(
     page.getByRole("heading", { name: "Strength A", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".plan-exercise")).toHaveCount(6);
+  await expect(page.locator("[data-slot=plan-exercise]")).toHaveCount(6);
   await expect(page.getByRole("timer")).toHaveCount(0);
   await expect(
-    page.locator(".plan-exercise").filter({ hasText: "Supported one-arm row" }),
+    page
+      .locator("[data-slot=plan-exercise]")
+      .filter({ hasText: "Supported one-arm row" }),
   ).toContainText("2 × 10–15 reps each side");
   await expect(
-    page.locator(".plan-exercise").filter({ hasText: "Forearm plank" }),
+    page
+      .locator("[data-slot=plan-exercise]")
+      .filter({ hasText: "Forearm plank" }),
   ).toContainText("2 × 20–40 seconds");
   await expect(
     page.getByRole("button", {
@@ -187,11 +191,13 @@ test("main navigation returns to today and the date picker adds browser history 
   page,
 }) => {
   await expect(page).toHaveURL(/\/\?date=2026-01-05$/);
-  await expect(page.locator(".date-label")).toContainText("Mon 5 Jan 2026");
-  await expect(page.locator(".page-head .ket-live + h1")).toHaveText(
-    "Your week",
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Mon 5 Jan 2026",
   );
-  await expect(page.locator(".now-panel [data-ket]")).toHaveCount(0);
+  await expect(
+    page.locator("[data-slot=page-title]:has(.ket-live) h1"),
+  ).toHaveText("Your week");
+  await expect(page.locator("[data-slot=now-panel] [data-ket]")).toHaveCount(0);
   await page.getByRole("link", { name: "Food", exact: true }).click();
   await expect(page).toHaveURL(/\/food$/);
   await expect(page.getByRole("link", { name: /^Back to today/ })).toHaveCount(
@@ -211,7 +217,9 @@ test("main navigation returns to today and the date picker adds browser history 
   await page.getByLabel("Choose date").fill("2026-01-06");
   await expect(page).toHaveURL(/date=2026-01-06/);
   await expect(page).toHaveURL(/\/food\?date=2026-01-06/);
-  await expect(page.locator(".date-label")).toContainText("Tue 6 Jan 2026");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Tue 6 Jan 2026",
+  );
   await expect(
     page.getByRole("heading", { name: "Logged on Tue 6 Jan 2026" }),
   ).toBeVisible();
@@ -430,7 +438,7 @@ test("finishing a workout opens history and browser Back keeps it completed", as
   await expect(completion).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(/\/plan\?date=2026-01-05/);
-  await expect(page.locator(".plan-summary")).toContainText(
+  await expect(page.locator("[data-slot=plan-summary]")).toContainText(
     "You recorded Strength A for Mon 5 Jan 2026.",
   );
   await page.goto(workoutUrl);
@@ -468,10 +476,12 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
   await page
     .getByRole("link", { name: "View workout plan", exact: true })
     .click();
-  await expect(page.locator(".plan-exercise").first()).toContainText(
+  await expect(page.locator("[data-slot=plan-exercise]").first()).toContainText(
     "1 × 8–12 reps",
   );
-  await expect(page.locator(".subtitle")).toContainText("up to 2 sets each");
+  await expect(page.locator("[data-slot=page-description]")).toContainText(
+    "up to 2 sets each",
+  );
   await page
     .getByRole("button", {
       name: "Log workout for Mon 5 Jan 2026",
@@ -490,7 +500,9 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
       exact: true,
     }),
   ).toHaveCount(0);
-  await expect(page.locator(".set-count")).toContainText("0/11 sets");
+  await expect(page.locator("[data-slot=set-count]")).toContainText(
+    "0/11 sets",
+  );
 });
 
 test("toolbar configure, navigation and selection redact private activity URL parameters", async ({
@@ -544,7 +556,7 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     ),
   );
   await expect(page.locator("html")).toHaveCSS("cursor", "crosshair");
-  await page.locator(".plan-preview").dispatchEvent("click");
+  await page.locator("[data-slot=page]").dispatchEvent("click");
   await expect(payloads).toContainText("feedback:selected");
   await page
     .getByRole("button", {
@@ -574,7 +586,7 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  for (const target of [".exercise-tile .tile-text small", ".content"]) {
+  for (const target of ["[data-slot=exercise-tile] small", ".content"]) {
     await panel.evaluate(() =>
       window.parent.postMessage(
         { type: "feedback:select" },
@@ -586,11 +598,14 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     await expect(payloads).not.toContainText(privateRoutine);
   }
   await page
-    .locator(".exercise-tile")
+    .locator("[data-slot=exercise-tile]")
     .filter({ hasText: "Goblet squat" })
     .click();
   await expect(page).toHaveURL(/guides\?exercise=squat/);
-  for (const target of [".exercise-detail .fact-list", ".content"]) {
+  for (const target of [
+    "[data-slot=exercise-detail] [data-slot=fact-list]",
+    ".content",
+  ]) {
     await panel.evaluate(() =>
       window.parent.postMessage(
         { type: "feedback:select" },
@@ -763,7 +778,9 @@ test("week days link to each day, and future plans start today", async ({
   ).toBeVisible();
   // A future plan becomes today's workout and does not move the date.
   await page.goto("/?date=2030-01-07");
-  await expect(page.locator(".date-label")).toContainText("Mon 7 Jan 2030");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Mon 7 Jan 2030",
+  );
   await week
     .getByRole("link", { name: /^Wed 9 Jan 2030: Strength [AB], Planned$/ })
     .click();
@@ -861,13 +878,15 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
     done: true,
   });
   // The pinned timer bar stays compact.
-  const bar = await page.locator(".workout-timing").boundingBox();
+  const bar = await page.locator("[data-slot=workout-timing]").boundingBox();
   expect(bar?.height ?? 999).toBeLessThan(110);
   // Skip a set: finishing needs every set done or skipped.
   await page
     .getByRole("button", { name: "Goblet squat set 2 skip", exact: true })
     .click();
-  await expect(page.locator(".set-count")).toContainText("1 skipped");
+  await expect(page.locator("[data-slot=set-count]")).toContainText(
+    "1 skipped",
+  );
   const finish = page.getByRole("button", {
     name: "Finish workout",
     exact: true,
@@ -884,7 +903,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
   await expect(rest).toContainText(/0:(29|30)/);
   await page.clock.fastForward("00:32");
   await expect(rest).toContainText("Rest done");
-  await expect(page.locator(".rest-announcement")).toHaveText(
+  await expect(page.locator("[data-slot=rest-announcement]")).toHaveText(
     "Rest done. Next: Flat dumbbell bench press, set 1.",
   );
   await expect(page.locator("html")).toHaveAttribute(
@@ -895,7 +914,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
     path: `private/screenshots/workout-rest-done-${info.project.name}.png`,
   });
   const remaining = page
-    .locator(".set:not(.is-skipped)")
+    .locator("[data-slot=set]:not([data-state=skipped])")
     .getByRole("button", { name: / set \d+ complete$/ });
   while ((await remaining.count()) > 0) await remaining.first().click();
   await expect(finish).toBeEnabled();
@@ -1041,7 +1060,9 @@ test("history corrects, removes and restores workouts without changing the origi
   await page
     .getByRole("link", { name: "Mon 5 Jan 2026: Strength A, Done" })
     .click();
-  await page.getByRole("link", { name: "View results", exact: true }).click();
+  await page
+    .getByRole("link", { name: "View results for Strength A", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/history\?date=2026-01-05/);
   // Runs can be edited and removed.
   await page.goto("/run?date=2026-01-06");
@@ -1463,7 +1484,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
   await other.getByLabel("Calories · kcal").fill("777");
   await other.getByRole("button", { name: "Save food changes" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText(
     "Synthetic breakfast · 777 kcal · 30g protein",
@@ -1674,7 +1695,7 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
   expect(
     (await records(page)).filter((r) => r.data.kind === "meal"),
   ).toHaveLength(1);
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("Synthetic lunch · 999 kcal");
   await expect(page.getByLabel("Meal or snack")).toHaveValue("Offline lunch");
   await expect(
@@ -1728,7 +1749,7 @@ test("run edits keep typed changes when another tab changes or removes the run",
   await other.getByLabel("Duration · minutes").fill("40");
   await other.getByRole("button", { name: "Save run changes" }).click();
   await expect(other.locator(".sync-state")).toHaveText("Saved");
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText("Tue 6 Jan 2026 · 40 min · 4 km");
   await expect(page.getByLabel("Notes")).toHaveValue("Local note");
@@ -1837,7 +1858,7 @@ test("correction saves explain unhandled sets and keep typed changes when the cl
   await expect(
     page.getByRole("heading", { name: "Review the conflict" }),
   ).toHaveCount(0);
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText("Mon 5 Jan 2026 · Cloud reason");
   await expect(weight(1)).toHaveValue("4.5");
@@ -2108,14 +2129,18 @@ test("the week board selects days in place, keeps date context and starts today'
 }) => {
   const before = await records(page);
   const week = page.getByRole("navigation", { name: "Training week" });
-  await expect(page.locator(".week-totals")).toContainText("0 of 3 planned");
+  await expect(page.locator("[data-slot=week-totals]")).toContainText(
+    "0 of 3 planned",
+  );
   // A rest day explains what comes next without starting anything.
   await week
     .getByRole("link", { name: "Thu 8 Jan 2026: Rest, Rest day" })
     .click();
   await expect(page).toHaveURL(/\/\?date=2026-01-08$/);
-  await expect(page.locator(".date-label")).toContainText("Thu 8 Jan 2026");
-  const panel = page.locator(".now-panel");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Thu 8 Jan 2026",
+  );
+  const panel = page.locator("[data-slot=now-panel]");
   await expect(panel.getByRole("heading", { name: "Rest" })).toBeVisible();
   await expect(panel).toContainText("Next: Fri 9 Jan 2026 · Strength A");
   // A planned strength day lists its exercises with guides.
@@ -2132,7 +2157,7 @@ test("the week board selects days in place, keeps date context and starts today'
   await expect(sheet).toContainText("Strength A · 3 × 8–12 reps · 2:00 rest");
   // The sheet renders outside the screen. A catalogue guide's details,
   // which include your last results, keep their own privacy marks.
-  await expect(sheet.locator(".exercise-detail")).toHaveAttribute(
+  await expect(sheet.locator("[data-slot=exercise-detail]")).toHaveAttribute(
     "data-feedback-redact",
   );
   await page.keyboard.press("Escape");
@@ -2189,16 +2214,18 @@ test("plan actions stay in reach and exercise guides keep session values", async
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  await expect(page.locator(".exercise-tile")).toHaveCount(catalogue.length);
+  await expect(page.locator("[data-slot=exercise-tile]")).toHaveCount(
+    catalogue.length,
+  );
   await page.getByRole("link", { name: /^Supported one-arm row/ }).click();
   await expect(page).toHaveURL(/\/guides\?exercise=row$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Supported one-arm row" }),
   ).toBeVisible();
-  await expect(page.locator(".fact-list")).toContainText(
+  await expect(page.locator("[data-slot=fact-list]")).toContainText(
     "Log the reps for your left and right side separately.",
   );
-  await expect(page.locator(".fact-list")).toContainText(
+  await expect(page.locator("[data-slot=fact-list]")).toContainText(
     "Strength A · 3 × 10–15 reps each side · 2:00 rest",
   );
   await expect(
@@ -2227,10 +2254,9 @@ test("plan actions stay in reach and exercise guides keep session values", async
   await weight.fill("7.5");
   await help.click();
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
-  await expect(sheet.locator(".exercise-illustration img")).toHaveAttribute(
-    "src",
-    guideImagePath("squat") ?? "",
-  );
+  await expect(
+    sheet.locator("[data-slot=exercise-illustration] img"),
+  ).toHaveAttribute("src", guideImagePath("squat") ?? "");
   await sheet.getByRole("button", { name: "Close guide" }).click();
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`workoutId=${workoutId}`));
@@ -2471,7 +2497,7 @@ test("reorganise days manually preserves the next week and recovers after reload
     // Save waits until the drag ends, even from the keyboard.
     await expect(save).toBeDisabled();
     await panel
-      .locator("form.reorganise-actions")
+      .locator("form[data-slot=reorganise-actions]")
       .evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect(panel).toBeVisible();
     await page.mouse.up();
@@ -2507,7 +2533,7 @@ test("reorganise days manually preserves the next week and recovers after reload
       name: new RegExp(`^Move ${routine.name}, Thu`),
     }),
   ).toBeFocused();
-  await expect(panel.locator(".move-preview")).toHaveText(
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
     /^4 days change: Mon \d+, Tue \d+, Wed \d+, Thu \d+\.$/,
   );
   await page.screenshot({
@@ -2578,7 +2604,9 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     .first()
     .focus();
   await page.keyboard.press("ArrowDown");
-  await expect(panel.locator(".move-preview")).toHaveText(/^2 days change/);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
+    /^2 days change/,
+  );
   // Browser Back shows another week, so the unsaved arrangement closes with it.
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`date=${monday}`));
@@ -2592,7 +2620,7 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     .click();
   const rows = panel.getByRole("listitem");
   const name = (
-    await rows.nth(0).locator(".week-order-session").innerText()
+    await rows.nth(0).locator("[data-slot=week-order-session]").innerText()
   ).trim();
   const handle = await rows.nth(0).getByRole("button").boundingBox();
   const sheet = await panel.boundingBox();
@@ -2618,7 +2646,7 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     type: "touchEnd",
     touchPoints: [],
   });
-  const preview = panel.locator(".move-preview");
+  const preview = panel.locator("[data-slot=move-preview]");
   await expect(preview).toHaveText(/^\d+ days? changes?:/);
   const kept = await rows.allInnerTexts();
   // A cancelled touch puts the week back as it was before that drag.
@@ -2780,7 +2808,7 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.move(at.x, at.y + 8, { steps: 2 });
-  await expect(saturday).toHaveClass(/is-lifted/);
+  await expect(saturday).toHaveAttribute("data-lifted", "true");
   await page.mouse.move(at.x + 1, at.y + 9);
   expect(await saturday.boundingBox()).toEqual(before);
   await page.mouse.up();
@@ -2828,7 +2856,7 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
     await expect(rows.nth(6)).toContainText(long);
   }
   await page.mouse.up();
-  const preview = await panel.locator(".move-preview").innerText();
+  const preview = await panel.locator("[data-slot=move-preview]").innerText();
   expect(preview).toMatch(/^\d+ days? changes?:/);
   // Escape first puts a selected session back, from anywhere in the sheet.
   await rows.first().getByRole("button").press("Enter");
@@ -2841,16 +2869,18 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await expect(
     panel.getByRole("button", { name: /^Cancel moving / }),
   ).toHaveCount(0);
-  await expect(panel.locator(".move-preview")).toHaveText(preview);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(preview);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   // Only a visible row chooses a day: not the sticky header covering one.
   await page
     .getByRole("button", { name: "Reorganise week", exact: true })
     .click();
-  const head = panel.locator(".sheet-head");
+  const head = panel.locator("[data-slot=sheet-header]");
   await panel.evaluate((sheet) => {
-    const top = sheet.querySelector(".sheet-head")?.getBoundingClientRect();
+    const top = sheet
+      .querySelector("[data-slot=sheet-header]")
+      ?.getBoundingClientRect();
     const row = sheet.querySelectorAll("li")[1]?.getBoundingClientRect();
     if (top && row) sheet.scrollTop += row.top - top.bottom;
   });
@@ -2867,8 +2897,11 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   const clear = async () => {
     const top = await head.boundingBox();
     const sheet = await panel.boundingBox();
+    // A move handle in a day's row, not another button in the sheet.
     const focused = await panel
-      .locator(".week-order-handle:focus")
+      .getByRole("listitem")
+      .getByRole("button", { name: /^Move / })
+      .and(panel.locator(":focus"))
       .boundingBox();
     if (!top || !sheet || !focused) throw Error("Missing focused handle");
     expect(focused.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
@@ -2911,7 +2944,9 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.move(at.x, thursday.y, { steps: 8 });
-  await expect(panel.locator(".move-preview")).toHaveText(/days? changes?:/);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
+    /days? changes?:/,
+  );
   await page.mouse.move(wide.x - 20, thursday.y, { steps: 6 });
   await page.mouse.up();
   await expect(panel.getByText("No changes yet.")).toBeVisible();
@@ -2925,12 +2960,12 @@ test("the date bar keeps its height when the date changes", async ({
     for (const path of ["/", "/food", "/body"]) {
       await page.goto(path);
       await expect(page.locator(".sync-state")).toHaveText("Saved");
-      const today = await page.locator(".date-bar").boundingBox();
+      const today = await page.locator("[data-slot=date-bar]").boundingBox();
       await page.goto(`${path}?date=2026-01-06`);
       await expect(
         page.getByRole("link", { name: /^Back to today/ }),
       ).toBeVisible();
-      const other = await page.locator(".date-bar").boundingBox();
+      const other = await page.locator("[data-slot=date-bar]").boundingBox();
       expect(other?.height, `${path} at ${width} px`).toBe(today?.height);
     }
   }
@@ -4416,15 +4451,19 @@ test("catalogue exercises without an illustration show their written guide and v
   await page.goto("/guides");
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   const tile = page.getByRole("link", { name: /^Seated leg press/ });
-  await expect(tile.locator(".exercise-thumb.is-empty")).toHaveCount(1);
+  await expect(
+    tile.locator("[data-slot=exercise-thumb][data-empty]"),
+  ).toHaveCount(1);
   await expect(tile).not.toContainText("Written by your assistant");
   await tile.click();
   await expect(page).toHaveURL(/exercise=leg-press$/);
   await expect(
     page.getByRole("heading", { name: "Seated leg press", level: 1 }),
   ).toBeVisible();
-  await expect(page.locator(".exercise-page .eyebrow")).toHaveCount(0);
-  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(page.locator("[data-slot=page-eyebrow]")).toHaveCount(0);
+  await expect(page.locator("[data-slot=exercise-illustration]")).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", {
       name: "Report a problem with this illustration",
@@ -4456,7 +4495,9 @@ test("catalogue exercises without an illustration show their written guide and v
   await page.getByRole("button", { name: "Use the catalogue guide" }).click();
   await expect(page).toHaveURL(/exercise=face-pull$/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(page.locator("[data-slot=exercise-illustration]")).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("link", { name: /Watch tutorial/ }),
   ).toBeVisible();
@@ -4492,12 +4533,12 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await expect(
     page.getByRole("heading", { name: "New training plan" }),
   ).toBeVisible();
-  const exercise = page.locator(".proposal-exercise", {
+  const exercise = page.locator("[data-slot=proposal-exercise]", {
     hasText: "Cable high row",
   });
   await expect(exercise).toContainText("Written by your assistant");
   await expect(exercise).toContainText("3 × 12–15 reps · Stack weight");
-  const written = page.locator(".proposal-written");
+  const written = page.locator("[data-slot=proposal-written]");
   await expect(
     written.getByRole("heading", { name: "Written by your assistant" }),
   ).toBeVisible();
@@ -4620,46 +4661,50 @@ test("a running proposal separates dated blocks from ongoing weekly runs and ren
   await expect(
     page.getByRole("heading", { name: /[23]-week run block/i }),
   ).toBeVisible();
-  await expect(page.locator(".proposal-handoff")).toContainText(
+  await expect(page.locator("[data-slot=proposal-handoff]")).toContainText(
     "nothing doubles up",
   );
   await expect(
     page.getByRole("heading", { name: "Ongoing repeating runs" }),
   ).toBeVisible();
   // Weekly runs are shown in the ongoing phase, not duplicated as walls of text in Also changes.
-  await expect(page.locator(".proposal-changes")).toContainText(
+  await expect(page.locator("[data-slot=proposal-changes]")).toContainText(
     "Run a faster 5K this season",
   );
-  await expect(page.locator(".proposal-changes")).not.toContainText(
+  await expect(page.locator("[data-slot=proposal-changes]")).not.toContainText(
     "Every Tuesday",
   );
   // Clicking a segment in the horizontal run timeline reveals step readout details.
   const firstSegment = page
-    .locator(".proposal-week-stack .run-timeline-seg")
+    .locator(
+      "[data-slot=proposal-week-stack] [data-slot=run-timeline-bar] button",
+    )
     .nth(1);
   await firstSegment.click();
   await expect(
-    page.locator(".proposal-week-stack .run-timeline-readout"),
+    page.locator(
+      "[data-slot=proposal-week-stack] [data-slot=run-timeline-readout]",
+    ),
   ).toContainText("4:10–4:20 /km");
   // Switching to the desktop Calendar view renders the matrix and inline inspector.
   await page.getByRole("button", { name: "Calendar" }).click();
-  await expect(page.locator(".proposal-calendar")).toBeVisible();
-  await expect(page.locator(".proposal-calendar-inspector")).toContainText(
-    "400m Speed Intro",
-  );
+  await expect(page.locator("[data-slot=proposal-calendar]")).toBeVisible();
+  await expect(
+    page.locator("[data-slot=proposal-calendar-inspector]"),
+  ).toContainText("400m Speed Intro");
   await page.getByRole("button", { name: "Accept plan" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator(".sync-state")).toHaveText("Saved");
   // Week DayPanel and RunScreen both display the shared RunTimeline bar.
   await page.goto(`/?date=${w1Tue}`);
   await expect(
-    page.locator(".day-run-preview .run-timeline-bar"),
+    page.locator("[data-slot=day-run-preview] [data-slot=run-timeline-bar]"),
   ).toBeVisible();
   await page.goto(`/run?date=${w1Tue}`);
   await expect(
-    page.locator(".run-steps-block .run-timeline-bar"),
+    page.locator("[data-slot=run-steps-block] [data-slot=run-timeline-bar]"),
   ).toBeVisible();
-  await expect(page.locator(".run-group-list")).toContainText(
+  await expect(page.locator("[data-slot=run-group-list]")).toContainText(
     "2 × Fast 400 m (Jog recovery 90 sec between)",
   );
 });
