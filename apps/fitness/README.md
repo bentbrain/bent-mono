@@ -79,6 +79,8 @@ When Fitness inputs change on `main`, the enabled **Deploy Vercel** workflow sta
 
 For a schema change, run **Deploy Fitness Database** on `main` with `operation` set to `migrate` and the full qualified commit SHA. The workflow proves the live site reads the database and schema it will migrate, then applies `schema.sql` in one transaction. Run or resume **Deploy Vercel** for Fitness after the migration so it can qualify the staged website.
 
+Fitness keeps a receipt for each save, so a repeated request never applies twice. A record save's receipt holds its status, the revision it saved and whether it removed the record, and a repeat answers with the record as Fitness has it now. An assistant request's receipt holds its result for 30 days, then its request ID and fingerprint, with the connection's newest addition batch for undo, and a repeat after that fails without changing anything. Each save compacts up to 20 of the account's older receipts. To compact the rest, run `bun run receipts:compact` with the production `DATABASE_URL` to print counts, then run it again with `--apply`. It compacts in batches of 200, each under the account's lock, so you can stop it and run it again.
+
 Configure `fitness-database-production` with `main` as the allowed deployment branch and a required reviewer. Store the production database owner connection as the environment secret `FITNESS_DATABASE_OWNER_URL`. Set the environment variable `FITNESS_DATABASE_SCHEMA` to the schema production uses if it differs from `public`. The owner role needs ownership of Fitness's tables and contract objects, with `USAGE` and `CREATE` on the schema and the read, write, trigger and function execution privileges needed by the migration and raise.
 
 A runtime role that doesn't own the tables needs these grants for website qualification:
@@ -122,7 +124,7 @@ Fitness's tables live in one schema, `FITNESS_DATABASE_SCHEMA`, a lowercase iden
 The write guard in `schema.sql` refuses changes from code that declares an older contract than the stored one. Code that declares none counts as contract 4. A trigger before every insert, update, delete and truncate on these tables, even one that changes no rows, fails with SQLSTATE `FC001` and a message such as "Fitness stores records contract 5, and this code declares 4, so it can't change Fitness's records. Release the current version of Fitness.":
 
 - `fitness_records`: the synced records every reader loads.
-- `fitness_operations`: each save's result, with copies of its records, which a repeated save returns.
+- `fitness_operations`: a receipt for each save, which keeps a repeated save from applying twice.
 - `fitness_plan_proposals`: the plans assistants propose, which name exercises from the catalogue the contract covers.
 - `fitness_health_samples`: which record and revision each Apple Health sample became, written with those records.
 

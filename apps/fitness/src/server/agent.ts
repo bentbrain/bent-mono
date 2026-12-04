@@ -1015,7 +1015,8 @@ const outcome = z.object({
 });
 /**
  * Runs a write tool once per request ID and connection. A retry with the same input
- * returns the first result instead of saving again. The full result includes
+ * returns the first result instead of saving again, for `receiptRetentionDays`;
+ * later, it fails and saves nothing. The full result includes
  * the day's other entries and previous values, so only connections with read
  * access see it. Others get a receipt of what they submitted.
  */
@@ -1072,7 +1073,13 @@ async function once(
           },
         },
         async (change) => {
-          const { undoEntries, ...result } = await work(change);
+          const { undoEntries, ...produced } = await work(change);
+          // The fingerprint includes read access, so a retry reads the same
+          // half. The other half stays an empty object, which releases
+          // before this one also read.
+          const result = access.read
+            ? { full: produced.full, receipt: {} }
+            : { full: {}, receipt: produced.receipt };
           return undoEntries?.length
             ? {
                 ...result,
