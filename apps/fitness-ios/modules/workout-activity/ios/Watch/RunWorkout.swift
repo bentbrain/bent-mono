@@ -46,6 +46,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
   private var clock: Task<Void, Never>?
   private var collecting = false
   var lastInstructionSeconds = 0.0
+  /// Identifies the run that sent a cue. A new run ignores answers about earlier cues.
+  private(set) var cueRun = UUID()
   var splits = RunSplits()
   private let halfwayCue = "Halfway. Turn around here if you're retracing your route."
 
@@ -57,7 +59,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     let routeHasLocations: Bool?
     let splits: RunSplits?
     let elevation: ElevationGain?
-    let weather: RunWeatherReading?
+    let weather: RunWeatherState?
   }
 
   private let checkpointURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -72,7 +74,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     guard let startedAt, let plan, var url = checkpointURL else { return }
     let value = Checkpoint(startedAt: startedAt, plan: plan, progress: progress, halfway: halfway,
       routeHasLocations: route?.hasLocations, splits: splits, elevation: altimeter?.gain,
-      weather: weather?.reading)
+      weather: weather?.state)
     guard let data = try? JSONEncoder().encode(value) else { return }
     do {
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -95,11 +97,6 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     coordinator.onIdle { [weak self] in
       self?.startPendingRun()
     }
-  }
-
-  var step: RunPlan.Step? {
-    guard let steps = plan?.run.steps, steps.indices.contains(progress.index) else { return nil }
-    return steps[progress.index]
   }
 
   func start(_ run: RunPlan) async {
@@ -153,6 +150,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       metres = 0
       splits = RunSplits()
       altimeter = RunAltimeter()
+      cueRun = UUID()
+      RunSpeech.shared.cancel()
       weather = RunWeather { [weak self] in self?.saveCheckpoint() }
       finishedRun = nil
       paused = false
@@ -255,7 +254,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     lastInstructionSeconds = seconds
     splits = saved?.splits ?? RunSplits(seconds: seconds, metres: metres)
     altimeter = RunAltimeter(gain: saved?.elevation ?? ElevationGain())
-    weather = RunWeather(reading: saved?.weather) { [weak self] in self?.saveCheckpoint() }
+    cueRun = UUID()
+    weather = RunWeather(state: saved?.weather ?? RunWeatherState()) { [weak self] in self?.saveCheckpoint() }
     collecting = true
     prepareRoute(recoveredLocations: saved?.routeHasLocations ?? false, recovering: true)
     connectRoute(to: live)
@@ -457,8 +457,9 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       // builder's series builder, including while the Watch is locked.
       let workout = try await builder.finishWorkout()
       // Apple Health takes an effort score from watchOS 11.
-      if #available(watchOS 11.0, *) { finishedRun = workout }
-      showSaveResult(segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded)
+      if #available(watchOS 11.0, *) { askForEffort(workout, start: builder.startDate ?? startedAt ?? date, end: date) }
+      showSaveResult(
+        segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded, lastSplit: splits.flush())
     } catch {
       builder.discardWorkout()
       message = "Apple Health could not save this run."
@@ -610,24 +611,5 @@ private extension RunWorkout {
     let run = pendingStart.plan
     clearPendingStart()
     Task { await start(run) }
-  }
-
-  func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult) {
-    var details = ["Run saved to Apple Health."]
-    if !segmentsSaved { details.append("Run steps could not be saved.") }
-    details.append(routeSaveMessage(routeResult))
-    message = details.joined(separator: " ")
-    let fullySaved = segmentsSaved && routeResult == .saved
-    WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
-    say(fullySaved ? "Run complete." : "Run saved. Check your Watch for details.")
-  }
-
-  func routeSaveMessage(_ result: RunRoute.SaveResult) -> String {
-    switch result {
-    case .saved: "GPS route saved."
-    case .partial: "GPS route saved. Some locations may be missing."
-    case .notRecorded: "No GPS route was recorded."
-    case .failed: "The GPS route could not be saved."
-    }
   }
 }

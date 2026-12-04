@@ -117,7 +117,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     return .legacyReply
   }
 
-  /// Sends a cue to iPhone and answers whether iPhone spoke it, within a few seconds.
+  /// Seconds iPhone has to answer a cue. iPhone answers within 4.5 seconds of sending.
+  static let cueReplySeconds = 5.0
+
+  /// Sends a cue to iPhone and answers whether iPhone spoke it, within `cueReplySeconds`.
   /// With `anyOutput`, iPhone speaks through its speaker when no headphones are connected.
   func runCue(
     _ text: String, scope: String, announcement: Bool = false, anyOutput: Bool = false,
@@ -143,7 +146,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       }
     )
     Task { @MainActor in
-      try? await Task.sleep(for: .seconds(4))
+      try? await Task.sleep(for: .seconds(Self.cueReplySeconds))
       reply.answer(false)
     }
   }

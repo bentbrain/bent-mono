@@ -49,8 +49,19 @@ final class RunSplitsTests: XCTestCase {
     let split = splits.combine(seconds: 290, metres: 966.7)
     XCTAssertEqual(split?.kilometres, 1)
     XCTAssertEqual(split?.secondsPerKilometre, 300)
+    // The runner hasn't reached it yet.
+    XCTAssertEqual(split?.announcement, "Almost 1 kilometre at 5 minutes per kilometre.")
     // The crossing itself doesn't repeat it.
     XCTAssertEqual(run(&splits, from: 292, to: 400, secondsPerKm: 300), [])
+  }
+
+  func testRunEndingWhileASplitWaitsStillAnnouncesIt() {
+    var splits = RunSplits()
+    // A step ends at 310 seconds, so the 1 km split waits for it.
+    XCTAssertEqual(run(&splits, from: 0, to: 304, secondsPerKm: 300) { 310 - $0 }, [])
+    XCTAssertEqual(splits.flush(), RunSplits.Split(kilometres: 1, secondsPerKilometre: 300))
+    XCTAssertNil(splits.flush())
+    XCTAssertEqual(run(&splits, from: 306, to: 400, secondsPerKm: 300), [])
   }
 
   func testPlannedCueWellBeforeTheSplitLeavesItAlone() {

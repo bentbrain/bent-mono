@@ -47,7 +47,7 @@ struct RunEffortView: View {
         .accessibilityLabel(item.rawValue)
         .accessibilityValue("Effort \(item.range.replacingOccurrences(of: "–", with: " to "))")
       }
-      Button("Skip") { run.finishedRun = nil }
+      Button("Skip") { run.endEffortPrompt() }
         .buttonStyle(.plain)
         .font(.system(size: 15 * scale, weight: .semibold, design: .rounded))
         .foregroundStyle(.secondary)
@@ -90,8 +90,47 @@ struct RunEffortView: View {
         WKInterfaceDevice.current().play(.failure)
         run.report("Apple Health could not save your effort.")
       }
-      run.finishedRun = nil
+      run.endEffortPrompt()
     }
+  }
+}
+
+extension RunWorkout {
+  /// Asks for the effort of a run just saved. HealthKit can save a workout without
+  /// returning it while the Watch is locked, so the prompt is kept until the workout
+  /// can be found, rated or skipped.
+  func askForEffort(_ workout: HKWorkout?, start: Date, end: Date) {
+    PendingEffort(start: start, end: end).save()
+    if let workout {
+      finishedRun = workout
+    } else {
+      Task { await resolvePendingEffort() }
+    }
+  }
+
+  /// Finds the workout of a run still waiting for its effort score.
+  func resolvePendingEffort() async {
+    guard #available(watchOS 11.0, *), finishedRun == nil, plan == nil, let pending = PendingEffort.load() else { return }
+    guard pending.isCurrent() else {
+      PendingEffort.clear()
+      return
+    }
+    let dates = HKQuery.predicateForSamples(
+      withStart: pending.start.addingTimeInterval(-5), end: pending.end.addingTimeInterval(5))
+    let query = HKSampleQueryDescriptor(predicates: [.workout(dates)], sortDescriptors: [])
+    guard let workouts = try? await query.result(for: RunEffortStore.health) else { return }
+    let source = HKSource.default().bundleIdentifier
+    let match = workouts.first { workout in
+      workout.workoutActivityType == .running && workout.sourceRevision.source.bundleIdentifier == source
+        && abs(workout.startDate.timeIntervalSince(pending.start)) < 5
+    }
+    guard finishedRun == nil, plan == nil else { return }
+    if let match { finishedRun = match }
+  }
+
+  func endEffortPrompt() {
+    PendingEffort.clear()
+    finishedRun = nil
   }
 }
 

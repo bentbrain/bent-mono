@@ -6,10 +6,13 @@ struct RunSplits: Codable {
   struct Split: Equatable {
     let kilometres: Int
     let secondsPerKilometre: Int
+    /// The runner is a few seconds short of this kilometre, so the announcement says "Almost".
+    var approaching = false
 
     var announcement: String {
       let distance = "\(kilometres) \(kilometres == 1 ? "kilometre" : "kilometres")"
-      return "\(distance) at \(RunPlan.Step.spokenPace(secondsPerKilometre)) per kilometre."
+      let pace = "at \(RunPlan.Step.spokenPace(secondsPerKilometre)) per kilometre."
+      return approaching ? "Almost \(distance) \(pace)" : "\(distance) \(pace)"
     }
   }
 
@@ -72,7 +75,8 @@ struct RunSplits: Codable {
   }
 
   /// Returns the split to add after a planned cue: one that is waiting, or the next
-  /// one when the runner will reach it within `window` seconds.
+  /// one when the runner will reach it within `window` seconds. The runner hasn't
+  /// reached that one yet, so it is announced as approaching.
   mutating func combine(seconds: Double, metres: Double) -> Split? {
     if let due = waiting {
       waiting = nil
@@ -87,7 +91,15 @@ struct RunSplits: Codable {
     let remaining = Double(next) * Self.splitMetres - metres
     guard remaining * pace <= Self.window else { return nil }
     announced = next
-    return Split(kilometres: next, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()))
+    return Split(kilometres: next, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), approaching: true)
+  }
+
+  /// Returns a completed split still waiting for a planned cue, for the end of the run.
+  mutating func flush() -> Split? {
+    guard let due = waiting else { return nil }
+    waiting = nil
+    announced = max(announced, due.kilometres)
+    return Split(kilometres: due.kilometres, secondsPerKilometre: due.secondsPerKilometre)
   }
 
   /// Estimates the seconds needed to run `distance` metres at the current pace.

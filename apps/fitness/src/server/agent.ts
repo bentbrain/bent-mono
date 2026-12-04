@@ -1789,7 +1789,7 @@ export function updateRunCues(
   input: { requestId: string; speakOnWatch: boolean },
 ) {
   return once(owner, access, "update_run_cues", input, async (change) => {
-    if ((await minimumAppContract()) < watchSpeechContract)
+    if ((await change.contract()) < watchSpeechContract)
       throw new AgentError(
         "Fitness can't save this choice yet. Change it after the next bent Fitness update.",
       );

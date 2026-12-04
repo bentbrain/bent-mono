@@ -109,6 +109,7 @@ private struct WorkoutView: View {
         phone.refresh()
       }
       run.setWatchForeground(phase == .active)
+      if phase == .active { Task { await run.resolvePendingEffort() } }
       strength.setWatchForeground(phase == .active)
     }
     .onChange(of: runMessage) { _, message in

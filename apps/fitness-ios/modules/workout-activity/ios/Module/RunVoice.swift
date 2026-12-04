@@ -12,11 +12,17 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   private final class Cue {
     let text: String
     let announcement: Bool
+    /// Plays through the speaker too, for a Watch that stays silent.
+    let anyOutput: Bool
+    /// The latest moment speech can start here. The Watch speaks the cue itself after that.
+    let deadline: Date
     private var handled: ((Bool) -> Void)?
 
-    init(text: String, announcement: Bool, handled: @escaping (Bool) -> Void) {
+    init(text: String, announcement: Bool, anyOutput: Bool, deadline: Date, handled: @escaping (Bool) -> Void) {
       self.text = text
       self.announcement = announcement
+      self.anyOutput = anyOutput
+      self.deadline = deadline
       self.handled = handled
     }
 
@@ -30,8 +36,13 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
 
   /// Seconds the speech synthesizer has to start before the Watch speaks instead.
   private static let startTimeout = 1.5
+  /// Seconds after a cue arrives that it can still start here. The Watch accepts a
+  /// reply for 5 seconds after sending, and this iPhone takes cues up to 2 seconds
+  /// old, so every answer reaches the Watch before it speaks the cue itself.
+  private static let startWindow = 2.5
+  /// Outputs only the runner hears. Car audio, AirPlay and the speaker play aloud.
   private static let headphonePorts: Set<AVAudioSession.Port> = [
-    .headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .carAudio, .airPlay, .usbAudio,
+    .headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP,
   ]
 
   private let speech = AVSpeechSynthesizer()
@@ -50,21 +61,32 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     audio.currentRoute.outputs.contains { Self.headphonePorts.contains($0.portType) }
   }
 
-  /// Answers true once the cue is playing or queued here, and false when the Watch should speak it.
-  /// `anyOutput` accepts the cue without headphones, for a Watch that stays silent.
+  /// Answers true once the cue starts playing here, and false when the Watch should speak it.
+  /// Pace feedback that arrives during an announcement is answered true and dropped, so
+  /// neither device speaks it. `anyOutput` accepts the cue without headphones, for a
+  /// Watch that stays silent.
   func receive(
     _ text: String, at: Double, announcement: Bool, anyOutput: Bool = false, handled: @escaping (Bool) -> Void
   ) {
-    guard Date().timeIntervalSince1970 - at < 2, anyOutput || headphonesConnected else {
+    let now = Date()
+    guard now.timeIntervalSince1970 - at < 2, anyOutput || headphonesConnected else {
       handled(false)
       return
     }
-    let cue = Cue(text: text, announcement: announcement, handled: handled)
+    let cue = Cue(
+      text: text, announcement: announcement, anyOutput: anyOutput,
+      deadline: now.addingTimeInterval(Self.startWindow), handled: handled)
     if let current {
       if current.cue.announcement {
-        // Pace feedback is dropped while an announcement plays.
-        if announcement { queued = Array((queued + [cue]).suffix(2)) }
-        cue.answer(true)
+        guard announcement else {
+          cue.answer(true)
+          return
+        }
+        queued.append(cue)
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(Self.startWindow))
+          self?.expire(cue)
+        }
         return
       }
       self.current = nil
@@ -84,7 +106,21 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     releaseAudio()
   }
 
+  /// Hands a queued cue back to the Watch once it can no longer start in time.
+  private func expire(_ cue: Cue) {
+    guard let index = queued.firstIndex(where: { $0 === cue }) else { return }
+    queued.remove(at: index)
+    cue.answer(false)
+  }
+
   private func play(_ cue: Cue) {
+    // Headphones can disconnect while a cue waits, and a late cue belongs to the Watch.
+    let remaining = cue.deadline.timeIntervalSinceNow
+    guard remaining > 0, cue.anyOutput || headphonesConnected else {
+      cue.answer(false)
+      playNext()
+      return
+    }
     do {
       // Ducking also mixes audio. Avoid interruptSpokenAudioAndMixWithOthers:
       // it pauses podcasts and audiobooks while a prompt is playing.
@@ -104,7 +140,7 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     current = (utterance, cue)
     speech.speak(utterance)
     Task { [weak self] in
-      try? await Task.sleep(for: .seconds(Self.startTimeout))
+      try? await Task.sleep(for: .seconds(min(Self.startTimeout, remaining)))
       guard let self, let current = self.current, current.utterance === utterance, !current.cue.answered
       else { return }
       // Speech hasn't started on this iPhone: hand the cue back to the Watch.

@@ -1,3 +1,4 @@
+import CoreLocation
 import HealthKit
 import WeatherKit
 import XCTest
@@ -29,9 +30,30 @@ final class RunWeatherTests: XCTestCase {
     XCTAssertNil(RunWeatherReading.healthCondition(.frigid))
   }
 
-  func testReadingSurvivesACheckpoint() throws {
+  func testReadingAndStartSurviveACheckpoint() throws {
     let reading = RunWeatherReading(celsius: 4, humidityPercent: 90, condition: .foggy)
-    let data = try JSONEncoder().encode(reading)
-    XCTAssertEqual(try JSONDecoder().decode(RunWeatherReading.self, from: data), reading)
+    let state = RunWeatherState(reading: reading, latitude: -27.47, longitude: 153.02)
+    let data = try JSONEncoder().encode(state)
+    XCTAssertEqual(try JSONDecoder().decode(RunWeatherState.self, from: data), state)
+  }
+
+  @MainActor
+  func testKeepsTheFirstLocationAndSavesItOnce() {
+    var saves = 0
+    let weather = RunWeather(state: RunWeatherState(reading: RunWeatherReading(
+      celsius: 20, humidityPercent: 50, condition: .clear))) { saves += 1 }
+    weather.update(near: CLLocation(latitude: -27.47, longitude: 153.02))
+    weather.update(near: CLLocation(latitude: -27.50, longitude: 153.10))
+    XCTAssertEqual(weather.state.latitude, -27.47)
+    XCTAssertEqual(weather.state.longitude, 153.02)
+    XCTAssertEqual(saves, 1)
+  }
+
+  @MainActor
+  func testFinishReturnsAtOnceWithAReading() async {
+    let reading = RunWeatherReading(celsius: 20, humidityPercent: 50, condition: .clear)
+    let weather = RunWeather(state: RunWeatherState(reading: reading))
+    await weather.finish(near: CLLocation(latitude: -27.47, longitude: 153.02))
+    XCTAssertEqual(weather.reading, reading)
   }
 }

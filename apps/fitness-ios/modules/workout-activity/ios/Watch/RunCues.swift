@@ -1,6 +1,11 @@
 import WatchKit
 
 extension RunWorkout {
+  var step: RunPlan.Step? {
+    guard let steps = plan?.run.steps, steps.indices.contains(progress.index) else { return nil }
+    return steps[progress.index]
+  }
+
   func announceStep() {
     guard let step else { return }
     instruction(step.instruction)
@@ -32,10 +37,12 @@ extension RunWorkout {
       if speaksOnWatch { RunSpeech.shared.speak(text, announcement: announcement) }
       return
     }
+    // A late answer belongs to the run that sent the cue, not one started since.
+    let run = cueRun
     WatchConnection.shared.runCue(
       text, scope: scope, announcement: announcement, anyOutput: !speaksOnWatch
     ) { [weak self] handled in
-      guard !handled, speaksOnWatch, let self, self.voice, !self.paused else { return }
+      guard !handled, speaksOnWatch, let self, self.cueRun == run, self.voice, !self.paused else { return }
       RunSpeech.shared.speak(text, announcement: announcement)
     }
   }
@@ -44,5 +51,26 @@ extension RunWorkout {
     RunSpeech.shared.cancel()
     guard let scope = plan?.voiceScope else { return }
     WatchConnection.shared.runCue("", scope: scope)
+  }
+
+  func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult, lastSplit: RunSplits.Split? = nil) {
+    var details = ["Run saved to Apple Health."]
+    if !segmentsSaved { details.append("Run steps could not be saved.") }
+    details.append(routeSaveMessage(routeResult))
+    report(details.joined(separator: " "))
+    let fullySaved = segmentsSaved && routeResult == .saved
+    WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
+    let summary = fullySaved ? "Run complete." : "Run saved. Check your Watch for details."
+    // A kilometre still waiting for a planned cue follows the summary.
+    say([summary, lastSplit?.announcement].compactMap { $0 }.joined(separator: " "), announcement: lastSplit != nil)
+  }
+
+  func routeSaveMessage(_ result: RunRoute.SaveResult) -> String {
+    switch result {
+    case .saved: "GPS route saved."
+    case .partial: "GPS route saved. Some locations may be missing."
+    case .notRecorded: "No GPS route was recorded."
+    case .failed: "The GPS route could not be saved."
+    }
   }
 }

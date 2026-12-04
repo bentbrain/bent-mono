@@ -51,7 +51,14 @@ struct RunWeatherReading: Codable, Equatable {
   ]
 }
 
-/// Asks WeatherKit for the current weather once the run has a location.
+/// The weather and where the run started, kept in the run checkpoint.
+struct RunWeatherState: Codable, Equatable {
+  var reading: RunWeatherReading?
+  var latitude: Double?
+  var longitude: Double?
+}
+
+/// Asks WeatherKit for the weather where the run started.
 @MainActor
 final class RunWeather {
   /// Seconds between attempts while WeatherKit can't answer.
@@ -61,56 +68,83 @@ final class RunWeather {
   /// Seconds the final attempt can hold up saving the run.
   static let finalWaitSeconds = 5.0
 
-  private(set) var reading: RunWeatherReading?
+  private(set) var state: RunWeatherState
   private var lastAttempt: Date?
   private var attempts = 0
   private var request: Task<Void, Never>?
-  private let didRead: () -> Void
+  private var waiter: CheckedContinuation<Void, Never>?
+  private let didChange: () -> Void
 
-  init(reading: RunWeatherReading? = nil, didRead: @escaping () -> Void = {}) {
-    self.reading = reading
-    self.didRead = didRead
+  init(state: RunWeatherState = RunWeatherState(), didChange: @escaping () -> Void = {}) {
+    self.state = state
+    self.didChange = didChange
   }
 
-  var metadata: [String: Any] { reading?.metadata ?? [:] }
+  var reading: RunWeatherReading? { state.reading }
+  var metadata: [String: Any] { state.reading?.metadata ?? [:] }
+
+  /// The run's first recorded location. Retries ask about the start, not where the runner is now.
+  private var origin: CLLocation? {
+    guard let latitude = state.latitude, let longitude = state.longitude else { return nil }
+    return CLLocation(latitude: latitude, longitude: longitude)
+  }
 
   func update(near location: CLLocation?, now: Date = .now) {
-    guard reading == nil, request == nil, attempts < Self.maximumAttempts, let location else { return }
+    remember(location)
+    guard state.reading == nil, request == nil, attempts < Self.maximumAttempts, let origin else { return }
     if let lastAttempt, now.timeIntervalSince(lastAttempt) < Self.retrySeconds { return }
     lastAttempt = now
     attempts += 1
-    ask(at: location)
+    ask(at: origin)
   }
 
   /// Asks once more as the run ends, even after the attempts during the run have
-  /// run out, and waits a few seconds for an answer.
+  /// run out, and waits up to `finalWaitSeconds` for an answer.
   func finish(near location: CLLocation?) async {
-    guard reading == nil else { return }
-    if request == nil, let location { ask(at: location) }
-    guard let pending = request else { return }
+    remember(location)
+    guard state.reading == nil else { return }
+    if request == nil, let origin { ask(at: origin) }
+    guard request != nil else { return }
     let wait = Self.finalWaitSeconds
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { await pending.value }
-      group.addTask { try? await Task.sleep(for: .seconds(wait)) }
-      await group.next()
-      group.cancelAll()
+    await withCheckedContinuation { continuation in
+      waiter = continuation
+      Task { [weak self] in
+        try? await Task.sleep(for: .seconds(wait))
+        self?.wake()
+      }
     }
+    // An answer after the deadline is ignored.
     cancel()
-  }
-
-  private func ask(at location: CLLocation) {
-    request = Task { [weak self] in
-      let current = try? await WeatherService.shared.weather(for: location, including: .current)
-      guard let self else { return }
-      self.request = nil
-      guard let current, !Task.isCancelled else { return }
-      self.reading = RunWeatherReading(current)
-      self.didRead()
-    }
   }
 
   func cancel() {
     request?.cancel()
     request = nil
+    wake()
+  }
+
+  private func remember(_ location: CLLocation?) {
+    guard state.latitude == nil, let location else { return }
+    state.latitude = location.coordinate.latitude
+    state.longitude = location.coordinate.longitude
+    didChange()
+  }
+
+  private func ask(at location: CLLocation) {
+    request = Task { [weak self] in
+      let current = try? await WeatherService.shared.weather(for: location, including: .current)
+      guard let self, !Task.isCancelled else { return }
+      self.request = nil
+      if let current {
+        self.state.reading = RunWeatherReading(current)
+        self.didChange()
+      }
+      self.wake()
+    }
+  }
+
+  private func wake() {
+    waiter?.resume()
+    waiter = nil
   }
 }
