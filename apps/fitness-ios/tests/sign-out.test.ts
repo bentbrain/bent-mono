@@ -548,6 +548,77 @@ describe("a sign-out that iOS ends midway", () => {
     expect(requests.list()).toEqual([]);
   });
 
+  test("a sign-in and export that start between cleanup steps stop the retry before it touches them", async () => {
+    const { db, kept } = device();
+    const requests = tableCleanupRequests(() => db);
+    for (const owner of ["user_a", "user_b"]) requests.signedOut(requests.add(owner));
+    const { cleanup, steps } = cleanupOf(db);
+    let signedOut = true;
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    let reached!: () => void;
+    const atWidget = new Promise<void>((resolve) => (reached = resolve));
+    const retry = finishDeviceCleanup(
+      requests,
+      {
+        ...cleanup,
+        clearWidget: async () => {
+          steps.push("widget");
+          reached();
+          await paused;
+          return "cleared";
+        },
+        active: () => signedOut,
+      },
+      () => signedOut,
+    );
+    await atWidget;
+    // A sign-in starts and its account exports a file.
+    signedOut = false;
+    steps.push("new sign-in exports");
+    resume();
+    expect(await retry).toBe(false);
+    expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget", "new sign-in exports"]);
+    // Neither request is dropped, and the second account's rows stay.
+    expect(requests.list().map((request) => request.owner)).toEqual(["user_a", "user_b"]);
+    expect(kept().snapshots).toEqual(["user_b"]);
+    const website = await Bun.file(new URL("../src/account/website.ts", import.meta.url)).text();
+    expect(website).toContain("{ ...cleanup, active: current }");
+  });
+
+  test("a value with an embedded NUL, which iOS reads only up to the NUL, is repaired in SQL", () => {
+    const { db } = device();
+    // Expo SQLite on iOS reads text with String(cString:), which stops at a NUL.
+    const truncating: Database = {
+      ...db,
+      getAllSync: (source, ...params) =>
+        db
+          .getAllSync(source, ...params)
+          .map((row) =>
+            Object.fromEntries(
+              Object.entries(row as Record<string, unknown>).map(([name, value]) => [
+                name,
+                typeof value === "string" ? value.split("\0")[0] : value,
+              ]),
+            ),
+          ),
+    };
+    const id = "00000000-0000-4000-8000-0000000000aa";
+    db.runSync(
+      "INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', ? || char(0) || 'x')",
+      `sign-out:${id}`,
+    );
+    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', 'junk' || char(0) || 'x')");
+    const requests = tableCleanupRequests(() => truncating);
+    const first = requests.list();
+    expect(first.map((request) => request.signOut)).toEqual([true, true]);
+    // The repair took: each read lists the same new IDs.
+    expect(requests.list()).toEqual(first);
+    expect(first[0]?.id).not.toBe(id);
+    beforeSignIn(requests);
+    expect(requests.list().every((request) => !request.signOut)).toBe(true);
+  });
+
   test("an account with no request opens without writing, even when storage refuses writes", () => {
     const { db } = device();
     const requests = faulty(tableCleanupRequests(() => db));

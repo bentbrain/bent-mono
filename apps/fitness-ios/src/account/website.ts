@@ -73,15 +73,8 @@ export function retryDeviceCleanup() {
   const current = () => session.generation() === generation && signedOut();
   return finishDeviceCleanup(
     cleanupRequests,
-    {
-      ...cleanup,
-      // A sign-in that started meanwhile stops the retry.
-      forget: (owner) => {
-        if (!current()) throw new Error("Signed in again.");
-        cleanup.forget(owner);
-      },
-      clearWidget: () => (current() ? cleanup.clearWidget() : Promise.resolve("failed")),
-    },
+    // A sign-in that started meanwhile stops the retry before its next step.
+    { ...cleanup, active: current },
     () => current() && session.getState().status === "signedOut",
   );
 }

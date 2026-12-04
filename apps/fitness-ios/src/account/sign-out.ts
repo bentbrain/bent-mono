@@ -13,7 +13,19 @@ export type DeviceCleanup = {
   clearImages(): Promise<void>;
   /** Clears the widget; "failed" when it still shows the account. */
   clearWidget(): Promise<string>;
+  /**
+   * For a retry while signed out: false once a sign-in has started, which
+   * stops the cleanup before its next step.
+   */
+  active?(): boolean;
 };
+
+/** Thrown when a sign-in started during a cleanup retry, which stops it. */
+class CleanupStopped extends Error {
+  constructor() {
+    super("A sign-in started, so this iPhone's cleanup stopped. It runs again while signed out.");
+  }
+}
 
 /**
  * An account whose data signing out still has to delete from this iPhone.
@@ -45,6 +57,8 @@ export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup)
   // Each step runs even when one before it failed; the failures are reported together.
   const failures: string[] = [];
   const step = async (work: () => unknown) => {
+    // A sign-in that started stops the cleanup before it touches anything of the new sign-in's.
+    if (cleanup.active && !cleanup.active()) throw new CleanupStopped();
     try {
       await work();
     } catch (error) {
@@ -58,6 +72,7 @@ export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup)
   await step(async () => {
     if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows account data. Try again.");
   });
+  if (cleanup.active && !cleanup.active()) throw new CleanupStopped();
   if (failures.length) throw new Error(`Some of this iPhone's data could not be removed. ${failures.join(" ")}`);
   return true;
 }
@@ -80,6 +95,7 @@ async function forgetRequested(
       await forgetDeviceAccount(request.owner, cleanup);
       if (!request.signOut || signInGone()) requests.remove(request);
     } catch (error) {
+      if (error instanceof CleanupStopped) throw error;
       failed ??= error;
     }
   }

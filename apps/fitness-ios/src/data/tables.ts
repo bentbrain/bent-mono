@@ -432,7 +432,8 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
 }
 
 const cleanupPrefix = "account-cleanup:";
-const cleanupRow = z.object({ key: z.string(), value: z.unknown() });
+const cleanupRow = z.object({ key: z.string(), value: z.unknown(), clean: z.union([z.number(), z.boolean()]) });
+const changedRows = z.object({ changes: z.number() });
 const cleanupValue = /^(sign-out|data):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /**
@@ -448,26 +449,28 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
     list: () =>
       db()
         .getAllSync(
-          "SELECT key, value FROM device WHERE substr(key, 1, ?) = ? ORDER BY key",
+          // `clean` is checked in SQL, on the stored bytes: text with no NUL,
+          // which reads back exactly as stored.
+          `SELECT key, value, typeof(value) = 'text' AND instr(CAST(value AS BLOB), x'00') = 0 AS clean
+           FROM device WHERE substr(key, 1, ?) = ? ORDER BY key`,
           cleanupPrefix.length,
           cleanupPrefix,
         )
         .map((row) => {
-          const { key, value } = cleanupRow.parse(row);
+          const { key, value, clean } = cleanupRow.parse(row);
           const owner = key.slice(cleanupPrefix.length);
-          const match = typeof value === "string" ? cleanupValue.exec(value) : null;
+          const match = clean && typeof value === "string" ? cleanupValue.exec(value) : null;
           if (match?.[1] && match[2]) return { owner, id: match[2], signOut: match[1] === "sign-out" };
           // A value this build can't read, of any type, asks to sign out, the
-          // safer reading, under a new ID that later changes can name.
+          // safer reading, under a new ID that later changes can name. The
+          // row is rewritten by its key, since a value read back may not
+          // match the stored one (iOS stops reading text at a NUL), and the
+          // rewrite must change that one row before the request is listed.
           const id = crypto.randomUUID();
-          if (typeof value === "string")
-            db().runSync("UPDATE device SET value = ? WHERE key = ? AND value = ?", `sign-out:${id}`, key, value);
-          else
-            db().runSync(
-              "UPDATE device SET value = ? WHERE key = ? AND typeof(value) <> 'text'",
-              `sign-out:${id}`,
-              key,
-            );
+          const { changes } = changedRows.parse(
+            db().runSync("UPDATE device SET value = ? WHERE key = ?", `sign-out:${id}`, key),
+          );
+          if (changes !== 1) throw new Error("A cleanup request couldn't be repaired.");
           return { owner, id, signOut: true };
         }),
     add: (owner) => {
