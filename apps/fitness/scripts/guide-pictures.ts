@@ -35,7 +35,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import {
@@ -173,13 +173,14 @@ function localPicture(path: string, hash: string) {
 }
 
 /**
- * The file `path` names in `folder`, and a temporary name for it that no other
- * write uses, even one running at the same time in this process.
+ * The file `path` names in `folder`, and a temporary file beside it that no
+ * other write uses, even one running at the same time in this process. Its
+ * name has a fixed length, so it fits wherever the file's own name does.
  */
 function pictureTarget(path: string, folder: URL) {
   const target = fileURLToPath(local(path, folder));
   mkdirSync(dirname(target), { recursive: true });
-  return { target, temporary: `${target}.${process.pid}.${randomUUID()}.new` };
+  return { target, temporary: join(dirname(target), `.${randomUUID()}.new`) };
 }
 
 /**

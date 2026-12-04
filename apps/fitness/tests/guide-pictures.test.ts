@@ -338,6 +338,23 @@ test("restores running at the same time both finish and leave no temporary files
   }
 });
 
+test("restore writes a file whose name is near the filesystem's limit", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
+  const sheet = bytes("row sheet");
+  // 220 bytes: a temporary name built by extending it would pass 255.
+  const name = `${"r".repeat(205)}-aaaaaaaaaa.png`;
+  try {
+    await restore(undefined, {
+      manifest: { pictures: { [name]: sha256(sheet) }, encoded: {} },
+      folder: pathToFileURL(`${folder}/`),
+      fromBucket: async () => sheet,
+    });
+    expect(await readdir(folder)).toEqual([name]);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("restore never replaces a file that appears during a download", async () => {
   const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
   const url = pathToFileURL(`${folder}/`);
