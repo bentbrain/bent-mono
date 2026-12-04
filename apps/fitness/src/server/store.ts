@@ -114,87 +114,106 @@ export async function saveRecord(
   reader?: number,
 ): Promise<SaveResult> {
   const request = mutationSchema.parse(input);
-  return transaction(async (sql) => {
-    await lockAccount(sql, owner);
-    const result = await saveWithin(sql, owner, request, reader, {
-      queued: true,
-    });
-    // The contract the reply's records belong to, from this transaction.
-    return { ...result, contract: (await storedContract(sql)).minimum };
-  });
+  return budgeted(
+    owner,
+    async (sql) => {
+      const result = await saveWithin(sql, owner, request, reader, {
+        queued: true,
+      });
+      // The contract the reply's records belong to, from this transaction.
+      return { ...result, contract: (await storedContract(sql)).minimum };
+    },
+    // Removing a record is always allowed.
+    { exempt: request.data === null },
+  );
 }
 /** A record rule rejected the change. The message is safe to show. */
 export class StoreRuleError extends Error {}
-/** The account has used one of its storage or daily write allowances. */
+/** The account has used its storage budget. */
 export class AccountLimitReached extends StoreRuleError {}
 /**
- * Each account's allowances. Stored records count the records an account
- * keeps, without deleted ones, so deleting records frees room. The daily
- * allowances count saves and the bytes their receipts hold over the last
- * 24 hours, so they also cover repeated changes to the same records.
- * Deleting a record is always allowed.
+ * Each account's storage budget, in bytes. It counts the stored size of
+ * records (removed ones keep a small marker), save receipts, plan
+ * proposals, Apple Health sample links and device sequence marks, with a
+ * fixed amount for each row. Photos have their own limit. Receipts and
+ * decided proposals are kept for `retentionDays`, so ordinary use stays far
+ * below the budget.
  */
-export const accountLimits = {
-  records: 20_000,
-  recordBytes: 25 * 1024 * 1024,
-  dailySaves: 3_000,
-  dailyBytes: 50 * 1024 * 1024,
-  dailyProposals: 30,
+export const accountBudget = {
+  bytes: 50 * 1024 * 1024,
+  rowBytes: 64,
+  retentionDays: 90,
 };
-/** Sets the allowances, for tests. Returns a function that restores them. */
-export function setAccountLimitsForTests(
-  limits: Partial<typeof accountLimits>,
-) {
-  const earlier = { ...accountLimits };
-  Object.assign(accountLimits, limits);
-  return () => Object.assign(accountLimits, earlier);
+/** The bytes the account uses toward its storage budget. */
+export function accountUsage(owner: string) {
+  return transaction((sql) => footprint(sql, owner));
 }
-const usageRow = z.object({
-  count: z.coerce.number(),
-  bytes: z.coerce.number(),
-});
-/**
- * Refuses a save of `data` to record `id` that would take the account past
- * an allowance. Runs under the account lock, so saves to one account are
- * counted one after another.
- */
-async function requireRoom(
-  sql: TransactionSql,
-  t: Awaited<ReturnType<typeof tablesIn>>,
-  owner: string,
-  id: string,
-  data: NonNullable<Mutation["data"]>,
+/** Sets the budget, for tests. Returns a function that restores it. */
+export function setAccountBudgetForTests(
+  budget: Partial<typeof accountBudget>,
 ) {
-  const [size] =
-    await sql`SELECT pg_column_size(${sql.json(data)}::jsonb) AS bytes, 1 AS count`;
-  const incoming = usageRow.parse(size).bytes;
-  const [today] =
-    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(result)), 0) AS bytes FROM ${t.operations} WHERE owner_id=${owner} AND created_at > now() - interval '1 day'`;
-  const daily = usageRow.parse(today);
-  if (
-    daily.count >= accountLimits.dailySaves ||
-    daily.bytes + incoming > accountLimits.dailyBytes
-  )
-    throw new AccountLimitReached(
-      "This account has reached today's limit for saved changes. Try again tomorrow.",
-    );
-  const [others] =
-    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(data)), 0) AS bytes FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND id<>${id}`;
-  const [own] =
-    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(data)), 0) AS bytes FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND id=${id}`;
-  const stored = usageRow.parse(others);
-  const existing = usageRow.parse(own);
-  // A change that adds no record and doesn't grow one is always allowed, so
-  // an account over its allowance can still edit and trim what it keeps.
-  const adds = existing.count === 0;
-  const grows = adds || incoming > existing.bytes;
-  if (
-    (adds && stored.count + 1 > accountLimits.records) ||
-    (grows && stored.bytes + incoming > accountLimits.recordBytes)
-  )
-    throw new AccountLimitReached(
-      "This account has reached its storage limit. Delete records you no longer need, then try again.",
-    );
+  const earlier = { ...accountBudget };
+  Object.assign(accountBudget, budget);
+  return () => Object.assign(accountBudget, earlier);
+}
+/**
+ * The bytes the account uses toward its budget. `pg_column_size` reads a
+ * stored value's size without loading it.
+ */
+async function footprint(sql: TransactionSql, owner: string) {
+  const row = accountBudget.rowBytes;
+  const [usage] = await sql`
+    SELECT
+      (SELECT coalesce(sum(${row} + coalesce(pg_column_size(data), 0)), 0) FROM ${relation(sql, "fitness_records")} WHERE owner_id=${owner})
+      + (SELECT coalesce(sum(${row} + pg_column_size(result)), 0) FROM ${relation(sql, "fitness_operations")} WHERE owner_id=${owner})
+      + (SELECT coalesce(sum(${row} + pg_column_size(plan) + coalesce(pg_column_size(plan_details), 0) + pg_column_size(custom_exercise_movements)), 0) FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner})
+      + (SELECT count(*) * ${row} FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner})
+      + (SELECT count(*) * ${row} FROM ${relation(sql, "fitness_device_sequences")} WHERE owner_id=${owner})
+      AS bytes`;
+  return z.coerce.number().parse(usage?.bytes);
+}
+/**
+ * Locks the account for writing, removes its receipts and decided
+ * proposals past retention, and returns a check to run after the writes,
+ * which does nothing for an `exempt` change.
+ * The check refuses, rolling back the transaction, when the writes grew
+ * the account past its budget. Writes that don't grow it stay allowed, so
+ * an account at its budget can still edit and remove what it keeps.
+ */
+async function lockBudgeted(
+  sql: TransactionSql,
+  owner: string,
+  exempt: boolean,
+) {
+  await lockAccount(sql, owner);
+  const days = accountBudget.retentionDays;
+  await sql`DELETE FROM ${relation(sql, "fitness_operations")} WHERE owner_id=${owner} AND created_at < now() - make_interval(days => ${days})`;
+  await sql`DELETE FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner} AND status <> 'pending' AND decided_at < now() - make_interval(days => ${days})`;
+  if (exempt) return async () => {};
+  const before = await footprint(sql, owner);
+  return async () => {
+    const after = await footprint(sql, owner);
+    if (after > accountBudget.bytes && after > before)
+      throw new AccountLimitReached(
+        "This account has used its storage. Remove records you no longer need, then try again.",
+      );
+  };
+}
+/**
+ * Runs `work` in a transaction under the account lock, within the account's
+ * storage budget unless the change is `exempt`.
+ */
+function budgeted<T>(
+  owner: string,
+  work: (sql: TransactionSql) => Promise<T>,
+  { exempt = false } = {},
+): Promise<T> {
+  return transaction(async (sql) => {
+    const check = await lockBudgeted(sql, owner, exempt);
+    const value = await work(sql);
+    await check();
+    return value;
+  });
 }
 export class ConnectionEntryDenied extends StoreRuleError {}
 export class BatchConflict extends Error {
@@ -249,12 +268,6 @@ function planProposals(sql: TransactionSql, owner: string): PlanProposals {
   return {
     async propose(plan, movements) {
       const t = await tablesIn(sql);
-      const [recent] =
-        await sql`SELECT count(*) AS count, 0 AS bytes FROM ${t.proposals} WHERE owner_id=${owner} AND created_at > now() - interval '1 day'`;
-      if (usageRow.parse(recent).count >= accountLimits.dailyProposals)
-        throw new AccountLimitReached(
-          "This account has reached today's limit for plan proposals. Try again tomorrow.",
-        );
       await sql`UPDATE ${t.proposals} SET status='replaced', decided_at=now() WHERE owner_id=${owner} AND status='pending'`;
       // Earlier deployments can still read the summary. Their review rejects
       // it as incomplete, so only a reader of the full plan can accept it.
@@ -353,8 +366,7 @@ export async function decideProposal(
   reader?: number,
   version = 1,
 ): Promise<PlanProposalRecord> {
-  return transaction(async (sql) => {
-    await lockAccount(sql, owner);
+  return budgeted(owner, async (sql) => {
     requireReader(reader, (await storedContract(sql)).minimum);
     const t = await tablesIn(sql);
     const [pending] =
@@ -641,10 +653,9 @@ export async function changeHealth<T>(
   owner: string,
   work: (change: HealthChange) => Promise<T>,
 ): Promise<T> {
-  const result = await transaction(async (sql) => {
-    await lockAccount(sql, owner);
-    return { value: await work(healthChange(sql, owner)) };
-  });
+  const result = await budgeted(owner, async (sql) => ({
+    value: await work(healthChange(sql, owner)),
+  }));
   return result.value;
 }
 /**
@@ -669,8 +680,7 @@ export async function changeOnce(
   work: (change: AccountChange) => Promise<object>,
   agent?: AgentWriter,
 ): Promise<z.infer<typeof storedResult>> {
-  return transaction(async (sql) => {
-    await lockAccount(sql, owner);
+  return budgeted(owner, async (sql) => {
     const t = await tablesIn(sql);
     const [previous] =
       await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
@@ -820,7 +830,9 @@ export async function countEnrollmentAttempt(cap: number, pool?: Pool) {
  * whatever became of the later one. Returns false, changing nothing, when
  * a sequence this high was already seen: on the mark, or on an attempt
  * recorded before the mark existed. A lock or statement wait that runs out
- * throws, and nothing changes.
+ * throws, and nothing changes. An account keeps the marks of its
+ * `unenrolledSequenceLimit` most recently claimed installations that never
+ * enrolled; an older one's mark is removed.
  */
 export async function claimSequence(
   owner: string,
@@ -833,9 +845,24 @@ export async function claimSequence(
     if (Number(seen?.recorded ?? 0) >= sequence) return false;
     const rows =
       await tx`INSERT INTO ${relation(tx, "fitness_device_sequences")}(owner_id, installation_id, max_seen) VALUES(${owner}, ${installationId}, ${sequence}) ON CONFLICT (owner_id, installation_id) DO UPDATE SET max_seen=EXCLUDED.max_seen, updated_at=now() WHERE ${relation(tx, "fitness_device_sequences")}.max_seen < EXCLUDED.max_seen RETURNING 1`;
-    return rows.length === 1;
+    if (rows.length === 0) return false;
+    // Keep the marks of the newest installations that never enrolled. An
+    // installation that enrolled keeps its sequence on its enrollments.
+    await tx`
+      DELETE FROM ${relation(tx, "fitness_device_sequences")} AS s
+      WHERE s.owner_id=${owner}
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} e WHERE e.owner_id=s.owner_id AND e.installation_id=s.installation_id)
+        AND s.installation_id NOT IN (
+          SELECT installation_id FROM ${relation(tx, "fitness_device_sequences")} k
+          WHERE k.owner_id=${owner}
+            AND NOT EXISTS (SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} e WHERE e.owner_id=k.owner_id AND e.installation_id=k.installation_id)
+          ORDER BY k.updated_at DESC LIMIT ${unenrolledSequenceLimit}
+        )`;
+    return true;
   });
 }
+/** How many installations that never enrolled keep a sequence mark. */
+export const unenrolledSequenceLimit = 100;
 /** Whether a wait for a lock or statement ran out, so nothing changed. */
 export function enrollmentBusy(error: unknown) {
   return lockWaitEnded(error);
@@ -1514,7 +1541,9 @@ async function saveWithin(
   const current = row && !row.deleted ? entry(row) : null;
   const revision = row ? z.number().int().parse(row.revision) : 0;
   if (revision !== request.revision) return { status: "conflict", current };
-  if (request.data) await requireRoom(sql, t, owner, request.id, request.data);
+  // Removing a record that is missing or already removed changes nothing.
+  if (!current && request.data === null)
+    return { status: "saved", record: null, first: true };
   if (request.data?.kind === "weight") {
     const [sameDay] =
       await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='weight' AND data->>'date'=${request.data.date} AND id<>${request.id}`;
