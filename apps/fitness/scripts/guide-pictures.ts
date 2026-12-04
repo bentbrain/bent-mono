@@ -172,6 +172,13 @@ function localPicture(path: string, hash: string) {
   return bytes;
 }
 
+/** The file `path` names in `folder`, and the temporary name it's written to. */
+function pictureTarget(path: string, folder: URL) {
+  const target = fileURLToPath(local(path, folder));
+  mkdirSync(dirname(target), { recursive: true });
+  return { target, temporary: `${target}.${process.pid}.new` };
+}
+
 /**
  * Writes a file into the local folder only if nothing is there yet, through a
  * temporary name. A file already there must hold the same bytes.
@@ -181,10 +188,23 @@ function createPicture(
   bytes: Buffer,
   folder: URL = picturesDirectory,
 ) {
-  const target = fileURLToPath(local(path, folder));
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.new`;
+  const { target, temporary } = pictureTarget(path, folder);
   writeFileSync(temporary, bytes);
+  placePicture(target, temporary, bytes);
+}
+
+/**
+ * `createPicture` for a file restored from Git or the bucket. `restore` calls
+ * it only for bytes that match the manifest's SHA-256.
+ */
+async function restorePicture(path: string, bytes: Buffer, folder: URL) {
+  const { target, temporary } = pictureTarget(path, folder);
+  await Bun.write(temporary, bytes);
+  placePicture(target, temporary, bytes);
+}
+
+/** Gives `temporary` its final name `target` unless a file is already there. */
+function placePicture(target: string, temporary: string, bytes: Buffer) {
   try {
     linkSync(temporary, target);
   } catch (error) {
@@ -273,7 +293,7 @@ export async function restore(
       throw new Error(
         `Neither ${revision ? `Git revision ${revision} nor ` : ""}the bucket has ${path} as the manifest lists it.`,
       );
-    createPicture(path, bytes, folder);
+    await restorePicture(path, bytes, folder);
     copied++;
   }
   const listed = Object.keys(allPictures(manifest)).length;
