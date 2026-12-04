@@ -7,9 +7,11 @@ import {
   trainingRecords,
   weightSchema,
 } from "@bent/fitness-contracts/domain";
-import type { RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
+import type { Entity, RecordEntry, Settings, Workout } from "@bent/fitness-contracts/domain";
 import type { StrengthPoint, StrengthSeries, WeekSummary } from "@bent/fitness-contracts/progress";
 import { runText } from "../../logic/format";
+import { editStatus } from "../food/meals";
+import type { Opened } from "../food/meals";
 import type { PointLabel } from "../../ui/chartSelection";
 
 type Units = Settings["units"];
@@ -275,4 +277,59 @@ export function weighInOn(records: RecordEntry[], date: string) {
 /** The record a new weigh-in for this date replaces, as the web app finds it. */
 export function replacedWeighIn(records: RecordEntry[], date: string) {
   return records.find((r) => r.data.kind === "weight" && r.data.date === date)?.id;
+}
+
+type Weight = Extract<Entity, { kind: "weight" }>;
+
+/** The version of a weigh-in's record shown on screen, which Edit and Remove act on. */
+export function seenWeighIn(records: RecordEntry[], id: string): Opened<Weight> | undefined {
+  const record = records.find((r) => r.id === id);
+  return record?.data.kind === "weight" ? { id: record.id, revision: record.revision, data: record.data } : undefined;
+}
+
+type WeighInSync = {
+  latest(id: string): { revision: number; data: Entity | null };
+  put(data: Entity | null, id?: string, expectedRevision?: number): boolean;
+};
+
+/**
+ * What became of a weigh-in change: "changed" or "removed" when the record
+ * moved on since the person saw it, so nothing was queued.
+ */
+export type WeighInResult = "saved" | "changed" | "removed" | "failed";
+
+/** Shown when an edit or removal was refused because the weigh-in moved on. */
+export const weighInMovedOn = {
+  saveChanged:
+    "This weigh-in changed since you opened it, so your edit wasn't saved. Check the weigh-in for this date and save again.",
+  saveRemoved: "This weigh-in was removed since you opened it, so your edit wasn't saved. Save again to add it.",
+  removeChanged: "This weigh-in changed since you opened it, so it wasn't removed. Check it and try again.",
+  removeRemoved: "This weigh-in was already removed.",
+};
+
+/**
+ * Saves a weigh-in. An edit of a weigh-in on the same date replaces that
+ * record only while it's the version the person opened, checked by its
+ * revision and contents. A new weigh-in replaces the one saved for its date.
+ */
+export function saveWeighIn(
+  sync: WeighInSync,
+  records: RecordEntry[],
+  data: Weight,
+  editing?: Opened<Weight>,
+): WeighInResult {
+  if (editing && editing.data.date === data.date) {
+    const status = editStatus(editing, sync.latest(editing.id));
+    if (status !== "current") return status;
+    return sync.put(data, editing.id, editing.revision) ? "saved" : "failed";
+  }
+  return sync.put(data, replacedWeighIn(records, data.date)) ? "saved" : "failed";
+}
+
+/** Removes the weigh-in the person saw, only while it's still that version. */
+export function removeWeighIn(sync: WeighInSync, seen: Opened<Weight> | undefined): WeighInResult {
+  if (!seen) return "removed";
+  const status = editStatus(seen, sync.latest(seen.id));
+  if (status !== "current") return status;
+  return sync.put(null, seen.id, seen.revision) ? "saved" : "failed";
 }

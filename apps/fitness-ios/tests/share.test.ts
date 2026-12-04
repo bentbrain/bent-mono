@@ -1,0 +1,91 @@
+import { describe, expect, mock, test } from "bun:test";
+
+/** An in-memory stand-in for the app's caches folder, as expo-file-system shows it. */
+const files = new Map<string, string>();
+const folders = new Set(["file:///caches"]);
+const path = (parts: (string | { uri: string })[]) =>
+  parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
+const parent = (uri: string) => uri.slice(0, uri.lastIndexOf("/"));
+
+class Directory {
+  readonly uri: string;
+  constructor(...parts: (string | { uri: string })[]) {
+    this.uri = path(parts);
+  }
+  get exists() {
+    return folders.has(this.uri);
+  }
+  delete() {
+    if (!this.exists) throw new Error("No such folder.");
+    for (const key of [...files.keys()]) if (key.startsWith(`${this.uri}/`)) files.delete(key);
+    for (const key of [...folders]) if (key === this.uri || key.startsWith(`${this.uri}/`)) folders.delete(key);
+  }
+}
+
+class File {
+  readonly uri: string;
+  constructor(...parts: (string | { uri: string })[]) {
+    this.uri = path(parts);
+  }
+  get exists() {
+    return files.has(this.uri);
+  }
+  create(options: { intermediates?: boolean } = {}) {
+    const folder = parent(this.uri);
+    if (!folders.has(folder)) {
+      if (!options.intermediates) throw new Error("No such folder.");
+      folders.add(folder);
+    }
+    files.set(this.uri, "");
+  }
+  async write(text: string) {
+    files.set(this.uri, text);
+  }
+  delete() {
+    if (!files.delete(this.uri)) throw new Error("No such file.");
+  }
+}
+
+let sheetOpened!: () => void;
+void mock.module("expo-file-system", () => ({ Directory, File, Paths: { cache: new Directory("file:///caches") } }));
+void mock.module("expo-sharing", () => ({
+  isAvailableAsync: async () => true,
+  // The share sheet stays open: iOS ends the app before it closes.
+  shareAsync: () => {
+    sheetOpened();
+    return new Promise(() => undefined);
+  },
+}));
+const { clearExports, shareJson } = await import("../src/screens/settings/share");
+
+/** A synthetic full export with a photo, as Fitness returns it. */
+const exportText = JSON.stringify({
+  format: "fitness-export-v1",
+  records: [{ id: "synthetic-weight", data: { kind: "weight", date: "2026-11-20", kg: 80 } }],
+  photos: [{ id: "synthetic-photo", base64: "c3ludGhldGlj" }],
+});
+
+describe("export files", () => {
+  test("one a share sheet left open is deleted at the next launch, photos included", async () => {
+    const opened = new Promise<void>((resolve) => (sheetOpened = resolve));
+    void shareJson("fitness-export.json", exportText, "Export account data and photos");
+    await opened;
+    expect([...files.values()]).toEqual([exportText]);
+
+    // An earlier build wrote its exports straight into the caches folder.
+    files.set("file:///caches/fitness-pending.json", "{}");
+    files.set("file:///caches/unrelated.bin", "kept");
+    clearExports();
+    expect([...files.keys()]).toEqual(["file:///caches/unrelated.bin"]);
+    // With nothing left, clearing again does nothing.
+    clearExports();
+  });
+
+  test("are cleared at launch and when signing out", async () => {
+    const app = await Bun.file(new URL("../src/App.tsx", import.meta.url)).text();
+    const launch = app.slice(app.indexOf("function Root()"), app.indexOf("void openSavedAccount();"));
+    expect(launch).toContain("clearExports();");
+    const cleanup = await Bun.file(new URL("../src/account/device-cleanup.ts", import.meta.url)).text();
+    expect(cleanup).toContain("    clearExports,\n");
+  });
+});

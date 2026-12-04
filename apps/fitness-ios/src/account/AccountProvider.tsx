@@ -7,7 +7,7 @@ import type { Entity, Settings } from "@bent/fitness-contracts/domain";
 import { clerkOAuth, keychainStore, oauthSettings } from "../auth";
 import { ApiError, createApi } from "../data/api";
 import type { Api } from "../data/api";
-import { drafts, signOutRecord, sqliteStorage } from "../data/storage";
+import { cleanupRequests, drafts, signOutRecord, sqliteStorage } from "../data/storage";
 import { RejectedChange, SyncEngine } from "../data/sync-engine";
 import { clearWatch, connectWatch, setWatchVoiceScope } from "../data/watch-connection";
 import { widget } from "../data/widget";
@@ -142,6 +142,16 @@ export function AccountProvider({ owner, children }: { owner: string; children: 
       // Ignore unavailable device storage.
     }
   }, [state.ready, state.loaded, state.pending, state.records, owner]);
+
+  useEffect(() => {
+    // The account is open again, so data an earlier sign-out left for it
+    // stays instead of being deleted at the next launch.
+    try {
+      cleanupRequests.opened(owner);
+    } catch {
+      // Ignore unavailable device storage.
+    }
+  }, [owner]);
 
   useEffect(() => {
     const generation = session.generation();

@@ -10,6 +10,7 @@ import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
 import type { SignOutRecord } from "../account/session";
+import type { CleanupRequests } from "../account/sign-out";
 
 type Value = string | number | null;
 const rowSchema = z.object({ item: z.string() });
@@ -427,6 +428,40 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
     set: () =>
       void db().runSync("INSERT INTO device (key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING", signOutKey),
     clear: () => void db().runSync("DELETE FROM device WHERE key = ?", signOutKey),
+  };
+}
+
+const cleanupPrefix = "account-cleanup:";
+const cleanupRow = z.object({ key: z.string(), value: z.string() });
+
+/**
+ * The accounts whose data signing out still has to delete from this iPhone,
+ * kept as device values, so deleting an account's rows keeps them. A
+ * request reads "sign-out" until the sign-out that saved it has removed the
+ * sign-in, then "data".
+ */
+export function tableCleanupRequests(db: () => Database): CleanupRequests {
+  const key = (owner: string) => `${cleanupPrefix}${owner}`;
+  return {
+    list: () =>
+      db()
+        .getAllSync(
+          "SELECT key, value FROM device WHERE substr(key, 1, ?) = ? ORDER BY key",
+          cleanupPrefix.length,
+          cleanupPrefix,
+        )
+        .map((row) => {
+          const { key, value } = cleanupRow.parse(row);
+          return { owner: key.slice(cleanupPrefix.length), signOut: value !== "data" };
+        }),
+    add: (owner) =>
+      void db().runSync(
+        "INSERT INTO device (key, value) VALUES (?, 'sign-out') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        key(owner),
+      ),
+    signedOut: (owner) => void db().runSync("UPDATE device SET value = 'data' WHERE key = ?", key(owner)),
+    opened: (owner) => void db().runSync("DELETE FROM device WHERE key = ? AND value = 'data'", key(owner)),
+    remove: (owner) => void db().runSync("DELETE FROM device WHERE key = ?", key(owner)),
   };
 }
 

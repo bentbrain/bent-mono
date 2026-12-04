@@ -16,10 +16,13 @@ import {
   bodyChart,
   daysBetween,
   parseWeighIn,
-  replacedWeighIn,
+  removeWeighIn,
   roundedWeight,
+  saveWeighIn,
+  seenWeighIn,
   shownWeight,
   weighInLabels,
+  weighInMovedOn,
   weighInOn,
   weightLimits,
 } from "./summary";
@@ -40,6 +43,8 @@ function Bodyweight() {
   const [saved, setSaved] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // The version of the weigh-in Edit opened; saving checks it's still current.
+  const [editing, setEditing] = useState<ReturnType<typeof seenWeighIn>>();
 
   const daily = dailyWeights(sync.records);
   const chart = bodyChart(daily);
@@ -54,18 +59,25 @@ function Bodyweight() {
       haptic("error");
       return;
     }
-    if (sync.put(result.data, replacedWeighIn(sync.records, result.data.date))) {
+    const outcome = saveWeighIn(sync, sync.records, result.data, editing);
+    if (outcome !== "failed") setEditing(undefined);
+    if (outcome === "saved") {
       haptic("success");
       setSaved(`Saved ${shownWeight(result.data.kg, units)} for ${formatDate(result.data.date)}.`);
       setFormDate(date);
       setWeight("");
       setError("");
+    } else if (outcome !== "failed") {
+      haptic("error");
+      setSaved("");
+      setError(outcome === "changed" ? weighInMovedOn.saveChanged : weighInMovedOn.saveRemoved);
     } else {
       haptic("error");
       setError("This weigh-in could not be saved. Check the message above.");
     }
   }
   function remove(weigh: Weigh) {
+    const seen = seenWeighIn(sync.records, weigh.id);
     haptic("warning");
     Alert.alert("Remove weigh-in?", `Remove weigh-in for ${formatDate(weigh.date)}?`, [
       { text: "Cancel", style: "cancel" },
@@ -73,15 +85,21 @@ function Bodyweight() {
         text: "Remove",
         style: "destructive",
         onPress: () => {
-          if (sync.put(null, weigh.id)) {
+          const outcome = removeWeighIn(sync, seen);
+          if (outcome === "saved") {
             haptic("success");
             setSaved(`Removed the weigh-in for ${formatDate(weigh.date)}.`);
+          } else if (outcome !== "failed") {
+            haptic("error");
+            setSaved("");
+            setError(outcome === "changed" ? weighInMovedOn.removeChanged : weighInMovedOn.removeRemoved);
           }
         },
       },
     ]);
   }
   function edit(weigh: Weigh) {
+    setEditing(seenWeighIn(sync.records, weigh.id));
     setFormDate(weigh.date);
     setWeight(String(displayLoad(weigh.kg, units)));
     setSaved("");

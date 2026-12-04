@@ -1,12 +1,12 @@
 import { applicationId } from "expo-application";
 import { getRandomBytes } from "expo-crypto";
 import { openAuthSessionAsync, openBrowserAsync } from "expo-web-browser";
-import { deletionHandoffs } from "../data/storage";
+import { cleanupRequests, deletionHandoffs } from "../data/storage";
 import { fitnessOrigin, session } from "./AccountProvider";
 import { runDeletionHandoff } from "./deletion-handoff";
 import type { DeletionHandoff } from "./deletion-handoff";
 import { deviceCleanup } from "./device-cleanup";
-import { forgetDeviceAccount, signOutAndForget } from "./sign-out";
+import { finishDeviceCleanup, forgetDeviceAccount, openSavedSignIn, signOutAndForget } from "./sign-out";
 import type { Sync } from "./AccountProvider";
 
 export function openAssistantSetup(owner: string) {
@@ -24,7 +24,35 @@ const signedOut = () => {
 };
 
 export function signOutAndClearAccount(owner: string, sync: Sync) {
-  return signOutAndForget(session, owner, cleanup, sync.stop);
+  return signOutAndForget(session, owner, cleanup, cleanupRequests, sync.stop);
+}
+
+let opening: Promise<void> | null = null;
+/**
+ * Opens the saved sign-in at launch, after finishing a sign-out that iOS
+ * ended before it deleted the account's data. One call runs at a time.
+ */
+export function openSavedAccount() {
+  opening ??= openSavedSignIn(session, cleanupRequests, cleanup).finally(() => {
+    opening = null;
+  });
+  return opening;
+}
+
+/** Tries again to delete the data a sign-out left, while signed out. */
+export function retryDeviceCleanup() {
+  if (!signedOut()) return Promise.resolve(false);
+  const generation = session.generation();
+  const current = () => session.generation() === generation && signedOut();
+  return finishDeviceCleanup(cleanupRequests, {
+    ...cleanup,
+    // A sign-in that started meanwhile stops the retry.
+    forget: (owner) => {
+      if (!current()) throw new Error("Signed in again.");
+      cleanup.forget(owner);
+    },
+    clearWidget: () => (current() ? cleanup.clearWidget() : Promise.resolve("failed")),
+  });
 }
 
 function forgetSignedOutAccount(owner: string) {

@@ -5,7 +5,7 @@ import { Alert, AppState, ScrollView, View } from "react-native";
 import { SafeAreaListener, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
-import { signOutAndClearAccount } from "./account/website";
+import { openSavedAccount, retryDeviceCleanup, signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
 import {
   accountErrorSignOutNote,
@@ -16,6 +16,7 @@ import {
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { signOutMessage } from "./screens/settings/rules";
+import { clearExports } from "./screens/settings/share";
 import { AssistantHandoff, Onboarding } from "./screens/settings/Onboarding";
 import { PendingDeletions, SignInScreen } from "./screens/SignInScreen";
 import { HealthOutsideAccount } from "./screens/health/HealthOutsideAccount";
@@ -45,16 +46,23 @@ export default function App() {
 function Root() {
   const state = useSession();
   useEffect(() => {
-    void session.restore();
+    // No share sheet is open yet, so any export file is one iOS ended the
+    // app with; full exports hold the account's photos.
+    try {
+      clearExports();
+    } catch {
+      // Tried again at sign-out and at the next launch.
+    }
+    void openSavedAccount();
   }, []);
   // A sign-out record that can't be read yet keeps the app opening; it's
   // read again every few seconds and when the app comes to the foreground.
   const opening = state.status === "loading";
   useEffect(() => {
     if (!opening) return;
-    const timer = setInterval(() => void session.restore(), 5_000);
+    const timer = setInterval(() => void openSavedAccount(), 5_000);
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") void session.restore();
+      if (next === "active") void openSavedAccount();
     });
     return () => {
       clearInterval(timer);
@@ -66,7 +74,8 @@ function Root() {
   // no workout reminders stay scheduled. The reminder settings stay. The
   // session clears the widget when it closes; a clear that failed is tried
   // again each time the app comes to the foreground while signed out, and
-  // so is deleting a sign-in that an unfinished sign-out left.
+  // so are deleting a sign-in that an unfinished sign-out left and the
+  // account data a sign-out couldn't delete.
   const closed = state.status === "signedOut" || state.status === "signingOut" || state.status === "signOutUnfinished";
   // While signed in, tokens kept to revoke from an earlier sign-in are
   // revoked again each time the app comes to the foreground.
@@ -86,6 +95,7 @@ function Root() {
       if (next !== "active") return;
       void widget.signOut(session.generation());
       void session.finishSignOut();
+      void retryDeviceCleanup();
     });
     return () => subscription.remove();
   }, [closed]);
