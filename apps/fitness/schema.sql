@@ -229,7 +229,7 @@ CREATE OR REPLACE TRIGGER fitness_queue_photo_object_update
   FOR EACH ROW WHEN (OLD.object_key IS NOT NULL AND OLD.object_key IS DISTINCT FROM NEW.object_key)
   EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
 -- The bucket that holds Fitness's photo objects, recorded by the first
--- upload, move or cleanup. Fitness refuses those in any other bucket, so a
+-- upload, move or cleanup that reaches it. Fitness refuses those in any other bucket, so a
 -- copy can't land where cleanup never looks.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photo_bucket (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -497,6 +497,30 @@ CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
 CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
   BEFORE INSERT ON {{schema}}.fitness_pending_clerk_deletions
   FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_require_photo_cleanup();
+-- A pending deletion stays until the account's photo objects are gone,
+-- whichever release's job finishes the Clerk request, so the deletion
+-- receipt reports it pending until then. It runs as the table owner, so
+-- roles without grants on the queue meet this refusal rather than a
+-- permission error.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_keep_clerk_deletion()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM {{schema}}.fitness_pending_photo_deletions
+    WHERE owner_id = OLD.owner_id
+  ) THEN
+    RAISE EXCEPTION 'Fitness is still removing this account''s photos.' USING ERRCODE = '55000';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_keep_clerk_deletion
+  BEFORE DELETE ON {{schema}}.fitness_pending_clerk_deletions
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_keep_clerk_deletion();
 
 -- A short-lived bearer receipt lets the browser recover a lost delete response
 -- after Clerk has removed the session. Keep only digests.

@@ -83,8 +83,11 @@ if (import.meta.main) {
   if (!process.env.DATABASE_URL)
     throw new Error("Set the dedicated fitness database URL.");
   const apply = process.argv.slice(2).includes("--apply");
-  const pool = processPool();
+  // The pool is made inside the handler: an error parsing the URL would
+  // otherwise print it, password included.
+  let pool: ReturnType<typeof processPool> | undefined;
   try {
+    pool = processPool();
     await run(apply);
   } catch (error) {
     // Only this script's own messages are printed, never a driver's.
@@ -95,6 +98,6 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   } finally {
-    await pool.end().catch(() => undefined);
+    await pool?.end().catch(() => undefined);
   }
 }

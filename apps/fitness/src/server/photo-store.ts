@@ -74,14 +74,27 @@ async function reserveObject(
   // The write is authorized from this time; see `PhotoObjects.put`.
   return z.date().parse(row?.created_at);
 }
+/** A key no photo uses, read to check that storage can be reached. */
+const probeKey = `photos/${"0".repeat(64)}`;
 /**
- * Refuses photo storage other than the bucket the database records,
- * recording this one when it records none.
+ * Refuses photo storage other than the bucket the database records. When
+ * it records none, it records this one once a read shows the bucket exists
+ * and these credentials can use it.
  */
 async function requireBucket(sql: TransactionSql, objects: PhotoObjects) {
-  await sql`INSERT INTO ${relation(sql, "fitness_photo_bucket")}(location) VALUES(${objects.location}) ON CONFLICT DO NOTHING`;
-  const [row] =
-    await sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  const recorded = () =>
+    sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  let [row] = await recorded();
+  if (!row) {
+    await objects.get(probeKey).catch((error: unknown) => {
+      console.error("fitness.photos.bucket_unreachable", {
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      throw new PhotosUnavailable();
+    });
+    await sql`INSERT INTO ${relation(sql, "fitness_photo_bucket")}(location) VALUES(${objects.location}) ON CONFLICT DO NOTHING`;
+    [row] = await recorded();
+  }
   if (row?.location !== objects.location) {
     console.error("fitness.photos.bucket_mismatch");
     throw new PhotosUnavailable();
@@ -206,7 +219,8 @@ export async function photoSave(owner: string, input: PhotoUpload) {
  * Claims the queued objects `which` selects and whose rows are gone,
  * removes each from the bucket, and returns how many it removed and how
  * many failed. A claimed entry waits 15 minutes before cleanup claims it
- * again, and its lease is revoked.
+ * again, and its lease is revoked. With nothing to claim it leaves storage
+ * alone, so it neither checks nor records the bucket.
  */
 async function removeQueued(
   objects: PhotoObjects,
@@ -215,8 +229,7 @@ async function removeQueued(
 ) {
   const keys = await transaction(
     async (sql) => {
-      await requireBucket(sql, objects);
-      return sql<{ object_key: string }[]>`
+      const claimed = await sql<{ object_key: string }[]>`
       WITH due AS (
         SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")} AS pending
         WHERE ${which(sql)}
@@ -231,6 +244,8 @@ async function removeQueued(
         SET upload_id = NULL, retry_at = now() + interval '15 minutes'
         FROM due WHERE pending.object_key = due.object_key
         RETURNING pending.object_key`;
+      if (claimed.length) await requireBucket(sql, objects);
+      return claimed;
     },
     { pool },
   );
@@ -322,8 +337,8 @@ class PhotoMoved extends Error {}
  * Moves a photo saved before the photo bucket into it: copies its bytes to
  * a new reserved object, reads the copy back to check it, then names the
  * object in the row and clears the row's bytes in one transaction. Returns
- * false, leaving nothing behind, when the photo is gone or already in the
- * bucket, and throws when the move failed; the photo then keeps its bytes.
+ * false, leaving nothing behind, when the photo is gone, already in the
+ * bucket or replaced under the same ID meanwhile, and throws when the move failed; the photo then keeps its bytes.
  */
 export async function movePhotoToBucket(
   objects: PhotoObjects,
@@ -359,8 +374,13 @@ export async function movePhotoToBucket(
       throw new Error("The photo's copy in the bucket doesn't match.");
     await transaction(async (sql) => {
       await lockReservation(sql, key, lease);
+      // Only the photo whose bytes were copied, not one saved since under
+      // the same ID.
       const [updated] =
-        await sql`UPDATE ${relation(sql, "fitness_photos")} SET object_key=${key}, bytes=NULL WHERE owner_id=${owner} AND id=${id} AND bytes IS NOT NULL RETURNING id`;
+        await sql`UPDATE ${relation(sql, "fitness_photos")} SET object_key=${key}, bytes=NULL
+          WHERE owner_id=${owner} AND id=${id}
+            AND bytes=${source.bytes} AND content_type=${source.content_type}
+          RETURNING id`;
       if (!updated) throw new PhotoMoved();
       await endReservation(sql, key);
     });

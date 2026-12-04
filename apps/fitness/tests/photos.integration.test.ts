@@ -32,8 +32,12 @@ const api = await import("../src/server/app-api");
 const { PhotoList, appContract } = await import("@bent/fitness-contracts");
 const { setPhotoObjectsForTests, photosUnavailableMessage } =
   await import("../src/server/photo-objects");
-const { photoSave, removeDuePhotoObjects, removeOwnerPhotoObjects } =
-  await import("../src/server/photo-store");
+const {
+  movePhotoToBucket,
+  photoSave,
+  removeDuePhotoObjects,
+  removeOwnerPhotoObjects,
+} = await import("../src/server/photo-store");
 const { movePhotos } = await import("../scripts/photos-to-r2");
 
 const owner = syntheticOwner.id;
@@ -121,6 +125,7 @@ beforeEach(async () => {
   if (!configured) return;
   await database()`DELETE FROM fitness_photos`;
   await database()`DELETE FROM fitness_pending_photo_deletions`;
+  await database()`DELETE FROM fitness_photo_bucket`;
 });
 afterEach(() => setPhotoObjectsForTests());
 
@@ -392,9 +397,151 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
       );
     } finally {
       await legacy.end();
+      await sql`DELETE FROM fitness_pending_photo_deletions`;
       await sql`DELETE FROM fitness_pending_clerk_deletions`;
       await sql.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
     }
+  });
+
+  test("the cleanup job of an earlier release can't finish a deletion, or report it complete, while photo objects remain", async () => {
+    const sql = database();
+    const state = "7d".repeat(24);
+    const role = "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
+    const url = new URL(isolated.url);
+    await sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'synthetic'`);
+    url.username = role;
+    url.password = "synthetic";
+    const legacy = postgres(url.href, {
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+    });
+    try {
+      // The deletion grants earlier releases document.
+      await sql.unsafe(`GRANT USAGE ON SCHEMA ${isolated.schema} TO ${role};
+        GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${role};
+        GRANT SELECT, INSERT, DELETE ON fitness_account_deletion_receipts TO ${role}`);
+      // This release erased the account; removing its object failed.
+      await upload(crypto.randomUUID());
+      memory.failing.remove = true;
+      await sql.begin(async (tx) => {
+        await tx`SELECT set_config('fitness.photo_objects', 'removed', true)`;
+        await tx`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+        await tx`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner})`;
+        await tx`INSERT INTO fitness_account_deletion_receipts(state_digest, owner_digest)
+          VALUES(sha256(convert_to(${state}, 'UTF8')), sha256(convert_to(${owner}, 'UTF8')))`;
+      });
+      expect(await removeOwnerPhotoObjects(owner)).toBe(false);
+      // The statements the earlier release's job and receipt check run.
+      const claim = () => legacy`
+        WITH due AS (
+          SELECT owner_id FROM fitness_pending_clerk_deletions
+          WHERE retry_at <= now()
+          ORDER BY retry_at, owner_id
+          LIMIT 10 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE fitness_pending_clerk_deletions AS pending
+          SET retry_at = now() + interval '15 minutes'
+          FROM due WHERE pending.owner_id = due.owner_id
+          RETURNING pending.owner_id`;
+      const finish = () =>
+        legacy`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+      const receipt = async () =>
+        (
+          await legacy`SELECT EXISTS(
+              SELECT 1 FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}
+            ) AS pending
+            FROM fitness_account_deletion_receipts
+            WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
+              AND owner_digest=sha256(convert_to(${owner}, 'UTF8'))
+              AND expires_at > now()`
+        )[0]?.pending;
+      expect((await claim()).map((row) => row.owner_id)).toEqual([owner]);
+      // Clerk answers 404 for the removed sign-in, so it would finish.
+      await expect(finish()).rejects.toThrow(
+        "Fitness is still removing this account's photos.",
+      );
+      expect(await receipt()).toBe(true);
+
+      memory.failing.remove = false;
+      await endWindows();
+      expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+      await finish();
+      expect(await receipt()).toBe(false);
+    } finally {
+      await legacy.end();
+      await sql`DELETE FROM fitness_pending_photo_deletions`;
+      await sql`DELETE FROM fitness_pending_clerk_deletions`;
+      await sql`DELETE FROM fitness_account_deletion_receipts`;
+      await sql.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    }
+  });
+
+  test("the bucket is recorded only by work that reaches it", async () => {
+    const recorded = async () =>
+      (await database()`SELECT location FROM fitness_photo_bucket`).map(
+        (row) => row.location as string,
+      );
+    // Cleanup with nothing due records nothing.
+    setPhotoObjectsForTests(memoryPhotoObjects("memory:wrong").store);
+    expect(await removeDuePhotoObjects()).toBe(0);
+    expect(await recorded()).toEqual([]);
+    // A bucket that can't be read isn't recorded.
+    const unreachable = memoryPhotoObjects("memory:unreachable");
+    unreachable.failing.get = true;
+    setPhotoObjectsForTests(unreachable.store);
+    expect((await upload(crypto.randomUUID())).status).toBe(503);
+    expect(await recorded()).toEqual([]);
+    expect(unreachable.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+    // The first upload that reaches its bucket records it.
+    setPhotoObjectsForTests(memory.store);
+    expect((await upload(crypto.randomUUID())).status).toBe(200);
+    expect(await recorded()).toEqual(["memory:test"]);
+  });
+
+  test("an export started before a photo is removed holds the photos that remain", async () => {
+    const removed = crypto.randomUUID();
+    const kept = crypto.randomUUID();
+    await upload(removed, "Rack");
+    await upload(kept, "Bench");
+    memory.hooks.beforeGet = async () => {
+      memory.hooks.beforeGet = undefined;
+      // The photo goes while the export reads the bucket.
+      expect(await (await remove(removed)).json()).toEqual({ deleted: true });
+    };
+    const response = await api.handleExport(request("/api/app/export"));
+    expect(response.status).toBe(200);
+    const exported = (await response.json()) as {
+      photos: { id: string; base64: string }[];
+    };
+    expect(exported.photos).toEqual([
+      expect.objectContaining({ id: kept, base64: pngBase64 }),
+    ]);
+  });
+
+  test("the move leaves a photo replaced under the same ID while it ran", async () => {
+    const id = await legacyPhoto(owner, "Bench");
+    const replacement = Buffer.concat([png, Buffer.from([1])]);
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      // An earlier release removes the photo and saves another with its ID.
+      await database()`DELETE FROM fitness_photos WHERE owner_id=${owner} AND id=${id}`;
+      await database()`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes) VALUES(${owner},${id},'Bench','image/png',${replacement})`;
+    };
+    expect(await movePhotoToBucket(memory.store, owner, id)).toBe(false);
+    const [row] = await rows();
+    expect(row?.object_key).toBeNull();
+    expect(Buffer.from(row?.bytes ?? [])).toEqual(replacement);
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+    // The next run moves the replacement's own bytes.
+    expect(await movePhotos()).toEqual({ moved: 1, failed: 0 });
+    const [moved] = await rows();
+    expect(moved?.bytes).toBeNull();
+    expect(
+      Buffer.from(memory.objects.get(moved?.object_key ?? "")?.bytes ?? []),
+    ).toEqual(replacement);
   });
 
   test("uploads, moves and cleanup refuse a bucket other than the one the database records", async () => {

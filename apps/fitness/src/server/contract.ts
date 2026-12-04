@@ -346,8 +346,10 @@ export function photoObjectColumns(sql: TransactionSql) {
             AND tgname IN ('fitness_queue_photo_object_delete', 'fitness_queue_photo_object_update'))
           OR (tgrelid IN (pg_catalog.to_regclass(${accounts}), pg_catalog.to_regclass(${clerk}))
             AND tgname = 'fitness_require_photo_cleanup')
+          OR (tgrelid = pg_catalog.to_regclass(${clerk})
+            AND tgname = 'fitness_keep_clerk_deletion')
         )
-      ) = 4`;
+      ) = 5`;
 }
 
 /** The Health ledger can read and write optional session IDs. */
