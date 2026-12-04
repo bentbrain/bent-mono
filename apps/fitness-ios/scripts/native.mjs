@@ -16,7 +16,7 @@
 // Build output goes to NATIVE_BUILD_DIR, or ~/Library/Caches/fitness-ios-build,
 // never into the repository.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,19 +52,49 @@ function run(command, args, options = {}) {
 const output = (command, args, options = {}) =>
   execFileSync(command, args, { encoding: "utf8", cwd: app, maxBuffer: 256 * 1024 * 1024, ...options });
 
-/** Runs xcodebuild, printing its output and keeping a copy in `log`. */
+/**
+ * Runs xcodebuild, streaming its output and keeping a copy in `log`. When it
+ * fails, the compiler's errors from `log` are printed again at the end, where
+ * a CI job's log finishes.
+ */
 function xcodebuild(args, log, options = {}) {
   console.log(`$ xcodebuild ${args.join(" ")}`);
-  const result = spawnSync("xcodebuild", args, {
-    cwd: app,
-    ...options,
-    stdio: ["ignore", "pipe", "inherit"],
-    maxBuffer: 1024 * 1024 * 1024,
-  });
+  const result = spawnSync(
+    "/bin/bash",
+    ["-o", "pipefail", "-c", 'xcodebuild "$@" | tee "$XCODEBUILD_LOG"', "xcodebuild", ...args],
+    {
+      cwd: app,
+      ...options,
+      env: { ...process.env, ...options.env, XCODEBUILD_LOG: log },
+      stdio: ["ignore", "inherit", "inherit"],
+    },
+  );
   if (result.error) throw result.error;
-  process.stdout.write(result.stdout);
-  writeFileSync(log, result.stdout);
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status === 0) return;
+  const errors = existsSync(log) ? buildErrors(readFileSync(log, "utf8")) : [];
+  // Written synchronously, so exiting doesn't cut it short.
+  writeSync(2, errors.length ? `\nxcodebuild errors:\n${errors.join("\n")}\n` : `\nxcodebuild failed; see ${log}.\n`);
+  process.exit(result.status ?? 1);
+}
+
+/**
+ * The compiler and build errors in an xcodebuild log, each with the source
+ * line and caret that follow it, without repeats.
+ */
+export function buildErrors(text) {
+  const lines = text.split("\n");
+  const errors = [];
+  for (const [i, line] of lines.entries()) {
+    if (!/(^|: )error: /.test(line)) continue;
+    const block = [line];
+    for (const next of lines.slice(i + 1, i + 3)) {
+      if (!next.trim() || /(^|: )(error|warning|note): /.test(next)) break;
+      block.push(next);
+    }
+    const entry = block.join("\n");
+    if (!errors.includes(entry)) errors.push(entry);
+  }
+  return errors;
 }
 
 /**
