@@ -12,7 +12,10 @@ import {
   validateReleaseEvent,
 } from "./require-release-checks.mjs";
 import { hasNoPendingMigrations } from "./require-no-pending-migrations.mjs";
-import { requireBrowserSuites } from "./require-browser-suites.mjs";
+import {
+  requireBrowserSuites,
+  withRetries,
+} from "./require-browser-suites.mjs";
 import { requireIosNative } from "./require-ios-native.mjs";
 
 const sha = "a".repeat(40);
@@ -780,6 +783,113 @@ test("a successful matrix summary still requires one completed success for every
       /validation incomplete/,
     );
 });
+test("browser validation reads the run's check suite through gh and judges each shard's newest attempt", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fake-gh-"));
+  try {
+    const log = join(dir, "calls.jsonl");
+    await writeFile(
+      join(dir, "gh"),
+      `#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const path = args.at(-1);
+const run = (id, name, conclusion) => ({
+  name,
+  status: "completed",
+  conclusion,
+  details_url: "https://github.com/o/r/actions/runs/" + id + "/job/" + name.length,
+});
+if (path === "/repos/o/r/actions/runs/23") {
+  console.log(JSON.stringify({ check_suite_id: 99 }));
+} else if (path === "/repos/o/r/check-suites/99/check-runs?filter=latest&per_page=100") {
+  const second = process.env.FAKE_SECOND ?? "success";
+  const secondRun = process.env.FAKE_SECOND_RUN ?? "23";
+  console.log(JSON.stringify([
+    { check_runs: [run(23, "Browser jp (1/2)", "success")] },
+    { check_runs: [run(secondRun, "Browser jp (2/2)", second)] },
+  ]));
+} else {
+  process.exit(1);
+}
+`,
+      { mode: 0o755 },
+    );
+    const include = ["Browser jp (1/2)", "Browser jp (2/2)"].map((name) => ({
+      name,
+    }));
+    const env = {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GITHUB_REPOSITORY: "o/r",
+      SCOPE_RESULT: "success",
+      HAS_WORK: "true",
+      SUITE_RESULT: "success",
+      BROWSER_MATRIX: JSON.stringify({ include }),
+      GITHUB_RUN_ID: "23",
+    };
+    assert.equal(
+      requireBrowserSuites(env),
+      "All 2 selected browser jobs passed.",
+    );
+    const calls = (await readFile(log, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(calls, [
+      ["api", "/repos/o/r/actions/runs/23"],
+      [
+        "api",
+        "--paginate",
+        "--slurp",
+        "/repos/o/r/check-suites/99/check-runs?filter=latest&per_page=100",
+      ],
+    ]);
+    assert.throws(
+      () => requireBrowserSuites({ ...env, FAKE_SECOND: "failure" }),
+      /Browser jp \(2\/2\) did not pass/,
+    );
+    assert.throws(
+      () => requireBrowserSuites({ ...env, FAKE_SECOND_RUN: "22" }),
+      /Browser jp \(2\/2\) did not pass/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("browser validation retries a failed jobs read, then reports the last error", () => {
+  const pauses = [];
+  let reads = 0;
+  assert.equal(
+    withRetries(
+      () => {
+        reads++;
+        if (reads < 3) throw new Error("gh: Server Error (HTTP 502)");
+        return "jobs";
+      },
+      [1, 2, 3],
+      (ms) => pauses.push(ms),
+    ),
+    "jobs",
+  );
+  assert.deepEqual(pauses, [1, 2]);
+  reads = 0;
+  assert.throws(
+    () =>
+      withRetries(
+        () => {
+          reads++;
+          throw new Error("gh: Server Error (HTTP 502)");
+        },
+        [1, 2],
+        () => {},
+      ),
+    /HTTP 502/,
+  );
+  assert.equal(reads, 3);
+});
+
 test("only the pinned Wrangler no-pending result permits the migration-free release route", () => {
   assert.equal(
     hasNoPendingMigrations(
