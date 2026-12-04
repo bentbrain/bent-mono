@@ -32,7 +32,7 @@ import {
 } from '../shared/models.js';
 import type { Theme, Thread } from '../shared/models.js';
 import { createConnectionStore } from './connection-store.js';
-import { pollWhileVisible, type Poller } from './polling.js';
+import { latestRuns, pollWhileVisible, type Poller } from './polling.js';
 import { newestJob, newestThread, requestWork, useMutationState } from './mutations.js';
 import { ApiError, applyTheme, messageOf, relativeTime, request, rootElement } from './ui.js';
 import { Button } from './components/ui/button.js';
@@ -359,13 +359,12 @@ function Toolbar() {
       }
       setError(messageOf(failure));
     };
-    // refresh() claims the next version synchronously. Only the latest run may
-    // report a failure, so an older failing request can't undo a newer success.
+    // Only the latest run of this poll may report a failure, so an older failing
+    // request can't undo a newer success. Other cache updates, such as loading
+    // earlier feedback, don't hide a failure.
+    const runs = latestRuns(fail);
     const run = () => {
-      const started = version.current + 1;
-      void refresh().catch((failure: unknown) => {
-        if (version.current === started) fail(failure);
-      });
+      runs.run(refresh);
     };
     const poller = pollWhileVisible(run, () =>
       engaged.current || working.current ? activePollMs : idleRefreshPollMs,
@@ -373,6 +372,7 @@ function Toolbar() {
     refreshPoller.current = poller;
     const counter = version;
     return () => {
+      runs.cancel();
       poller.stop();
       refreshPoller.current = null;
       counter.current++;

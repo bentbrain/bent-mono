@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pollIn, type PollingEnvironment } from '../src/browser/polling.js';
+import { latestRuns, pollIn, type PollingEnvironment } from '../src/browser/polling.js';
 
 function fakeBrowser() {
   let time = 0;
@@ -126,6 +126,28 @@ void test('returning right after a routine poll still runs at once', () => {
   assert.equal(runs, 4);
 });
 
+void test('each separate return to the page runs', () => {
+  const browser = fakeBrowser();
+  let runs = 0;
+  pollIn(
+    browser.environment,
+    () => runs++,
+    () => 60_000,
+  );
+  browser.advance(1_800);
+  browser.setVisibility('hidden');
+  browser.advance(200);
+  browser.setVisibility('visible');
+  assert.equal(runs, 2);
+  browser.focus();
+  assert.equal(runs, 2, 'focus in the same return shares the run');
+  browser.advance(400);
+  browser.setVisibility('hidden');
+  browser.advance(200);
+  browser.setVisibility('visible');
+  assert.equal(runs, 3, 'a second return 600 ms later still runs');
+});
+
 void test('focus runs at once and restarts the wait', () => {
   const browser = fakeBrowser();
   let runs = 0;
@@ -184,4 +206,43 @@ void test('stop removes the timer and listeners', () => {
   assert.equal(runs, 1);
   assert.equal(browser.timers.size, 0);
   assert.equal(browser.listeners.document.size + browser.listeners.window.size, 0);
+});
+
+void test('only the latest run reports a failure, until cancelled', async () => {
+  const reported: unknown[] = [];
+  const runs = latestRuns((failure) => reported.push(failure));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const deferred = () => {
+    let reject: (reason: unknown) => void = () => undefined;
+    let resolve: () => void = () => undefined;
+    const promise = new Promise<void>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  };
+
+  // An older run failing after a newer one succeeded is ignored.
+  const older = deferred();
+  const newer = deferred();
+  runs.run(() => older.promise);
+  runs.run(() => newer.promise);
+  newer.resolve();
+  older.reject(new Error('older'));
+  await settle();
+  assert.deepEqual(reported, []);
+
+  // A denial on the latest run is reported, whatever else changed meanwhile.
+  const denied = deferred();
+  runs.run(() => denied.promise);
+  denied.reject(new Error('403'));
+  await settle();
+  assert.equal(reported.length, 1);
+
+  const late = deferred();
+  runs.run(() => late.promise);
+  runs.cancel();
+  late.reject(new Error('after cleanup'));
+  await settle();
+  assert.equal(reported.length, 1);
 });

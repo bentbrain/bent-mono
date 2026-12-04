@@ -64,10 +64,13 @@ export function pollIn<Timer>(
     run();
     schedule();
   };
-  // Only an earlier return to the page suppresses this one, so a return right
-  // after a routine poll still catches up at once.
+  // Only an earlier event of the same return suppresses this one, so a return
+  // right after a routine poll or an earlier return still catches up at once.
   const resume = () => {
-    if (!hidden() && environment.now() - lastResume >= WAKE_GAP_MS) {
+    if (hidden()) {
+      lastResume = Number.NEGATIVE_INFINITY;
+      schedule();
+    } else if (environment.now() - lastResume >= WAKE_GAP_MS) {
       lastResume = environment.now();
       tick();
     } else schedule();
@@ -87,6 +90,29 @@ export function pollIn<Timer>(
       if (timer !== undefined) environment.clearTimeout(timer);
       page.removeEventListener('visibilitychange', resume);
       frame.removeEventListener('focus', resume);
+    },
+  };
+}
+
+export interface LatestRuns {
+  run: (task: () => Promise<unknown>) => void;
+  cancel: () => void;
+}
+
+// Runs tasks and reports a failure only from the latest run, and only until
+// cancelled, so an older failing request can't undo a newer result.
+export function latestRuns(report: (failure: unknown) => void): LatestRuns {
+  let latest = 0;
+  let active = true;
+  return {
+    run: (task) => {
+      const mine = ++latest;
+      void task().catch((failure: unknown) => {
+        if (active && mine === latest) report(failure);
+      });
+    },
+    cancel: () => {
+      active = false;
     },
   };
 }
