@@ -18,7 +18,6 @@ import {
   releaseVercelInCi,
   resolveProjectConfig,
   STAGE_STEP_NAME,
-  verifyLiveProduction,
 } from "./release-vercel-ci.mjs";
 import { QualificationError } from "./require-release-checks.mjs";
 
