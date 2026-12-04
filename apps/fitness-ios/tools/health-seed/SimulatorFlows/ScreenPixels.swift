@@ -11,17 +11,19 @@ extension XCUIScreenshot {
     return values.reduce(0, +) / Double(values.count) < 0.5
   }
 
-  /// Whether the status bar's text is light, read from the clock at its
-  /// top left. Nil when the clock doesn't stand out from the background
-  /// or the screenshot can't be read.
+  /// Whether the status bar's text is light, read from the left third of
+  /// the status bar of an iPhone with Face ID: the clock, clear of the
+  /// coloured battery. Nil when too few pixels stand out from the
+  /// background or the screenshot can't be read.
   var statusBarTextIsLight: Bool? {
-    guard let values = luminances(in: CGRect(x: 16, y: 10, width: 104, height: 38))?.sorted() else { return nil }
-    // Most of the area is background, so the median is the background and
-    // the clock is the value furthest from it.
+    let area = CGRect(x: 8, y: 8, width: image.size.width / 3 - 8, height: 36)
+    guard let values = luminances(in: area)?.sorted() else { return nil }
+    // Most of the area is background, so the median is the background, and
+    // the clock's glyphs are the pixels well apart from it.
     let background = values[values.count / 2]
-    guard let darkest = values.first, let lightest = values.last else { return nil }
-    let lighter = lightest - background, darker = background - darkest
-    guard max(lighter, darker) > 0.3 else { return nil }
+    let lighter = values.filter { $0 - background > 0.3 }.count
+    let darker = values.filter { background - $0 > 0.3 }.count
+    guard max(lighter, darker) >= 40 else { return nil }
     return lighter > darker
   }
 

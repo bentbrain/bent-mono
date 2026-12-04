@@ -1,5 +1,5 @@
 import { NavigationContext } from "@react-navigation/native";
-import { useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { AccessibilityInfo, AppState, Animated, Easing, View } from "react-native";
 import { withUniwind } from "uniwind";
@@ -70,11 +70,18 @@ function useMotionAllowed() {
 }
 
 /**
+ * True for skeletons under a modal that covers their screen without
+ * moving focus away from it, such as a full-screen viewer.
+ */
+export const SkeletonsCovered = createContext(false);
+
+/**
  * Whether the skeleton is in view: the app is in the foreground and the
- * skeleton's screen, if it has one, is focused.
+ * skeleton's screen, if it has one, is focused and not covered.
  */
 function useInView() {
   const navigation = useContext(NavigationContext);
+  const covered = useContext(SkeletonsCovered);
   const [inView, setInView] = useState(false);
   useEffect(() => {
     const update = () => setInView(AppState.currentState === "active" && (navigation?.isFocused() ?? true));
@@ -88,7 +95,7 @@ function useInView() {
       blur?.();
     };
   }, [navigation]);
-  return inView;
+  return inView && !covered;
 }
 
 /**

@@ -196,9 +196,12 @@ final class ScreenTourTests: XCTestCase {
   }
 
   /// Settings → Appearance: the opposite of the device's appearance applies
-  /// at once and from the first screen after a relaunch, and System follows
-  /// the device again. It suits a light or a dark Simulator.
+  /// at once, from the first screen after a relaunch and on the sign-in
+  /// screen, and System follows the device again. It suits a light or a dark
+  /// Simulator of an iPhone with Face ID, whose clock sits at the top left.
   func testAppearanceTour() throws {
+    let screen = XCUIScreen.main.screenshot().image.size
+    XCTAssertGreaterThan(screen.height / screen.width, 2, "Run this tour on an iPhone with Face ID.")
     let deviceDark = XCUIDevice.shared.appearance == .dark
     let other = deviceDark ? "Light" : "Dark"
     app.launch()
@@ -225,13 +228,28 @@ final class ScreenTourTests: XCTestCase {
     assertAppearance(dark: !deviceDark, "\(other) should apply from the first screen after a relaunch", in: first)
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     capture("appearance-04-\(other.lowercased())-after-relaunch")
+    assertAppearance(dark: !deviceDark, "\(other) should stay on the tabs after a relaunch")
+    // The sign-in screen shows before the tabs' native screens, and stays,
+    // so it checks the status bar outside them every time.
+    openTab("Settings")
+    let signOut = try XCTUnwrap(scrollTo(suffix: "sign-out"), "Settings has no Sign out row.")
+    signOut.tap()
+    let confirm = app.alerts.buttons["Sign out"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+    confirm.tap()
+    XCTAssertTrue(element("sign-in").waitForExistence(timeout: 30), app.debugDescription)
+    sleep(1)
+    capture("appearance-05-sign-in")
+    assertAppearance(dark: !deviceDark, "\(other) should apply to the sign-in screen")
+    element("sign-in").tap()
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     let system = app.buttons["System"].firstMatch
     XCTAssertTrue(system.waitForExistence(timeout: 5), app.debugDescription)
     system.tap()
     sleep(1)
-    capture("appearance-05-system")
+    capture("appearance-06-system")
     assertAppearance(dark: deviceDark, "System should follow the device again")
   }
 

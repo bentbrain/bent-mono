@@ -15,6 +15,7 @@ import { useAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { LoadingImage } from "../../ui/Image";
+import { SkeletonsCovered } from "../../ui/Skeleton";
 import { Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
@@ -219,14 +220,17 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
         }}
         className="overflow-hidden rounded-card bg-card-alt border-continuous active:opacity-80"
       >
-        <LoadingImage
-          source={{ uri: compact ? thumb : full }}
-          // Thumbnails are 512 × 206 and illustrations 1024 × 1536.
-          className={cn("w-full", compact ? "aspect-[512/206]" : "aspect-[2/3]")}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={150}
-        />
+        {/* The full-screen viewer covers this image without leaving the screen. */}
+        <SkeletonsCovered value={open}>
+          <LoadingImage
+            source={{ uri: compact ? thumb : full }}
+            // Thumbnails are 512 × 206 and illustrations 1024 × 1536.
+            className={cn("w-full", compact ? "aspect-[512/206]" : "aspect-[2/3]")}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={150}
+          />
+        </SkeletonsCovered>
         <View
           className="absolute right-2.5 bottom-2.5 flex-row items-center gap-1.5 rounded-full bg-card px-3 py-1.5"
           accessibilityElementsHidden
