@@ -48,7 +48,8 @@ function fakeBrowser() {
     listeners.document.get('visibilitychange')?.();
   };
   const focus = () => listeners.window.get('focus')?.();
-  return { environment, advance, setVisibility, focus, timers, listeners };
+  const blur = () => listeners.window.get('blur')?.();
+  return { environment, advance, setVisibility, focus, blur, timers, listeners };
 }
 void test('runs at once, then at the current delay while the page is visible', () => {
   const browser = fakeBrowser();
@@ -146,6 +147,26 @@ void test('each separate return to the page runs', () => {
   browser.advance(200);
   browser.setVisibility('visible');
   assert.equal(runs, 3, 'a second return 600 ms later still runs');
+});
+
+void test('each separate focus of the frame runs', () => {
+  const browser = fakeBrowser();
+  let runs = 0;
+  pollIn(
+    browser.environment,
+    () => runs++,
+    () => 60_000,
+  );
+  browser.advance(2_000);
+  browser.focus();
+  assert.equal(runs, 2);
+  browser.advance(300);
+  browser.blur();
+  browser.advance(300);
+  browser.focus();
+  assert.equal(runs, 3, 'focus returning 600 ms later still runs');
+  browser.focus();
+  assert.equal(runs, 3, 'a repeated focus without a blur shares the run');
 });
 
 void test('focus runs at once and restarts the wait', () => {

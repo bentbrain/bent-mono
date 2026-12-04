@@ -151,6 +151,9 @@ function Toolbar() {
   const working = useRef(isWorking);
   working.current = isWorking;
   const sessionPoller = useRef<Poller | null>(null);
+  // Set from the start of sign-out until revocation finishes, so a refresh
+  // failure can't clear the stored grant before sign-out revokes it.
+  const signingOut = useRef(false);
   const refreshPoller = useRef<Poller | null>(null);
   const active =
     activeDetail?.id === activeId ? activeDetail : threads.find((thread) => thread.id === activeId);
@@ -344,6 +347,7 @@ function Toolbar() {
   useEffect(() => {
     if (!auth) return;
     const fail = (failure: unknown) => {
+      if (signingOut.current) return;
       setVerified(false);
       if (
         !latestSession.current &&
@@ -581,6 +585,7 @@ function Toolbar() {
     back();
   };
   const signOut = async () => {
+    signingOut.current = true;
     version.current++;
     cachedThreads.current = [];
     try {
@@ -598,6 +603,7 @@ function Toolbar() {
       setNextBefore(null);
       setJobs([]);
       back();
+      signingOut.current = false;
     }
   };
   const pinsAuthorized = Boolean(auth?.user && verified && auth.user.id === verifiedUserId);

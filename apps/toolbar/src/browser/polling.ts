@@ -5,7 +5,7 @@ interface EventSource<Type extends string> {
 
 export interface PollingEnvironment<Timer> {
   document: EventSource<'visibilitychange'> & { visibilityState: string };
-  window: EventSource<'focus'>;
+  window: EventSource<'focus' | 'blur'>;
   setTimeout: (callback: () => void, delay: number) => Timer;
   clearTimeout: (timer: Timer) => void;
   now: () => number;
@@ -66,6 +66,10 @@ export function pollIn<Timer>(
   };
   // Only an earlier event of the same return suppresses this one, so a return
   // right after a routine poll or an earlier return still catches up at once.
+  // Leaving the page or the frame ends a return, so the next one runs.
+  const leave = () => {
+    lastResume = Number.NEGATIVE_INFINITY;
+  };
   const resume = () => {
     if (hidden()) {
       lastResume = Number.NEGATIVE_INFINITY;
@@ -81,6 +85,7 @@ export function pollIn<Timer>(
   };
   page.addEventListener('visibilitychange', resume);
   frame.addEventListener('focus', resume);
+  frame.addEventListener('blur', leave);
   tick();
   return {
     wake,
@@ -90,6 +95,7 @@ export function pollIn<Timer>(
       if (timer !== undefined) environment.clearTimeout(timer);
       page.removeEventListener('visibilitychange', resume);
       frame.removeEventListener('focus', resume);
+      frame.removeEventListener('blur', leave);
     },
   };
 }
