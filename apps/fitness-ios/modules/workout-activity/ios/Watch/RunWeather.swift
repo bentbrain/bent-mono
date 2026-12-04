@@ -106,13 +106,16 @@ final class RunWeather {
     if request == nil, let origin { ask(at: origin) }
     guard request != nil else { return }
     let wait = Self.finalWaitSeconds
+    var timer: Task<Void, Never>?
     await withCheckedContinuation { continuation in
       waiter = continuation
-      Task { [weak self] in
+      timer = Task { [weak self] in
         try? await Task.sleep(for: .seconds(wait))
-        self?.wake()
+        guard !Task.isCancelled else { return }
+        self?.cancel()
       }
     }
+    timer?.cancel()
     // An answer after the deadline is ignored.
     cancel()
   }

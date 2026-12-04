@@ -29,8 +29,9 @@ extension RunWorkout {
 
   /// Speaks through headphones connected to iPhone when it can, and otherwise on this Watch.
   /// When the runner keeps this Watch silent, iPhone speaks through any output and
-  /// a cue it can't play is only felt as the tap.
-  func say(_ text: String, announcement: Bool = false) {
+  /// a cue it can't play is only felt as the tap. A `final` cue ends the run, so it
+  /// plays even when the run was paused.
+  func say(_ text: String, announcement: Bool = false, final: Bool = false) {
     guard voice else { return }
     let speaksOnWatch = plan?.speaksOnWatch ?? true
     guard let scope = plan?.voiceScope else {
@@ -42,7 +43,7 @@ extension RunWorkout {
     WatchConnection.shared.runCue(
       text, scope: scope, announcement: announcement, anyOutput: !speaksOnWatch
     ) { [weak self] handled in
-      guard !handled, speaksOnWatch, let self, self.cueRun == run, self.voice, !self.paused else { return }
+      guard !handled, speaksOnWatch, let self, self.cueRun == run, self.voice, final || !self.paused else { return }
       RunSpeech.shared.speak(text, announcement: announcement)
     }
   }
@@ -62,7 +63,7 @@ extension RunWorkout {
     WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
     let summary = fullySaved ? "Run complete." : "Run saved. Check your Watch for details."
     // A kilometre still waiting for a planned cue follows the summary.
-    say([summary, lastSplit?.announcement].compactMap { $0 }.joined(separator: " "), announcement: lastSplit != nil)
+    say([summary, lastSplit?.announcement].compactMap { $0 }.joined(separator: " "), announcement: true, final: true)
   }
 
   func routeSaveMessage(_ result: RunRoute.SaveResult) -> String {

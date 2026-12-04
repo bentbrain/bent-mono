@@ -44,8 +44,8 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   private var permissionWaiter: CheckedContinuation<Void, Never>?
   private var permissionTimeout: Task<Void, Never>?
   private(set) var hasLocations: Bool
-  /// The newest location recorded in the route.
-  private(set) var latestLocation: CLLocation?
+  /// The first location this route recorded since the Watch app opened.
+  private(set) var firstLocation: CLLocation?
 
   init(
     recoveredLocations: Bool,
@@ -198,7 +198,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
       lastLocationAt = location.timestamp
     }
     guard let newest = accepted.last else { return }
-    latestLocation = newest
+    if firstLocation == nil { firstLocation = accepted.first }
     let previous = insertion
     insertion = Task { [weak self, builder] in
       await previous?.value

@@ -38,6 +38,13 @@ private final class CueReply {
     handled?(value)
     handled = nil
   }
+
+  /// Takes the reply once. Later callers find it already taken.
+  func claim() -> Bool {
+    guard handled != nil else { return false }
+    handled = nil
+    return true
+  }
 }
 
 @MainActor
@@ -117,10 +124,12 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     return .legacyReply
   }
 
-  /// Seconds iPhone has to answer a cue. iPhone answers within 4.5 seconds of sending.
-  static let cueReplySeconds = 5.0
+  /// Seconds iPhone has to accept a cue before this Watch keeps it.
+  static let cueOfferSeconds = 3.0
 
-  /// Sends a cue to iPhone and answers whether iPhone spoke it, within `cueReplySeconds`.
+  /// Offers a cue to iPhone, hands it over when iPhone accepts in time, and answers
+  /// whether iPhone took it. Each cue has one owner: iPhone speaks only a cue this
+  /// Watch handed over, so a late answer can't make both devices speak.
   /// With `anyOutput`, iPhone speaks through its speaker when no headphones are connected.
   func runCue(
     _ text: String, scope: String, announcement: Bool = false, anyOutput: Bool = false,
@@ -132,23 +141,55 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     let reply = CueReply(handled)
+    // The first of iPhone's answer, an error or the time limit decides the offer.
+    let offer = CueReply { _ in }
+    let id = UUID().uuidString
     session.sendMessage(
       [
-        "runCue": text, "scope": scope, "at": Date().timeIntervalSince1970, "announcement": announcement,
-        "anyOutput": anyOutput,
+        "runCue": text, "id": id, "scope": scope, "at": Date().timeIntervalSince1970,
+        "announcement": announcement, "anyOutput": anyOutput,
       ],
       replyHandler: { fields in
-        let spoken = fields["handled"] as? Bool == true
-        Task { @MainActor in reply.answer(spoken) }
+        let accepted = fields["accept"] as? Bool == true
+        // An iPhone from an earlier release speaks first and answers `handled`.
+        let legacy = fields["handled"] as? Bool
+        Task { @MainActor in
+          guard offer.claim() else { return }
+          if let legacy {
+            reply.answer(legacy)
+          } else if accepted {
+            Self.grantCue(id, scope: scope, reply: reply)
+          } else {
+            reply.answer(false)
+          }
+        }
       },
       errorHandler: { _ in
-        Task { @MainActor in reply.answer(false) }
+        Task { @MainActor in
+          if offer.claim() { reply.answer(false) }
+        }
       }
     )
     Task { @MainActor in
-      try? await Task.sleep(for: .seconds(Self.cueReplySeconds))
-      reply.answer(false)
+      try? await Task.sleep(for: .seconds(Self.cueOfferSeconds))
+      if offer.claim() { reply.answer(false) }
     }
+  }
+
+  /// Hands an accepted cue to iPhone. iPhone answers false when it can't start it.
+  private static func grantCue(_ id: String, scope: String, reply: CueReply) {
+    WCSession.default.sendMessage(
+      ["runCueGrant": id, "scope": scope],
+      replyHandler: { fields in
+        let spoken = fields["spoken"] as? Bool != false
+        Task { @MainActor in reply.answer(spoken) }
+      },
+      errorHandler: { error in
+        // A cue iPhone received but answered late may already be playing there.
+        let delivered = (error as? WCError)?.code == .messageReplyTimedOut
+        Task { @MainActor in reply.answer(delivered) }
+      }
+    )
   }
 
   func takeRunStart() async -> RunPlan? {

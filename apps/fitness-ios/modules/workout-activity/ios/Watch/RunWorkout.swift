@@ -386,7 +386,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     let elapsed = builder.elapsedTime(at: date)
     seconds = max(seconds, elapsed)
     updateHalfway(builder, workoutMetres: workoutMetres)
-    weather?.update(near: route?.latestLocation)
+    weather?.update(near: route?.firstLocation)
     if let step, progress.remaining(step, seconds: seconds, metres: metres) <= 0 {
       advanceStep(at: date, ending: .targetReached)
     } else if seconds - lastInstructionSeconds >= 6,
@@ -447,7 +447,7 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
     }
     let segmentsSaved = await saveSegments(builder)
     altimeter?.pause()
-    await weather?.finish(near: route?.latestLocation)
+    await weather?.finish(near: route?.firstLocation)
     var metadata = (altimeter?.metadata ?? [:]).merging(weather?.metadata ?? [:]) { first, _ in first }
     if let planSessionId = plan?.planSessionId { metadata["build.bent.fitness.planSessionId"] = planSessionId }
     if !metadata.isEmpty { try? await builder.addMetadata(metadata) }
@@ -458,8 +458,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       let workout = try await builder.finishWorkout()
       // Apple Health takes an effort score from watchOS 11.
       if #available(watchOS 11.0, *) { askForEffort(workout, start: builder.startDate ?? startedAt ?? date, end: date) }
-      showSaveResult(
-        segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded, lastSplit: splits.flush())
+      let lastSplit = splits.flush(seconds: builder.elapsedTime(at: date), metres: recordedDistance(builder))
+      showSaveResult(segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded, lastSplit: lastSplit)
     } catch {
       builder.discardWorkout()
       message = "Apple Health could not save this run."

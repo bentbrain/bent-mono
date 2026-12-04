@@ -52,6 +52,38 @@ struct RunSplits: Codable {
   /// Records the latest workout totals and returns a split to announce on its own.
   /// A split waits while a planned cue is expected within `window` seconds of it.
   mutating func update(seconds: Double, metres: Double, plannedCueIn: Double?) -> Split? {
+    record(seconds: seconds, metres: metres)
+    guard let due = waiting else { return nil }
+    if let plannedCueIn, seconds - due.since + max(0, plannedCueIn) <= Self.window { return nil }
+    return take()
+  }
+
+  /// Returns the split to add after a planned cue: one that is waiting, or the next
+  /// one when the runner will reach it within `window` seconds. The runner hasn't
+  /// reached that one yet, so it is announced as approaching.
+  mutating func combine(seconds: Double, metres: Double) -> Split? {
+    record(seconds: seconds, metres: metres)
+    if let due = take() { return due }
+    let next = completed + 1
+    let covered = metres - splitStart.metres
+    let elapsed = seconds - splitStart.seconds
+    guard announced < next, covered >= Self.paceMetres, elapsed > 0 else { return nil }
+    let pace = elapsed / covered
+    let remaining = Double(next) * Self.splitMetres - metres
+    guard remaining * pace <= Self.window else { return nil }
+    announced = next
+    return Split(kilometres: next, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), approaching: true)
+  }
+
+  /// Records the run's final totals and returns a completed split still waiting for
+  /// a planned cue, for the end of the run.
+  mutating func flush(seconds: Double, metres: Double) -> Split? {
+    record(seconds: seconds, metres: metres)
+    return take()
+  }
+
+  /// Marks a kilometre the runner crossed since the last sample as waiting.
+  private mutating func record(seconds: Double, metres: Double) {
     let reached = Int(max(0, metres) / Self.splitMetres)
     if reached > completed, metres > lastSample.metres {
       let boundary = Double(reached) * Self.splitMetres
@@ -67,35 +99,9 @@ struct RunSplits: Codable {
       }
     }
     lastSample = Mark(seconds: max(seconds, lastSample.seconds), metres: max(metres, lastSample.metres))
-    guard let due = waiting else { return nil }
-    if let plannedCueIn, seconds - due.since + max(0, plannedCueIn) <= Self.window { return nil }
-    waiting = nil
-    announced = max(announced, due.kilometres)
-    return Split(kilometres: due.kilometres, secondsPerKilometre: due.secondsPerKilometre)
   }
 
-  /// Returns the split to add after a planned cue: one that is waiting, or the next
-  /// one when the runner will reach it within `window` seconds. The runner hasn't
-  /// reached that one yet, so it is announced as approaching.
-  mutating func combine(seconds: Double, metres: Double) -> Split? {
-    if let due = waiting {
-      waiting = nil
-      announced = max(announced, due.kilometres)
-      return Split(kilometres: due.kilometres, secondsPerKilometre: due.secondsPerKilometre)
-    }
-    let next = completed + 1
-    let covered = metres - splitStart.metres
-    let elapsed = seconds - splitStart.seconds
-    guard announced < next, covered >= Self.paceMetres, elapsed > 0 else { return nil }
-    let pace = elapsed / covered
-    let remaining = Double(next) * Self.splitMetres - metres
-    guard remaining * pace <= Self.window else { return nil }
-    announced = next
-    return Split(kilometres: next, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), approaching: true)
-  }
-
-  /// Returns a completed split still waiting for a planned cue, for the end of the run.
-  mutating func flush() -> Split? {
+  private mutating func take() -> Split? {
     guard let due = waiting else { return nil }
     waiting = nil
     announced = max(announced, due.kilometres)

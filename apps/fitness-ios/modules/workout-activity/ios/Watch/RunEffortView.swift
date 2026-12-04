@@ -70,7 +70,7 @@ struct RunEffortView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(level.label)
-          .accessibilityValue("Effort \(level.score) of 10")
+        .accessibilityValue("Effort \(level.score) of 10")
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -124,7 +124,8 @@ extension RunWorkout {
       workout.workoutActivityType == .running && workout.sourceRevision.source.bundleIdentifier == source
         && abs(workout.startDate.timeIntervalSince(pending.start)) < 5
     }
-    guard finishedRun == nil, plan == nil else { return }
+    // The runner may have rated, skipped or started another run while the query ran.
+    guard finishedRun == nil, plan == nil, PendingEffort.load() == pending, pending.isCurrent() else { return }
     if let match { finishedRun = match }
   }
 
