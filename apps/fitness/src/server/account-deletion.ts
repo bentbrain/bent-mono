@@ -113,11 +113,22 @@ async function finishClerkDeletion(owner: string) {
       return false;
     }
   }
-  await transaction(
-    (sql) =>
-      sql`DELETE FROM ${relation(sql, "fitness_pending_clerk_deletions")} WHERE owner_id=${owner}`,
+  // The request stays pending, and earlier releases keep reporting it
+  // pending, until the account's photo objects are gone too.
+  const [row] = await transaction(
+    (sql) => sql`
+      WITH finished AS (
+        DELETE FROM ${relation(sql, "fitness_pending_clerk_deletions")}
+        WHERE owner_id=${owner} AND NOT EXISTS (
+          SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner}
+        )
+        RETURNING owner_id
+      )
+      SELECT NOT EXISTS (
+        SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner}
+      ) AS done`,
   );
-  return true;
+  return row?.done === true;
 }
 
 /**

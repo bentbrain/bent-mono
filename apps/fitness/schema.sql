@@ -204,10 +204,13 @@ CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_owner ON {{schema}}.fi
 CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_retry ON {{schema}}.fitness_pending_photo_deletions(retry_at);
 -- Every row that stops naming an object, whichever statement removes or
 -- changes it, queues that object in the same transaction. Rows that hold
--- their bytes queue nothing.
+-- their bytes queue nothing. It runs as the table owner, so a role without
+-- grants on the queue, such as one releases before the photo bucket use,
+-- can still remove photos.
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_queue_photo_object()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
@@ -235,22 +238,29 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photo_bucket (
 );
 -- Erasure that doesn't remove photo objects, as in releases before the
 -- photo bucket, can't finish while the account has objects queued: it
--- would report the account deleted with its photos still stored. Fitness
+-- would report the account deleted with its photos still stored. It
+-- removes the account row and always queues the Clerk deletion, even when
+-- a newer release already removed the row, so both are refused. Fitness
 -- declares fitness.photo_objects = 'removed' in erasure that removes them.
+-- It runs as the table owner, so roles without grants on the queue, as in
+-- those releases, meet this refusal rather than a permission error.
 CREATE OR REPLACE FUNCTION {{schema}}.fitness_require_photo_cleanup()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE
+  owner text := CASE WHEN TG_OP = 'DELETE' THEN OLD.owner_id ELSE NEW.owner_id END;
 BEGIN
   IF coalesce(current_setting('fitness.photo_objects', true), '') <> 'removed'
     AND EXISTS (
       SELECT 1 FROM {{schema}}.fitness_pending_photo_deletions
-      WHERE owner_id = OLD.owner_id
+      WHERE owner_id = owner
     ) THEN
     RAISE EXCEPTION 'Fitness has been updated. Reload this page, then delete your account again.' USING ERRCODE = '55000';
   END IF;
-  RETURN OLD;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END;
 $$;
 CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
@@ -484,6 +494,9 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_clerk_deletions (
 );
 CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
   ON {{schema}}.fitness_pending_clerk_deletions (retry_at, owner_id);
+CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
+  BEFORE INSERT ON {{schema}}.fitness_pending_clerk_deletions
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_require_photo_cleanup();
 
 -- A short-lived bearer receipt lets the browser recover a lost delete response
 -- after Clerk has removed the session. Keep only digests.

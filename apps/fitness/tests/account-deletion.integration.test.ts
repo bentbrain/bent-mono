@@ -476,7 +476,9 @@ test.skipIf(!configured)(
       // The rows are erased and Clerk's sign-in removed; the objects wait.
       await expectStoredRows(owner, 0);
       expect(fake.deletedUsers.has(owner)).toBe(true);
-      expect(await hasPendingDeletion(owner)).toBe(false);
+      // The request stays pending, as earlier releases read it, until the
+      // objects are gone.
+      expect(await hasPendingDeletion(owner)).toBe(true);
       expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
       expect(memory.objects.size).toBe(3);
       const waiting =
@@ -493,8 +495,9 @@ test.skipIf(!configured)(
           headers: { authorization: "Bearer test-deletion-cron-secret" },
         }),
       );
-      expect(await retry.json()).toEqual({ completed: 0 });
+      expect(await retry.json()).toEqual({ completed: 1 });
       expect([...memory.objects.keys()]).toEqual([String(theirs?.object_key)]);
+      expect(await hasPendingDeletion(owner)).toBe(false);
       expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
 
       // When the bucket answers at once, deletion completes at once.

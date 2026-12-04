@@ -16,6 +16,7 @@ import {
   resource,
   syntheticOwner,
 } from "./clerk-fake";
+import postgres from "postgres";
 import { isolatedSchema } from "./isolated-schema";
 import { memoryPhotoObjects } from "./memory-photo-objects";
 
@@ -344,8 +345,56 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect(await queued()).toEqual([]);
     await erase(owner, true);
     expect((await queued()).length).toBe(1);
+    // A retry on an earlier release after the account row is gone still
+    // queues the Clerk deletion, which is refused while objects remain.
+    await expect(
+      sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`,
+    ).rejects.toThrow(
+      "Fitness has been updated. Reload this page, then delete your account again.",
+    );
     expect(await removeOwnerPhotoObjects(owner)).toBe(true);
     expect(memory.objects.size).toBe(0);
+    await sql`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    await sql`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`;
+  });
+
+  test("a role with only the grants earlier releases need erases accounts as before, and meets the refusal when objects are queued", async () => {
+    const sql = database();
+    const role = "fitness_legacy_" + crypto.randomUUID().replaceAll("-", "");
+    const url = new URL(isolated.url);
+    await sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'synthetic'`);
+    url.username = role;
+    url.password = "synthetic";
+    const legacy = postgres(url.href, {
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+    });
+    try {
+      await sql.unsafe(`GRANT USAGE ON SCHEMA ${isolated.schema} TO ${role};
+        GRANT SELECT, DELETE ON fitness_photos, fitness_accounts TO ${role};
+        GRANT INSERT ON fitness_pending_clerk_deletions TO ${role}`);
+      const erase = (who: string) =>
+        legacy.begin(async (tx) => {
+          await tx`DELETE FROM fitness_photos WHERE owner_id=${who}`;
+          await tx`DELETE FROM fitness_accounts WHERE owner_id=${who}`;
+          await tx`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${who}) ON CONFLICT DO NOTHING`;
+        });
+      await legacyPhoto(other);
+      await erase(other);
+      expect(await rows(other)).toEqual([]);
+      await upload(crypto.randomUUID());
+      // Removing the photo needs no grant on the queue.
+      await legacy`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+      expect((await queued()).length).toBe(1);
+      await expect(erase(owner)).rejects.toThrow(
+        "Fitness has been updated. Reload this page, then delete your account again.",
+      );
+    } finally {
+      await legacy.end();
+      await sql`DELETE FROM fitness_pending_clerk_deletions`;
+      await sql.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    }
   });
 
   test("uploads, moves and cleanup refuse a bucket other than the one the database records", async () => {

@@ -327,6 +327,7 @@ export function photoObjectColumns(sql: TransactionSql) {
   const pending = relationName(sql, "fitness_pending_photo_deletions");
   const bucket = relationName(sql, "fitness_photo_bucket");
   const accounts = relationName(sql, "fitness_accounts");
+  const clerk = relationName(sql, "fitness_pending_clerk_deletions");
   return sql`EXISTS (
       SELECT 1 FROM pg_catalog.pg_attribute
       WHERE attrelid = pg_catalog.to_regclass(${photos})
@@ -343,10 +344,10 @@ export function photoObjectColumns(sql: TransactionSql) {
         WHERE tgenabled = 'O' AND (
           (tgrelid = pg_catalog.to_regclass(${photos})
             AND tgname IN ('fitness_queue_photo_object_delete', 'fitness_queue_photo_object_update'))
-          OR (tgrelid = pg_catalog.to_regclass(${accounts})
+          OR (tgrelid IN (pg_catalog.to_regclass(${accounts}), pg_catalog.to_regclass(${clerk}))
             AND tgname = 'fitness_require_photo_cleanup')
         )
-      ) = 3`;
+      ) = 4`;
 }
 
 /** The Health ledger can read and write optional session IDs. */

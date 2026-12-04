@@ -143,7 +143,7 @@ function DeleteAccount() {
           clearAccountDrafts(localStorage, owner);
         } catch {
           setError(
-            "Your account was deleted. Clear this website's data in your browser to remove local drafts.",
+            "Fitness couldn't clear local drafts. Clear this website's data in your browser to remove them.",
           );
         }
       } else {

@@ -13,6 +13,8 @@ import { processPool, relation, transaction } from "../src/server/db";
 import { photoObjects } from "../src/server/photo-objects";
 import { movePhotoToBucket } from "../src/server/photo-store";
 
+/** A refusal whose message is safe to print. */
+class MoveRefused extends Error {}
 const counts = z.object({ in_postgres: z.number(), in_bucket: z.number() });
 const candidate = z.object({ owner_id: z.string(), id: z.string() });
 
@@ -35,7 +37,7 @@ async function count() {
 export async function movePhotos() {
   const objects = photoObjects();
   if (!objects)
-    throw new Error(
+    throw new MoveRefused(
       "Set FITNESS_R2_ACCOUNT_ID, FITNESS_R2_ACCESS_KEY_ID, FITNESS_R2_SECRET_ACCESS_KEY and FITNESS_PHOTOS_BUCKET.",
     );
   const failed = new Set<string>();
@@ -63,24 +65,36 @@ export async function movePhotos() {
   return { moved, failed: failed.size };
 }
 
+/** Prints the counts, and with `apply`, moves the photos first. */
+async function run(apply: boolean) {
+  const before = await count();
+  console.log(`Photos in Postgres: ${before.in_postgres}`);
+  console.log(`Photos in the bucket: ${before.in_bucket}`);
+  if (!apply) return;
+  const result = await movePhotos();
+  const after = await count();
+  console.log(`Moved: ${result.moved}`);
+  console.log(`Failed: ${result.failed}`);
+  console.log(`Photos left in Postgres: ${after.in_postgres}`);
+  if (result.failed) process.exitCode = 1;
+}
+
 if (import.meta.main) {
   if (!process.env.DATABASE_URL)
     throw new Error("Set the dedicated fitness database URL.");
   const apply = process.argv.slice(2).includes("--apply");
   const pool = processPool();
   try {
-    const before = await count();
-    console.log(`Photos in Postgres: ${before.in_postgres}`);
-    console.log(`Photos in the bucket: ${before.in_bucket}`);
-    if (apply) {
-      const result = await movePhotos();
-      const after = await count();
-      console.log(`Moved: ${result.moved}`);
-      console.log(`Failed: ${result.failed}`);
-      console.log(`Photos left in Postgres: ${after.in_postgres}`);
-      if (result.failed) process.exitCode = 1;
-    }
+    await run(apply);
+  } catch (error) {
+    // Only this script's own messages are printed, never a driver's.
+    console.log(
+      error instanceof MoveRefused
+        ? error.message
+        : "The move stopped: Fitness couldn't reach the database or photo storage.",
+    );
+    process.exitCode = 1;
   } finally {
-    await pool.end();
+    await pool.end().catch(() => undefined);
   }
 }

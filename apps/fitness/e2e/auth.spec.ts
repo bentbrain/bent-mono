@@ -31,9 +31,8 @@ async function openBodyweight(page: Page) {
     .getByRole("link", { name: "Bodyweight", exact: true })
     .click();
 }
-test.beforeEach(async () => {
-  // The configuration and marker checks run before any lookup or change.
-  await (await testDatabase()).end();
+/** Removes the synthetic accounts' rows and their photos' objects. */
+async function removeSyntheticAccounts() {
   for (const email of syntheticEmails) {
     const r = await fetch(
       "https://api.clerk.com/v1/users?email_address=" +
@@ -46,9 +45,17 @@ test.beforeEach(async () => {
     const users = z.array(z.object({ id: z.string() })).parse(await r.json());
     await removeAccounts(users.map((user) => user.id));
   }
+}
+test.beforeEach(async () => {
+  // The configuration and marker checks run before any lookup or change.
+  await (await testDatabase()).end();
+  await removeSyntheticAccounts();
 });
 test.afterEach(async ({ context }) => {
   await settleWrites(context);
+  // Cleanup after each test too, so a run that stops here leaves no photos
+  // in the development bucket.
+  await removeSyntheticAccounts();
 });
 
 test.beforeAll(async () => {
