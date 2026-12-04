@@ -6,7 +6,14 @@ import { fitnessOrigin, session } from "./AccountProvider";
 import { runDeletionHandoff } from "./deletion-handoff";
 import type { DeletionHandoff } from "./deletion-handoff";
 import { deviceCleanup } from "./device-cleanup";
-import { finishDeviceCleanup, forgetDeviceAccount, openSavedSignIn, signOutAndForget } from "./sign-out";
+import {
+  beforeSignIn,
+  finishDeviceCleanup,
+  forgetDeviceAccount,
+  keepAccountData,
+  openSavedSignIn,
+  signOutAndForget,
+} from "./sign-out";
 import type { Sync } from "./AccountProvider";
 
 export function openAssistantSetup(owner: string) {
@@ -37,6 +44,17 @@ export function openSavedAccount() {
     opening = null;
   });
   return opening;
+}
+
+/** Signs in, once no earlier sign-out's request could end the new sign-in at the next launch. */
+export async function signIn() {
+  beforeSignIn(cleanupRequests);
+  await session.signIn();
+}
+
+/** Whether `owner`'s account can open: data a failed sign-out left for it now stays. */
+export function keepOpenedAccount(owner: string) {
+  return keepAccountData(owner, cleanupRequests);
 }
 
 /** Tries again to delete the data a sign-out left, while signed out. */

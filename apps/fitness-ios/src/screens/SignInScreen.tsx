@@ -1,5 +1,5 @@
 import { openBrowserAsync } from "expo-web-browser";
-import { clearSignedOutCopy, openAccountDeletion } from "../account/website";
+import { clearSignedOutCopy, openAccountDeletion, signIn as signInToFitness } from "../account/website";
 import type { DeletionHandoff } from "../account/deletion-handoff";
 import { deletionHandoffs } from "../data/storage";
 import { useSetupAvailability } from "../account/setup";
@@ -7,7 +7,7 @@ import { Ket } from "../ui/Ket";
 import { useEffect, useState } from "react";
 import { Alert, AppState, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { fitnessOrigin, session, signInConfigured } from "../account/AccountProvider";
+import { fitnessOrigin, signInConfigured } from "../account/AccountProvider";
 import { SignInCancelled } from "../logic/connect";
 import { Button } from "../ui/Button";
 import { HealthOutsideAccount } from "./health/HealthOutsideAccount";
@@ -41,7 +41,7 @@ export function SignInScreen({ message }: { message?: string }) {
     setBusy(true);
     setError(null);
     try {
-      await session.signIn();
+      await signInToFitness();
     } catch (e) {
       if (!(e instanceof SignInCancelled)) setError(e instanceof Error ? e.message : "Sign-in failed. Try again.");
     } finally {

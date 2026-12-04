@@ -22,11 +22,12 @@ import {
   seenWeighIn,
   shownWeight,
   weighInLabels,
+  weighInEdit,
   weighInMovedOn,
   weighInOn,
   weightLimits,
 } from "./summary";
-import type { Weigh } from "./summary";
+import type { Weigh, WeighInEdit } from "./summary";
 
 export function BodyScreen() {
   const { date } = useConfiguredAccount();
@@ -44,7 +45,7 @@ function Bodyweight() {
   const [showAll, setShowAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // The version of the weigh-in Edit opened; saving checks it's still current.
-  const [editing, setEditing] = useState<ReturnType<typeof seenWeighIn>>();
+  const [editing, setEditing] = useState<WeighInEdit>();
 
   const daily = dailyWeights(sync.records);
   const chart = bodyChart(daily);
@@ -59,18 +60,20 @@ function Bodyweight() {
       haptic("error");
       return;
     }
-    const outcome = saveWeighIn(sync, sync.records, result.data, editing);
-    if (outcome !== "failed") setEditing(undefined);
-    if (outcome === "saved") {
+    const outcome = saveWeighIn(sync, sync.getRecords(), result.data, editing);
+    if (outcome.result === "saved") {
+      setEditing(undefined);
       haptic("success");
       setSaved(`Saved ${shownWeight(result.data.kg, units)} for ${formatDate(result.data.date)}.`);
       setFormDate(date);
       setWeight("");
       setError("");
-    } else if (outcome !== "failed") {
+    } else if ("edit" in outcome) {
+      // A second Save replaces only the version now shown.
+      setEditing(outcome.edit);
       haptic("error");
       setSaved("");
-      setError(outcome === "changed" ? weighInMovedOn.saveChanged : weighInMovedOn.saveRemoved);
+      setError(outcome.result === "changed" ? weighInMovedOn.saveChanged : weighInMovedOn.saveRemoved);
     } else {
       haptic("error");
       setError("This weigh-in could not be saved. Check the message above.");
@@ -99,7 +102,7 @@ function Bodyweight() {
     ]);
   }
   function edit(weigh: Weigh) {
-    setEditing(seenWeighIn(sync.records, weigh.id));
+    setEditing(weighInEdit(sync.records, weigh.date));
     setFormDate(weigh.date);
     setWeight(String(displayLoad(weigh.kg, units)));
     setSaved("");

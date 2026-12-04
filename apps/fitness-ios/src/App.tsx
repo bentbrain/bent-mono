@@ -5,7 +5,7 @@ import { Alert, AppState, ScrollView, View } from "react-native";
 import { SafeAreaListener, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
-import { openSavedAccount, retryDeviceCleanup, signOutAndClearAccount } from "./account/website";
+import { keepOpenedAccount, openSavedAccount, retryDeviceCleanup, signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
 import {
   accountErrorSignOutNote,
@@ -109,14 +109,32 @@ function Root() {
     case "signedOut":
       return <SignInScreen message={state.message} />;
     case "signedIn":
-      return state.owner ? (
-        <AccountProvider key={state.owner} owner={state.owner}>
-          <SignedIn />
-        </AccountProvider>
-      ) : (
-        <FindAccount />
-      );
+      return state.owner ? <OpenAccount key={state.owner} owner={state.owner} /> : <FindAccount />;
   }
+}
+
+/**
+ * Opens the account once data a failed sign-out left for it is kept, so a
+ * later launch can't delete what it saves now.
+ */
+function OpenAccount({ owner }: { owner: string }) {
+  const [kept, setKept] = useState(() => keepOpenedAccount(owner));
+  if (!kept)
+    return (
+      <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-storage">
+        <Ket size={40} />
+        <AppText textRole="title" weight="bold">
+          Your account didn't open
+        </AppText>
+        <Notice tone="danger">Fitness couldn't update this iPhone's storage. Try again.</Notice>
+        <Button label="Try again" onPress={() => setKept(keepOpenedAccount(owner))} />
+      </View>
+    );
+  return (
+    <AccountProvider owner={owner}>
+      <SignedIn />
+    </AccountProvider>
+  );
 }
 
 /**

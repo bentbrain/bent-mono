@@ -293,37 +293,53 @@ type WeighInSync = {
 };
 
 /**
- * What became of a weigh-in change: "changed" or "removed" when the record
+ * What became of a weigh-in removal: "changed" or "removed" when the record
  * moved on since the person saw it, so nothing was queued.
  */
-export type WeighInResult = "saved" | "changed" | "removed" | "failed";
+type WeighInResult = "saved" | "changed" | "removed" | "failed";
 
 /** Shown when an edit or removal was refused because the weigh-in moved on. */
 export const weighInMovedOn = {
   saveChanged:
-    "This weigh-in changed since you opened it, so your edit wasn't saved. Check the weigh-in for this date and save again.",
+    "This weigh-in changed since you opened it, so your edit wasn't saved. Check the weigh-in for this date, then save again to replace it.",
   saveRemoved: "This weigh-in was removed since you opened it, so your edit wasn't saved. Save again to add it.",
   removeChanged: "This weigh-in changed since you opened it, so it wasn't removed. Check it and try again.",
   removeRemoved: "This weigh-in was already removed.",
 };
 
 /**
- * Saves a weigh-in. An edit of a weigh-in on the same date replaces that
- * record only while it's the version the person opened, checked by its
- * revision and contents. A new weigh-in replaces the one saved for its date.
+ * What an edit saves over: the version of a date's weigh-in the person saw,
+ * or `seen: null` when they saw none for that date.
+ */
+export type WeighInEdit = { date: string; seen: Opened<Weight> | null };
+
+/** The weigh-in shown for `date` as an edit's target. */
+export function weighInEdit(records: RecordEntry[], date: string): WeighInEdit {
+  const shown = weighInOn(records, date);
+  return { date, seen: (shown && seenWeighIn(records, shown.id)) ?? null };
+}
+
+/**
+ * Saves a weigh-in. An edit on its own date saves only over the version the
+ * person saw: their weigh-in at its revision and contents, or no weigh-in.
+ * When the date's weigh-in moved on, nothing is saved and `edit` is the
+ * version now shown, which a second Save replaces only while it stays that
+ * version. A new weigh-in replaces the one saved for its date.
  */
 export function saveWeighIn(
   sync: WeighInSync,
   records: RecordEntry[],
   data: Weight,
-  editing?: Opened<Weight>,
-): WeighInResult {
-  if (editing && editing.data.date === data.date) {
-    const status = editStatus(editing, sync.latest(editing.id));
-    if (status !== "current") return status;
-    return sync.put(data, editing.id, editing.revision) ? "saved" : "failed";
-  }
-  return sync.put(data, replacedWeighIn(records, data.date)) ? "saved" : "failed";
+  editing?: WeighInEdit,
+): { result: "saved" | "failed" } | { result: "changed" | "removed"; edit: WeighInEdit } {
+  if (!editing || editing.date !== data.date)
+    return { result: sync.put(data, replacedWeighIn(records, data.date)) ? "saved" : "failed" };
+  const { seen } = editing;
+  const current = seen ? editStatus(seen, sync.latest(seen.id)) : "current";
+  const edit = weighInEdit(records, data.date);
+  if (current !== "current" || (!seen && edit.seen)) return { result: edit.seen ? "changed" : "removed", edit };
+  if (!seen) return { result: sync.put(data) ? "saved" : "failed" };
+  return { result: sync.put(data, seen.id, seen.revision) ? "saved" : "failed" };
 }
 
 /** Removes the weigh-in the person saw, only while it's still that version. */
