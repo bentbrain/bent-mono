@@ -12,7 +12,11 @@ import {
   validateReleaseEvent,
 } from "./require-release-checks.mjs";
 import { hasNoPendingMigrations } from "./require-no-pending-migrations.mjs";
-import { requireBrowserSuites } from "./require-browser-suites.mjs";
+import {
+  latestAttempts,
+  requireBrowserSuites,
+  withRetries,
+} from "./require-browser-suites.mjs";
 import { requireIosNative } from "./require-ios-native.mjs";
 
 const sha = "a".repeat(40);
@@ -780,6 +784,87 @@ test("a successful matrix summary still requires one completed success for every
       /validation incomplete/,
     );
 });
+test("browser validation reads every attempt and judges each shard by its newest attempt", async () => {
+  const source = await readFile(
+    new URL("./require-browser-suites.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.ok(source.includes("jobs?filter=all&per_page=100"));
+  assert.ok(!source.includes("jobs?filter=latest"));
+
+  const include = ["Browser jp (1/2)", "Browser jp (2/2)"].map((name) => ({
+    name,
+  }));
+  const env = {
+    SCOPE_RESULT: "success",
+    HAS_WORK: "true",
+    SUITE_RESULT: "success",
+    BROWSER_MATRIX: JSON.stringify({ include }),
+    GITHUB_RUN_ID: "23",
+  };
+  const job = (name, run_attempt, conclusion) => ({
+    name,
+    run_id: 23,
+    run_attempt,
+    status: "completed",
+    conclusion,
+  });
+  const failedThenPassed = [
+    job("Browser jp (1/2)", 1, "success"),
+    job("Browser jp (2/2)", 1, "failure"),
+    job("Browser jp (2/2)", 2, "success"),
+  ];
+  assert.equal(
+    requireBrowserSuites(env, () => failedThenPassed),
+    "All 2 selected browser jobs passed.",
+  );
+  assert.throws(
+    () =>
+      requireBrowserSuites(env, () => [
+        job("Browser jp (1/2)", 1, "success"),
+        job("Browser jp (2/2)", 1, "success"),
+        job("Browser jp (2/2)", 2, "failure"),
+      ]),
+    /Browser jp \(2\/2\) did not pass/,
+  );
+  assert.deepEqual(
+    latestAttempts(failedThenPassed).map((entry) => entry.run_attempt),
+    [1, 2],
+  );
+});
+
+test("browser validation retries a failed jobs read, then reports the last error", () => {
+  const pauses = [];
+  let reads = 0;
+  assert.equal(
+    withRetries(
+      () => {
+        reads++;
+        if (reads < 3) throw new Error("gh: Server Error (HTTP 502)");
+        return "jobs";
+      },
+      [1, 2, 3],
+      (ms) => pauses.push(ms),
+    ),
+    "jobs",
+  );
+  assert.deepEqual(pauses, [1, 2]);
+  reads = 0;
+  assert.throws(
+    () =>
+      withRetries(
+        () => {
+          reads++;
+          throw new Error("gh: Server Error (HTTP 502)");
+        },
+        [1, 2],
+        () => {},
+      ),
+    /HTTP 502/,
+  );
+  assert.equal(reads, 3);
+});
+
 test("only the pinned Wrangler no-pending result permits the migration-free release route", () => {
   assert.equal(
     hasNoPendingMigrations(

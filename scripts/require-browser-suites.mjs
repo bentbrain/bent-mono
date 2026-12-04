@@ -2,6 +2,37 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const RETRY_DELAYS_MS = [5_000, 15_000, 30_000];
+
+/** Runs a read, retrying after a failure with growing pauses. */
+export function withRetries(
+  read,
+  delays = RETRY_DELAYS_MS,
+  pause = (ms) =>
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return read();
+    } catch (error) {
+      if (attempt >= delays.length) throw error;
+      pause(delays[attempt]);
+    }
+  }
+}
+
+/** Keeps each job's results from its newest run attempt only. */
+export function latestAttempts(jobs) {
+  const newest = new Map();
+  for (const job of jobs) {
+    const attempt = Number(job?.run_attempt ?? 1);
+    newest.set(job?.name, Math.max(newest.get(job?.name) ?? 0, attempt));
+  }
+  return jobs.filter(
+    (job) => Number(job?.run_attempt ?? 1) === newest.get(job?.name),
+  );
+}
+
 function workflowJobs(environment) {
   const repository = environment.GITHUB_REPOSITORY;
   const run = environment.GITHUB_RUN_ID;
@@ -10,16 +41,20 @@ function workflowJobs(environment) {
     !/^[1-9]\d*$/.test(run ?? "")
   )
     throw new Error("Browser validation requires a GitHub Actions run.");
+  // GitHub answers `filter=latest` with HTTP 502 for some large runs, so read
+  // every attempt and keep the latest one per job in latestAttempts().
   const pages = JSON.parse(
-    execFileSync(
-      "gh",
-      [
-        "api",
-        "--paginate",
-        "--slurp",
-        `/repos/${repository}/actions/runs/${run}/jobs?filter=latest&per_page=100`,
-      ],
-      { encoding: "utf8", env: environment, timeout: 30_000 },
+    withRetries(() =>
+      execFileSync(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          "--slurp",
+          `/repos/${repository}/actions/runs/${run}/jobs?filter=all&per_page=100`,
+        ],
+        { encoding: "utf8", env: environment, timeout: 30_000 },
+      ),
     ),
   );
   if (
@@ -62,7 +97,7 @@ export function requireBrowserSuites(environment, readJobs = workflowJobs) {
 
   // A successful matrix result can omit a cancelled runner. Check each job
   // in the current run before reporting success to branch protection.
-  const jobs = readJobs(environment);
+  const jobs = latestAttempts(readJobs(environment));
   for (const name of names) {
     const matches = jobs.filter((job) => job?.name === name);
     if (matches.length !== 1)
