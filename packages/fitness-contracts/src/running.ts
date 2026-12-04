@@ -169,7 +169,7 @@ export const runCopy = {
   cues: "Run cues",
   watchSpeech: "Speak cues on Apple Watch",
   watchSpeechHelp:
-    "iPhone plays cues through headphones or other Bluetooth audio. When it can't, Apple Watch speaks them. Turn this off to keep Apple Watch silent: iPhone speaks every cue through its speaker, headphones or Bluetooth audio, and Apple Watch taps.",
+    "iPhone plays cues through headphones or other Bluetooth audio. When it can't, Apple Watch speaks them. Turn this off to keep Apple Watch silent: Apple Watch taps, and iPhone speaks each cue through its speaker, headphones or Bluetooth audio while it is in reach.",
   save: "Save run plan",
   clear: "Remove weekly run steps",
   reset: "Use repeating week",

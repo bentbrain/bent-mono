@@ -126,6 +126,8 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
 
   /// Seconds iPhone has to accept a cue before this Watch keeps it.
   static let cueOfferSeconds = 3.0
+  /// Offers waiting for iPhone's answer, by cue ID.
+  private var pendingCues: [String: (offer: CueReply, reply: CueReply)] = [:]
 
   /// Offers a cue to iPhone, hands it over when iPhone accepts in time, and answers
   /// whether iPhone took it. Each cue has one owner: iPhone speaks only a cue this
@@ -142,9 +144,10 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     let reply = CueReply(handled)
-    // The first of iPhone's answer, an error or the time limit decides the offer.
+    // The first of iPhone's answer, an error, the time limit or a cancel decides the offer.
     let offer = CueReply { _ in }
     let id = UUID().uuidString
+    pendingCues[id] = (offer, reply)
     session.sendMessage(
       [
         "runCueOffer": text, "id": id, "scope": scope, "at": Date().timeIntervalSince1970,
@@ -154,6 +157,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         // An iPhone from an earlier release doesn't know offers and never accepts one.
         let accepted = fields["accept"] as? Bool == true
         Task { @MainActor in
+          WatchConnection.shared.pendingCues[id] = nil
           guard offer.claim() else { return }
           if accepted {
             Self.followUp(id, scope: scope, grant: true, reply: reply)
@@ -164,18 +168,23 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       },
       errorHandler: { _ in
         Task { @MainActor in
+          WatchConnection.shared.pendingCues[id] = nil
           if offer.claim() { reply.answer(false) }
         }
       }
     )
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(Self.cueOfferSeconds))
+      pendingCues[id] = nil
       if offer.claim() { reply.answer(false) }
     }
   }
 
-  /// Stops any cue iPhone is speaking or holding for this run.
+  /// Stops any cue iPhone is speaking or holding for this run. Offers still waiting
+  /// for an answer are never handed over, and neither device speaks them.
   func cancelRunCues(scope: String) {
+    for (offer, reply) in pendingCues.values where offer.claim() { reply.answer(true) }
+    pendingCues = [:]
     let session = WCSession.default
     guard session.activationState == .activated, session.isReachable else { return }
     // iPhone answers messages through its reply handler, so this asks for an answer it ignores.
@@ -183,8 +192,17 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       ["runCue": "", "scope": scope, "at": Date().timeIntervalSince1970], replyHandler: { _ in }, errorHandler: nil)
   }
 
+  /// Errors Watch Connectivity reports for a message that never reached iPhone.
+  private static let undelivered: Set<WCError.Code> = [
+    .notReachable, .sessionNotActivated, .sessionInactive, .sessionNotSupported, .sessionMissingDelegate,
+    .deviceNotPaired, .companionAppNotInstalled, .watchAppNotInstalled, .payloadUnsupportedTypes,
+    .payloadTooLarge, .invalidParameter, .deliveryFailed,
+  ]
+
   /// Hands an accepted cue to iPhone (`grant`), or asks what became of one whose
-  /// answer was lost. iPhone answers false when it can't start the cue.
+  /// answer was lost. This Watch speaks the cue only when iPhone says it can't play
+  /// it, or when the hand-over never reached iPhone. Any other outcome is unknown,
+  /// and the cue stays with iPhone rather than risk being spoken twice.
   private static func followUp(_ id: String, scope: String, grant: Bool, reply: CueReply) {
     WCSession.default.sendMessage(
       [grant ? "runCueGrant" : "runCueStatus": id, "scope": scope],
@@ -193,15 +211,14 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in reply.answer(spoken) }
       },
       errorHandler: { error in
-        let code = (error as? WCError)?.code
-        // iPhone received the message but its answer was lost, so it may be speaking the cue.
-        let received = code == .messageReplyFailed || code == .messageReplyTimedOut
+        let undelivered = (error as? WCError).map { undelivered.contains($0.code) } ?? false
         Task { @MainActor in
-          if grant && received {
+          if grant && undelivered {
+            reply.answer(false)
+          } else if grant {
             followUp(id, scope: scope, grant: false, reply: reply)
           } else {
-            // A lost status answer leaves the cue with iPhone rather than risk speaking it twice.
-            reply.answer(!grant)
+            reply.answer(true)
           }
         }
       }
