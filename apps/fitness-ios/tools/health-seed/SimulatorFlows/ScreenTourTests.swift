@@ -210,19 +210,19 @@ final class ScreenTourTests: XCTestCase {
     if app.buttons["System"].firstMatch.waitForExistence(timeout: 5) { app.buttons["System"].firstMatch.tap() }
     sleep(1)
     capture("appearance-01-system")
-    XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device")
+    assertAppearance(dark: deviceDark, "System should follow the device")
     let choice = app.buttons[other].firstMatch
     XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
     choice.tap()
     sleep(1)
     capture("appearance-02-\(other.lowercased())")
-    XCTAssertEqual(screenIsDark(), !deviceDark, "\(other) should apply at once")
+    assertAppearance(dark: !deviceDark, "\(other) should apply at once")
     app.terminate()
     app.launch()
     // The first app screen that shows: the launch view or the tabs.
     let first = try XCTUnwrap(firstAppScreen(), "Neither the launch view nor the tabs showed after a relaunch.")
     try first.pngRepresentation.write(to: folder.appendingPathComponent("appearance-03-first-screen.png"))
-    XCTAssertEqual(screenIsDark(first), !deviceDark, "\(other) should apply from the first screen after a relaunch")
+    assertAppearance(dark: !deviceDark, "\(other) should apply from the first screen after a relaunch", in: first)
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     capture("appearance-04-\(other.lowercased())-after-relaunch")
     openTab("Settings")
@@ -232,7 +232,7 @@ final class ScreenTourTests: XCTestCase {
     system.tap()
     sleep(1)
     capture("appearance-05-system")
-    XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device again")
+    assertAppearance(dark: deviceDark, "System should follow the device again")
   }
 
   /// The Week tab and the screens it opens: the week, a strength day and
@@ -657,40 +657,19 @@ private extension ScreenTourTests {
     let launch = app.descendants(matching: .any)["screen-loading"], tabs = app.tabBars.firstMatch
     let deadline = Date().addingTimeInterval(30)
     while Date() < deadline {
-      if launch.exists || tabs.exists { return app.screenshot() }
+      if launch.exists || tabs.exists { return XCUIScreen.main.screenshot() }
       usleep(50_000)
     }
     return nil
   }
 
-  /// Whether the screen background is dark, read from a pixel at the left
-  /// edge halfway down, where every screen shows its background. Nil when
-  /// the screenshot can't be read.
-  func screenIsDark(
-    _ shot: XCUIScreenshot = XCUIScreen.main.screenshot(), file: StaticString = #filePath, line: UInt = #line
-  ) -> Bool? {
-    let image = shot.image
-    guard let cgImage = image.cgImage else {
-      XCTFail("The screenshot has no bitmap.", file: file, line: line)
-      return nil
-    }
-    let x = Int(3 * image.scale), y = cgImage.height / 2
-    var pixel = [UInt8](repeating: 0, count: 4)
-    let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
-      guard
-        let context = CGContext(
-          data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-      else { return false }
-      let rect = CGRect(x: -x, y: -(cgImage.height - 1 - y), width: cgImage.width, height: cgImage.height)
-      context.draw(cgImage, in: rect)
-      return true
-    }
-    guard drawn else {
-      XCTFail("The screenshot's pixel could not be read.", file: file, line: line)
-      return nil
-    }
-    let luminance = (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
-    return luminance < 0.5
+  /// Checks that the screen and the status bar's text both show the dark
+  /// or the light appearance.
+  func assertAppearance(
+    dark: Bool, _ message: String, in shot: XCUIScreenshot = XCUIScreen.main.screenshot(),
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertEqual(shot.backgroundIsDark, dark, message, file: file, line: line)
+    XCTAssertEqual(shot.statusBarTextIsLight, dark, "\(message), status bar included", file: file, line: line)
   }
 }
