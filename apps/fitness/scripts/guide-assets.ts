@@ -168,9 +168,46 @@ type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
 /** A Content-Type's media type, without parameters such as the charset. */
 const mediaType = (type: string) => type.split(";")[0]?.trim().toLowerCase();
 
-async function served(fetcher: Fetch, url: URL, headers: Headers) {
+/**
+ * How long one request, its body included, may take. A stalled response
+ * fails with its URL rather than using up the release step's time.
+ */
+const requestTimeout = 30_000;
+/** How many pictures are fetched at once. */
+const concurrency = 8;
+
+const request = (headers: Headers, timeout: number): RequestInit => ({
+  headers,
+  redirect: "error",
+  signal: AbortSignal.timeout(timeout),
+});
+
+/** `work` applied to each item, at most `limit` at a time, in item order. */
+async function mapLimited<T, R>(
+  items: T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+) {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return results;
+}
+
+async function served(
+  fetcher: Fetch,
+  url: URL,
+  headers: Headers,
+  timeout: number,
+) {
   try {
-    const response = await fetcher(url, { headers, redirect: "error" });
+    const response = await fetcher(url, request(headers, timeout));
     const bytes = new Uint8Array(await response.arrayBuffer());
     return response.ok
       ? { hash: sha256(bytes), bytes, headers: response.headers }
@@ -187,9 +224,10 @@ async function manifestAt(
   fetcher: Fetch,
   url: URL,
   headers: Headers,
+  timeout: number,
 ): Promise<Served> {
   try {
-    const response = await fetcher(url, { headers, redirect: "error" });
+    const response = await fetcher(url, request(headers, timeout));
     if (!response.ok) return { error: `HTTP ${response.status}` };
     const parsed = parseManifest(await response.json());
     return typeof parsed === "string"
@@ -224,7 +262,8 @@ function manifestFailures(label: string, served: Served, expected: Manifest) {
  *   starts as its type does.
  *
  * `headers` go only to Fitness, and redirects are refused, so a deployment
- * protection token never reaches another host.
+ * protection token never reaches another host. Each request, body included,
+ * fails after `timeout` milliseconds.
  */
 export async function checkGuideAssets({
   origin,
@@ -232,31 +271,38 @@ export async function checkGuideAssets({
   assets = picturesUrl,
   headers = new Headers(),
   fetcher = fetch,
+  timeout = requestTimeout,
 }: {
   origin: string;
   manifest: Manifest;
   assets?: string;
   headers?: Headers;
   fetcher?: Fetch;
+  timeout?: number;
 }) {
   const failures: string[] = [];
   const site = (path: string) => new URL(`/exercise-guides/${path}`, origin);
   failures.push(
     ...manifestFailures(
       "manifest.json",
-      await manifestAt(fetcher, site("manifest.json"), headers),
+      await manifestAt(fetcher, site("manifest.json"), headers, timeout),
       manifest,
     ),
   );
-  for (const [path, hash] of Object.entries(manifest.pictures)) {
-    const result = await served(fetcher, site(path), headers);
-    if ("error" in result) failures.push(`${path}: ${result.error}`);
-    else if (result.hash !== hash) failures.push(`${path}: different bytes`);
-  }
+  const fromSite = await mapLimited(
+    Object.entries(manifest.pictures),
+    concurrency,
+    async ([path, hash]) => {
+      const result = await served(fetcher, site(path), headers, timeout);
+      if ("error" in result) return [`${path}: ${result.error}`];
+      return result.hash === hash ? [] : [`${path}: different bytes`];
+    },
+  );
+  failures.push(...fromSite.flat());
   const bucket = (path: string) => new URL(path, assets);
   const none = new Headers();
   const assetsManifest = bucket("manifest.json");
-  const stored = await manifestAt(fetcher, assetsManifest, none);
+  const stored = await manifestAt(fetcher, assetsManifest, none, timeout);
   failures.push(...manifestFailures(assetsManifest.href, stored, manifest));
   if ("headers" in stored) {
     const type = stored.headers.get("content-type") ?? "none";
@@ -266,22 +312,26 @@ export async function checkGuideAssets({
     if (cache !== cacheControl("manifest.json"))
       failures.push(`${assetsManifest.href}: cached as ${cache}`);
   }
-  for (const [path, hash] of Object.entries(allPictures(manifest))) {
-    const url = bucket(path);
-    const result = await served(fetcher, url, none);
-    if ("error" in result) failures.push(`${url.href}: ${result.error}`);
-    else if (result.hash !== hash)
-      failures.push(`${url.href}: different bytes`);
-    else if (!hasSignature(path, result.bytes))
-      failures.push(`${url.href}: isn't a ${contentType(path)} file`);
-    else {
+  const fromBucket = await mapLimited(
+    Object.entries(allPictures(manifest)),
+    concurrency,
+    async ([path, hash]) => {
+      const url = bucket(path);
+      const result = await served(fetcher, url, none, timeout);
+      if ("error" in result) return [`${url.href}: ${result.error}`];
+      if (result.hash !== hash) return [`${url.href}: different bytes`];
+      if (!hasSignature(path, result.bytes))
+        return [`${url.href}: isn't a ${contentType(path)} file`];
+      const problems: string[] = [];
       const type = result.headers.get("content-type") ?? "none";
       if (mediaType(type) !== contentType(path))
-        failures.push(`${url.href}: served as ${type}`);
+        problems.push(`${url.href}: served as ${type}`);
       const cache = result.headers.get("cache-control") ?? "none";
       if (cache !== cacheControl(path))
-        failures.push(`${url.href}: cached as ${cache}`);
-    }
-  }
+        problems.push(`${url.href}: cached as ${cache}`);
+      return problems;
+    },
+  );
+  failures.push(...fromBucket.flat());
   return failures;
 }

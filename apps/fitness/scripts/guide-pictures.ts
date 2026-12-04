@@ -27,7 +27,14 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -173,6 +180,28 @@ export function writePicture(path: string, bytes: Buffer) {
   renameSync(temporary, target);
 }
 
+/**
+ * Writes a file into the local folder only if nothing is there yet, through a
+ * temporary name. A file already there must hold the same bytes.
+ */
+function createPicture(path: string, bytes: Buffer) {
+  const target = fileURLToPath(local(path));
+  mkdirSync(dirname(target), { recursive: true });
+  const temporary = `${target}.${process.pid}.new`;
+  writeFileSync(temporary, bytes);
+  try {
+    linkSync(temporary, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (sha256(readFileSync(target)) !== sha256(bytes))
+      throw new Error(
+        `${target} appeared with other bytes meanwhile. Move it aside first.`,
+      );
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 function fromGit(revision: string, path: string) {
   const result = spawnSync(
     "git",
@@ -250,7 +279,7 @@ export function writeManifest(manifest: Manifest) {
 
 async function encode() {
   const manifest = readManifest();
-  const added: Pictures = {};
+  const added = new Map<string, Buffer>();
   for (const [sheet, sheetHash] of Object.entries(manifest.pictures)) {
     const match = /^([a-z0-9-]+)-([0-9a-f]{10})\.png$/.exec(sheet);
     if (!match?.[1] || !match[2]) continue;
@@ -286,27 +315,36 @@ async function encode() {
         bytes,
         localPicture(original, manifest.pictures[original] ?? ""),
       );
-      if (!present) writePicture(path, bytes);
-      if (!listed) added[path] = sha256(bytes);
+      if (!present || !listed) added.set(path, bytes);
     }
   }
-  if (!Object.keys(added).length) {
+  if (!added.size) {
     console.log("Every sheet and thumbnail has its AVIF copy.");
     return;
   }
-  // The manifest changes under the install lock, from its current contents,
-  // so an install that ran meanwhile keeps its entries.
+  // Files and the manifest change under the install lock, from the
+  // manifest's current contents, so an install that ran meanwhile keeps its
+  // files and entries. A file is only ever created, never replaced.
   await withInstallLock(() => {
     const current = readManifest();
-    for (const [path, hash] of Object.entries(added))
-      if (current.encoded[path] && current.encoded[path] !== hash)
+    for (const [path, bytes] of added)
+      if (current.encoded[path] && current.encoded[path] !== sha256(bytes))
         throw new Error(`${path} was listed with other bytes meanwhile.`);
+    for (const [path, bytes] of added) createPicture(path, bytes);
     writeManifest({
       pictures: current.pictures,
-      encoded: { ...current.encoded, ...added },
+      encoded: {
+        ...current.encoded,
+        ...Object.fromEntries(
+          [...added].map(([path, bytes]) => [path, sha256(bytes)]),
+        ),
+      },
     });
   });
-  console.log(`Encoded and listed ${Object.keys(added).length} files.`);
+  const listed = [...added.keys()].filter((path) => !manifest.encoded[path]);
+  console.log(
+    `Wrote ${added.size} AVIF copies; ${listed.length} are newly listed in the manifest.`,
+  );
 }
 
 function bucketSettings() {

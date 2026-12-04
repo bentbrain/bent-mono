@@ -250,3 +250,30 @@ test("served manifests may list more files than the checkout", async () => {
     ),
   ).toEqual([]);
 });
+
+test("a response that stalls fails with its URL after the deadline", async () => {
+  const bucket = folder({ ...pictures, ...encoded });
+  const site = folder(pictures);
+  const stalled = `${assets}thumbs/row-aaaaaaaaaa.avif`;
+  const failures = await checkGuideAssets({
+    origin: production,
+    assets,
+    manifest,
+    timeout: 50,
+    fetcher: async (url, init) => {
+      if (url.href !== stalled) return fetcher(site, bucket)(url);
+      // Headers arrive, then the body never finishes.
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0]));
+          init.signal?.addEventListener("abort", () =>
+            controller.error(init.signal?.reason),
+          );
+        },
+      });
+      return new Response(body);
+    },
+  });
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toStartWith(`${stalled}: TimeoutError`);
+});

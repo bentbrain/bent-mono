@@ -11,6 +11,7 @@
  * protection bypass token for a deployment that isn't public. The token
  * never appears on the command line and is sent only in requests to that
  * deployment, and redirects are refused so the client never sends it on.
+ * Each request, body included, fails after 30 seconds with its URL.
  */
 import { allPictures, checkGuideAssets, readManifest } from "./guide-assets.ts";
 
