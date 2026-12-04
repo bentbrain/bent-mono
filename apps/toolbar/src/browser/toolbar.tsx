@@ -32,6 +32,7 @@ import {
 } from '../shared/models.js';
 import type { Theme, Thread } from '../shared/models.js';
 import { createConnectionStore } from './connection-store.js';
+import { pollWhileVisible, type Poller } from './polling.js';
 import { newestJob, newestThread, requestWork, useMutationState } from './mutations.js';
 import { ApiError, applyTheme, messageOf, relativeTime, request, rootElement } from './ui.js';
 import { Button } from './components/ui/button.js';
@@ -82,6 +83,12 @@ const connectionStore = createConnectionStore(
   `feedback-embed:${projectId}:${parentOrigin}`,
   location.origin,
 );
+// Background tabs don't poll. Idle visible tabs poll slowly and catch up as
+// soon as the page returns or the frame regains focus.
+const activePollMs = 5_000;
+const idleRefreshPollMs = 30_000;
+const idleSessionPollMs = 60_000;
+
 function Toolbar() {
   const [expanded, setExpanded] = useState(false);
   const [configured, setConfigured] = useState(false);
@@ -136,6 +143,15 @@ function Toolbar() {
     expires: number;
   } | null>(null);
   const version = useRef(0);
+  // Poll quickly while someone uses the toolbar or an agent is working.
+  const isEngaged = expanded || connecting || Boolean(pending);
+  const isWorking = jobs.some((job) => job.status === 'queued' || job.status === 'running');
+  const engaged = useRef(isEngaged);
+  engaged.current = isEngaged;
+  const working = useRef(isWorking);
+  working.current = isWorking;
+  const sessionPoller = useRef<Poller | null>(null);
+  const refreshPoller = useRef<Poller | null>(null);
   const active =
     activeDetail?.id === activeId ? activeDetail : threads.find((thread) => thread.id === activeId);
   const resolvedTheme = useMemo(
@@ -229,8 +245,14 @@ function Toolbar() {
   useEffect(() => {
     let cancelled = false;
     let checking = false;
+    // A check requested mid-flight runs again afterwards, so a session that
+    // appears during a request is still seen.
+    let again = false;
     const check = async () => {
-      if (checking) return;
+      if (checking) {
+        again = true;
+        return;
+      }
       checking = true;
       try {
         const response = z
@@ -253,16 +275,22 @@ function Toolbar() {
         }
       } finally {
         checking = false;
+        if (again && !cancelled) {
+          again = false;
+          void check();
+        }
       }
     };
     void check();
-    const timer = setInterval(() => void check(), 5000);
-    const focus = () => void check();
-    window.addEventListener('focus', focus);
+    const poller = pollWhileVisible(
+      () => void check(),
+      () => (engaged.current ? activePollMs : idleSessionPollMs),
+    );
+    sessionPoller.current = poller;
     return () => {
       cancelled = true;
-      clearInterval(timer);
-      window.removeEventListener('focus', focus);
+      poller.stop();
+      sessionPoller.current = null;
     };
   }, []);
   useEffect(() => {
@@ -334,13 +362,26 @@ function Toolbar() {
       setError(messageOf(failure));
     };
     void refresh().catch(fail);
-    const timer = setInterval(() => void refresh().catch(fail), 5000);
+    const poller = pollWhileVisible(
+      () => void refresh().catch(fail),
+      () => (engaged.current || working.current ? activePollMs : idleRefreshPollMs),
+    );
+    refreshPoller.current = poller;
     const counter = version;
     return () => {
-      clearInterval(timer);
+      poller.stop();
+      refreshPoller.current = null;
       counter.current++;
     };
   }, [auth, refresh, page, setJobs, setThreads]);
+  useEffect(() => {
+    // Opening the toolbar fetches fresh data and moves both polls to the fast
+    // rate; going idle only lengthens the next wait.
+    if (isEngaged) sessionPoller.current?.wake();
+    else sessionPoller.current?.reschedule();
+    if (isEngaged || isWorking) refreshPoller.current?.wake();
+    else refreshPoller.current?.reschedule();
+  }, [isEngaged, isWorking]);
   const receive = useEffectEvent((event: MessageEvent<unknown>) => {
     if (!boundedMessage(event.data)) return;
     const result = z

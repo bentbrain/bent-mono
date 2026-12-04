@@ -592,6 +592,8 @@ test('toolbar stays hidden for guests, reuses a later service login, and follows
   const frame = page.frames().find((frame) => frame.url().includes('/toolbar?'));
   if (!frame) throw new Error('Toolbar frame missing');
   await page.context().addCookies(cookies);
+  // Returning to the page checks the session at once instead of waiting for the idle poll.
+  await frame.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(host).toBeVisible({ timeout: 15_000 });
   await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
   await expect(frame.getByRole('button', { name: 'New feedback' })).toBeVisible();
