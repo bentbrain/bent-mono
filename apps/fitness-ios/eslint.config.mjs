@@ -48,13 +48,14 @@ writeFileSync(
 );
 
 /*
- * Colours come from theme tokens. These patterns catch the other ways to
- * write one: Tailwind's palette (`text-white`, `bg-red-500`), arbitrary
- * values (`bg-[#fff]/50`, `bg-[white]`, `bg-[RGB(0_0_0)]`) and arbitrary
- * properties that set a colour (`[background-color:red]`,
- * `[border:1px_solid_red]`), with or without variants and `!`. CSS colour
- * names and functions match in any case. Other arbitrary values, such as
- * `bg-[left]` and `[border-width:3px]`, stay allowed.
+ * Colours come from theme tokens. The rule below catches the other ways to
+ * write one: Tailwind's palette (`text-white`, `bg-red-500`) and any
+ * bracketed value holding a colour literal as one of its parts, such as
+ * `bg-[#fff]/50`, `bg-[RGB(0_0_0)]`, `shadow-[0_0_4px_red]`,
+ * `bg-[linear-gradient(red,blue)]` or `[border:1px_solid_red]`, with or
+ * without variants and `!`. Colour names and functions match in any case.
+ * Addresses in `url()` and custom property names don't count, so
+ * `[border-width:var(--rail_red,3px)]` and `bg-[left]` stay allowed.
  */
 /** `word` as a pattern matching it in any case. */
 const anyCase = (word) => word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
@@ -79,33 +80,23 @@ const colourFunctions = [
 ]
   .map(anyCase)
   .join("|");
-/** A colour inside an arbitrary value: hex, a colour function or a CSS colour name. */
-const colourValue = `(?:#|(?:${colourFunctions})\\(|(?:${namedColours})(?![a-zA-Z0-9-]))`;
 const colourUtility =
   "(?:bg|text|border(?:-(?:[trblxyse]|bs|be))?|ring|ring-offset|outline|fill|stroke|accent|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|decoration|from|via|to|divide|placeholder|caret)";
 const tailwindPalette =
   "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|taupe|mauve|mist|olive)(?:-\\d{2,3})?";
-const arbitraryColour = `\\[(?:${anyCase("color")}:|${colourValue})[^\\]]*\\]`;
-const colourShorthands = [
-  "background",
-  "border",
-  "outline",
-  "box-shadow",
-  "text-shadow",
-  "fill",
-  "stroke",
-  "text-decoration",
-  "column-rule",
-]
-  .map(anyCase)
-  .join("|");
-const colourProperty = [
-  // Properties that only set a colour, such as `background-color`.
-  `\\[[\\w-]*${anyCase("color")}:[^\\]]*\\]`,
-  // Shorthands whose value includes a colour, such as `border:1px_solid_red`.
-  `\\[(?:${colourShorthands})(?:-[\\w-]+)?:(?:[^\\]]*[^a-zA-Z0-9\\]-])?${colourValue}[^\\]]*\\]`,
+/** A colour literal: hex, a colour function, a CSS colour name or the `color:` type hint. */
+const colourLiteral = [
+  "#[0-9a-fA-F]{3,8}(?=[_,)\\]/])",
+  `(?:${colourFunctions})\\(`,
+  `(?:${namedColours})(?=[_,)\\]/])`,
+  `${anyCase("color")}:`,
 ].join("|");
-const restrictedColour = `^(?:[^:]+:)*!?(?:${colourUtility}-(?:${tailwindPalette}|${arbitraryColour})(?:/\\S+)?|${colourProperty})!?$`;
+/**
+ * A bracketed value with a colour literal as one of its parts: after `[`,
+ * `_` (a space), `,`, `(` or `:`, and outside `url()` and custom property names.
+ */
+const bracketedColour = `[^\\[]*\\[.*(?<=[\\[_,(:])(?<!--[\\w-]*)(?<!${anyCase("url")}\\([^)]*)(?:${colourLiteral}).*`;
+const restrictedColour = `^(?:(?:[^:]+:)*!?${colourUtility}-${tailwindPalette}(?:/\\S+)?!?|${bracketedColour})$`;
 
 const classes = {
   plugins: { "better-tailwindcss": tailwind },

@@ -220,8 +220,8 @@ final class ScreenTourTests: XCTestCase {
     app.terminate()
     app.launch()
     // The first app screen that shows: the launch view or the tabs.
-    let first = firstAppScreen()
-    try? first.pngRepresentation.write(to: folder.appendingPathComponent("appearance-03-first-screen.png"))
+    let first = try XCTUnwrap(firstAppScreen(), "Neither the launch view nor the tabs showed after a relaunch.")
+    try first.pngRepresentation.write(to: folder.appendingPathComponent("appearance-03-first-screen.png"))
     XCTAssertEqual(screenIsDark(first), !deviceDark, "\(other) should apply from the first screen after a relaunch")
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     capture("appearance-04-\(other.lowercased())-after-relaunch")
@@ -652,12 +652,15 @@ private extension ScreenTourTests {
     capture(name)
   }
 
-  /// Screenshots the app as soon as its launch view or its tabs show.
-  func firstAppScreen() -> XCUIScreenshot {
+  /// Screenshots the app as soon as its launch view or its tabs show; nil if neither does.
+  func firstAppScreen() -> XCUIScreenshot? {
     let launch = app.descendants(matching: .any)["screen-loading"], tabs = app.tabBars.firstMatch
     let deadline = Date().addingTimeInterval(30)
-    while Date() < deadline, !launch.exists, !tabs.exists { usleep(50_000) }
-    return app.screenshot()
+    while Date() < deadline {
+      if launch.exists || tabs.exists { return app.screenshot() }
+      usleep(50_000)
+    }
+    return nil
   }
 
   /// Whether the screen background is dark, read from a pixel at the left
