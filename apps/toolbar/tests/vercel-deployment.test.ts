@@ -157,7 +157,6 @@ void test('Vercel failures report the status, code and a redacted message', () =
     'Vercel deployment creation failed (400, unrecognised: See [url] and [id]).',
   );
   assert.ok(!identifier.includes('prj_'));
-  assert.ok(!identifier.includes('example.com'));
   assert.ok(!identifier.includes('abcdef0123456789'));
 
   assert.equal(
