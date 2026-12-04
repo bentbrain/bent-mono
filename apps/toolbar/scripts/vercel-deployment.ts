@@ -24,47 +24,56 @@ export function prepareDeploymentFiles(entries: { file: string; contents: Buffer
   return { files, uploads };
 }
 
+// The first failure stops further uploads, aborts the rest and waits for them to
+// settle before reporting the original error.
 export async function uploadDeploymentFiles(
   uploads: Map<string, Buffer>,
-  upload: (sha: string, contents: Buffer) => Promise<void>,
+  upload: (sha: string, contents: Buffer, signal: AbortSignal) => Promise<void>,
   concurrency = 6,
 ) {
   const pending = [...uploads];
+  const controller = new AbortController();
+  let failure: { error: unknown } | undefined;
   const worker = async () => {
-    for (let next = pending.shift(); next; next = pending.shift()) await upload(...next);
+    for (let next = pending.shift(); next && !failure; next = pending.shift()) {
+      try {
+        await upload(next[0], next[1], controller.signal);
+      } catch (error) {
+        failure ??= { error };
+        controller.abort();
+      }
+    }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
+  if (failure) throw failure.error;
 }
 
-const errorBody = z.object({
-  error: z.object({ code: z.string().optional(), message: z.string().optional() }),
-});
+// Recognised Vercel error codes. Anything else is reported as unrecognised.
+const knownCodes = new Set([
+  'bad_request',
+  'body_too_large',
+  'forbidden',
+  'internal_server_error',
+  'invalid_digest',
+  'invalid_file_size',
+  'missing_files',
+  'not_found',
+  'payment_required',
+  'rate_limited',
+  'request_entity_too_large',
+  'too_many_requests',
+]);
+const errorBody = z.object({ error: z.object({ code: z.string() }) });
 
-// Vercel error messages can echo request values, so only a bounded, redacted
-// code and message reach the release log.
-export function vercelFailure(status: number, body: string) {
-  let code = 'unknown';
-  let message = '';
+// Vercel error messages can echo request values, including secrets sent in
+// environment upserts, so only the operation, status and a known code are logged.
+export function vercelFailure(operation: string, status: number, body: string) {
+  let code = 'unrecognised';
   try {
     const parsed = errorBody.safeParse(JSON.parse(body));
-    if (parsed.success) {
-      if (parsed.data.error.code && /^[A-Za-z0-9_.-]{1,64}$/.test(parsed.data.error.code))
-        code = parsed.data.error.code;
-      message = parsed.data.error.message ?? '';
-    }
+    if (parsed.success && knownCodes.has(parsed.data.error.code)) code = parsed.data.error.code;
   } catch {
-    // A non-JSON body only reports the status and an unknown code.
+    // A body that is not JSON reports an unrecognised code.
   }
-  const redacted = message
-    .replace(/[^\x20-\x7e]/g, ' ')
-    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
-    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi, '[host]')
-    .replace(/\b(?:prj|team|dpl|user|env|file|build|alias|domain|oac|icfg)_[A-Za-z0-9]+\b/g, '[id]')
-    .replace(/[A-Za-z0-9+/=_-]{20,}/g, '[redacted]')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 200);
-  return new Error(
-    `Vercel release API failed (${status}, ${code})${redacted ? `: ${redacted}` : '.'}`,
-  );
+  return new Error(`Vercel ${operation} failed (${status}, ${code}).`);
 }
