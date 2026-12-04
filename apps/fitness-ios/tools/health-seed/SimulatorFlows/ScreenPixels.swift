@@ -8,8 +8,10 @@ extension XCUIScreenshot {
   /// halfway down, where every screen shows its background. Nil when the
   /// screenshot can't be read.
   var backgroundIsDark: Bool? {
-    guard let values = luminances(in: CGRect(x: 3, y: image.size.height / 2, width: 1, height: 1)) else { return nil }
-    return values.reduce(0, +) / Double(values.count) < 0.5
+    let middle: CGFloat = image.size.height / 2
+    guard let values = luminances(in: CGRect(x: 3, y: middle, width: 1, height: 1)) else { return nil }
+    let total: Double = values.reduce(0, +)
+    return total / Double(values.count) < 0.5
   }
 
   /// Whether the status bar's text is light, read from the left third of
@@ -17,7 +19,8 @@ extension XCUIScreenshot {
   /// coloured battery. Nil when too few pixels stand out from the
   /// background or the screenshot can't be read.
   var statusBarTextIsLight: Bool? {
-    let area = CGRect(x: 8, y: 8, width: image.size.width / 3 - 8, height: 36)
+    let third: CGFloat = image.size.width / 3
+    let area = CGRect(x: 8, y: 8, width: third - 8, height: 36)
     guard let values = luminances(in: area)?.sorted() else { return nil }
     // Most of the area is background, so the median is the background, and
     // the clock's glyphs are the pixels well apart from it.
@@ -46,13 +49,17 @@ extension XCUIScreenshot {
       else { return false }
       // Core Graphics measures from the bottom, so the image moves down to
       // put the rectangle's rows in the context.
-      context.draw(
-        cgImage, in: CGRect(x: -x, y: -(cgImage.height - y - height), width: cgImage.width, height: cgImage.height))
+      let below: Int = cgImage.height - y - height
+      context.draw(cgImage, in: CGRect(x: -x, y: -below, width: cgImage.width, height: cgImage.height))
       return true
     }
     guard drawn else { return nil }
-    return stride(from: 0, to: pixels.count, by: 4).map { index in
-      (0.2126 * Double(pixels[index]) + 0.7152 * Double(pixels[index + 1]) + 0.0722 * Double(pixels[index + 2])) / 255
+    // Typed one step at a time, which keeps the type checker quick.
+    return stride(from: 0, to: pixels.count, by: 4).map { (index: Int) -> Double in
+      let red: Double = 0.2126 * Double(pixels[index])
+      let green: Double = 0.7152 * Double(pixels[index + 1])
+      let blue: Double = 0.0722 * Double(pixels[index + 2])
+      return (red + green + blue) / 255
     }
   }
 }
