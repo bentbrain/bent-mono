@@ -1,0 +1,89 @@
+/**
+ * How Postgres runs receipt compaction on an account that holds most of
+ * the receipts table, where it would otherwise read the whole account. It
+ * runs in a schema of its own, so the table holds only this account.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { z } from "zod";
+import {
+  defaultSettings,
+  localDate,
+  settingsId,
+} from "@bent/fitness-contracts/domain";
+import { Pool } from "../src/server/db";
+import {
+  compactionUpdate,
+  receiptRetentionDays,
+  saveRecord,
+} from "../src/server/store";
+import { applySchema } from "./apply-schema";
+import { isolatedSchema } from "./isolated-schema";
+
+const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
+if (process.env.CI && !configured)
+  throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
+if (configured)
+  process.env.DATABASE_URL = process.env.FITNESS_TEST_DATABASE_URL;
+const isolated = isolatedSchema("fitness_receipt_plans");
+beforeAll(async () => {
+  if (!configured) return;
+  await isolated.create();
+  await applySchema(isolated.pool());
+});
+afterAll(async () => {
+  if (configured) await isolated.drop();
+});
+
+type Node = {
+  "Node Type": string;
+  "Relation Name"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
+  "Rows Removed by Filter"?: number;
+  Plans?: Node[];
+};
+/** Receipts each scan of the receipts table returned or filtered out. */
+const read = (node: Node): number =>
+  (node["Relation Name"] === "fitness_operations" &&
+  node["Node Type"] !== "ModifyTable"
+    ? node["Actual Rows"] * node["Actual Loops"] +
+      (node["Rows Removed by Filter"] ?? 0)
+    : 0) + (node.Plans ?? []).reduce((sum, plan) => sum + read(plan), 0);
+
+test.skipIf(!configured)(
+  "compacting one receipt reads only that receipt, however many the account keeps",
+  async () => {
+    const sql = isolated.pool();
+    const owner = "integration:" + crypto.randomUUID();
+    const timezone = "Australia/Brisbane";
+    await saveRecord(owner, {
+      operationId: crypto.randomUUID(),
+      id: settingsId,
+      revision: 0,
+      data: defaultSettings(localDate(timezone), timezone),
+    });
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      SELECT ${owner}, gen_random_uuid(), 'synthetic', '{"compacted":true}'::jsonb,
+        now() - make_interval(days => ${receiptRetentionDays + 1}, secs => n)
+      FROM generate_series(1, 4000) AS n`;
+    const legacy = crypto.randomUUID();
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      VALUES(${owner},${legacy},'synthetic',${sql.json({ status: "saved", record: { id: crypto.randomUUID(), revision: 1, data: {}, updatedAt: "" } })},now() - interval '1 day')`;
+    await sql`ANALYZE fitness_operations`;
+    const plan = await new Pool(sql, isolated.schema).transaction(
+      async (tx) => {
+        const [row] =
+          await tx`EXPLAIN (ANALYZE, FORMAT JSON) ${compactionUpdate(tx, owner, 20)}`;
+        return z
+          .array(z.object({ Plan: z.custom<Node>() }))
+          .parse(row?.["QUERY PLAN"])[0]?.Plan;
+      },
+    );
+    if (!plan) throw new Error("EXPLAIN returned no plan.");
+    // The candidate from its index, and the receipt the update changes.
+    expect(read(plan)).toBeLessThanOrEqual(2);
+    const [row] =
+      await sql`SELECT result FROM fitness_operations WHERE owner_id=${owner} AND id=${legacy}`;
+    expect(row?.result).toMatchObject({ record: null, revision: 1 });
+  },
+);

@@ -747,13 +747,27 @@ async function compactReceipts(
   limit = compactPerSave,
   markers = false,
 ): Promise<number> {
-  const { operations } = await tablesIn(sql);
-  const rows = await sql`
-    UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
-    WHERE receipt.owner_id=${owner} AND receipt.id IN (
-      ${compactionCandidates(sql, owner, limit, markers)})
-    RETURNING receipt.id`;
+  await tablesIn(sql);
+  const rows = await sql`${compactionUpdate(sql, owner, limit, markers)}`;
   return rows.length;
+}
+/**
+ * The statement `compactReceipts` runs. It names the candidates as an
+ * array, so Postgres finds each by its primary key instead of joining
+ * them against the account's receipts.
+ */
+export function compactionUpdate(
+  sql: TransactionSql,
+  owner: string,
+  limit: number,
+  markers = false,
+) {
+  return sql`
+    UPDATE ${relation(sql, "fitness_operations")} AS receipt
+    SET result = ${compactedReceipt(sql)}
+    WHERE receipt.owner_id=${owner} AND receipt.id = ANY(ARRAY(
+      ${compactionCandidates(sql, owner, limit, markers)}))
+    RETURNING receipt.id`;
 }
 /**
  * The IDs of up to `limit` of the account's receipts to compact, oldest
