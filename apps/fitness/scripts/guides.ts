@@ -607,16 +607,7 @@ async function installFrom(id: string, staging: string) {
   );
   for (const [name, problem] of [
     ["sheet", await encodedProblem(bytes, encodedSheet, "sheet")],
-    [
-      "thumbnail",
-      await encodedProblem(
-        bytes,
-        encodedThumb,
-        "thumbnail",
-        source.thumbTop,
-        source.thumbHeight,
-      ),
-    ],
+    ["thumbnail", await encodedProblem(thumbBytes, encodedThumb, "thumbnail")],
   ])
     if (problem) throw new Error(`The AVIF ${name} of ${id} ${problem}.`);
   const illustration = sha256(bytes);
@@ -662,11 +653,24 @@ async function installFrom(id: string, staging: string) {
     const manifest = readManifest();
     const pictures = (folder: string) => new URL(folder, picturesDirectory);
     mkdirSync(pictures("thumbs/"), { recursive: true });
+    // Listed files never change. Installing a round again keeps the AVIF
+    // copies its revision already lists, even if the encoder now differs.
+    const listedCopy = (path: string, fresh: Buffer) => {
+      const listed = manifest.encoded[path];
+      if (!listed || sha256(fresh) === listed) return fresh;
+      const present = readIfPresent(pictures(path));
+      if (present && sha256(present) === listed) return present;
+      throw new Error(
+        `The manifest lists ${path} with other bytes. Run \`bun scripts/guide-pictures.ts restore\`, then install again.`,
+      );
+    };
+    const sheetCopy = listedCopy(files.encodedSheet, encodedSheet);
+    const thumbCopy = listedCopy(files.encodedThumbnail, encodedThumb);
     const outputs: [URL, string | Buffer][] = [
       [pictures(files.sheet), bytes],
       [pictures(files.thumbnail), thumbBytes],
-      [pictures(files.encodedSheet), encodedSheet],
-      [pictures(files.encodedThumbnail), encodedThumb],
+      [pictures(files.encodedSheet), sheetCopy],
+      [pictures(files.encodedThumbnail), thumbCopy],
       [new URL(`${id}.json`, sourcesDirectory), json(record)],
       [contractGuides, contracts.replace(entry, `$1${revision}$2`)],
       [
@@ -679,8 +683,8 @@ async function installFrom(id: string, staging: string) {
           },
           encoded: {
             ...manifest.encoded,
-            [files.encodedSheet]: sha256(encodedSheet),
-            [files.encodedThumbnail]: sha256(encodedThumb),
+            [files.encodedSheet]: sha256(sheetCopy),
+            [files.encodedThumbnail]: sha256(thumbCopy),
           },
         }),
       ],

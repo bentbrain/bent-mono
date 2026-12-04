@@ -110,7 +110,7 @@ test("a picture with different bytes stops the upload", async () => {
   ]);
 });
 
-test("the manifest may gain files but never lose one", async () => {
+test("the bucket's manifest gains this checkout's files and keeps its own", async () => {
   const older: Manifest = { pictures: manifest.pictures, encoded: {} };
   const grows = await planUpload(
     manifest,
@@ -123,7 +123,25 @@ test("the manifest may gain files but never lose one", async () => {
   expect(grows.plan.map((step) => [step.path, step.action])).toEqual([
     ["manifest.json", "update"],
   ]);
-  const shrinks = await planUpload(
+  // Pictures uploaded from another change stay listed.
+  const other: Manifest = {
+    pictures: { ...older.pictures, "squat-bbbbbbbbbb.png": sha256("squat") },
+    encoded: {},
+  };
+  const merged = await planUpload(
+    manifest,
+    files,
+    bucket({
+      ...stored(files),
+      [keyFor("manifest.json")]: bytes(manifestText(other)),
+    }),
+  );
+  expect(merged.conflicts).toEqual([]);
+  expect(merged.plan.map((step) => step.bytes.toString())).toEqual([
+    manifestText({ pictures: other.pictures, encoded: manifest.encoded }),
+  ]);
+  // A checkout that lists fewer files leaves the bucket's manifest alone.
+  const behind = await planUpload(
     older,
     [
       ...Object.entries(pictures),
@@ -131,8 +149,24 @@ test("the manifest may gain files but never lose one", async () => {
     ],
     bucket(stored(files)),
   );
-  expect(shrinks.conflicts).toEqual([
-    "fitness/exercise-guides/manifest.json lists row-aaaaaaaaaa.avif, thumbs/row-aaaaaaaaaa.avif, which this checkout's manifest doesn't. Upload from current main.",
+  expect(behind).toEqual({ plan: [], conflicts: [] });
+});
+
+test("a manifest that lists a file with other bytes stops the upload", async () => {
+  const edited: Manifest = {
+    pictures: { ...manifest.pictures, "row.png": sha256("edited") },
+    encoded: manifest.encoded,
+  };
+  const { conflicts } = await planUpload(
+    manifest,
+    files,
+    bucket({
+      ...stored(files),
+      [keyFor("manifest.json")]: bytes(manifestText(edited)),
+    }),
+  );
+  expect(conflicts).toEqual([
+    "fitness/exercise-guides/manifest.json lists row.png with other bytes than this checkout's manifest",
   ]);
 });
 
@@ -192,24 +226,29 @@ test("an unreadable or invalid bucket manifest stops the upload", async () => {
   );
 });
 
-test("an AVIF copy must match the sheet it was made from", async () => {
-  const sheet = (colour: string) =>
-    sharp({
-      create: { width: 1024, height: 1536, channels: 3, background: colour },
-    })
-      .png()
-      .toBuffer();
-  const blue = await sheet("#2050e0");
-  const white = await sheet("#ffffff");
+test("an AVIF copy must match the original it was made from", async () => {
+  const picture = (colour: string, width: number, height: number) =>
+    sharp({ create: { width, height, channels: 3, background: colour } });
+  const blue = await picture("#2050e0", 1024, 1536).png().toBuffer();
+  const white = await picture("#ffffff", 1024, 1536).png().toBuffer();
+  // A thumbnail is checked against its JPEG.
+  const blueThumb = await picture("#2050e0", 512, 206).jpeg().toBuffer();
+  const whiteThumb = await picture("#ffffff", 512, 206).jpeg().toBuffer();
   expect(await encodedProblem(blue, await encodeSheet(blue), "sheet")).toBe(
     undefined,
   );
   expect(
-    await encodedProblem(blue, await encodeThumbnail(blue), "thumbnail"),
+    await encodedProblem(blueThumb, await encodeThumbnail(blue), "thumbnail"),
   ).toBe(undefined);
   expect(await encodedProblem(blue, await encodeSheet(white), "sheet")).toMatch(
     /^differs from its original/,
   );
+  expect(
+    await encodedProblem(whiteThumb, await encodeThumbnail(blue), "thumbnail"),
+  ).toMatch(/^differs from its original/);
+  expect(
+    await encodedProblem(blue, await encodeThumbnail(blue), "thumbnail"),
+  ).toBe("isn't the size of its original");
   expect(await encodedProblem(blue, await encodeThumbnail(blue), "sheet")).toBe(
     "is 512 × 206, not 1024 × 1536",
   );

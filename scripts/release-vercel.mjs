@@ -219,7 +219,9 @@ export function validateRuntime(
           "guestGuidePhotos",
           "guestEditorDenied",
         ]
-      : ["applicationSmoke"];
+      : app.name === "fitness"
+        ? ["applicationSmoke", "guidePictures"]
+        : ["applicationSmoke"];
   if (required.some((name) => receipt.checks?.[name] !== true))
     fail("Application runtime checks have not passed.");
   if (app.name === "fitness")

@@ -42,6 +42,7 @@ import {
   sha256,
 } from "./guide-assets";
 import type { Manifest, Pictures } from "./guide-assets";
+import { guides } from "@bent/fitness-contracts/guides";
 import {
   illustrationFiles,
   picturesDirectory,
@@ -86,17 +87,16 @@ export function encodeThumbnail(png: Buffer, top?: number, height?: number) {
 }
 
 /**
- * Why `encoded` isn't a faithful AVIF copy of the sheet `png` or of its
- * thumbnail, or undefined when it is: it must decode as AVIF at the right
- * size, and match the sheet, or its lossless thumbnail crop, to within the
- * encoder's loss.
+ * Why `encoded` isn't a faithful AVIF copy of `original`, the revision's PNG
+ * sheet or JPEG thumbnail, or undefined when it is: it must decode as AVIF
+ * at the original's size and match it to within the encoders' loss. Each
+ * revision's own originals stay listed, so the check doesn't depend on the
+ * source record's current crop.
  */
 export async function encodedProblem(
-  png: Buffer,
+  original: Buffer,
   encoded: Buffer,
   kind: "sheet" | "thumbnail",
-  top?: number,
-  height?: number,
 ) {
   const [width, tall] = kind === "sheet" ? [1024, 1536] : [512, 206];
   let decoded: Buffer;
@@ -110,23 +110,22 @@ export async function encodedProblem(
   } catch {
     return "isn't an image";
   }
-  const original = await (
-    kind === "sheet" ? sharp(png) : thumbnailOf(png, top, height)
-  )
-    .removeAlpha()
-    .raw()
-    .toBuffer();
-  if (original.length !== decoded.length)
-    return "doesn't have the original's colour channels";
+  const reference = await sharp(original).removeAlpha().raw().toBuffer();
+  if (reference.length !== decoded.length)
+    return "isn't the size of its original";
   let total = 0;
   let far = 0;
-  for (let index = 0; index < original.length; index++) {
-    const difference = Math.abs((original[index] ?? 0) - (decoded[index] ?? 0));
+  for (let index = 0; index < reference.length; index++) {
+    const difference = Math.abs(
+      (reference[index] ?? 0) - (decoded[index] ?? 0),
+    );
     total += difference;
     if (difference > 64) far++;
   }
-  const mean = total / original.length;
-  return mean > 2 || far / original.length > 0.001
+  const mean = total / reference.length;
+  // A thumbnail is compared with the JPEG, which has its own loss and scaler.
+  const limit = kind === "sheet" ? 2 : 4;
+  return mean > limit || far / reference.length > 0.001
     ? `differs from its original (mean error ${mean.toFixed(2)})`
     : undefined;
 }
@@ -221,24 +220,32 @@ async function restore(revision: string | undefined) {
   );
 }
 
-/** The sheet an encoded copy was made from, and its source record's crop. */
+/** What an encoded copy was made from: the revision and its original. */
 function originalOf(path: string) {
   const match = /^(thumbs\/)?([a-z0-9-]+)-([0-9a-f]{10})\.avif$/.exec(path);
   if (!match?.[2] || !match[3]) throw new Error(`${path} isn't an AVIF copy.`);
-  const source = readCommittedSource(match[2]);
+  const files = illustrationFiles(match[2], match[3]);
+  const kind = match[1] ? ("thumbnail" as const) : ("sheet" as const);
   return {
-    sheet: illustrationFiles(match[2], match[3]).sheet,
-    kind: match[1] ? ("thumbnail" as const) : ("sheet" as const),
-    top: source.thumbTop,
-    height: source.thumbHeight,
+    id: match[2],
+    revision: match[3],
+    kind,
+    original: kind === "sheet" ? files.sheet : files.thumbnail,
   };
 }
 
-/** Requires `bytes` to be a faithful AVIF copy of the original it names. */
-async function checkEncoded(path: string, bytes: Buffer, png: Buffer) {
-  const { kind, top, height } = originalOf(path);
-  const problem = await encodedProblem(png, bytes, kind, top, height);
+/** Requires `bytes` to be a faithful AVIF copy of `original`. */
+async function checkEncoded(path: string, bytes: Buffer, original: Buffer) {
+  const problem = await encodedProblem(original, bytes, originalOf(path).kind);
   if (problem) throw new Error(`${path} ${problem}.`);
+}
+
+/** Replaces the manifest through a temporary file, so it's never partial. */
+export function writeManifest(manifest: Manifest) {
+  const path = fileURLToPath(manifestFile);
+  const temporary = `${path}.${process.pid}.new`;
+  writeFileSync(temporary, manifestText(manifest));
+  renameSync(temporary, path);
 }
 
 async function encode() {
@@ -255,10 +262,16 @@ async function encode() {
       const listed = manifest.encoded[path];
       const present = readIfPresent(local(path));
       if (listed && present && sha256(present) === listed) continue;
-      const { kind, top, height } = originalOf(path);
+      const { id, revision, kind, original } = originalOf(path);
+      // Only the current revision's crop is known; restore earlier ones.
+      if (guides.find((guide) => guide.id === id)?.revision !== revision)
+        throw new Error(
+          `${path} is from an earlier revision. Run restore to copy it from the bucket.`,
+        );
+      const source = readCommittedSource(id);
       const bytes = await (kind === "sheet"
         ? encodeSheet(png)
-        : encodeThumbnail(png, top, height));
+        : encodeThumbnail(png, source.thumbTop, source.thumbHeight));
       if (listed && sha256(bytes) !== listed)
         throw new Error(
           `Encoding ${path} again gave different bytes. Run restore to copy the listed file from the bucket.`,
@@ -268,7 +281,11 @@ async function encode() {
         throw new Error(
           `${fileURLToPath(local(path))} doesn't match a new encoding. Move it aside first.`,
         );
-      await checkEncoded(path, bytes, png);
+      await checkEncoded(
+        path,
+        bytes,
+        localPicture(original, manifest.pictures[original] ?? ""),
+      );
       if (!present) writePicture(path, bytes);
       if (!listed) added[path] = sha256(bytes);
     }
@@ -284,13 +301,10 @@ async function encode() {
     for (const [path, hash] of Object.entries(added))
       if (current.encoded[path] && current.encoded[path] !== hash)
         throw new Error(`${path} was listed with other bytes meanwhile.`);
-    writeFileSync(
-      manifestFile,
-      manifestText({
-        pictures: current.pictures,
-        encoded: { ...current.encoded, ...added },
-      }),
-    );
+    writeManifest({
+      pictures: current.pictures,
+      encoded: { ...current.encoded, ...added },
+    });
   });
   console.log(`Encoded and listed ${Object.keys(added).length} files.`);
 }
@@ -345,8 +359,8 @@ export type Upload = {
  * The uploads that bring `bucket` in step with `files` (manifest path →
  * bytes, the manifest last), and the conflicts that stop any upload: a
  * picture whose stored bytes differ, or a stored manifest that is invalid
- * or lists a file `manifest` doesn't. Errors reading the bucket stop the
- * plan.
+ * or lists a file with another hash. The bucket's manifest keeps the files
+ * it lists and gains `manifest`'s. Errors reading the bucket stop the plan.
  */
 export async function planUpload(
   manifest: Manifest,
@@ -367,11 +381,11 @@ export async function planUpload(
     const same = /^[0-9a-f]{32}$/.test(etag)
       ? etag === createHash("md5").update(bytes).digest("hex")
       : sha256(await bucket.read(key)) === sha256(bytes);
+    const headersMatch =
+      head.contentType === contentType(path) &&
+      head.cacheControl === cacheControl(path);
     if (same) {
-      if (
-        head.contentType !== contentType(path) ||
-        head.cacheControl !== cacheControl(path)
-      )
+      if (!headersMatch)
         plan.push({ path, bytes, action: "headers", etag: head.etag });
       continue;
     }
@@ -379,11 +393,13 @@ export async function planUpload(
       conflicts.push(`${key} holds different bytes`);
       continue;
     }
-    // The bucket's manifest may only gain files.
-    const text = (await bucket.read(key)).toString("utf8");
+    // The bucket's manifest keeps every file it lists, such as pictures
+    // uploaded from a change that isn't on main yet, and gains this
+    // checkout's. A file listed in both must have the same hash.
+    const stored = await bucket.read(key);
     let current: Manifest | string;
     try {
-      current = parseManifest(JSON.parse(text));
+      current = parseManifest(JSON.parse(stored.toString("utf8")));
     } catch {
       current = "it isn't JSON";
     }
@@ -391,16 +407,33 @@ export async function planUpload(
       conflicts.push(`${key} is invalid: ${current}`);
       continue;
     }
-    const listed = allPictures(manifest);
     const previous = allPictures(current);
-    const dropped = Object.keys(previous).filter(
-      (file) => listed[file] !== previous[file],
+    const listed = allPictures(manifest);
+    const differing = Object.keys(listed).filter(
+      (file) => previous[file] !== undefined && previous[file] !== listed[file],
     );
-    if (dropped.length)
+    if (differing.length) {
       conflicts.push(
-        `${key} lists ${dropped.join(", ")}, which this checkout's manifest doesn't. Upload from current main.`,
+        `${key} lists ${differing.join(", ")} with other bytes than this checkout's manifest`,
       );
-    else plan.push({ path, bytes, action: "update", etag: head.etag });
+      continue;
+    }
+    if (Object.keys(listed).every((file) => previous[file] === listed[file])) {
+      if (!headersMatch)
+        plan.push({ path, bytes: stored, action: "headers", etag: head.etag });
+      continue;
+    }
+    plan.push({
+      path,
+      bytes: Buffer.from(
+        manifestText({
+          pictures: { ...current.pictures, ...manifest.pictures },
+          encoded: { ...current.encoded, ...manifest.encoded },
+        }),
+      ),
+      action: "update",
+      etag: head.etag,
+    });
   }
   return { plan, conflicts };
 }
@@ -424,10 +457,11 @@ async function upload(dryRun: boolean) {
   ];
   const byPath = new Map(files);
   for (const path of Object.keys(manifest.encoded)) {
-    const { sheet } = originalOf(path);
-    const png = byPath.get(sheet);
-    if (!png) throw new Error(`The manifest lists ${path} without ${sheet}.`);
-    await checkEncoded(path, byPath.get(path) ?? Buffer.alloc(0), png);
+    const { original } = originalOf(path);
+    const bytes = byPath.get(original);
+    if (!bytes)
+      throw new Error(`The manifest lists ${path} without ${original}.`);
+    await checkEncoded(path, byPath.get(path) ?? Buffer.alloc(0), bytes);
   }
   const settings = bucketSettings();
   const {
