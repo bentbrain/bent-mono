@@ -15,8 +15,8 @@
 //
 // Build output goes to NATIVE_BUILD_DIR, or ~/Library/Caches/fitness-ios-build,
 // never into the repository.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,37 +52,47 @@ function run(command, args, options = {}) {
 const output = (command, args, options = {}) =>
   execFileSync(command, args, { encoding: "utf8", cwd: app, maxBuffer: 256 * 1024 * 1024, ...options });
 
+/** Raised once a failed build has been reported, so the command stops. */
+class BuildFailure extends Error {}
+
 /**
  * Runs xcodebuild, streaming its output and keeping a copy of its standard
  * output in `log` and of its standard error beside it. When it fails, the
  * errors from both are printed again at the end, where a CI job's log
- * finishes.
+ * finishes, and the command stops with xcodebuild's status.
  */
-function xcodebuild(args, log, options = {}) {
+async function xcodebuild(args, log, options = {}) {
   console.log(`$ xcodebuild ${args.join(" ")}`);
   const errorLog = `${log}.stderr`;
-  // Standard output goes through fd 3 to one tee and standard error to
-  // another, which writes it back to standard error.
-  const script =
-    '{ xcodebuild "$@" 2>&1 1>&3 3>&- | tee "$XCODEBUILD_ERRORS" 1>&2 3>&-; } 3>&1 | tee "$XCODEBUILD_LOG"';
-  const result = spawnSync("/bin/bash", ["-o", "pipefail", "-c", script, "xcodebuild", ...args], {
-    cwd: app,
-    ...options,
-    env: { ...process.env, ...options.env, XCODEBUILD_LOG: log, XCODEBUILD_ERRORS: errorLog },
-    stdio: ["ignore", "inherit", "inherit"],
-  });
-  if (result.error) throw result.error;
-  if (result.status === 0) return;
-  const text = [log, errorLog].map(readIfPossible).join("\n");
-  const errors = buildErrors(text);
-  // Written synchronously, so exiting doesn't cut it short.
+  const files = { stdout: openSync(log, "w"), stderr: openSync(errorLog, "w") };
+  let status;
+  try {
+    const child = spawn("xcodebuild", args, { cwd: app, ...options, stdio: ["ignore", "pipe", "pipe"] });
+    for (const stream of ["stdout", "stderr"]) {
+      child[stream].on("data", (chunk) => {
+        writeSync(files[stream], chunk);
+        process[stream].write(chunk);
+      });
+    }
+    status = await new Promise((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (code) => done(code ?? 1));
+    });
+  } finally {
+    closeSync(files.stdout);
+    closeSync(files.stderr);
+  }
+  if (status === 0) return;
+  const errors = buildErrors([log, errorLog].map(readIfPossible).join("\n"));
+  // Written synchronously, so it follows everything xcodebuild printed.
   writeSync(
     2,
     errors.length
       ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
-      : `\nxcodebuild failed with status ${result.status}; see ${log} and ${errorLog}.\n`,
+      : `\nxcodebuild failed with status ${status}; see ${log} and ${errorLog}.\n`,
   );
-  process.exit(result.status ?? 1);
+  process.exitCode = status;
+  throw new BuildFailure(`xcodebuild failed with status ${status}.`);
 }
 
 /** A file's text, or nothing when it is missing or can't be read. */
@@ -195,9 +205,9 @@ const commands = {
     console.log(appPath());
   },
 
-  build() {
+  async build() {
     mkdirSync(buildDir, { recursive: true });
-    xcodebuild(
+    await xcodebuild(
       [
         "-workspace",
         `ios/${project()}.xcworkspace`,
@@ -218,9 +228,9 @@ const commands = {
     );
   },
 
-  seeder() {
+  async seeder() {
     mkdirSync(buildDir, { recursive: true });
-    xcodebuild(
+    await xcodebuild(
       [
         "-project",
         "HealthSeed.xcodeproj",
@@ -367,5 +377,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(`Choose one of: ${Object.keys(commands).join(", ")}`);
     process.exit(2);
   }
-  command(rest);
+  try {
+    await command(rest);
+  } catch (error) {
+    if (!(error instanceof BuildFailure)) throw error;
+  }
 }
