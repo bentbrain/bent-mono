@@ -1839,7 +1839,11 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(steps.filter((step) => step.env?.EXPO_TOKEN && step["working-directory"] === "apps/fitness-ios")).toEqual([
       easBuild,
     ]);
-    expect(easBuild.env).toMatchObject({ EXPO_NO_DOTENV: "1", EAS_SKIP_AUTO_FINGERPRINT: "1" });
+    expect(easBuild.env).toMatchObject({
+      EXPO_NO_DOTENV: "1",
+      EAS_SKIP_AUTO_FINGERPRINT: "1",
+      EXPO_NO_CAPABILITY_SYNC: "1",
+    });
     expect(easBuild.env.EAS_NO_VCS).toBeUndefined();
     // The workspace is installed only for the build, after the other pre-build EAS steps.
     const setup = index(/\.github\/actions\/setup/);
