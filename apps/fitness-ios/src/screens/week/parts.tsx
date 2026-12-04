@@ -4,22 +4,13 @@ import { formatDate } from "@bent/fitness-contracts/domain";
 import type { Exercise, RecordEntry } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration } from "@bent/fitness-contracts/timing";
 import { Button } from "../../ui/Button";
-import { Badge, Card, EmptyState, Screen } from "../../ui/Layout";
+import { Badge, Card, EmptyState, Meter, Screen } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
-import { cn } from "../../ui/typography";
 import { useAccount } from "../../account/AccountProvider";
+import { historyResultParams } from "../progress/history";
 import { helpTitle } from "../shared/exercise";
-import type { DayState } from "./logic";
 import { workoutProgress } from "./logic";
 import { useWeekNavigation } from "./navigation";
-
-/** The badge tone for a day's state. */
-export const stateTone = {
-  done: "done",
-  missed: "missed",
-  planned: "primary",
-  rest: "default",
-} as const satisfies Record<DayState, "done" | "missed" | "primary" | "default">;
 
 /** A "How to" button that opens the exercise guide sheet. */
 export function ExerciseHelp({ id, prescription }: { id: string; prescription?: Exercise }) {
@@ -38,19 +29,34 @@ export function ExerciseHelp({ id, prescription }: { id: string; prescription?: 
   );
 }
 
-/** A thin bar showing a share of the work done. */
-export function Meter({ fraction, fill = "bg-primary" }: { fraction: number; fill?: "bg-primary" | "bg-done" }) {
+/**
+ * Results recorded on the day that no session card shows, such as an Apple
+ * Health run on a strength day. View results opens History at the first of
+ * them, beside the day's other results.
+ */
+export function RecordedPanel({ day, text, resultId }: { day: string; text: string; resultId: string }) {
+  const navigation = useWeekNavigation();
+  const { setDate } = useAccount();
   return (
-    <View
-      className="h-1.5 overflow-hidden rounded-full bg-card-alt"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <View
-        className={cn("h-full rounded-full", fill)}
-        style={{ width: `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%` }}
+    <Card testID="recorded-panel">
+      <AppText textRole="footnote" tone="secondary">
+        {text}
+      </AppText>
+      <Button
+        label="View results"
+        tone="secondary"
+        icon="list.bullet.clipboard"
+        onPress={() => {
+          setDate(day);
+          navigation.navigate("ProgressTab", {
+            screen: "History",
+            params: historyResultParams(resultId),
+            initial: false,
+          });
+        }}
+        testID="view-recorded-results"
       />
-    </View>
+    </Card>
   );
 }
 
@@ -67,31 +73,32 @@ export function ResumePanel({ record }: { record: RecordEntry }) {
   const { handled, total, fraction } = workoutProgress(workout);
   const elapsed = formatDuration(elapsedSeconds(workout.startedAt, now));
   return (
-    <Card testID="resume-panel">
+    <Card tone="ink" testID="resume-panel">
       <View className="flex-row flex-wrap items-center gap-2">
-        <Badge label="Workout in progress" tone="primary" icon="figure.strengthtraining.traditional" />
-        <AppText textRole="footnote" tone="muted">
+        <Badge label="Workout in progress" tone="volt" icon="figure.strengthtraining.traditional" />
+        <AppText textRole="label" weight="medium" tone="inkMuted">
           {formatDate(workout.date)}
         </AppText>
       </View>
-      <AppText textRole="title" weight="bold" accessibilityRole="header">
+      <AppText textRole="title" weight="heavy" tone="ink" accessibilityRole="header">
         {workout.name}
       </AppText>
-      <View className="flex-row gap-4">
+      <View className="flex-row items-baseline gap-4">
         <AppText
-          textRole="footnote"
-          weight="semibold"
+          textRole="title"
+          weight="heavy"
+          tone="volt"
           accessibilityRole="timer"
           accessibilityLabel={`Elapsed time ${elapsed}`}
-          style={{ fontVariant: ["tabular-nums"] }}
+          numeric
         >
           {elapsed}
         </AppText>
-        <AppText textRole="footnote" tone="muted">
+        <AppText textRole="footnote" tone="inkMuted" numeric>
           {handled}/{total} sets handled
         </AppText>
       </View>
-      <Meter fraction={fraction} />
+      <Meter fraction={fraction} tone="onInk" />
       <Button
         label="Resume workout"
         icon="play.fill"

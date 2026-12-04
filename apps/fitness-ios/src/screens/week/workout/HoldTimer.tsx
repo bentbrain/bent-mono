@@ -3,9 +3,9 @@ import { AccessibilityInfo, AppState, View } from "react-native";
 import type { Workout } from "@bent/fitness-contracts/domain";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
-import { AppText } from "../../../ui/Text";
+import { AppText, Eyebrow } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
-import { cn, shape } from "../../../ui/typography";
+import { cn } from "../../../ui/utils";
 import {
   holdEndsAt,
   holdFinishedAt,
@@ -197,8 +197,10 @@ export function HoldCountdown({ timer, testID }: { timer: HoldTimer; testID: str
   return (
     <View
       testID={testID}
-      className={cn("gap-3 p-3", holding ? "bg-primary-soft" : "bg-card")}
-      style={{ borderRadius: shape.control, borderCurve: "continuous" }}
+      className={cn(
+        "gap-3 rounded-control border p-3 border-continuous",
+        holding ? "border-ink-border bg-ink" : "border-border bg-card",
+      )}
     >
       <View
         className="flex-row items-end justify-between gap-3"
@@ -206,21 +208,20 @@ export function HoldCountdown({ timer, testID }: { timer: HoldTimer; testID: str
         accessibilityRole="timer"
         accessibilityLabel={`${title}: ${formatDuration(remaining)}`}
       >
-        <AppText textRole="footnote" weight="semibold" tone={holding ? "primary" : "secondary"} className="uppercase">
-          {title}
-        </AppText>
+        <Eyebrow tone={holding ? "volt" : "secondary"}>{title}</Eyebrow>
         <AppText
           testID={`${testID}-remaining`}
+          textRole="display"
           weight="heavy"
-          tone={holding ? "primary" : "default"}
-          style={{ fontSize: 40, lineHeight: 46, fontVariant: ["tabular-nums"] }}
+          tone={holding ? "volt" : "default"}
+          numeric
         >
           {formatDuration(remaining)}
         </AppText>
       </View>
       <Button
         label={holding ? "Stop and record" : "Cancel hold"}
-        tone="secondary"
+        tone={holding ? "onInk" : "secondary"}
         icon="stop.fill"
         fullWidth
         testID={`${testID}-stop`}

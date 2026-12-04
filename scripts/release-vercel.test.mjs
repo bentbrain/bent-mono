@@ -11,9 +11,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   configurationHash,
   fitnessRecordsContract,
+  gitProductionBuildsDisabled,
   protectedJson,
   releaseVercel,
   validateRuntime,
@@ -88,6 +90,7 @@ function fixture(change = () => {}) {
     inventory: [{ uid: deployment.id, created: 10, state: "READY" }],
     posts: [],
     qualifications: 0,
+    clock: 0,
   };
   const quality = { sha, qualityRunId: 12, qualityAttempt: 1, pullRequest: 3 };
   const receipt = {
@@ -109,6 +112,13 @@ function fixture(change = () => {}) {
   const vercel = async (path, method = "GET", body) => {
     if (method === "POST") {
       state.posts.push({ path, body });
+      if (path.includes("/promote/"))
+        state.project.lastAliasRequest = {
+          type: "promote",
+          jobStatus: "succeeded",
+          toDeploymentId: path.split("/").at(-1),
+          requestedAt: state.posts.length,
+        };
       if (state.uncertain) throw new Error("timeout");
       return { accepted: true };
     }
@@ -161,6 +171,10 @@ function fixture(change = () => {}) {
     },
     checkout: async () => {
       if (state.dirty) throw new Error("dirty checkout");
+    },
+    now: () => state.clock,
+    sleep: async (ms) => {
+      state.clock += ms;
     },
   };
 }
@@ -425,7 +439,12 @@ test("empty successful HTTP promotion acknowledgements preserve the accepted jou
               .map((line) => JSON.parse(line));
             assert.deepEqual(
               entries.map((entry) => entry.status),
-              ["intent-recorded-no-retry", "accepted-readback-required"],
+              [
+                "intent-recorded-no-retry",
+                "accepted-readback-required",
+                "auto-assignment-restore-intent",
+                "auto-assignment-restored",
+              ],
             );
             assert.deepEqual(entries[1].result, expected);
             await assert.rejects(
@@ -1109,4 +1128,123 @@ test("first release recovery refuses unrelated or nonterminal inventory before m
       );
     }
   }
+});
+
+test("releases require Git builds of main to be off", async () => {
+  assert.equal(
+    gitProductionBuildsDisabled({ git: { deploymentEnabled: false } }),
+    true,
+  );
+  assert.equal(
+    gitProductionBuildsDisabled({
+      git: { deploymentEnabled: { main: false } },
+    }),
+    true,
+  );
+  for (const config of [
+    null,
+    {},
+    { git: {} },
+    { git: { deploymentEnabled: true } },
+    { git: { deploymentEnabled: null } },
+    { git: { deploymentEnabled: { main: true } } },
+    { git: { deploymentEnabled: { "feature/*": false } } },
+    // Vercel builds a branch when any matching rule enables it.
+    { git: { deploymentEnabled: { main: false, "*": true } } },
+    { git: { deploymentEnabled: { main: false, "ma*": true } } },
+    { git: { deploymentEnabled: [] } },
+  ])
+    assert.equal(
+      gitProductionBuildsDisabled(config),
+      false,
+      JSON.stringify(config),
+    );
+
+  // Every Vercel application in the repository has them off.
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const { applications } = JSON.parse(
+    await readFile(join(root, "deployments.json"), "utf8"),
+  );
+  const vercelApps = applications.filter((entry) =>
+    entry.platform.startsWith("vercel"),
+  );
+  assert.ok(vercelApps.length >= 6);
+  for (const entry of vercelApps) {
+    const vercelConfig = JSON.parse(
+      await readFile(join(root, entry.directory, "vercel.json"), "utf8"),
+    );
+    assert.equal(gitProductionBuildsDisabled(vercelConfig), true, entry.name);
+  }
+
+  // Staging and promotion refuse before any provider read when they are on.
+  for (const action of ["stage", "promote"])
+    await trial(
+      action,
+      () => {},
+      async (f, options) => {
+        const reads = [];
+        await assert.rejects(
+          releaseVercel(options, {
+            ...f,
+            vercel: async (path, ...rest) => {
+              reads.push(path);
+              return f.vercel(path, ...rest);
+            },
+            readAppConfig: async () => ({ git: { deploymentEnabled: true } }),
+          }),
+          /Git deployments of main must be off for stay/,
+        );
+        assert.deepEqual(reads, []);
+        assert.equal(f.state.qualifications, 0);
+      },
+    );
+});
+
+test("the restore after promotion turns assignment off within a minute of slow reads", async () => {
+  for (const readMs of [25_000, 45_000])
+    await trial(
+      "promote",
+      () => {},
+      async (f, options) => {
+        let promotedAt = null;
+        let patchedAt = null;
+        const result = await releaseVercel(options, {
+          ...f,
+          vercel: async (path, method = "GET", body, request = {}) => {
+            if (method === "PATCH") patchedAt = f.state.clock;
+            const reply = await f.vercel(path, method, body);
+            if (method === "POST") promotedAt = f.state.clock;
+            if (
+              promotedAt === null ||
+              patchedAt !== null ||
+              method !== "GET" ||
+              !path.startsWith("/v9/")
+            )
+              return reply;
+            // Each read stays pending and takes readMs, or fails when the
+            // caller's time limit runs out first.
+            const limit = request.timeoutMs ?? 30_000;
+            if (limit < readMs) {
+              f.state.clock += limit;
+              throw new Error("The operation was aborted due to timeout");
+            }
+            f.state.clock += readMs;
+            return {
+              ...reply,
+              lastAliasRequest: {
+                type: "promote",
+                jobStatus: "in-progress",
+                toDeploymentId: "dpl_candidate",
+              },
+            };
+          },
+        });
+        assert.equal(result.status, "accepted-readback-required");
+        assert.notEqual(patchedAt, null);
+        assert.ok(
+          patchedAt - promotedAt <= 60_000,
+          `restored ${patchedAt - promotedAt}ms after promotion`,
+        );
+      },
+    );
 });

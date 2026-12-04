@@ -13,9 +13,9 @@ import {
 } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
-import { Card, Notice, Screen } from "../../ui/Layout";
+import { Card, Notice, Screen, Stack } from "../../ui/Layout";
 import { ListSection } from "../../ui/List";
-import { AppText } from "../../ui/Text";
+import { AppText, Eyebrow } from "../../ui/Text";
 import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
 import { planRoutine, workoutPlanResultId, workoutSessionLink } from "@bent/fitness-contracts/week";
@@ -40,87 +40,89 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
     workoutSessionLink(settings, date, recordedFor, routine.id, sessionId, sync.records, sync.storedContract);
   return (
     <Screen testID="screen-plan">
-      <View className="gap-1 px-1">
-        <AppText textRole="footnote" weight="medium" tone="muted">
+      <View className="gap-1.5">
+        <Eyebrow tone="primary">
           Workout plan · {formatDate(date)}
           {date === today ? " · Today" : date > today ? " · Planned" : ""}
-        </AppText>
-        <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
+        </Eyebrow>
+        <AppText textRole="largeTitle" weight="heavy" accessibilityRole="header">
           {routine.name}
         </AppText>
-        <AppText textRole="footnote" tone="secondary">
+        <AppText textRole="footnote" weight="medium" tone="secondary">
           About {sessionMinutes(routine, intro)} min · {routine.exercises.length} exercises ·{" "}
           {intro ? "Introduction · up to 2 sets each" : "Full session"}
         </AppText>
       </View>
 
-      <Notice>
-        Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
-        {loadNote(routine.exercises, settings.units)}
-      </Notice>
-      {recordedId ? (
-        <Notice
-          tone="success"
-          action={
-            <Button
-              label="View results"
-              tone="secondary"
-              size="compact"
-              onPress={() => {
-                setDate(date);
-                navigation.navigate("ProgressTab", {
-                  screen: "History",
-                  params: historyResultParams(recordedId),
-                  initial: false,
-                });
-              }}
-              testID="plan-view-results"
-            />
-          }
-        >
-          You recorded {routine.name} for {formatDate(date)}.
+      <Stack>
+        <Notice>
+          Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
+          {loadNote(routine.exercises, settings.units)}
         </Notice>
-      ) : null}
-
-      <Card testID="plan-actions">
-        {active ? (
-          <>
-            <AppText textRole="footnote" tone="secondary">
-              You have a workout in progress.
-            </AppText>
-            <Button
-              label="Resume workout"
-              icon="play.fill"
-              onPress={() => navigation.navigate("Workout", { workoutId: active.id })}
-              testID="plan-resume-workout"
-            />
-          </>
-        ) : (
-          <>
-            <Button
-              label={starting ? "Opening workout…" : label}
-              icon="play.fill"
-              busy={starting}
-              onPress={() => start(routine, workoutDate, link(workoutDate))}
-              testID="plan-start-workout"
-            />
-            {date < today ? (
+        {recordedId ? (
+          <Notice
+            tone="success"
+            action={
               <Button
-                label="Do this workout today"
+                label="View results"
                 tone="secondary"
-                disabled={starting}
-                onPress={() => start(routine, today, link(today))}
-                testID="plan-start-today"
+                size="compact"
+                onPress={() => {
+                  setDate(date);
+                  navigation.navigate("ProgressTab", {
+                    screen: "History",
+                    params: historyResultParams(recordedId),
+                    initial: false,
+                  });
+                }}
+                testID="plan-view-results"
               />
-            ) : null}
-            {note ? (
-              <AppText textRole="footnote" tone="muted">
-                {note}
+            }
+          >
+            You recorded {routine.name} for {formatDate(date)}.
+          </Notice>
+        ) : null}
+
+        <Card tone="ink" testID="plan-actions">
+          {active ? (
+            <>
+              <AppText textRole="footnote" tone="inkMuted">
+                You have a workout in progress.
               </AppText>
-            ) : null}
-          </>
-        )}
-      </Card>
+              <Button
+                label="Resume workout"
+                icon="play.fill"
+                onPress={() => navigation.navigate("Workout", { workoutId: active.id })}
+                testID="plan-resume-workout"
+              />
+            </>
+          ) : (
+            <>
+              <Button
+                label={starting ? "Opening workout…" : label}
+                icon="play.fill"
+                busy={starting}
+                onPress={() => start(routine, workoutDate, link(workoutDate))}
+                testID="plan-start-workout"
+              />
+              {date < today ? (
+                <Button
+                  label="Do this workout today"
+                  tone="onInk"
+                  disabled={starting}
+                  onPress={() => start(routine, today, link(today))}
+                  testID="plan-start-today"
+                />
+              ) : null}
+              {note ? (
+                <AppText textRole="footnote" tone="inkMuted">
+                  {note}
+                </AppText>
+              ) : null}
+            </>
+          )}
+        </Card>
+      </Stack>
 
       <ListSection title="Exercises" testID="plan-exercises">
         {routine.exercises.map((prescription, index) => {
@@ -141,7 +143,7 @@ export function PlanScreen({ route }: StaticScreenProps<{ date: string; routineI
                 <ExerciseThumb id={exercise.id} width={88} />
                 <View className="min-w-0 flex-1 gap-1">
                   <AppText textRole="body" weight="semibold" accessibilityRole="header">
-                    <AppText textRole="body" weight="bold" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                    <AppText textRole="body" weight="bold" tone="muted" numeric>
                       {String(index + 1).padStart(2, "0")}
                     </AppText>{" "}
                     {exercise.name}

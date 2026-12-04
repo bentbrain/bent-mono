@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { Image } from "expo-image";
+import { Image } from "../../ui/Image";
 import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
 import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
@@ -7,7 +7,7 @@ import { customExerciseFor, exerciseNameFor, guideExerciseId } from "@bent/fitne
 import { guideImagePath, guides, guideThumbPath } from "@bent/fitness-contracts/guides";
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Symbol } from "../../ui/Symbol";
-import { cn } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 
 const origin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(/\/$/, "");
 
@@ -61,27 +61,40 @@ export function recordingNotes(exercise: Exercise) {
     : `${note} Log the reps you completed with control.`;
 }
 
+/** Thumbnail widths in points, each with its width class. */
+const thumbWidths = { 64: "w-16", 72: "w-18", 88: "w-22", 104: "w-26" } as const;
+
 /** A small illustration of an exercise, or a dumbbell when it has none. */
-export function ExerciseThumb({ id, width = 88, className }: { id: string; width?: number; className?: string }) {
-  const height = Math.round((width * 206) / 512);
+export function ExerciseThumb({
+  id,
+  width = 88,
+  className,
+}: {
+  id: string;
+  width?: keyof typeof thumbWidths;
+  className?: string;
+}) {
   const thumb = guideThumb(id);
   return (
     <View
-      className={cn("items-center justify-center overflow-hidden rounded-[10px] bg-card-alt", className)}
-      style={{ width, height, borderCurve: "continuous" }}
+      className={cn(
+        "aspect-[512/206] items-center justify-center overflow-hidden rounded-[10px] bg-card-alt border-continuous",
+        thumbWidths[width],
+        className,
+      )}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
       {thumb ? (
         <Image
           source={{ uri: thumb }}
-          style={{ width, height }}
+          className="size-full"
           contentFit="cover"
           cachePolicy="memory-disk"
           transition={150}
         />
       ) : (
-        <Symbol name="dumbbell" size={Math.round(height * 0.5)} tintColorClassName="accent-chevron" />
+        <Symbol name="dumbbell" size={Math.round((width * 206) / 1024)} tintColorClassName="accent-chevron" />
       )}
     </View>
   );

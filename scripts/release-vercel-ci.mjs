@@ -12,17 +12,24 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import deployments from "../deployments.json" with { type: "json" };
-import { isAppAffected } from "./release-scope.mjs";
+import {
+  appInputDirectories,
+  fileAffectsApp,
+  isAppAffected,
+} from "./release-scope.mjs";
 import {
   fitnessRecordsContract,
   isProductionGitDeployment,
+  PENDING_ALIAS_STATUSES,
   isTerminalDeployment,
   releaseVercel,
   vercelApi,
 } from "./release-vercel.mjs";
 import {
   githubApi,
+  QualificationError,
   requireReleaseChecks,
+  requireReleaseRange,
   validateReleaseEvent,
 } from "./require-release-checks.mjs";
 
@@ -81,7 +88,6 @@ const DOMAIN_HOST =
 const OAUTH_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const UNLISTED_OAUTH_CLIENT = "release-check-unlisted-client";
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
-const PENDING_ALIAS_STATUSES = new Set(["pending", "in-progress", "queued"]);
 
 export function normalizeHttpsOrigin(value) {
   if (typeof value !== "string" || !value) return null;
@@ -111,6 +117,8 @@ export const ERROR_CODES = new Set([
   "INVALID_CONFIG",
   "INVALID_INPUT",
   "PRIOR_MUTATION_UNRESOLVED",
+  "PRODUCTION_ROLLED_BACK",
+  "REVIEW_CHECK_FAILED",
   "STAY_UNSUPPORTED",
   "STAGE_FAILED",
   "STAGED_BUILD_FAILED",
@@ -1589,6 +1597,185 @@ async function createPrivateWorkDir(tempBase, appName) {
   return workDir;
 }
 
+// An Instant Rollback leaves a rollback as the project's last alias request.
+// Vercel also sets lastRollbackTarget on ordinary promotions, so only the
+// request type tells them apart.
+export function isProductionRolledBack(project) {
+  const request = project?.lastAliasRequest;
+  return Boolean(request) && request.type !== "promote";
+}
+
+// The commit live production was built from, when its deployment's Git
+// source confirms the commit in its metadata.
+async function verifiedProductionSha({ project, deploymentId, vercel }) {
+  const claimedSha = project?.targets?.production?.meta?.githubCommitSha;
+  let deployment = null;
+  try {
+    deployment = await vercel(
+      `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
+    );
+  } catch {
+    deployment = null;
+  }
+  if (
+    !isMatch(SHA, claimedSha) ||
+    !isProductionGitDeployment(deployment, deploymentId, project) ||
+    deployment.gitSource.sha !== claimedSha
+  )
+    fail(
+      "REVIEW_CHECK_FAILED",
+      "The live production commit is unknown, so the pull requests this release adds cannot be checked.",
+    );
+  return claimedSha;
+}
+
+function checkReleaseRangeWith(github, repoRoot) {
+  return async ({ app, previous, sha }) => {
+    const inputDirs = appInputDirectories(app, repoRoot);
+    return requireReleaseRange(
+      {
+        previous,
+        sha,
+        root: repoRoot,
+        affectsApp: (file) => fileAffectsApp(file, { app, inputDirs }),
+      },
+      github,
+    );
+  };
+}
+
+const DOMAIN_PAGE_LIMIT = 20;
+
+// Every production domain of the Vercel project, following pagination.
+// Promotion moves all of them, including ones deployments.json doesn't list.
+async function readProjectProductionDomains(projectId, vercel) {
+  const unreadable = () =>
+    fail(
+      "REVIEW_CHECK_FAILED",
+      "The project's production domains could not be read, so the pull requests this release adds cannot be checked.",
+    );
+  const names = new Set();
+  const cursors = new Set();
+  let until = null;
+  for (let page = 0; page < DOMAIN_PAGE_LIMIT; page++) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (until !== null) query.set("until", String(until));
+    let reply;
+    try {
+      reply = await vercel(`/v9/projects/${projectId}/domains?${query}`);
+    } catch {
+      unreadable();
+    }
+    if (!Array.isArray(reply?.domains)) unreadable();
+    for (const domain of reply.domains) {
+      if (!isMatch(DOMAIN_HOST, domain?.name)) unreadable();
+      if (!domain.gitBranch && !domain.customEnvironmentId)
+        names.add(domain.name);
+    }
+    // Only an explicit null cursor ends the list.
+    const next = reply.pagination?.next;
+    if (next === null) return [...names].sort();
+    if (!Number.isSafeInteger(next) || cursors.has(next)) unreadable();
+    cursors.add(next);
+    until = next;
+  }
+  return unreadable();
+}
+
+// The deployment each production domain of the project serves, or null for a
+// domain Vercel confirms has no alias. Every domain deployments.json lists
+// must be one of them. Any other failed read stops the release.
+async function readServedBindings(app, projectId, vercel) {
+  const configured = Array.isArray(app.domains) ? app.domains : [];
+  if (
+    configured.length === 0 ||
+    !configured.every((d) => isMatch(DOMAIN_HOST, d))
+  )
+    fail(
+      "INVALID_CONFIG",
+      `Invalid production domains configured for ${app.name}.`,
+    );
+  const domains = await readProjectProductionDomains(projectId, vercel);
+  if (!configured.every((domain) => domains.includes(domain)))
+    fail(
+      "REVIEW_CHECK_FAILED",
+      `A production domain listed for ${app.name} in deployments.json is missing from its Vercel project.`,
+    );
+  const bindings = [];
+  for (const domain of domains) {
+    let deploymentId;
+    try {
+      const record = await vercel(`/v4/aliases/${encodeURIComponent(domain)}`);
+      // Only a missing alias (HTTP 404) marks a domain unassigned.
+      deploymentId = record?.deploymentId ?? "";
+    } catch (error) {
+      if (error?.status !== 404)
+        fail(
+          "REVIEW_CHECK_FAILED",
+          "A production domain's deployment could not be read, so the pull requests this release adds cannot be checked.",
+        );
+      deploymentId = null;
+    }
+    if (deploymentId !== null && !isMatch(DEPLOYMENT_ID, deploymentId))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        "A production domain serves a deployment whose commit is unknown, so the pull requests this release adds cannot be checked.",
+      );
+    bindings.push({ domain, deploymentId });
+  }
+  return bindings;
+}
+
+// The commits the release replaces: live production's, plus each commit a
+// production domain still serves from another deployment, since promotion
+// moves every domain to the release. Each must be a verified production Git
+// deployment of the project. With no live production and no served domain,
+// the release is a first release and starts from null.
+async function servedReleaseStarts({
+  bindings,
+  project,
+  liveProductionId,
+  liveProductionSha,
+  vercel,
+}) {
+  const starts = new Set(liveProductionId === null ? [] : [liveProductionSha]);
+  for (const { deploymentId } of bindings) {
+    if (deploymentId === null || deploymentId === liveProductionId) continue;
+    let deployment = null;
+    try {
+      deployment = await vercel(
+        `/v13/deployments/${deploymentId}?withGitRepoInfo=true`,
+      );
+    } catch {
+      deployment = null;
+    }
+    if (!isProductionGitDeployment(deployment, deploymentId, project))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        "A production domain serves a deployment whose commit is unknown, so the pull requests this release adds cannot be checked.",
+      );
+    starts.add(deployment.gitSource.sha);
+  }
+  return starts.size === 0 ? [null] : [...starts];
+}
+
+// Checks the pull requests between each commit the release replaces and the
+// release commit. A first release (start null) checks the release commit's
+// own changes.
+async function checkPullRequestsInRange({ app, starts, sha, checkRange }) {
+  try {
+    for (const previous of starts) await checkRange({ app, previous, sha });
+  } catch (error) {
+    if (error instanceof ReleaseCiError) throw error;
+    fail(
+      "REVIEW_CHECK_FAILED",
+      error instanceof QualificationError
+        ? error.message
+        : "The pull requests this release adds could not be checked.",
+    );
+  }
+}
+
 async function runCheckPhase(
   {
     app,
@@ -1601,6 +1788,7 @@ async function runCheckPhase(
     currentRunAttempt = 1,
     eventName = "",
     reconciledRun = "",
+    supersedeRollback = false,
     repoRoot = root,
   },
   {
@@ -1608,6 +1796,7 @@ async function runCheckPhase(
     github = githubApi,
     checkAffected = (appName, baseSha, headSha) =>
       isAppAffected(appName, baseSha, headSha, { root: repoRoot }),
+    checkRange = checkReleaseRangeWith(github, repoRoot),
     fetchImpl = fetch,
     livePollIntervalMs = 3_000,
     liveTimeoutMs = 60_000,
@@ -1617,6 +1806,15 @@ async function runCheckPhase(
   } = {},
 ) {
   validateReleaseBasics(app, sha);
+  if (
+    supersedeRollback &&
+    eventName !== "workflow_dispatch" &&
+    parsePositiveInt(currentRunId) !== null
+  )
+    fail(
+      "INVALID_INPUT",
+      "Superseding a rollback requires a manual workflow_dispatch run.",
+    );
   const prior = await checkPriorMutationIntent({
     appName: app.name,
     summaryFile,
@@ -1638,8 +1836,6 @@ async function runCheckPhase(
       now,
     });
     liveProductionId = project?.targets?.production?.id ?? null;
-    const liveProductionSha =
-      project?.targets?.production?.meta?.githubCommitSha ?? null;
 
     if (
       liveProductionId !== null &&
@@ -1647,8 +1843,27 @@ async function runCheckPhase(
     ) {
       fail("INVALID_CONFIG", "Malformed live Vercel production deployment ID.");
     }
+    // The skip decision and the release range both start from this commit.
+    const liveProductionSha =
+      liveProductionId === null
+        ? null
+        : await verifiedProductionSha({
+            project,
+            deploymentId: liveProductionId,
+            vercel,
+          });
 
-    if (!force) {
+    // After an Instant Rollback, main still holds the change that was rolled
+    // back, so no run releases this app until a dispatch supersedes the
+    // rollback. That promotion ends the pause.
+    const rolledBack = isProductionRolledBack(project);
+    if (rolledBack && !supersedeRollback)
+      fail(
+        "PRODUCTION_ROLLED_BACK",
+        `Production for ${app.name} was rolled back in Vercel. Releases of ${app.name} stay paused until Deploy Vercel is dispatched for ${app.name} with supersede_rollback.`,
+      );
+
+    if (!force && !rolledBack) {
       const { servedSha, aliasesAligned } = await resolveServedSha({
         app,
         projectId: projectConfig.projectId,
@@ -1704,6 +1919,27 @@ async function runCheckPhase(
       }
     }
 
+    // Every pull request merged since the commits production serves, or the
+    // release commit's own for a first release.
+    const servedBindings = await readServedBindings(
+      app,
+      projectConfig.projectId,
+      vercel,
+    );
+    const rangeStarts = await servedReleaseStarts({
+      bindings: servedBindings,
+      project,
+      liveProductionId,
+      liveProductionSha,
+      vercel,
+    });
+    await checkPullRequestsInRange({
+      app,
+      starts: rangeStarts,
+      sha,
+      checkRange,
+    });
+
     const firstReleaseInventory =
       liveProductionId === null
         ? await inspectFirstReleaseInventory({
@@ -1720,9 +1956,11 @@ async function runCheckPhase(
       app: app.name,
       sha,
       previousProductionId: liveProductionId,
-      previousProductionSha: isMatch(SHA, liveProductionSha)
-        ? liveProductionSha
-        : null,
+      previousProductionSha: liveProductionSha,
+      rangeStarts,
+      servedBindings,
+      // Staging and promotion refuse if production's alias history moves on.
+      aliasRequest: project?.lastAliasRequest ?? null,
       ...(resumableCandidateId
         ? { stagedDeploymentId: resumableCandidateId }
         : {}),
@@ -1837,6 +2075,7 @@ async function runStagePhase(
     const stageReport = await releaseVercel(
       {
         action: "stage",
+        expectedAliasRequest: state.aliasRequest,
         app,
         config,
         sha,
@@ -1996,11 +2235,13 @@ async function runPromotePhase(
     reconciledRun = "",
     tempBase = process.env.RUNNER_TEMP || tmpdir(),
     retryMarker,
+    repoRoot = root,
   },
   {
     vercel = vercelApi,
     github = githubApi,
     qualify = (commit) => requireReleaseChecks(commit, github),
+    checkRange = checkReleaseRangeWith(github, repoRoot),
     checkout,
     fetchImpl = fetch,
     livePollIntervalMs = 3_000,
@@ -2058,6 +2299,31 @@ async function runPromotePhase(
       errorCode,
     });
 
+  // Admission qualifies the release commit twice; each time, the pull
+  // requests since live production are checked first, so main and Quality
+  // stay the last GitHub reads before promotion.
+  const qualifyRelease = async (commit) => {
+    // A domain added or moved since the check would bring commits the range
+    // missed.
+    const bindings = await readServedBindings(
+      app,
+      projectConfig.projectId,
+      vercel,
+    );
+    if (JSON.stringify(bindings) !== JSON.stringify(state.servedBindings))
+      fail(
+        "REVIEW_CHECK_FAILED",
+        `The production domains of ${app.name} changed during the release. Run the release again.`,
+      );
+    await checkPullRequestsInRange({
+      app,
+      starts: state.rangeStarts,
+      sha: commit,
+      checkRange,
+    });
+    return qualify(commit);
+  };
+
   try {
     if (retryMarker) await rm(retryMarker, { force: true });
     await recordSummary("in-progress", true);
@@ -2071,8 +2337,9 @@ async function runPromotePhase(
         receipt: state.receipt,
         journalPath: promoteJournal,
         recordsContract,
+        expectedAliasRequest: state.aliasRequest,
       },
-      { vercel, qualify, checkout },
+      { vercel, qualify: qualifyRelease, checkout, sleep, now },
     );
     phase = "promote-accepted";
     await recordSummary("in-progress", true);
@@ -2127,6 +2394,7 @@ export async function releaseVercelInCi(
     currentRunAttempt = 1,
     eventName = "",
     reconciledRun = "",
+    supersedeRollback = false,
     tempBase = process.env.RUNNER_TEMP || tmpdir(),
     retryMarker,
     repoRoot = root,
@@ -2138,6 +2406,7 @@ export async function releaseVercelInCi(
     sha,
     projectConfig,
     force,
+    supersedeRollback,
     recordsContract,
     summaryFile,
     currentRunId,
@@ -2165,13 +2434,17 @@ export async function releaseVercelInCi(
 }
 
 function parseArgs(argv) {
-  const options = { force: false };
+  const options = { force: false, supersedeRollback: false };
   const usage =
-    "Usage: node scripts/release-vercel-ci.mjs --app <name> [--summary-file <file>] [--reconciled-run <run-attempt>] [--force]";
+    "Usage: node scripts/release-vercel-ci.mjs --app <name> [--summary-file <file>] [--reconciled-run <run-attempt>] [--force] [--supersede-rollback]";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--force") {
       options.force = true;
+      continue;
+    }
+    if (arg === "--supersede-rollback") {
+      options.supersedeRollback = true;
       continue;
     }
     if (
@@ -2188,6 +2461,7 @@ function parseArgs(argv) {
     summaryFile: options["--summary-file"],
     reconciledRun: options["--reconciled-run"],
     force: options.force,
+    supersedeRollback: options.supersedeRollback,
   };
 }
 
@@ -2242,6 +2516,7 @@ async function main() {
       sha,
       projectConfig,
       force: options.force,
+      supersedeRollback: options.supersedeRollback,
       ...(inActions && process.env.RELEASE_WORK_DIR
         ? {
             tempBase: process.env.RELEASE_WORK_DIR,

@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { Field } from "../../../ui/Form";
 import { Notice } from "../../../ui/Layout";
 import { AppText, AppTextInput } from "../../../ui/Text";
-import { cn } from "../../../ui/typography";
+import { cn } from "../../../ui/utils";
 import type { WorkoutInputs } from "./useWorkoutInputs";
 
 /** How typed values save, and warnings about values that need a check. */
@@ -50,7 +50,7 @@ function StorageNotice({ message }: { message: string }) {
   if (!text) return null;
   return (
     <View
-      style={{ opacity: message ? 1 : 0 }}
+      className={message ? "opacity-100" : "opacity-0"}
       accessibilityElementsHidden={!message}
       importantForAccessibility={message ? "auto" : "no-hide-descendants"}
       pointerEvents={message ? "auto" : "none"}

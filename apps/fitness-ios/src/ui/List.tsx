@@ -6,7 +6,8 @@ import { haptic } from "./haptics";
 import { Symbol } from "./Symbol";
 import type { SFSymbol } from "./Symbol";
 import { AppText } from "./Text";
-import { cn, shape } from "./typography";
+import { Eyebrow } from "./Text";
+import { cn } from "./utils";
 
 /**
  * An inset grouped section, as in iOS Settings: a footnote title, rows on
@@ -18,32 +19,25 @@ export function ListSection({
   footer,
   children,
   testID,
+  className,
 }: {
   title?: string;
   trailing?: ReactNode;
   footer?: string;
   children: ReactNode;
   testID?: string;
+  className?: string;
 }) {
   const rows = Children.toArray(children).filter((child) => isValidElement(child));
   return (
-    <View className="gap-2" testID={testID}>
+    <View data-slot="list-section" className={cn("gap-2", className)} testID={testID}>
       {title || trailing ? (
         <View className="min-h-5 flex-row items-end justify-between gap-3 px-4">
-          {title ? (
-            <AppText textRole="footnote" weight="medium" tone="muted" accessibilityRole="header" className="uppercase">
-              {title}
-            </AppText>
-          ) : (
-            <View />
-          )}
+          {title ? <Eyebrow accessibilityRole="header">{title}</Eyebrow> : <View />}
           {trailing}
         </View>
       ) : null}
-      <View
-        className="overflow-hidden bg-grouped-card"
-        style={{ borderRadius: shape.group, borderCurve: "continuous" }}
-      >
+      <View className="overflow-hidden rounded-group border border-border bg-grouped-card border-continuous">
         {rows.map((row, index) => (
           <Fragment key={index}>
             {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
@@ -106,7 +100,7 @@ export function ListRow({
     >
       {icon ? (
         iconTile ? (
-          <View className={cn("size-8 items-center justify-center rounded-[9px]", iconTile)}>
+          <View className={cn("size-8 items-center justify-center rounded-lg border-continuous", iconTile)}>
             <Symbol
               name={icon}
               size={17}
@@ -154,9 +148,15 @@ export function ListRow({
       ) : null}
     </View>
   );
-  if (!onPress) return <View testID={testID}>{content}</View>;
+  if (!onPress)
+    return (
+      <View data-slot="list-row" testID={testID}>
+        {content}
+      </View>
+    );
   return (
     <Pressable
+      data-slot="list-row"
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={[label, detail].filter(Boolean).join(", ")}

@@ -14,21 +14,24 @@ import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button } from "../../ui/Button";
 import { Badge, Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
-import { AppText } from "../../ui/Text";
+import { AppText, Eyebrow } from "../../ui/Text";
 import { historyResultParams } from "../progress/history";
 import { ExerciseThumb, prescriptionText } from "../shared/exercise";
 import { useWeekNavigation } from "./navigation";
-import { ExerciseHelp, stateTone } from "./parts";
+import { ExerciseHelp } from "./parts";
 import { RunTimelineBar } from "./RunTimeline";
 import type { useStartWorkout } from "./useStartWorkout";
 
 function Body({ children }: { children: string }) {
   return (
-    <AppText textRole="footnote" tone="secondary">
+    <AppText textRole="footnote" tone="inkMuted">
       {children}
     </AppText>
   );
 }
+
+/** Badge tones on the ink panel: planned shows volt, done and missed keep their colours. */
+const heroBadge = { done: "done", missed: "missed", planned: "volt", rest: "ink" } as const;
 
 /** The selected day: its session, how to start or record it, and what is next. */
 export function DayPanel({
@@ -67,13 +70,13 @@ export function DayPanel({
   const openRun = (date: string, sessionId?: string) => navigation.navigate("Run", { date, sessionId });
 
   const next = following ? (
-    <AppText textRole="footnote" tone="muted" testID="next-session">
+    <AppText textRole="footnote" tone="inkMuted" testID="next-session">
       Next: {formatDate(following.date)} ·{" "}
       {following.plan.type === "strength" && following.plan.routine ? (
         <AppText
           textRole="footnote"
-          weight="semibold"
-          tone="primary"
+          weight="bold"
+          tone="volt"
           accessibilityRole="link"
           onPress={() => {
             const nextRoutine = following.plan.routine;
@@ -90,8 +93,8 @@ export function DayPanel({
       ) : (
         <AppText
           textRole="footnote"
-          weight="semibold"
-          tone="primary"
+          weight="bold"
+          tone="volt"
           accessibilityRole="link"
           onPress={() => openRun(following.date, followingId)}
         >
@@ -103,26 +106,26 @@ export function DayPanel({
 
   return (
     <>
-      <Card testID="day-panel">
-        <View className="flex-row flex-wrap items-center gap-2">
-          <AppText textRole="footnote" weight="semibold" tone="secondary">
-            {label}
+      <Card tone="ink" className="gap-4 p-5" testID="day-panel">
+        <View className="gap-2">
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Eyebrow tone="volt">{label}</Eyebrow>
+            <Badge label={info.status} tone={heroBadge[info.state]} />
+          </View>
+          <AppText textRole="largeTitle" weight="heavy" tone="ink" accessibilityRole="header">
+            {info.name}
           </AppText>
-          <Badge label={info.status} tone={stateTone[info.state]} />
         </View>
-        <AppText textRole="title" weight="bold" accessibilityRole="header">
-          {info.name}
-        </AppText>
         {done ? null : routine ? (
           <>
-            <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-              <AppText textRole="footnote" tone="muted">
+            <View className="flex-row flex-wrap gap-x-4 gap-y-1">
+              <AppText textRole="footnote" weight="medium" tone="inkMuted">
                 About {sessionMinutes(routine, plan.intro)} min
               </AppText>
-              <AppText textRole="footnote" tone="muted">
+              <AppText textRole="footnote" weight="medium" tone="inkMuted">
                 {routine.exercises.length} exercises
               </AppText>
-              <AppText textRole="footnote" tone="muted">
+              <AppText textRole="footnote" weight="medium" tone="inkMuted">
                 {plan.intro ? "Introduction · up to 2 sets" : "Full sets"}
               </AppText>
             </View>
@@ -139,7 +142,7 @@ export function DayPanel({
               ) : null}
               <Button
                 label="View workout plan"
-                tone={day === today ? "secondary" : "primary"}
+                tone={day === today ? "onInk" : "primary"}
                 icon="list.bullet"
                 onPress={() => navigation.navigate("Plan", { date: day, routineId: routine.id, sessionId: linkedId })}
                 testID="view-plan"
@@ -156,11 +159,11 @@ export function DayPanel({
                 {timeline ? (
                   <View className="gap-2">
                     {stats ? (
-                      <AppText textRole="footnote" tone="muted">
+                      <AppText textRole="footnote" weight="medium" tone="inkMuted">
                         {stats}
                       </AppText>
                     ) : null}
-                    <RunTimelineBar timeline={timeline} size="compact" showFormula />
+                    <RunTimelineBar timeline={timeline} size="compact" showFormula onInk />
                   </View>
                 ) : (
                   <Body>{runCopy.easy}</Body>
@@ -188,14 +191,14 @@ export function DayPanel({
             {day >= today && sync.storedContract >= runningContract ? (
               <Button
                 label={runCopy.schedule}
-                tone="secondary"
+                tone="onInk"
                 onPress={() => navigation.navigate("Run", { date: day, editPlan: true })}
               />
             ) : null}
             {upcoming ? null : (
               <Button
                 label="Edit repeating week"
-                tone="tinted"
+                tone="onInk"
                 icon="calendar"
                 onPress={() => navigation.navigate("Schedule")}
                 testID="edit-repeating-week"
@@ -205,7 +208,7 @@ export function DayPanel({
             {day <= today ? (
               <Button
                 label="Record an unscheduled run"
-                tone="secondary"
+                tone="onInk"
                 icon="figure.run"
                 onPress={() => openRun(day)}
                 testID="record-unscheduled-run"
@@ -218,7 +221,7 @@ export function DayPanel({
             {recorded ? <Body>{recorded}</Body> : null}
             <Button
               label="View results"
-              tone="secondary"
+              tone="onInk"
               icon="list.bullet.clipboard"
               onPress={openHistory}
               testID="view-results"

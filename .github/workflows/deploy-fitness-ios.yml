@@ -10,6 +10,11 @@ on:
         description: The full 40-character main commit to release
         required: true
         type: string
+      previous_release:
+        description: Only when the run cannot find the previous release, the full commit of the newest TestFlight release
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
   actions: read
@@ -20,10 +25,11 @@ concurrency:
   group: fitness-ios-production
   cancel-in-progress: false
 jobs:
-  # The build job holds the Expo token and, while `eas build --local` runs, the
-  # signing credentials the EAS CLI resolves. It never submits. It hands the
-  # archive to the submit job sealed, as a one-day artifact, with the release
-  # record that binds it as a job output.
+  # The build job holds the Expo token in the steps before the build. The EAS CLI
+  # resolves the signing credentials and the build number, then exits with its
+  # token before the local build plugin runs. The job never verifies the archive
+  # for release or submits it: it hands the archive to the submit job sealed, as
+  # a one-day artifact, with the release record that binds it as a job output.
   build:
     if: >-
       github.repository == 'bentbrain/bent-mono' &&
@@ -59,11 +65,20 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.18.0
+      - name: Find the previous release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMED_RELEASE: ${{ inputs.previous_release }}
+        run: >-
+          node scripts/release-scope.mjs --previous-release-from deploy-fitness-ios.yml
+          --deploy-step "Submit the build to TestFlight" --out "$RUNNER_TEMP/previous-release.txt"
+          --named-release "$NAMED_RELEASE"
       - name: Qualify exact main source before installing
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-initial.json"
+        run: node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous "$(cat "$RUNNER_TEMP/previous-release.txt")" > "$RUNNER_TEMP/quality-initial.json"
       - name: Check the release config and install the locked EAS CLI and local build plugin
         timeout-minutes: 10
         run: |
@@ -81,6 +96,15 @@ jobs:
           test "$installed" = "$version"
           node "$checks" check-profile --eas-package "$toolchain/node_modules/eas-cli/package.json" \
             --plugin-package "$toolchain/node_modules/eas-cli-local-build-plugin/package.json"
+      # The archive key comes from the token before any workspace code runs, so the
+      # steps after the build seal the archive without the token.
+      - name: Derive the archive key
+        timeout-minutes: 5
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: >-
+          node apps/fitness-ios/scripts/release-ios.mjs archive-key --sha "$RELEASE_SHA"
+          --out "$RUNNER_TEMP/archive-key"
       # Each EAS CLI step writes the CLI's stdout and stderr to private files, since its messages
       # can carry signed URLs or account details, and shows only a fixed message and exit code.
       - name: Read the production EAS environment
@@ -197,16 +221,13 @@ jobs:
           set -euo pipefail
           node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-build.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-build.json"
-      # The build runs here, on the runner, with the locked local build plugin. The EAS
-      # CLI resolves the signing credentials, the next build number and the production
-      # environment, then starts the plugin through local-build-plugin.sh, which records
-      # the job and runs the plugin without the Expo token in its environment. The EAS
-      # CLI holds the token until the build ends, as the same macOS user. Only the
-      # sealing step below holds the token on this runner after the build; the
-      # verification and submission run in the submit job, on a fresh runner.
-      - name: Build on the runner
-        id: build
-        timeout-minutes: 150
+      # The EAS CLI resolves the signing credentials, the next build number and the
+      # production environment, then starts local-build-plugin.sh, which records the
+      # job, saves it and the CLI's variables without the token to a private handoff
+      # file, and exits. The EAS CLI then exits with its token.
+      - name: Prepare the build with the EAS CLI
+        id: prepare
+        timeout-minutes: 30
         working-directory: apps/fitness-ios
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -226,20 +247,41 @@ jobs:
             echo "eas build failed (exit $status)." >&2
             exit 1
           fi
+      # The locked plugin builds here, in a step without the token, after every process
+      # that held it has exited. It installs the archive's dependencies, prebuilds, runs
+      # CocoaPods and Xcode, and writes the signed .ipa to $RUNNER_TEMP/ipa.
+      - name: Build on the runner
+        id: build
+        timeout-minutes: 150
+        working-directory: apps/fitness-ios
+        env:
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          status=0
+          node "$GITHUB_WORKSPACE/apps/fitness-ios/scripts/release-ios.mjs" run-build-plugin \
+            --handoff "$RUNNER_TEMP/build-handoff.json" \
+            --plugin "$RUNNER_TEMP/eas-toolchain/node_modules/eas-cli-local-build-plugin/bin/run" \
+            >> "$RUNNER_TEMP/eas-build.log" 2>&1 || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "The local build failed (exit $status)." >&2
+            exit 1
+          fi
       - name: Show where the build stopped
-        if: failure() && steps.build.outcome == 'failure'
+        if: failure() && (steps.prepare.outcome == 'failure' || steps.build.outcome == 'failure')
         run: node apps/fitness-ios/scripts/release-ios.mjs build-phase --log "$RUNNER_TEMP/eas-build.log"
       - name: Require the build output to show the Xcode check
         run: node apps/fitness-ios/scripts/release-ios.mjs check-build-log --log "$RUNNER_TEMP/eas-build.log"
       - name: Seal the archive for the submit job
         id: seal
         timeout-minutes: 10
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: >-
           node apps/fitness-ios/scripts/release-ios.mjs seal-archive --archive "$RUNNER_TEMP/ipa/app.ipa"
-          --expected "$RUNNER_TEMP/build-job.json" --quality "$RUNNER_TEMP/quality-build.json" --sha "$RELEASE_SHA"
-          --out "$RUNNER_TEMP/sealed/app.ipa.sealed" --github-output "$GITHUB_OUTPUT"
+          --expected "$RUNNER_TEMP/build-job.json" --quality "$RUNNER_TEMP/quality-build.json"
+          --previous "$RUNNER_TEMP/previous-release.txt" --oauth-file "$RUNNER_TEMP/oauth.json"
+          --key-file "$RUNNER_TEMP/archive-key" --sha "$RELEASE_SHA" --out "$RUNNER_TEMP/sealed/app.ipa.sealed"
+          --github-output "$GITHUB_OUTPUT"
       - name: Hand the sealed archive to the submit job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -253,14 +295,16 @@ jobs:
         if: always()
         run: >-
           rm -rf "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/eas-local" "$RUNNER_TEMP/eas-build.log"
-          "$RUNNER_TEMP/build-job.json" "$RUNNER_TEMP/eas-existing.json" "$RUNNER_TEMP/eas-existing.err"
-          "$RUNNER_TEMP/eas-existing-query.json" "$RUNNER_TEMP/eas-existing-submissions.json"
-          "$RUNNER_TEMP/eas-env-pre.txt" "$RUNNER_TEMP/eas-env-pre.err" "$RUNNER_TEMP/oauth.json"
-          "$RUNNER_TEMP/eas-toolchain" "$RUNNER_TEMP/eas-static"
+          "$RUNNER_TEMP/build-job.json" "$RUNNER_TEMP/build-handoff.json" "$RUNNER_TEMP/archive-key"
+          "$RUNNER_TEMP/eas-existing.json" "$RUNNER_TEMP/eas-existing.err" "$RUNNER_TEMP/eas-existing-query.json"
+          "$RUNNER_TEMP/eas-existing-submissions.json" "$RUNNER_TEMP/eas-env-pre.txt" "$RUNNER_TEMP/eas-env-pre.err"
+          "$RUNNER_TEMP/oauth.json" "$RUNNER_TEMP/eas-toolchain" "$RUNNER_TEMP/eas-static"
+          "$RUNNER_TEMP/previous-release.txt"
 
   # The submit job starts on a fresh runner that never ran the build or its
   # dependencies. It installs the locked EAS CLI again, opens and verifies the
-  # archive, and submits it. It holds the Expo token but no signing credentials.
+  # archive, repeats the release checks and submits it. It holds the Expo token
+  # but no signing credentials.
   submit:
     needs: build
     if: >-
@@ -277,6 +321,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.RELEASE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -307,15 +352,6 @@ jobs:
         with:
           name: fitness-ios-sealed-archive
           path: ${{ runner.temp }}/sealed
-      - name: Open the sealed archive
-        timeout-minutes: 10
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          BUILT_RELEASE: ${{ needs.build.outputs.release }}
-        run: >-
-          node apps/fitness-ios/scripts/release-ios.mjs open-archive --sealed "$RUNNER_TEMP/sealed/app.ipa.sealed"
-          --sha "$RELEASE_SHA" --archive-out "$RUNNER_TEMP/ipa/app.ipa" --expected-out "$RUNNER_TEMP/build-job.json"
-          --quality-out "$RUNNER_TEMP/quality-initial.json"
       - name: Read the production EAS environment
         timeout-minutes: 5
         working-directory: ${{ runner.temp }}/eas-static
@@ -339,6 +375,18 @@ jobs:
         run: >-
           node apps/fitness-ios/scripts/release-ios.mjs oauth-env --env-file "$RUNNER_TEMP/eas-env-submit.txt"
           --out "$RUNNER_TEMP/oauth.json"
+      # The archive opens only with this run's token, the build job's release record and the
+      # OAuth issuer and client the build was admitted with, which production must still name.
+      - name: Open the sealed archive
+        timeout-minutes: 10
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          BUILT_RELEASE: ${{ needs.build.outputs.release }}
+        run: >-
+          node apps/fitness-ios/scripts/release-ios.mjs open-archive --sealed "$RUNNER_TEMP/sealed/app.ipa.sealed"
+          --sha "$RELEASE_SHA" --oauth-file "$RUNNER_TEMP/oauth.json" --archive-out "$RUNNER_TEMP/ipa/app.ipa"
+          --expected-out "$RUNNER_TEMP/build-job.json" --quality-out "$RUNNER_TEMP/quality-initial.json"
+          --previous-out "$RUNNER_TEMP/previous-release.txt"
       - name: Verify the build and its signed archive
         timeout-minutes: 30
         run: >-
@@ -355,6 +403,56 @@ jobs:
           RELEASE_OAUTH_CLIENT_ID="$(node "$checks" oauth-value --oauth-file "$oauth" --name clientId)"
           export RELEASE_OAUTH_ISSUER RELEASE_OAUTH_CLIENT_ID
           node "$checks" admit --check-privacy
+      - name: List EAS builds of the commit again
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/eas-static
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_NO_VCS: "1"
+          EAS_PROJECT_ROOT: ${{ runner.temp }}/eas-static
+          EXPO_NO_DOTENV: "1"
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          status=0
+          node "$RUNNER_TEMP/eas-toolchain/node_modules/eas-cli/bin/run" build:list --platform ios \
+            --git-commit-hash "$RELEASE_SHA" --build-profile production --limit 50 --json --non-interactive \
+            > "$RUNNER_TEMP/eas-existing.json" 2> "$RUNNER_TEMP/eas-existing.err" || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "eas build:list failed (exit $status)." >&2
+            exit 1
+          fi
+      - name: Prepare the submission lookup for the commit's builds again
+        run: >-
+          node apps/fitness-ios/scripts/release-ios.mjs submissions-query --build-list "$RUNNER_TEMP/eas-existing.json"
+          --sha "$RELEASE_SHA" --out "$RUNNER_TEMP/eas-existing-query.json"
+      - name: List submissions of the commit's builds again
+        timeout-minutes: 5
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ ! -s "$RUNNER_TEMP/eas-existing-query.json" ]]; then
+            echo "EAS lists no earlier build of the commit."
+            exit 0
+          fi
+          # The token goes to curl on stdin as a header line, never on the command line or as curl config;
+          # -q keeps curl from reading any .curlrc.
+          status=0
+          printf 'Authorization: Bearer %s\n' "$EXPO_TOKEN" | curl -q --fail --silent --proto '=https' \
+            --max-time 60 --header @- --header 'Content-Type: application/json' \
+            --data "@$RUNNER_TEMP/eas-existing-query.json" https://api.expo.dev/graphql \
+            > "$RUNNER_TEMP/eas-existing-submissions.json" 2>/dev/null || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "EAS could not list the builds' submissions (curl exit $status)." >&2
+            exit 1
+          fi
+      - name: Require again that no build of the commit was submitted
+        run: >-
+          node apps/fitness-ios/scripts/release-ios.mjs check-no-submissions --build-list "$RUNNER_TEMP/eas-existing.json"
+          --sha "$RELEASE_SHA" --file "$RUNNER_TEMP/eas-existing-submissions.json"
       - name: Require again that no earlier release run submitted the commit
         timeout-minutes: 5
         env:
@@ -372,7 +470,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/quality-submit.json"
+          node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" --previous "$(cat "$RUNNER_TEMP/previous-release.txt")" > "$RUNNER_TEMP/quality-submit.json"
           node apps/fitness-ios/scripts/release-ios.mjs same-quality --initial "$RUNNER_TEMP/quality-initial.json" --current "$RUNNER_TEMP/quality-submit.json"
       - name: Submit the build to TestFlight
         timeout-minutes: 60
@@ -427,6 +525,8 @@ jobs:
         if: always()
         run: >-
           rm -rf "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/build-job.json"
-          "$RUNNER_TEMP/eas-env-submit.txt" "$RUNNER_TEMP/eas-env-submit.err" "$RUNNER_TEMP/eas-submit.out"
-          "$RUNNER_TEMP/eas-submit.err" "$RUNNER_TEMP/eas-submission-query.json" "$RUNNER_TEMP/eas-submitted.json"
-          "$RUNNER_TEMP/oauth.json" "$RUNNER_TEMP/eas-toolchain" "$RUNNER_TEMP/eas-static"
+          "$RUNNER_TEMP/eas-env-submit.txt" "$RUNNER_TEMP/eas-env-submit.err" "$RUNNER_TEMP/eas-existing.json"
+          "$RUNNER_TEMP/eas-existing.err" "$RUNNER_TEMP/eas-existing-query.json"
+          "$RUNNER_TEMP/eas-existing-submissions.json" "$RUNNER_TEMP/eas-submit.out" "$RUNNER_TEMP/eas-submit.err"
+          "$RUNNER_TEMP/eas-submission-query.json" "$RUNNER_TEMP/eas-submitted.json" "$RUNNER_TEMP/oauth.json"
+          "$RUNNER_TEMP/eas-toolchain" "$RUNNER_TEMP/eas-static" "$RUNNER_TEMP/previous-release.txt"

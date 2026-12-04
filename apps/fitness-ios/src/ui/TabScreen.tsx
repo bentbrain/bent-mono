@@ -1,4 +1,4 @@
-import { Capsule, Host } from "@expo/ui/swift-ui";
+import { Capsule } from "@expo/ui/swift-ui";
 import { foregroundStyle, glassEffect } from "@expo/ui/swift-ui/modifiers";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useNavigation } from "@react-navigation/native";
@@ -7,7 +7,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, Ref } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { SafeAreaListener } from "react-native-safe-area-context";
 import { liquidGlass } from "./glass";
@@ -16,7 +16,8 @@ import { Ket } from "./Ket";
 import { Screen } from "./Layout";
 import type { ScrollHandle } from "./Layout";
 import { AppText } from "./Text";
-import { cn } from "./typography";
+import { StyledHost } from "./host";
+import { cn } from "./utils";
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === "function") return ref(value);
@@ -57,14 +58,14 @@ function PageTitle({
         )}
       >
         {liquidGlass ? (
-          <Host style={StyleSheet.absoluteFill} pointerEvents="none" ignoreSafeArea="all">
+          <StyledHost className="absolute inset-0" pointerEvents="none" ignoreSafeArea="all">
             <Capsule
               modifiers={[
                 foregroundStyle("transparent"),
                 glassEffect({ glass: { variant: "regular" }, shape: "capsule" }),
               ]}
             />
-          </Host>
+          </StyledHost>
         ) : null}
         <Ket expression={expression} motion={motion} continuous size={24} />
         <Pressable
@@ -95,8 +96,8 @@ function PageTitle({
     >
       <Ket expression={expression} motion={motion} continuous size={compact ? 24 : 48} />
       <AppText
-        textRole={compact ? "headline" : "display"}
-        weight="bold"
+        textRole={compact ? "headline" : "largeTitle"}
+        weight={compact ? "bold" : "heavy"}
         accessibilityRole="header"
         className="shrink"
         numberOfLines={compact ? 1 : undefined}

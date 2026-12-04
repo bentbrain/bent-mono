@@ -8,10 +8,9 @@ import { useAccount } from "../../../account/AccountProvider";
 import type { Sync } from "../../../account/AccountProvider";
 import { drafts } from "../../../data/storage";
 import { Button } from "../../../ui/Button";
-import { Notice, Screen, SectionTitle } from "../../../ui/Layout";
-import { AppText } from "../../../ui/Text";
+import { Card, Notice, Screen } from "../../../ui/Layout";
+import { AppText, Eyebrow } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
-import { shape } from "../../../ui/typography";
 import { bannerGivesCue, noteRestReplaced } from "./activity";
 import { ExerciseList } from "./ExerciseList";
 import { useHoldTimer } from "./HoldTimer";
@@ -183,11 +182,9 @@ export function WorkoutEditor({
 
   return (
     <Screen testID="screen-workout" stickyHeaderIndices={[1]}>
-      <View className="-mb-3 gap-1.5">
-        <AppText textRole="footnote" weight="semibold" tone="muted" className="uppercase">
-          In progress · {formatDate(workout.date)}
-        </AppText>
-        <AppText textRole="largeTitle" weight="bold" accessibilityRole="header">
+      <View className="-mb-5 gap-1.5">
+        <Eyebrow tone="primary">In progress · {formatDate(workout.date)}</Eyebrow>
+        <AppText textRole="largeTitle" weight="heavy" accessibilityRole="header">
           {workout.name}
         </AppText>
       </View>
@@ -201,7 +198,7 @@ export function WorkoutEditor({
         />
       </View>
 
-      <View className="gap-6">
+      <View className="gap-8">
         <RestControls workout={workout} restOverride={restOverride} onRest={setRest} onRestLength={setRestLength} />
         <Notice tone="info">
           Warm up for 5 minutes, then do light practice sets. Keep 2–3 reps in reserve.{" "}
@@ -243,8 +240,10 @@ export function WorkoutEditor({
           </AppText>
         </View>
 
-        <View className="gap-3 bg-card p-4" style={{ borderRadius: shape.card, borderCurve: "continuous" }}>
-          <SectionTitle>Discard this workout</SectionTitle>
+        <Card>
+          <AppText textRole="headline" weight="bold" accessibilityRole="header">
+            Discard this workout
+          </AppText>
           <AppText textRole="footnote" tone="muted">
             This removes the draft. Completed history stays available.
           </AppText>
@@ -256,7 +255,7 @@ export function WorkoutEditor({
             testID="discard-workout"
             onPress={discard}
           />
-        </View>
+        </Card>
       </View>
     </Screen>
   );

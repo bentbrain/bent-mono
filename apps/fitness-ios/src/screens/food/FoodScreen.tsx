@@ -11,7 +11,7 @@ import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { SelectableChart, useSelectionColors } from "../../ui/charts";
 import { haptic } from "../../ui/haptics";
-import { cn } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import { DateBar } from "../shared/DateBar";
 import {
   dayLabels,
@@ -171,7 +171,7 @@ export function FoodScreen(): JSX.Element {
                   <View className="flex-row gap-2">
                     <IconButton
                       icon="pencil"
-                      size={34}
+                      size="md"
                       label={`Edit ${meal.data.name}`}
                       onPress={() => navigation.navigate("FoodMeal", { date, mealId: meal.id })}
                       testID={`meal-edit-${index}`}
@@ -179,7 +179,7 @@ export function FoodScreen(): JSX.Element {
                     <IconButton
                       icon="trash"
                       tone="danger"
-                      size={34}
+                      size="md"
                       label={`Remove ${meal.data.name}`}
                       onPress={() => remove(meal)}
                       testID={`meal-remove-${index}`}

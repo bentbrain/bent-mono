@@ -3,7 +3,7 @@
 // app on its runner with `eas build --local`, and its submit job verifies the
 // archive and submits it from a fresh runner. Both run the EAS CLI with the Expo
 // token in the steps that need it; these subcommands check what those steps read
-// and write, in files under $RUNNER_TEMP. Only seal-archive and open-archive read
+// and write, in files under $RUNNER_TEMP. Only archive-key and open-archive read
 // the token, to derive the key that protects the archive between the jobs.
 //
 //   check-config [--out <path>] [--static-dir <dir>]
@@ -15,13 +15,16 @@
 //   submissions-query --build-list <eas build:list JSON> --sha <sha> --out <path>
 //   check-no-submissions --build-list <path> --sha <sha> --file <EAS GraphQL reply>
 //   check-no-earlier-submit --sha <sha>   (reads GH_TOKEN, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT)
-//   record-build-job --sha <sha> --out <path>   (reads EAS_LOCAL_BUILD_PLUGIN_INPUT, from local-build-plugin.sh)
+//   archive-key --sha <sha> --out <path>   (reads EXPO_TOKEN and GITHUB_RUN_ID)
+//   record-build-job --sha <sha> --out <path> --handoff <path>   (from local-build-plugin.sh)
+//   run-build-plugin --handoff <path> --plugin <eas-cli-local-build-plugin bin/run>
 //   build-phase --log <eas build log>
 //   check-build-log --log <eas build log>
-//   seal-archive --archive <ipa> --expected <record-build-job output> --quality <qualification> --sha <sha>
-//                --out <sealed file> --github-output <path>   (reads EXPO_TOKEN and GITHUB_RUN_ID)
-//   open-archive --sealed <sealed file> --sha <sha> --archive-out <ipa> --expected-out <path>
-//                --quality-out <path>   (reads BUILT_RELEASE, EXPO_TOKEN and GITHUB_RUN_ID)
+//   seal-archive --archive <ipa> --expected <record-build-job output> --quality <qualification>
+//                --previous <previous release file> --oauth-file <path> --key-file <archive-key output>
+//                --sha <sha> --out <sealed file> --github-output <path>
+//   open-archive --sealed <sealed file> --sha <sha> --oauth-file <path> --archive-out <ipa> --expected-out <path>
+//                --quality-out <path> --previous-out <path>   (reads BUILT_RELEASE, EXPO_TOKEN and GITHUB_RUN_ID)
 //   verify-archive --archive <ipa> --expected <build job record> --oauth-file <path> --work-dir <dir> --out <path>
 //   submission-query --submit-output <eas submit output> --out <path>
 //   submission-status --query <submission-query output> --file <EAS GraphQL reply>
@@ -30,10 +33,10 @@
 // Nothing here prints the build output or a provider's reply: build-phase
 // prints only a known EAS build phase name or a fixed message, and the other
 // checks print only values they have validated.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -1117,13 +1120,14 @@ const isSha256 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(v
 
 /**
  * What the build job hands the submit job, as a job output: the commit, the
- * archive's SHA-256, the version and build number its build job named, and
- * the Quality run the build qualified against. Each value is checked, and
- * the keys are always in this order, since the sealed archive is bound to
- * this exact text.
+ * archive's SHA-256, the version and build number its build job named, the
+ * Quality run the build qualified against and the previous TestFlight
+ * release that qualification checked the pull requests since. Each value is
+ * checked, and the keys are always in this order, since the sealed archive is
+ * bound to this exact text.
  */
 export function builtRelease(value) {
-  const keys = ["sha", "archiveSha256", "version", "buildNumber", "qualityRunId", "qualityAttempt"];
+  const keys = ["sha", "archiveSha256", "version", "buildNumber", "qualityRunId", "qualityAttempt", "previousRelease"];
   if (
     value === null ||
     typeof value !== "object" ||
@@ -1133,7 +1137,8 @@ export function builtRelease(value) {
     !isBundleVersion(value.version) ||
     !isBundleVersion(value.buildNumber) ||
     !isId(value.qualityRunId) ||
-    !isId(value.qualityAttempt)
+    !isId(value.qualityAttempt) ||
+    !SHA.test(value.previousRelease ?? "")
   )
     fail("The build job's release record holds a value that is not a commit, hash, app version or Quality run.");
   return Object.fromEntries(keys.map((key) => [key, value[key]]));
@@ -1149,45 +1154,111 @@ export function runIdFrom(environment = process.env) {
 /**
  * The key that seals the archive between the build and submit jobs, derived
  * with HKDF-SHA256 from the Expo token both jobs receive, this run and the
- * commit. The artifact is readable by anyone who can read the repository's
+ * commit. The build job derives it before the build and seals without the
+ * token; the key opens only this run's archive and gives no way back to the
+ * token. The artifact is readable by anyone who can read the repository's
  * Actions artifacts, so it holds only ciphertext.
  */
 export function archiveKey(token, runId, sha) {
-  if (typeof token !== "string" || token.length < 16) fail("Pass EXPO_TOKEN to seal or open the archive.");
+  if (typeof token !== "string" || token.length < 16) fail("Pass EXPO_TOKEN to derive the archive key.");
   return Buffer.from(hkdfSync("sha256", token, `fitness-ios-archive:${runId}`, `bent-fitness-ios:${sha}`, 32));
 }
 
 const ivLength = 12;
 const tagLength = 16;
+const keyLength = 32;
 
-/** The archive sealed with AES-256-GCM: IV, tag, then ciphertext, bound to the release record's text. */
-export function sealArchive(archive, release, key) {
+/**
+ * The text the seal authenticates: the release record and the OAuth issuer
+ * and client the build was admitted with. The pair stays out of the public
+ * record; the submit job supplies the pair production names when it opens
+ * the archive, so the archive opens only while production still names the
+ * admitted pair.
+ */
+function sealedContext(release, oauth) {
+  const { issuer, clientId } = oauthFromFile(oauth);
+  return Buffer.from(`${JSON.stringify(builtRelease(release))}\n${JSON.stringify({ issuer, clientId })}`);
+}
+
+/** The archive sealed with AES-256-GCM: IV, tag, then ciphertext, bound to the record and the admitted OAuth pair. */
+export function sealArchive(archive, release, oauth, key) {
   const iv = randomBytes(ivLength);
   const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: tagLength });
-  cipher.setAAD(Buffer.from(JSON.stringify(builtRelease(release))));
+  cipher.setAAD(sealedContext(release, oauth));
   const body = Buffer.concat([cipher.update(archive), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]);
 }
 
 /**
- * The archive from its sealed file. It must open with this run's key and the
- * release record the build job sealed it with, and match the record's hash.
+ * The archive from its sealed file. It must open with this run's key, the
+ * release record the build job sealed it with and the OAuth pair the build
+ * was admitted with, and match the record's hash.
  */
-export function openSealedArchive(sealed, release, key) {
+export function openSealedArchive(sealed, release, oauth, key) {
   const record = builtRelease(release);
+  const context = sealedContext(record, oauth);
   if (!Buffer.isBuffer(sealed) || sealed.length <= ivLength + tagLength)
     fail("The sealed archive is not one the build job sealed.");
   let archive;
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, ivLength), { authTagLength: tagLength });
     decipher.setAuthTag(sealed.subarray(ivLength, ivLength + tagLength));
-    decipher.setAAD(Buffer.from(JSON.stringify(record)));
+    decipher.setAAD(context);
     archive = Buffer.concat([decipher.update(sealed.subarray(ivLength + tagLength)), decipher.final()]);
   } catch {
-    return fail("The sealed archive did not open with this run's key and the build job's release record.");
+    return fail(
+      "The sealed archive did not open with this run's key, the build job's release record and the OAuth issuer and client production names now.",
+    );
   }
   if (sha256(archive) !== record.archiveSha256) fail("The archive's SHA-256 is not the one the build job recorded.");
   return archive;
+}
+
+/** The archive key read back from its private file. */
+async function readArchiveKey(path) {
+  const key = await readFile(path);
+  if (key.length !== keyLength) fail("The archive key file does not hold a key.");
+  return key;
+}
+
+/** The previous release commit release-scope.mjs wrote: one full SHA on one line. */
+async function readPreviousRelease(path) {
+  const text = await readFile(path, "utf8");
+  if (!/^[a-f0-9]{40}\n?$/.test(text)) fail("The previous release file does not hold a full commit SHA.");
+  return text.trim();
+}
+
+/**
+ * The variables the EAS CLI gives the local build plugin, saved by
+ * local-build-plugin.sh so the plugin can run in a later step, after the EAS
+ * CLI and its token have exited. The Expo token is never saved.
+ */
+export function buildHandoff(environment) {
+  const env = Object.fromEntries(
+    Object.entries(environment ?? {}).filter(([name, value]) => name !== "EXPO_TOKEN" && typeof value === "string"),
+  );
+  if (!env.EAS_LOCAL_BUILD_PLUGIN_INPUT) fail("The EAS CLI passed the local build plugin no job.");
+  return { env };
+}
+
+/** The variables the EAS CLI sets for the plugin itself; the saved values replace the step's own. */
+const pluginVariables = /^(EAS_LOCAL_BUILD_[A-Z_]+|__API_SERVER_URL)$/;
+
+/**
+ * The plugin's environment in the build step: the step's own variables, the
+ * plugin's variables from the handoff, and every other saved variable the
+ * step doesn't set, such as the production EAS environment the EAS CLI read.
+ * The Expo token is never included.
+ */
+export function pluginEnvironment(handoff, current) {
+  const saved = handoff?.env;
+  if (saved === null || typeof saved !== "object" || typeof saved.EAS_LOCAL_BUILD_PLUGIN_INPUT !== "string")
+    fail("The local build handoff holds no build job.");
+  const env = { ...current };
+  for (const [name, value] of Object.entries(saved))
+    if (typeof value === "string" && (pluginVariables.test(name) || !(name in env))) env[name] = value;
+  delete env.EXPO_TOKEN;
+  return env;
 }
 
 /** The step summary: status, commit, version and build number. */
@@ -1385,9 +1456,37 @@ const commands = {
     checkXcodeLog(await readFile(required(found, "--log"), "utf8"));
     console.log(`The build output shows the Xcode ${XCODE} check.`);
   },
+  async "archive-key"(argv) {
+    const found = options(argv, { values: ["--sha", "--out"] });
+    const key = archiveKey(process.env.EXPO_TOKEN, runIdFrom(), requireSha(found["--sha"]));
+    await writeFile(required(found, "--out"), key, { mode: 0o600, flag: "wx" });
+    console.log("Derived this run's archive key.");
+  },
+  async "run-build-plugin"(argv) {
+    const found = options(argv, { values: ["--handoff", "--plugin"] });
+    const path = required(found, "--handoff");
+    const handoff = await readResponse(path, "The local build handoff");
+    // The handoff holds the signing credentials; the plugin keeps them only in its environment.
+    await rm(path, { force: true });
+    const result = spawnSync(process.execPath, [resolve(required(found, "--plugin"))], {
+      env: pluginEnvironment(handoff, process.env),
+      stdio: "inherit",
+    });
+    if (result.status !== 0) fail(`The local build plugin failed (exit ${result.status ?? "signal"}).`);
+  },
   async "seal-archive"(argv) {
     const found = options(argv, {
-      values: ["--archive", "--expected", "--quality", "--sha", "--out", "--github-output"],
+      values: [
+        "--archive",
+        "--expected",
+        "--quality",
+        "--previous",
+        "--oauth-file",
+        "--key-file",
+        "--sha",
+        "--out",
+        "--github-output",
+      ],
     });
     const sha = requireSha(found["--sha"]);
     const expected = buildJobRecordFromFile(await readResponse(required(found, "--expected"), "The build job record"));
@@ -1402,13 +1501,17 @@ const commands = {
       buildNumber: expected.buildNumber,
       qualityRunId: quality.qualityRunId,
       qualityAttempt: quality.qualityAttempt,
+      previousRelease: await readPreviousRelease(required(found, "--previous")),
     });
+    const sealed = sealArchive(
+      archive,
+      release,
+      await readOAuthFile(found),
+      await readArchiveKey(required(found, "--key-file")),
+    );
     const out = required(found, "--out");
     await mkdir(dirname(out), { recursive: true, mode: 0o700 });
-    await writeFile(out, sealArchive(archive, release, archiveKey(process.env.EXPO_TOKEN, runIdFrom(), sha)), {
-      mode: 0o600,
-      flag: "wx",
-    });
+    await writeFile(out, sealed, { mode: 0o600, flag: "wx" });
     await appendFile(required(found, "--github-output"), `release=${JSON.stringify(release)}\n`);
     console.log(
       `Sealed ${release.version} (${release.buildNumber}) for the submit job, SHA-256 ${release.archiveSha256}.`,
@@ -1416,7 +1519,15 @@ const commands = {
   },
   async "open-archive"(argv) {
     const found = options(argv, {
-      values: ["--sealed", "--sha", "--archive-out", "--expected-out", "--quality-out"],
+      values: [
+        "--sealed",
+        "--sha",
+        "--oauth-file",
+        "--archive-out",
+        "--expected-out",
+        "--quality-out",
+        "--previous-out",
+      ],
     });
     const sha = requireSha(found["--sha"]);
     let recorded;
@@ -1430,6 +1541,7 @@ const commands = {
     const archive = openSealedArchive(
       await readFile(required(found, "--sealed")),
       release,
+      await readOAuthFile(found),
       archiveKey(process.env.EXPO_TOKEN, runIdFrom(), sha),
     );
     const out = required(found, "--archive-out");
@@ -1445,12 +1557,15 @@ const commands = {
       qualityRunId: release.qualityRunId,
       qualityAttempt: release.qualityAttempt,
     });
+    await writeFile(required(found, "--previous-out"), `${release.previousRelease}\n`, { mode: 0o600 });
     console.log(`Opened ${release.version} (${release.buildNumber}), SHA-256 ${release.archiveSha256}.`);
   },
   async "record-build-job"(argv) {
-    const found = options(argv, { values: ["--sha", "--out"] });
+    const found = options(argv, { values: ["--sha", "--out", "--handoff"] });
     const record = buildJobRecord(decodeBuildJob(process.env.EAS_LOCAL_BUILD_PLUGIN_INPUT), requireSha(found["--sha"]));
+    const handoff = buildHandoff(process.env);
     await writeFile(required(found, "--out"), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(required(found, "--handoff"), `${JSON.stringify(handoff)}\n`, { mode: 0o600, flag: "wx" });
     console.log(`The local build job builds ${record.version} (${record.buildNumber}) of the qualified commit.`);
   },
   async "verify-archive"(argv) {

@@ -8,7 +8,7 @@ import { Badge } from "../../../ui/Layout";
 import { Symbol } from "../../../ui/Symbol";
 import { AppText, AppTextInput } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
-import { cn, shape } from "../../../ui/typography";
+import { cn } from "../../../ui/utils";
 import { ExerciseThumb, helpTitle, prescriptionText } from "../../shared/exercise";
 import { HoldCountdown } from "./HoldTimer";
 import type { HoldTimer } from "./HoldTimer";
@@ -170,22 +170,24 @@ function ExerciseCard({
   return (
     <View
       testID={`exercise-${ei}`}
-      className="overflow-hidden bg-card"
-      style={{ borderRadius: shape.card, borderCurve: "continuous" }}
+      className={cn(
+        "overflow-hidden rounded-card border bg-card border-continuous",
+        current ? "border-primary" : "border-border",
+      )}
     >
-      {current ? <View className="h-1 bg-primary" /> : null}
+      {current ? <View className="h-1.5 bg-volt" /> : null}
       <View className="gap-3 p-4">
         <View className="flex-row items-start gap-3">
           <ExerciseThumb id={p.id} width={72} />
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row flex-wrap items-center gap-2">
               <AppText textRole="headline" weight="bold" accessibilityRole="header" className="shrink">
-                <AppText textRole="headline" weight="bold" tone="muted" style={{ fontVariant: ["tabular-nums"] }}>
+                <AppText textRole="headline" weight="bold" tone="muted" numeric>
                   {String(ei + 1).padStart(2, "0")}{" "}
                 </AppText>
                 {p.name}
               </AppText>
-              {current ? <Badge label="Current" tone="primary" /> : null}
+              {current ? <Badge label="Current" tone="volt" /> : null}
             </View>
             <AppText textRole="footnote" tone="secondary">
               {prescriptionText(p)}
@@ -194,7 +196,7 @@ function ExerciseCard({
           <IconButton
             icon="questionmark"
             label={`How to do ${helpTitle(p.id, settings, p)}`}
-            size={36}
+            size="md"
             testID={`exercise-${ei}-guide`}
             onPress={() => navigation.navigate("ExerciseGuide", { id: p.id, prescription: p })}
           />
@@ -208,10 +210,7 @@ function ExerciseCard({
           </AppText>
         ) : null}
         {advice ? (
-          <View
-            className="flex-row gap-2 bg-primary-soft px-3 py-2"
-            style={{ borderRadius: shape.control, borderCurve: "continuous" }}
-          >
+          <View className="flex-row gap-2 rounded-control border border-primary-line bg-primary-soft px-3 py-2 border-continuous">
             <Symbol name="lightbulb" size={15} tintColorClassName="accent-primary" />
             <AppText textRole="footnote" tone="primary" className="flex-1">
               {advice.text}
@@ -284,11 +283,13 @@ function SetRow({
   return (
     <View
       testID={testBase}
-      className={cn("gap-3 p-3", set.done ? "bg-done-soft" : "bg-card-alt")}
-      style={{ borderRadius: shape.control, borderCurve: "continuous" }}
+      className={cn(
+        "gap-3 rounded-control border p-3 border-continuous",
+        set.done ? "border-done-border bg-done-soft" : "border-transparent bg-card-alt",
+      )}
     >
-      <View className="flex-row items-center justify-between">
-        <AppText textRole="footnote" weight="semibold" tone={set.done ? "done" : set.skipped ? "muted" : "secondary"}>
+      <View className="flex-row items-center gap-2">
+        <AppText textRole="footnote" weight="bold" tone={set.done ? "done" : set.skipped ? "muted" : "default"}>
           Set {si + 1}
         </AppText>
         {set.done ? (
@@ -296,6 +297,31 @@ function SetRow({
         ) : set.skipped ? (
           <Badge label="Skipped" icon="forward.end" />
         ) : null}
+        <View className="flex-1" />
+        <Pressable
+          testID={`${testBase}-controlled`}
+          accessibilityRole="checkbox"
+          accessibilityLabel={`${name} controlled`}
+          accessibilityState={{ checked: set.controlled }}
+          onPress={() => {
+            haptic("selection");
+            act({ controlled: !set.controlled });
+          }}
+          hitSlop={4}
+          className={cn(
+            "min-h-9 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-70",
+            set.controlled ? "bg-primary-soft" : "bg-card",
+          )}
+        >
+          <Symbol
+            name={set.controlled ? "checkmark.square.fill" : "square"}
+            size={18}
+            tintColorClassName={set.controlled ? "accent-primary" : "accent-icon"}
+          />
+          <AppText textRole="footnote" weight="medium" tone={set.controlled ? "primary" : "secondary"}>
+            Controlled
+          </AppText>
+        </Pressable>
       </View>
       <View className={cn("flex-row gap-2", set.skipped && "opacity-60")}>
         {fields.map((input) => {
@@ -321,11 +347,11 @@ function SetRow({
                 inputMode={input.integer ? "numeric" : "decimal"}
                 selectTextOnFocus
                 maxLength={12}
+                numeric
                 className={cn(
                   "min-h-12 px-2 text-center text-lg font-semibold",
                   invalid ? "bg-danger-soft" : flagged ? "bg-missed-soft" : undefined,
                 )}
-                style={{ fontVariant: ["tabular-nums"] }}
               />
             </View>
           );
@@ -347,30 +373,6 @@ function SetRow({
         />
       ) : null}
       <View className="flex-row items-center gap-2">
-        <Pressable
-          testID={`${testBase}-controlled`}
-          accessibilityRole="checkbox"
-          accessibilityLabel={`${name} controlled`}
-          accessibilityState={{ checked: set.controlled }}
-          onPress={() => {
-            haptic("selection");
-            act({ controlled: !set.controlled });
-          }}
-          hitSlop={4}
-          className={cn(
-            "min-h-11 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-70",
-            set.controlled ? "bg-primary-soft" : "bg-card",
-          )}
-        >
-          <Symbol
-            name={set.controlled ? "checkmark.square.fill" : "square"}
-            size={18}
-            tintColorClassName={set.controlled ? "accent-primary" : "accent-icon"}
-          />
-          <AppText textRole="footnote" weight="medium" tone={set.controlled ? "primary" : "secondary"}>
-            Controlled
-          </AppText>
-        </Pressable>
         <View className="flex-1">
           <SetAction
             testID={`${testBase}-done`}

@@ -11,7 +11,6 @@ import { haptic } from "../../ui/haptics";
 import { Notice, SectionTitle } from "../../ui/Layout";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
-import { shape } from "../../ui/typography";
 import { clearPickerCopies } from "./pickerFiles";
 import { checkPhoto, photoId, photoLimits, photoName, tooManyPhotos } from "./rules";
 
@@ -179,11 +178,8 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
   }, [api, photo.id]);
   return (
     <View className="w-1/2 p-1" testID={`photo-${photo.id}`}>
-      <View className="gap-1.5 bg-card p-1.5" style={{ borderRadius: shape.card, borderCurve: "continuous" }}>
-        <View
-          className="aspect-square items-center justify-center overflow-hidden bg-card-alt"
-          style={{ borderRadius: shape.control, borderCurve: "continuous" }}
-        >
+      <View className="gap-1.5 bg-card p-1.5 rounded-card border-continuous">
+        <View className="aspect-square items-center justify-center overflow-hidden bg-card-alt rounded-control border-continuous">
           {source && !failed ? (
             <Image
               source={source}
@@ -204,7 +200,7 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
               icon="trash"
               label={`Remove photo ${photo.name}`}
               tone="secondary"
-              size={32}
+              size="sm"
               onPress={onRemove}
             />
           </View>

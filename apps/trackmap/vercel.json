@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "git": { "deploymentEnabled": { "main": false } },
   "installCommand": "node ../../scripts/vercel-bun.mjs install --frozen-lockfile",
   "buildCommand": "node ../../scripts/vercel-bun.mjs run build",
   "outputDirectory": "dist",

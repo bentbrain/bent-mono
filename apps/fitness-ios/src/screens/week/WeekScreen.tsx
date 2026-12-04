@@ -3,14 +3,14 @@ import { View } from "react-native";
 import { completedActivity, mondayOf, multipleSessionsContract } from "@bent/fitness-contracts/domain";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useConfiguredAccount } from "../../account/AccountProvider";
-import { Card } from "../../ui/Layout";
+import { Card, Stack } from "../../ui/Layout";
 import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { DateBar } from "../shared/DateBar";
 import { DayPanel } from "./DayPanel";
-import { dayCards, dayInfo, recordedText } from "@bent/fitness-contracts/week";
+import { dayCards, dayInfo, recordedText, unmatchedRecordedText, unmatchedResults } from "@bent/fitness-contracts/week";
 import { SessionActions } from "./SessionActions";
-import { ResumePanel } from "./parts";
+import { RecordedPanel, ResumePanel } from "./parts";
 import { ReorganiseWeek } from "./ReorganiseWeek";
 import { WeekBoard } from "./WeekBoard";
 import { WeekTotals } from "./WeekTotals";
@@ -23,6 +23,8 @@ export function WeekScreen() {
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
+  const unmatched = unmatchedRecordedText(info, date, today);
+  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   const [refreshing, setRefreshing] = useState(false);
   return (
     <TabScreen
@@ -30,7 +32,7 @@ export function WeekScreen() {
       expression={dayKet(workout.active ? "inProgress" : info.state)}
       subtitle={
         settings.goal ? (
-          <AppText textRole="footnote" tone="muted" className="px-1" testID="week-goal">
+          <AppText tone="muted" testID="week-goal">
             {settings.goal}
           </AppText>
         ) : null
@@ -42,26 +44,31 @@ export function WeekScreen() {
         void sync.refresh().finally(() => setRefreshing(false));
       }}
     >
-      <DateBar />
-      <Card>
-        <WeekBoard monday={monday} />
-        <View className="h-px bg-separator" />
-        <ReorganiseWeek key={monday} monday={monday} />
-      </Card>
-      {date >= today && sync.storedContract >= multipleSessionsContract ? (
-        <SessionActions key={date} day={date} />
-      ) : null}
-      {workout.active ? <ResumePanel record={workout.active} /> : null}
-      {visible.map((card, index) => (
-        <DayPanel
-          key={card.plan.id ?? "day"}
-          day={date}
-          info={card}
-          recorded={index === 0 ? recordedText(info, date, today) : null}
-          showExercises={info.sessions.length <= 1}
-          workout={workout}
-        />
-      ))}
+      <Stack>
+        <DateBar />
+        <Card>
+          <WeekBoard monday={monday} />
+          <View className="h-px bg-separator" />
+          <ReorganiseWeek key={monday} monday={monday} />
+        </Card>
+      </Stack>
+      <Stack>
+        {date >= today && sync.storedContract >= multipleSessionsContract ? (
+          <SessionActions key={date} day={date} />
+        ) : null}
+        {workout.active ? <ResumePanel record={workout.active} /> : null}
+        {visible.map((card, index) => (
+          <DayPanel
+            key={card.plan.id ?? "day"}
+            day={date}
+            info={card}
+            recorded={index === 0 ? recordedText(info, date, today) : null}
+            showExercises={info.sessions.length <= 1}
+            workout={workout}
+          />
+        ))}
+        {unmatched && unmatchedId ? <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} /> : null}
+      </Stack>
       <WeekTotals monday={monday} />
     </TabScreen>
   );

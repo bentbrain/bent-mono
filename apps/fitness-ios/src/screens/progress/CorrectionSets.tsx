@@ -8,7 +8,7 @@ import { Card } from "../../ui/Layout";
 import { Symbol } from "../../ui/Symbol";
 import { AppText, AppTextInput } from "../../ui/Text";
 import { haptic } from "../../ui/haptics";
-import { cn, shape } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import { helpTitle, prescriptionText } from "../shared/exercise";
 import { fieldKey, setKeys } from "./correction-inputs";
 import type { InputField } from "./correction-inputs";
@@ -93,7 +93,7 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
           <IconButton
             icon="info.circle"
             tone="plain"
-            size={32}
+            size="sm"
             label={`How to do ${helpTitle(p.id, settings, p)}`}
             onPress={() => navigation.navigate("ExerciseGuide", { id: p.id, prescription: p })}
           />
@@ -106,8 +106,11 @@ export function CorrectionSets({ workout, inputs }: { workout: Workout; inputs: 
           return (
             <View
               key={si}
-              className={cn("gap-3 p-3", set.done ? "bg-done-soft" : "bg-card-alt", set.skipped && "opacity-60")}
-              style={{ borderRadius: shape.control, borderCurve: "continuous" }}
+              className={cn(
+                "gap-3 p-3 rounded-control border-continuous",
+                set.done ? "bg-done-soft" : "bg-card-alt",
+                set.skipped && "opacity-60",
+              )}
               testID={`correction-set-${ei}-${si}`}
             >
               <View className="flex-row items-end gap-2">

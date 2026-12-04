@@ -19,7 +19,7 @@ import { Card } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
-import { cn, shape } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import {
   guideFor,
   guideImage,
@@ -220,8 +220,7 @@ function Illustration({ guide, compact }: { guide: Guide; compact: boolean }) {
           haptic("light");
           setOpen(true);
         }}
-        className="overflow-hidden bg-card-alt active:opacity-80"
-        style={{ borderRadius: shape.card, borderCurve: "continuous" }}
+        className="overflow-hidden bg-card-alt active:opacity-80 rounded-card border-continuous"
       >
         <Image
           source={{ uri: compact ? thumb : full }}
