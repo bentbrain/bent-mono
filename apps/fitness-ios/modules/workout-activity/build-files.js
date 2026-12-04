@@ -1,18 +1,30 @@
 /**
- * Gives each target its own build file for a source it shares with another
- * target. node-xcode reuses the first target's build file for the same
- * path, and Xcode and CocoaPods reject a build file in two build phases.
+ * Lets a target compile a source another target already compiles. node-xcode
+ * finds the existing file by its path, so the new target's group would list
+ * the same file reference again and its Sources phase would reuse the other
+ * target's build file. Xcode rejects a file in two groups and CocoaPods a
+ * build file in two phases, so the file stays in the first target's group
+ * and this target gets its own build file for it.
  */
-function separateSharedBuildFiles(project, phase) {
+function separateSharedSources(project, group, phase) {
+  const objects = project.hash.project.objects;
+  const entries = (section) => Object.entries(section ?? {}).filter(([key]) => !key.endsWith("_comment"));
+
+  const grouped = new Set(
+    entries(objects.PBXGroup)
+      .filter(([, other]) => other !== group)
+      .flatMap(([, other]) => (other.children ?? []).map((child) => child.value)),
+  );
+  group.children = (group.children ?? []).filter((child) => !grouped.has(child.value));
+
   const buildFiles = project.pbxBuildFileSection();
-  const phases = project.hash.project.objects.PBXSourcesBuildPhase ?? {};
-  const elsewhere = new Set(
-    Object.entries(phases)
-      .filter(([key, other]) => !key.endsWith("_comment") && other !== phase)
+  const compiled = new Set(
+    entries(objects.PBXSourcesBuildPhase)
+      .filter(([, other]) => other !== phase)
       .flatMap(([, other]) => (other.files ?? []).map((item) => item.value)),
   );
   phase.files = (phase.files ?? []).map((item) => {
-    if (!elsewhere.has(item.value) || !buildFiles[item.value]) return item;
+    if (!compiled.has(item.value) || !buildFiles[item.value]) return item;
     const uuid = project.generateUuid();
     buildFiles[uuid] = { ...buildFiles[item.value] };
     buildFiles[`${uuid}_comment`] = buildFiles[`${item.value}_comment`];
@@ -20,4 +32,4 @@ function separateSharedBuildFiles(project, phase) {
   });
 }
 
-module.exports = { separateSharedBuildFiles };
+module.exports = { separateSharedSources };

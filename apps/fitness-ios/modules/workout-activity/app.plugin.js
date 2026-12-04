@@ -9,7 +9,7 @@
 const { withDangerousMod, withEntitlementsPlist, withInfoPlist, withXcodeProject } = require("expo/config-plugins");
 const fs = require("node:fs");
 const path = require("node:path");
-const { separateSharedBuildFiles } = require("./build-files");
+const { separateSharedSources } = require("./build-files");
 const { withWatchTarget } = require("./watch-target");
 
 const targetName = "WorkoutActivityExtension";
@@ -237,7 +237,7 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
         if (entry[key] === undefined || entry[key] === "undefined") delete entry[key];
   }
   const { buildPhase: compiled } = project.addBuildPhase(files, "PBXSourcesBuildPhase", "Sources", target.uuid);
-  separateSharedBuildFiles(project, compiled);
+  separateSharedSources(project, group.pbxGroup, compiled);
   project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
   project.addBuildPhase(ketResources, "PBXResourcesBuildPhase", "Resources", target.uuid);
 

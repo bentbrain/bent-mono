@@ -1,7 +1,7 @@
 const { withDangerousMod, withXcodeProject } = require("expo/config-plugins");
 const fs = require("node:fs");
 const path = require("node:path");
-const { separateSharedBuildFiles } = require("./build-files");
+const { separateSharedSources } = require("./build-files");
 
 const targetName = "FitnessWatch";
 const assets = "Assets.xcassets";
@@ -94,7 +94,7 @@ function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
     for (const key of Object.keys(entry)) if (entry[key] === undefined || entry[key] === "undefined") delete entry[key];
   }
   const { buildPhase: compiled } = project.addBuildPhase(sources, "PBXSourcesBuildPhase", "Sources", target.uuid);
-  separateSharedBuildFiles(project, compiled);
+  separateSharedSources(project, group.pbxGroup, compiled);
   project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
   project.addBuildPhase([assets], "PBXResourcesBuildPhase", "Resources", target.uuid);
 
