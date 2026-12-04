@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /*
  * The widgets, the Live Activity and the Apple Watch app take their colours
  * from FitnessPalette.swift, whose values follow the tokens in global.css.
  */
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const swiftRoot = join(root, "modules/workout-activity/ios");
 const paletteFile = "Shared/FitnessPalette.swift";
 const css = readFileSync(join(root, "global.css"), "utf8");

@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ESLint } from "eslint";
+import { fileURLToPath } from "node:url";
 
 /*
  * The class rules in eslint.config.mjs, run on sample classes: colours come
  * from global.css tokens, and token classes are known and checked for
  * conflicts like Tailwind's own.
  */
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const eslint = new ESLint({ cwd: root });
 
 async function rules(className: string) {

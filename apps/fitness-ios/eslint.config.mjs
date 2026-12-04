@@ -3,7 +3,7 @@ import js from "@eslint/js";
 import tailwind from "eslint-plugin-better-tailwindcss";
 import hooks from "eslint-plugin-react-hooks";
 import globals from "globals";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript-eslint";
@@ -42,10 +42,14 @@ const globalCss = readFileSync(new URL("global.css", import.meta.url), "utf8");
 const tokens = [...new Set([...globalCss.matchAll(/--color-([\w-]+):/g)].map(([, name]) => name))];
 const lintTheme = fileURLToPath(new URL("node_modules/.cache/fitness-ios-lint/theme.css", import.meta.url));
 mkdirSync(dirname(lintTheme), { recursive: true });
+// Each ESLint process writes its own file and renames it into place, so a
+// process reading the stylesheet never sees one another is still writing.
+const lintThemeDraft = `${lintTheme}.${process.pid}`;
 writeFileSync(
-  lintTheme,
+  lintThemeDraft,
   `${globalCss}\n@theme {\n${tokens.map((name) => `  --color-${name}: currentColor;`).join("\n")}\n}\n`,
 );
+renameSync(lintThemeDraft, lintTheme);
 
 /*
  * Colours come from theme tokens. The rule below catches the other ways to
