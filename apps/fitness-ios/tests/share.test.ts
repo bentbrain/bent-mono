@@ -7,6 +7,9 @@ const path = (parts: (string | { uri: string })[]) =>
   parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
 const parent = (uri: string) => uri.slice(0, uri.lastIndexOf("/"));
 
+/** Folders whose deletion fails, as when iOS refuses it. */
+const stuck = new Set<string>();
+
 class Directory {
   readonly uri: string;
   constructor(...parts: (string | { uri: string })[]) {
@@ -16,7 +19,7 @@ class Directory {
     return folders.has(this.uri);
   }
   delete() {
-    if (!this.exists) throw new Error("No such folder.");
+    if (!this.exists || stuck.has(this.uri)) throw new Error("The folder could not be deleted.");
     for (const key of [...files.keys()]) if (key.startsWith(`${this.uri}/`)) files.delete(key);
     for (const key of [...folders]) if (key === this.uri || key.startsWith(`${this.uri}/`)) folders.delete(key);
   }
@@ -34,7 +37,7 @@ class File {
     const folder = parent(this.uri);
     if (!folders.has(folder)) {
       if (!options.intermediates) throw new Error("No such folder.");
-      folders.add(folder);
+      for (let ancestor = folder; !folders.has(ancestor); ancestor = parent(ancestor)) folders.add(ancestor);
     }
     files.set(this.uri, "");
   }
@@ -58,6 +61,7 @@ void mock.module("expo-sharing", () => ({
   },
 }));
 const { clearExports, shareJson } = await import("../src/screens/settings/share");
+const { clearPickerCopies, deletePickerCopies } = await import("../src/screens/settings/pickerFiles");
 
 /** A synthetic full export with a photo, as Fitness returns it. */
 const exportText = JSON.stringify({
@@ -94,6 +98,33 @@ describe("export files", () => {
     expect(opened).toBe(false);
     expect([...files.keys()].filter((key) => key.endsWith(".json"))).toEqual([]);
     available = async () => true;
+  });
+
+  test("a stopped export deletes only its own file, not a newer export's", async () => {
+    let release!: () => void;
+    available = () => new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    const stopped = shareJson("fitness-pending.json", "{}", "Export pending changes");
+    clearExports();
+    const first = release;
+    available = async () => true;
+    const opened = new Promise<void>((resolve) => (sheetOpened = resolve));
+    void shareJson("fitness-pending.json", '{"newer":true}', "Export pending changes");
+    await opened;
+    first();
+    await expect(stopped).rejects.toThrow("The export stopped");
+    expect([...files].filter(([key]) => key.endsWith(".json")).map(([, text]) => text)).toEqual(['{"newer":true}']);
+    clearExports();
+    expect([...files.keys()].filter((key) => key.endsWith(".json"))).toEqual([]);
+  });
+
+  test("photo picker copies that can't be deleted fail sign-out's step, and only it", () => {
+    folders.add("file:///caches/ImagePicker");
+    stuck.add("file:///caches/ImagePicker");
+    expect(() => deletePickerCopies()).toThrow("The folder could not be deleted.");
+    expect(() => clearPickerCopies()).not.toThrow();
+    stuck.clear();
+    deletePickerCopies();
+    expect(folders.has("file:///caches/ImagePicker")).toBe(false);
   });
 
   test("are cleared at launch and when signing out", async () => {

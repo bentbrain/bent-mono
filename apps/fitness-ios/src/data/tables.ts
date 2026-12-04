@@ -433,7 +433,7 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
 
 const cleanupPrefix = "account-cleanup:";
 const cleanupRow = z.object({ key: z.string(), value: z.string() });
-const cleanupValue = /^(sign-out|data):(.+)$/;
+const cleanupValue = /^(sign-out|data):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /**
  * The accounts whose data signing out still has to delete from this iPhone,
@@ -454,34 +454,39 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
         )
         .map((row) => {
           const { key, value } = cleanupRow.parse(row);
+          const owner = key.slice(cleanupPrefix.length);
           const match = cleanupValue.exec(value);
-          // A value this build can't read asks to sign out, the safer reading.
-          return { owner: key.slice(cleanupPrefix.length), id: match?.[2] ?? value, signOut: match?.[1] !== "data" };
+          if (match?.[1] && match[2]) return { owner, id: match[2], signOut: match[1] === "sign-out" };
+          // A value this build can't read asks to sign out, the safer reading,
+          // under a new ID that later changes can name.
+          const id = crypto.randomUUID();
+          db().runSync("UPDATE device SET value = ? WHERE key = ? AND value = ?", `sign-out:${id}`, key, value);
+          return { owner, id, signOut: true };
         }),
-    add: (owner) =>
-      void db().runSync(
+    add: (owner) => {
+      const id = crypto.randomUUID();
+      db().runSync(
         "INSERT INTO device (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         key(owner),
-        `sign-out:${crypto.randomUUID()}`,
-      ),
-    // A value this build can't read is its own ID, so it can be marked and removed too.
+        `sign-out:${id}`,
+      );
+      return { owner, id, signOut: true };
+    },
     signedOut: ({ owner, id }) =>
       void db().runSync(
-        "UPDATE device SET value = ? WHERE key = ? AND value IN (?, ?)",
+        "UPDATE device SET value = ? WHERE key = ? AND value = ?",
         `data:${id}`,
         key(owner),
         `sign-out:${id}`,
-        id,
       ),
     opened: (owner) =>
       void db().runSync("DELETE FROM device WHERE key = ? AND substr(value, 1, 5) = 'data:'", key(owner)),
     remove: ({ owner, id }) =>
       void db().runSync(
-        "DELETE FROM device WHERE key = ? AND value IN (?, ?, ?)",
+        "DELETE FROM device WHERE key = ? AND value IN (?, ?)",
         key(owner),
         `sign-out:${id}`,
         `data:${id}`,
-        id,
       ),
   };
 }

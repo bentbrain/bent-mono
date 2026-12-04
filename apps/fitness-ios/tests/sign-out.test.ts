@@ -484,16 +484,54 @@ describe("a sign-out that iOS ends midway", () => {
     expect(requests.list()).toEqual([]);
   });
 
-  test("a cleanup value this build can't read holds sign-in until it's marked", () => {
+  test("a cleanup value this build can't read asks to sign out under a new ID, which sign-in can mark", () => {
     const { db } = device();
-    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', 'unknown')");
+    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', ?)", "data:not\nan id");
     const requests = tableCleanupRequests(() => db);
-    expect(requests.list()).toEqual([{ owner: "user_a", id: "unknown", signOut: true }]);
+    const [request] = requests.list();
+    if (!request) throw new Error("The request should be listed.");
+    expect(request).toMatchObject({ owner: "user_a", signOut: true });
+    expect(request.id).toMatch(/^[0-9a-f-]{36}$/);
     beforeSignIn(requests);
-    expect(requests.list()).toEqual([{ owner: "user_a", id: "unknown", signOut: false }]);
+    expect(requests.list()).toEqual([{ owner: "user_a", id: request.id, signOut: false }]);
     // While a mark doesn't take, the sign-in waits.
-    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', 'unknown-too')");
+    db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', '')");
     expect(() => beforeSignIn(faultyMarks(requests))).toThrow("Sign-in didn't finish. Try again.");
+    beforeSignIn(requests);
+    expect(requests.list().every((item) => !item.signOut)).toBe(true);
+  });
+
+  test("signing out keeps going when the requests can't be read again, and drops its own by ID", async () => {
+    const { db, kept } = device();
+    const { session } = await signedIn("user_a");
+    const requests = faulty(tableCleanupRequests(() => db));
+    const { cleanup } = cleanupOf(db);
+    const signingOut = signOutAndForget(session, "user_a", cleanup, requests);
+    requests.faults.add("list");
+    expect(await signingOut).toBe(true);
+    expect(session.getState()).toEqual({ status: "signedOut" });
+    requests.faults.delete("list");
+    expect(requests.list()).toEqual([]);
+    expect(kept().snapshots).toEqual(["user_b"]);
+  });
+
+  test("photo picker copies that can't be deleted keep the request for a retry", async () => {
+    const { db } = device();
+    const { session } = await signedIn("user_a");
+    const requests = tableCleanupRequests(() => db);
+    const { cleanup } = cleanupOf(db);
+    const failing: DeviceCleanup = {
+      ...cleanup,
+      clearPickerCopies: () => {
+        throw new Error("The folder could not be deleted.");
+      },
+    };
+    expect(await signOutAndForget(session, "user_a", failing, requests)).toBe(false);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false }]);
+    expect(await finishDeviceCleanup(requests, cleanup, () => true)).toBe(true);
+    expect(requests.list()).toEqual([]);
+    const source = await Bun.file(new URL("../src/account/device-cleanup.ts", import.meta.url)).text();
+    expect(source).toContain("clearPickerCopies: deletePickerCopies,");
   });
 
   test("a request left asking to sign out holds the next sign-in until it can be marked", async () => {

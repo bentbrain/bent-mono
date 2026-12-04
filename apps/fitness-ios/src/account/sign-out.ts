@@ -6,6 +6,7 @@ import type { Session } from "./session";
  */
 export type DeviceCleanup = {
   forget(owner: string): void;
+  /** Deletes the photo picker's temporary copies; throws when they're still there. */
   clearPickerCopies(): void;
   /** Deletes export files a share sheet left, including full exports with photos. */
   clearExports(): void;
@@ -30,8 +31,8 @@ type CleanupRequest = { owner: string; id: string; signOut: boolean };
  */
 export type CleanupRequests = {
   list(): CleanupRequest[];
-  /** Saves a request before signing out. */
-  add(owner: string): void;
+  /** Saves a request before signing out and returns it. */
+  add(owner: string): CleanupRequest;
   /** The sign-out has finished; only the account's data is left to delete. */
   signedOut(request: CleanupRequest): void;
   /** The account opened again on this iPhone, so its data stays. */
@@ -95,19 +96,18 @@ async function signOutAndForgetAll(
   requests: CleanupRequests,
 ) {
   let cleared = false;
-  const signInGone = () => session.getState().status === "signedOut";
   await session.signOut(async () => {
     cleared = await forgetRequested(pending, requests, cleanup, () => false);
   });
-  if (signInGone()) {
-    const left = requests.list().filter((request) => pending.some((item) => item.id === request.id));
-    try {
-      if (cleared) for (const request of left) requests.remove(request);
-      else markSignedOut(left, requests);
-    } catch {
-      // A request left asking to sign out holds the next sign-in; see `beforeSignIn`.
-    }
-  }
+  // Changes name each request's ID, so the list isn't read again.
+  if (session.getState().status === "signedOut")
+    for (const request of pending)
+      try {
+        if (cleared) requests.remove(request);
+        else if (request.signOut) requests.signedOut(request);
+      } catch {
+        // A request left asking to sign out holds the next sign-in; see `beforeSignIn`.
+      }
   return cleared;
 }
 
@@ -131,14 +131,12 @@ export async function signOutAndForget(
   requests: CleanupRequests,
   beforeSignOut: () => void = () => undefined,
 ) {
-  let request: CleanupRequest | undefined;
+  let request: CleanupRequest;
   try {
-    requests.add(owner);
-    request = requests.list().find((item) => item.owner === owner && item.signOut);
+    request = requests.add(owner);
   } catch {
-    request = undefined;
+    throw new SignOutNotStarted();
   }
-  if (!request) throw new SignOutNotStarted();
   beforeSignOut();
   return signOutAndForgetAll(session, [request], cleanup, requests);
 }

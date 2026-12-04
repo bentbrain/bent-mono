@@ -24,15 +24,16 @@ export async function shareJson(name: string, text: string, dialogTitle: string)
   };
   if (!(await isAvailableAsync())) throw new Error("Sharing is not available on this iPhone.");
   current();
-  const file = new File(exportsFolder(), name);
-  if (file.exists) file.delete();
+  // Each export has its own folder, so it keeps its file name and deletes only its own file.
+  const folder = new Directory(exportsFolder(), crypto.randomUUID());
+  const file = new File(folder, name);
   file.create({ intermediates: true });
   try {
     await file.write(text);
     current();
     await shareAsync(file.uri, { mimeType: "application/json", UTI: "public.json", dialogTitle });
   } finally {
-    if (file.exists) file.delete();
+    if (folder.exists) folder.delete();
   }
 }
 
