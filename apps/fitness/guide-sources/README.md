@@ -1,6 +1,6 @@
 # Exercise guide sources
 
-Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`) and a source record here, and most have an illustration sheet (`public/exercise-guides/<id>-<revision>.png` with a thumbnail in `thumbs/`). The files at the plain `<id>.png` paths stay as earlier app builds expect them. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
+Each catalogue exercise has a guide (`packages/fitness-contracts/src/guides.ts`) and a source record here, and most have an illustration sheet with a thumbnail. Both apps load the sheet and thumbnail from `https://assets.bent.build/fitness/exercise-guides/`, the Fitness asset bucket, as AVIF files (`<id>-<revision>.avif` and `thumbs/<id>-<revision>.avif`). See [Guide pictures](#guide-pictures) for where the files live. The linked video is the reference: the guide text and the sheet show the variation it demonstrates.
 
 A source record holds:
 
@@ -35,14 +35,41 @@ Video frames and work files stay in `FITNESS_GUIDE_WORK` (default `~/.cache/bent
 People can report that an illustration looks wrong from its guide, on the website and in the iPhone app. Each report names the exercise, the revision of the sheet they saw, a reason and an optional note. To act on them:
 
 1. `bun run reports:illustrations` with the production `DATABASE_URL` lists open reports by exercise and revision, with their counts, reasons and notes. `--json` prints the same list for scripts. A sheet marked as an earlier sheet has already been replaced; check whether the current one has the same problem.
-2. Copy the reported sheet, `public/exercise-guides/<id>-<revision>.png`, into `$FITNESS_GUIDE_WORK/<id>/` as `round-<n>.png`, where `<n>` is the next unused round, and run `bun scripts/guides.ts snapshot <id> <n>`. Give the reviewer the snapshot, the guide text, the variation, the key frames and the report reasons and notes. The review starts with `SNAPSHOT: <hash>` as any other round.
+2. Copy the reported sheet, `<id>-<revision>.png` from the local pictures folder (see [Guide pictures](#guide-pictures)), into `$FITNESS_GUIDE_WORK/<id>/` as `round-<n>.png`, where `<n>` is the next unused round, and run `bun scripts/guides.ts snapshot <id> <n>`. Give the reviewer the snapshot, the guide text, the variation, the key frames and the report reasons and notes. The review starts with `SNAPSHOT: <hash>` as any other round.
 3. If the reviewer agrees the sheet is wrong, redraw it through the normal loop, with the review's notes and the report reasons in the fix file. `panels <id> <n+1> --base <round> --only <frames> --fix-file <notes>` redraws the named frames and copies the others from `round-<round>/`, so `--base` names the approved round whose frames are still in the work folder (its `approval.json` records it). When those frames are gone, `panels <id> <n+1> --fix-file <notes>` redraws all six. `compose` typesets the view and phase labels and the footer cues from the source record's `variation`, so for wrong labels correct them there, copy the approved round's frames into `round-<n+1>/` and skip `panels`. Then `compose <id> <n+1>`, snapshot and review it, for up to four reviewed rounds, followed by the owner's approval and `install`. Release the new revision as below.
 4. `bun run reports:illustrations --resolve <id>:<revision>` resolves that sheet's open reports, once it's replaced or the reviewer finds it correct. `--resolve <id>` resolves every revision of the exercise. Someone who sees a problem again can send a new report.
 
+## Guide pictures
+
+The pictures live in the asset bucket `bent-fitness-assets`, served at `https://assets.bent.build/fitness/exercise-guides/`, and in a local pictures folder. `public/exercise-guides/manifest.json` lists every file with its SHA-256 hash:
+
+- `pictures`: each approved sheet (`<id>-<revision>.png`, 1024 × 1536) and its JPEG thumbnail (`thumbs/<id>-<revision>.jpg`), the revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. These are the originals: revisions and source checksums are computed from them.
+- `encoded`: the AVIF copy of each sheet and thumbnail, which current builds of both apps load. They are about 5% of the sheet's size and half the JPEG thumbnail's.
+
+Released iPhone builds and open pages load the originals from `https://fitness.bent.build/exercise-guides/<path>`. Fitness serves those paths from the bucket (`vercel.json`), with the bucket's bytes, media type and year-long cache lifetime, and serves the manifest from this repository with a five-minute cache lifetime.
+
+`bun scripts/guide-pictures.ts` manages the files. The local folder is `FITNESS_GUIDE_PICTURES`, by default `pictures` in `FITNESS_GUIDE_WORK`.
+
+- `restore` copies every listed file from the bucket into the local folder. `restore --from-git <revision>` first takes PNG and JPEG files from a Git revision that has them in `public/exercise-guides`, such as `8069a5bd`, then the rest from the bucket. Every file must match the manifest's hash. It leaves AVIF copies that neither source has, as before the first upload, for `encode`, and says how many. `restore` only creates files: if a file appears with other bytes while it downloads, it stops and keeps that file.
+- `encode` writes the AVIF copies of any sheet and thumbnail the manifest lists without them, and adds them to the manifest. It writes them under the install lock and never replaces an existing file. For a listed copy missing from the local folder, it encodes it again and requires the same bytes. It encodes only the current revision of each guide, using the thumbnail crop in its source record; run `restore` for copies of earlier revisions. Each copy must decode as AVIF at the sheet's or thumbnail's size and match its original to within the encoder's loss: a sheet copy is compared with the PNG sheet, and a thumbnail copy with the revision's JPEG thumbnail.
+- `upload` checks every local file and AVIF copy against the manifest and its original, then uploads the files the bucket lacks, then the manifest. `upload --dry-run` lists what would change without changing anything. The bucket's manifest keeps every file it already lists, such as pictures uploaded from a change that isn't on main yet, and gains this checkout's. A picture never changes, so if the bucket holds different bytes for one, its manifest lists a file with another hash, or its manifest is unreadable or invalid, nothing is uploaded. Each write applies only if the object is still as the plan saw it; if another upload changed it, run `upload` again. Each picture is cached for a year (`public, max-age=31536000, immutable`) and the manifest for five minutes.
+
+`upload` reads the bucket's S3 credentials from `FITNESS_ASSETS_R2_ACCOUNT_ID`, `FITNESS_ASSETS_R2_ACCESS_KEY_ID` and `FITNESS_ASSETS_R2_SECRET_ACCESS_KEY`. `FITNESS_ASSETS_R2_BUCKET` names another bucket. Export them from the credentials file for the session that uploads.
+
+`install` writes the new sheet, thumbnail and AVIF copies to the local folder and lists them in the manifest.
+
 ## Releasing new sheets
 
-Picture files are only ever added: each revision's sheet and thumbnail, earlier revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. `public/exercise-guides/manifest.json` lists them all with their hashes, and the site serves it.
+Pictures are only ever added. `tests/guide-sources.test.ts` fails when a change drops or alters any file that main's manifest lists, or any of the original plain pictures, and when a listed sheet lacks its thumbnail or AVIF copies. Releases ship only current main, so every release keeps serving every picture an installed iPhone build loads. To undo a release, revert on main while keeping every manifest entry, and release forward. Once a release serves a records contract that adds catalogue entries, a revert also keeps those entries and that minimum contract: stored records may use them, and older iPhone builds would misread their loads.
 
-- `tests/guide-sources.test.ts` fails when a change drops or alters any picture that main's manifest lists, or any of the original plain pictures. Releases ship only current main, so every release keeps serving every picture an installed iPhone build loads. To undo a release, revert on main while keeping every picture file, and release forward. Once a release serves a records contract that adds catalogue entries, a revert also keeps those entries and that minimum contract: stored records may use them, and older iPhone builds would misread their loads.
-- Release the website before an iPhone build that uses new revisions. The iPhone release workflow runs `node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build` before building and again before submitting, and stops unless production serves the manifest and every picture in the checkout byte for byte.
-- To undo a sheet, install the earlier round again. It gets its own revision, which a new build of both apps uses.
+Release in this order:
+
+1. Before merging a change that adds pictures, upload them from its final commit: run `bun scripts/guide-pictures.ts restore` if the local folder lacks any file, then `bun scripts/guide-pictures.ts upload --dry-run` and `upload`. The bucket may list pictures before main does. For the first upload to an empty bucket, run these from `apps/fitness`:
+   1. `bun scripts/guide-pictures.ts restore --from-git 8069a5bd` copies the original pictures from Git.
+   2. `bun scripts/guide-pictures.ts encode` makes the AVIF copies the manifest lists, byte for byte.
+   3. `bun scripts/guide-pictures.ts upload --dry-run`, then `upload`.
+2. Release the website. Deploy Vercel promotes Fitness only after the staged deployment and the bucket serve every picture in the release's manifest.
+3. Run `node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build`. It checks that Fitness serves the manifest and every original at its released path, and that the bucket serves the manifest and every listed file, each byte for byte with its media type and cache lifetime. It prints each problem as it finds it and stops after three minutes.
+4. Release the iPhone app. Its release workflow runs the same check before building and again before submitting, and stops unless both hosts serve every picture in the checkout.
+
+To undo a sheet, install the earlier round again. It gets its own revision, which a new build of both apps uses.

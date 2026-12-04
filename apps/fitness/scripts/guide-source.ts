@@ -6,8 +6,10 @@
  * changes without a new reviewed source.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { Guide } from "@bent/fitness-contracts/guides";
 
@@ -84,9 +86,46 @@ const draftSource = guideSource
   .extend({ checksums: z.unknown(), review: z.unknown() });
 
 export const sourcesDirectory = new URL("../guide-sources/", import.meta.url);
-export const guidesDirectory = new URL(
-  "../public/exercise-guides/",
-  import.meta.url,
+/** Video frames, rounds and other work files, never committed. */
+export const workDirectory =
+  process.env.FITNESS_GUIDE_WORK ??
+  join(homedir(), ".cache/bent-fitness-guides");
+/**
+ * The lock that installs, records and manifest changes take, beside the
+ * contracts file so every run in this checkout shares it whatever its work
+ * folder.
+ */
+export const installLock = fileURLToPath(
+  new URL(
+    "../../../packages/fitness-contracts/src/guides.ts.install-lock",
+    import.meta.url,
+  ),
+);
+/** Runs `work` holding the install lock. */
+export async function withInstallLock<T>(work: () => T | Promise<T>) {
+  try {
+    mkdirSync(installLock);
+  } catch {
+    throw new Error(
+      `Another install is running; remove ${installLock} if it isn't.`,
+    );
+  }
+  try {
+    return await work();
+  } finally {
+    try {
+      rmSync(installLock, { recursive: true, force: true });
+    } catch {
+      console.error(`Remove ${installLock} before the next install.`);
+    }
+  }
+}
+/**
+ * The local copy of every file the asset bucket serves, laid out as the
+ * manifest names them. `bun scripts/guide-pictures.ts restore` fills it.
+ */
+export const picturesDirectory = pathToFileURL(
+  `${process.env.FITNESS_GUIDE_PICTURES ?? join(workDirectory, "pictures")}/`,
 );
 
 /** A file's contents, or undefined when it doesn't exist. */
@@ -168,20 +207,17 @@ export function sourceChecksum(source: GuideSource) {
   );
 }
 
-/** The served sheet and thumbnail for one revision of a guide. */
+/**
+ * The files for one revision of a guide, as the manifest names them: the
+ * approved sheet and its thumbnail, and the AVIF copies both apps load.
+ */
 export function illustrationFiles(id: string, revision: string) {
   return {
-    sheet: new URL(`${id}-${revision}.png`, guidesDirectory),
-    thumbnail: new URL(`thumbs/${id}-${revision}.jpg`, guidesDirectory),
+    sheet: `${id}-${revision}.png`,
+    thumbnail: `thumbs/${id}-${revision}.jpg`,
+    encodedSheet: `${id}-${revision}.avif`,
+    encodedThumbnail: `thumbs/${id}-${revision}.avif`,
   };
-}
-
-export function illustrationChecksum(id: string, revision: string) {
-  return sha256(readFileSync(illustrationFiles(id, revision).sheet));
-}
-
-export function thumbnailChecksum(id: string, revision: string) {
-  return sha256(readFileSync(illustrationFiles(id, revision).thumbnail));
 }
 
 /**

@@ -14,7 +14,6 @@
  *                                                    record the owner's approval
  *   bun scripts/guides.ts install <id>                install the approved round
  *   bun scripts/guides.ts record <id>                 record a guide without a sheet
- *   bun scripts/guides.ts manifest                   rewrite the picture manifest
  *
  * Frames are drawn with OpenAI's image model through `codex exec` and its
  * built-in image tool, signed in with a ChatGPT account. Codex runs in its
@@ -25,10 +24,12 @@
  * Each round is reviewed against the guide text, the variation and the key
  * frames. `snapshot` records the round's sheet, guide and source before
  * review, and the verdict names that snapshot. `approve` accepts only a
- * verdict for the current files, and `install` copies that sheet into
- * public/exercise-guides at a path named by its revision, crops the
- * thumbnail, updates the guide's revision and records the checksums that
- * tests/guide-sources.test.ts checks.
+ * verdict for the current files, and `install` copies that sheet into the
+ * local pictures folder at a path named by its revision, crops the
+ * thumbnail, writes their AVIF copies, lists all four in the manifest,
+ * updates the guide's revision and records the checksums that
+ * tests/guide-sources.test.ts checks. `bun scripts/guide-pictures.ts upload`
+ * then copies them to the asset bucket.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -42,7 +43,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { guides } from "@bent/fitness-contracts/guides";
@@ -51,10 +52,11 @@ import { catalogueEntry } from "@bent/fitness-contracts/catalogue";
 import type { CatalogueExercise } from "@bent/fitness-contracts/catalogue";
 import {
   guideChecksum,
-  guidesDirectory,
   illustrationFiles,
   illustrationRevision,
+  installLock,
   panelPrompt,
+  picturesDirectory,
   readIfPresent,
   readSource,
   sha256,
@@ -62,13 +64,18 @@ import {
   sourceChecksum,
   snapshotChecksum,
   sourcesDirectory,
+  workDirectory,
 } from "./guide-source";
 import type { GuideSource } from "./guide-source";
-import { picturesIn } from "./guide-assets";
+import { manifestFile, readManifest } from "./guide-assets";
+import {
+  encodedProblem,
+  encodeSheet,
+  encodeThumbnail,
+  manifestText,
+} from "./guide-pictures";
 
-const work =
-  process.env.FITNESS_GUIDE_WORK ??
-  join(homedir(), ".cache/bent-fitness-guides");
+const work = workDirectory;
 const [command, id, ...rest] = process.argv.slice(2);
 const roundPattern = /^\d{1,3}$/;
 const framePattern = /^v[12]-[123]$/;
@@ -565,12 +572,13 @@ const contractGuides = new URL(
 /**
  * Installs the approved round. The sheet and source are each read once;
  * that copy must match the approval, and every output (sheet, thumbnail,
- * source record and revision) is prepared before anything is written. The
- * writes run under a lock, and a failed write restores the earlier files.
- * Sheets and thumbnails go to paths named by their revision; earlier files
- * stay in place for app builds that use them.
+ * their AVIF copies, manifest, source record and revision) is prepared
+ * before anything is written. The writes run under a lock, and a failed
+ * write restores the earlier files. Pictures go to the local pictures
+ * folder at paths named by their revision; earlier files stay listed for
+ * app builds that use them.
  */
-function installFrom(id: string, staging: string) {
+async function installFrom(id: string, staging: string) {
   const approvalPath = join(work, id, "approval.json");
   const saved = readIfPresent(approvalPath);
   if (!saved) throw new Error(`Run approve for ${id} before installing it.`);
@@ -591,6 +599,17 @@ function installFrom(id: string, staging: string) {
   const thumb = join(staging, `${id}.jpg`);
   thumbnail(sheet, thumb, source.thumbTop, source.thumbHeight);
   const thumbBytes = readFileSync(thumb);
+  const encodedSheet = await encodeSheet(bytes);
+  const encodedThumb = await encodeThumbnail(
+    bytes,
+    source.thumbTop,
+    source.thumbHeight,
+  );
+  for (const [name, problem] of [
+    ["sheet", await encodedProblem(bytes, encodedSheet, "sheet")],
+    ["thumbnail", await encodedProblem(thumbBytes, encodedThumb, "thumbnail")],
+  ])
+    if (problem) throw new Error(`The AVIF ${name} of ${id} ${problem}.`);
   const illustration = sha256(bytes);
   const revision = illustrationRevision(illustration, sha256(thumbBytes));
   const record: GuideSource = {
@@ -612,7 +631,7 @@ function installFrom(id: string, staging: string) {
   const files = illustrationFiles(id, revision);
   // One lock beside the contracts file, so every install into this
   // checkout waits for the others whatever its work or temporary folder.
-  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
+  const lock = installLock;
   try {
     mkdirSync(lock);
   } catch {
@@ -631,19 +650,42 @@ function installFrom(id: string, staging: string) {
     const entry = new RegExp(`(\n    id: "${id}",\n    revision: ")[^"]*(")`);
     if (!entry.test(contracts))
       throw new Error(`Give the ${id} guide a revision field in guides.ts.`);
+    const manifest = readManifest();
+    const pictures = (folder: string) => new URL(folder, picturesDirectory);
+    mkdirSync(pictures("thumbs/"), { recursive: true });
+    // Listed files never change. Installing a round again keeps the AVIF
+    // copies its revision already lists, even if the encoder now differs.
+    const listedCopy = (path: string, fresh: Buffer) => {
+      const listed = manifest.encoded[path];
+      if (!listed || sha256(fresh) === listed) return fresh;
+      const present = readIfPresent(pictures(path));
+      if (present && sha256(present) === listed) return present;
+      throw new Error(
+        `The manifest lists ${path} with other bytes. Run \`bun scripts/guide-pictures.ts restore\`, then install again.`,
+      );
+    };
+    const sheetCopy = listedCopy(files.encodedSheet, encodedSheet);
+    const thumbCopy = listedCopy(files.encodedThumbnail, encodedThumb);
     const outputs: [URL, string | Buffer][] = [
-      [files.sheet, bytes],
-      [files.thumbnail, thumbBytes],
+      [pictures(files.sheet), bytes],
+      [pictures(files.thumbnail), thumbBytes],
+      [pictures(files.encodedSheet), sheetCopy],
+      [pictures(files.encodedThumbnail), thumbCopy],
       [new URL(`${id}.json`, sourcesDirectory), json(record)],
       [contractGuides, contracts.replace(entry, `$1${revision}$2`)],
       [
-        new URL("manifest.json", guidesDirectory),
-        json({
-          pictures: sortedPictures({
-            ...picturesIn(guidesDirectory),
-            [`${id}-${revision}.png`]: illustration,
-            [`thumbs/${id}-${revision}.jpg`]: sha256(thumbBytes),
-          }),
+        manifestFile,
+        manifestText({
+          pictures: {
+            ...manifest.pictures,
+            [files.sheet]: illustration,
+            [files.thumbnail]: sha256(thumbBytes),
+          },
+          encoded: {
+            ...manifest.encoded,
+            [files.encodedSheet]: sha256(sheetCopy),
+            [files.encodedThumbnail]: sha256(thumbCopy),
+          },
         }),
       ],
     ];
@@ -698,21 +740,9 @@ function installFrom(id: string, staging: string) {
       console.error(`Remove ${lock} before the next install.`);
     }
   }
-  console.log(`Installed round ${round} of ${id} as ${revision}.`);
-}
-
-const sortedPictures = (pictures: Record<string, string>) =>
-  Object.fromEntries(
-    Object.entries(pictures).sort(([a], [b]) => a.localeCompare(b)),
+  console.log(
+    `Installed round ${round} of ${id} as ${revision}. Upload it with \`bun scripts/guide-pictures.ts upload\` before releasing.`,
   );
-
-/** Rewrites public/exercise-guides/manifest.json from the pictures there. */
-function manifest() {
-  writeFileSync(
-    new URL("manifest.json", guidesDirectory),
-    json({ pictures: sortedPictures(picturesIn(guidesDirectory)) }),
-  );
-  console.log("Wrote the picture manifest.");
 }
 
 /**
@@ -726,7 +756,7 @@ function record(id: string) {
     throw new Error(`Add ${id} to catalogue.ts and guides.ts first.`);
   // The install lock keeps an install from adding a sheet between the
   // check below and the write.
-  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
+  const lock = installLock;
   try {
     mkdirSync(lock);
   } catch {
@@ -768,10 +798,10 @@ function writeRecord(id: string, guide: Guide) {
 }
 
 /** Installs through a scratch folder that is removed whatever happens. */
-function install(id: string) {
+async function install(id: string) {
   const staging = mkdtempSync(join(tmpdir(), "guide-"));
   try {
-    installFrom(id, staging);
+    await installFrom(id, staging);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -823,11 +853,14 @@ function page(batch: string, items: string[]) {
       const guide = guides.find((entry) => entry.id === id) ?? draft?.guide;
       const entry = catalogueEntry(id) ?? draft?.catalogue;
       // The sheet installed for the current revision, or the plain file
-      // before a guide has one.
+      // before a guide has one, from the local pictures folder.
       const liveSource = fileURLToPath(
-        guide?.revision
-          ? illustrationFiles(id, guide.revision).sheet
-          : new URL(`${id}.png`, guidesDirectory),
+        new URL(
+          guide?.revision
+            ? illustrationFiles(id, guide.revision).sheet
+            : `${id}.png`,
+          picturesDirectory,
+        ),
       );
       const sheetPath =
         round === undefined ? liveSource : join(work, id, `round-${round}.png`);
@@ -1001,7 +1034,6 @@ ${cards.join("\n")}
 }
 
 if (command === "page") page(checked(id, slug, "batch name"), rest);
-else if (command === "manifest") manifest();
 else {
   const exercise = checked(id, slug, "exercise id");
   const round = () => checked(rest[0], roundPattern, "round");
@@ -1010,7 +1042,7 @@ else {
   else if (command === "compose") compose(exercise, round());
   else if (command === "snapshot") snapshot(exercise, round());
   else if (command === "approve") approve(exercise, round());
-  else if (command === "install") install(exercise);
+  else if (command === "install") await install(exercise);
   else if (command === "record") record(exercise);
   else throw new Error(`Unknown command ${command ?? "(none)"}.`);
 }

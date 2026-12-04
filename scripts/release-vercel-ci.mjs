@@ -308,6 +308,21 @@ export async function waitForDeploymentReady(
   }
 }
 
+/**
+ * The problems with how a Fitness deployment at `origin` and the asset
+ * bucket serve the guide pictures this checkout's manifest lists. The
+ * checkout is the release source, so this covers the pictures it loads.
+ */
+export async function checkFitnessGuidePictures({ origin, headers }) {
+  const { checkGuideAssets, readManifest } =
+    await import("../apps/fitness/scripts/guide-assets.ts");
+  return checkGuideAssets({
+    origin,
+    headers: new Headers(headers),
+    manifest: readManifest(),
+  });
+}
+
 export async function qualifyStagedDeployment({
   app,
   deployment,
@@ -315,6 +330,7 @@ export async function qualifyStagedDeployment({
   projectConfig,
   recordsContract,
   fetchImpl = fetch,
+  checkGuidePictures = checkFitnessGuidePictures,
   retries = 3,
   retryDelayMs = 2_000,
   sleep = delay,
@@ -430,6 +446,20 @@ export async function qualifyStagedDeployment({
       );
     }
     checks.recordsContract = { status: 200, body: contractBody };
+
+    // Pages and installed iPhone builds load guide pictures from the bucket
+    // and from this deployment, so promotion waits until both serve them.
+    const pictureFailures = await checkGuidePictures({
+      origin: `https://${host}`,
+      headers,
+    });
+    if (pictureFailures.length) {
+      fail(
+        "SMOKE_CHECK_FAILED",
+        `Staged Fitness or the asset bucket doesn't serve ${pictureFailures.length} guide picture checks, starting with: ${pictureFailures.slice(0, 3).join("; ")}. Upload the pictures with \`bun scripts/guide-pictures.ts upload\` in apps/fitness, then run the release again.`,
+      );
+    }
+    checks.guidePictures = true;
 
     const exportUrl = new URL("/api/export", `https://${host}`);
     const exportResponse = await fetchImpl(exportUrl, {
@@ -2126,6 +2156,7 @@ async function runQualifyPhase(
     qualify = (commit) => requireReleaseChecks(commit, github),
     checkout,
     fetchImpl = fetch,
+    checkGuidePictures,
     pollIntervalMs = 5_000,
     readyTimeoutMs = 15 * 60_000,
     retryDelayMs = 2_000,
@@ -2199,6 +2230,7 @@ async function runQualifyPhase(
       projectConfig,
       recordsContract,
       fetchImpl,
+      checkGuidePictures,
       retryDelayMs,
       sleep,
     });

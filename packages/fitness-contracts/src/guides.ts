@@ -528,22 +528,31 @@ export const guides: Guide[] = [
 ];
 
 const revisions = new Map(guides.map((guide) => [guide.id, guide.revision]));
+/**
+ * Where both apps load guide pictures: Fitness's public asset bucket.
+ * `apps/fitness/public/exercise-guides/manifest.json` lists every file there.
+ */
+export const guidePicturesUrl =
+  "https://assets.bent.build/fitness/exercise-guides/";
 /** Whether an exercise has an illustration sheet and thumbnail. */
 export function guideIllustrated(id: string) {
   return Boolean(revisions.get(id));
 }
 /**
- * The path of an exercise's illustration sheet, or undefined when it has
+ * The URL of an exercise's illustration sheet, or undefined when it has
  * none. Each revision has its own file, so a changed sheet never reuses a
- * cached URL, and the files at the plain `<id>.png` paths stay as earlier
- * app builds expect them.
+ * cached URL. Earlier builds load the PNG originals from
+ * `https://fitness.bent.build/exercise-guides/`, which serves the same
+ * files from the bucket.
  */
 export function guideImagePath(id: string) {
   const revision = revisions.get(id);
-  return revision ? `/exercise-guides/${id}-${revision}.png` : undefined;
+  return revision ? `${guidePicturesUrl}${id}-${revision}.avif` : undefined;
 }
-/** The path of an exercise's thumbnail, by revision like its sheet. */
+/** The URL of an exercise's thumbnail, by revision like its sheet. */
 export function guideThumbPath(id: string) {
   const revision = revisions.get(id);
-  return revision ? `/exercise-guides/thumbs/${id}-${revision}.jpg` : undefined;
+  return revision
+    ? `${guidePicturesUrl}thumbs/${id}-${revision}.avif`
+    : undefined;
 }

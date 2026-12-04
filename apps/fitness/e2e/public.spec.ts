@@ -3,8 +3,10 @@ import { catalogue } from "@bent/fitness-contracts/catalogue";
 import {
   guideIllustrated,
   guideImagePath,
+  guidePicturesUrl,
   guideThumbPath,
 } from "@bent/fitness-contracts/guides";
+import { serveGuidePictures } from "./guide-pictures";
 
 // Exercise WebGL on the local test pages even on runners without a GPU.
 test.use({
@@ -16,6 +18,7 @@ test.use({
     ],
   },
 });
+test.beforeEach(({ context }) => serveGuidePictures(context));
 
 test("fails closed without provider configuration and serves installation assets", async ({
   page,
@@ -283,11 +286,19 @@ test("keeps iPhone sync routes closed without provider configuration", async ({
   expect(await healthImport.json()).toMatchObject({ code: "unauthorized" });
 });
 
-test("serves every catalogue exercise's illustration and thumbnail", async ({
+test("lists every catalogue exercise's illustration and thumbnail", async ({
+  page,
   request,
 }) => {
   const illustrated = catalogue.filter((entry) => guideIllustrated(entry.id));
   expect(illustrated.length).toBeGreaterThan(0);
+  // Released builds read the manifest from the site; current builds load
+  // the AVIF copies it lists from the asset bucket.
+  const manifest = await request.get("/exercise-guides/manifest.json");
+  expect(manifest.status()).toBe(200);
+  const { encoded } = (await manifest.json()) as {
+    encoded: Record<string, string>;
+  };
   for (const { id } of catalogue) {
     const sheet = guideImagePath(id);
     const thumbnail = guideThumbPath(id);
@@ -301,15 +312,25 @@ test("serves every catalogue exercise's illustration and thumbnail", async ({
       thumbnail: guideIllustrated(id),
     });
     if (!sheet || !thumbnail) continue;
-    const response = await request.get(sheet);
-    expect(response.status()).toBe(200);
-    expect(response.headers()["content-type"]).toContain("image/png");
-    expect((await response.body()).subarray(0, 8).toString("hex")).toBe(
-      "89504e470d0a1a0a",
-    );
-    const thumb = await request.get(thumbnail);
-    expect(thumb.status()).toBe(200);
-    expect(thumb.headers()["content-type"]).toContain("image/jpeg");
-    expect((await thumb.body()).byteLength).toBeLessThan(60000);
+    for (const url of [sheet, thumbnail]) {
+      expect(url.startsWith(guidePicturesUrl)).toBe(true);
+      expect(url.endsWith(".avif")).toBe(true);
+      expect(encoded[url.slice(guidePicturesUrl.length)]).toMatch(
+        /^[0-9a-f]{64}$/,
+      );
+    }
   }
+  // The browser decodes AVIF from the bucket's URLs.
+  await page.goto("/privacy");
+  const loaded = await page.evaluate(
+    (src) =>
+      new Promise<number>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth);
+        image.onerror = () => reject(new Error(`${src} didn't load`));
+        image.src = src;
+      }),
+    guideImagePath(illustrated[0]?.id ?? "") ?? "",
+  );
+  expect(loaded).toBe(2);
 });

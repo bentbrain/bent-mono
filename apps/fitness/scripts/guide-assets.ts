@@ -1,58 +1,39 @@
 /**
- * Guide pictures as a list of paths and hashes, and the check that a
- * deployment serves them. `public/exercise-guides/manifest.json` lists every
- * picture the site serves: each revision's sheet and thumbnail, earlier
- * revisions that released builds still use, and the plain `<id>.png` files
- * that the earliest builds load. Pictures are only ever added:
- * tests/guide-sources.test.ts fails when a change drops or alters a picture
- * that main's manifest lists, and releases ship only current main.
+ * Guide pictures as lists of paths and hashes, and the check that they are
+ * served. `public/exercise-guides/manifest.json` lists every picture:
+ *
+ * - `pictures`: the PNG sheets and JPEG thumbnails as approved, including
+ *   earlier revisions and the plain `<id>.png` files that released builds
+ *   load from `https://fitness.bent.build/exercise-guides/<path>`. Fitness
+ *   serves that path from the asset bucket (see vercel.json).
+ * - `encoded`: the AVIF copy of each revision's sheet and thumbnail, which
+ *   current builds of both apps load from the asset bucket.
+ *
+ * The bucket serves every file at `${picturesUrl}<path>`. Pictures are only
+ * ever added: tests/guide-sources.test.ts fails when a change drops or
+ * alters one that main's manifest lists, and releases ship only current main.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-/** Picture path under /exercise-guides/ → sha256 of its bytes. */
+/** Picture path under the pictures folder → sha256 of its bytes. */
 export type Pictures = Record<string, string>;
+export type Manifest = { pictures: Pictures; encoded: Pictures };
 
-const sha256 = (bytes: Uint8Array) =>
+/**
+ * Where the bucket serves guide pictures. It matches `guidePicturesUrl` in
+ * @bent/fitness-contracts/guides, which this file doesn't import so that
+ * Node runs it without a build.
+ */
+export const picturesUrl = "https://assets.bent.build/fitness/exercise-guides/";
+/** The committed manifest. */
+export const manifestFile = new URL(
+  "../public/exercise-guides/manifest.json",
+  import.meta.url,
+);
+
+export const sha256 = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
-
-/** The pictures in a checkout's public/exercise-guides folder. */
-export function picturesIn(directory: URL): Pictures {
-  const names = [
-    ...readdirSync(directory).filter((name) => name.endsWith(".png")),
-    ...readdirSync(new URL("thumbs/", directory))
-      .filter((name) => name.endsWith(".jpg"))
-      .map((name) => `thumbs/${name}`),
-  ].sort();
-  return Object.fromEntries(
-    names.map((name) => [name, sha256(readFileSync(new URL(name, directory)))]),
-  );
-}
-
-type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
-
-async function served(
-  fetcher: Fetch,
-  origin: string,
-  path: string,
-  headers: Headers,
-) {
-  try {
-    const response = await fetcher(
-      new URL(`/exercise-guides/${path}`, origin),
-      {
-        headers,
-        redirect: "error",
-      },
-    );
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return response.ok
-      ? { hash: sha256(bytes) }
-      : { error: `HTTP ${response.status}` };
-  } catch (error) {
-    return { error: String(error) };
-  }
-}
 
 /**
  * The pictures Fitness served before the manifest existed: the plain sheets
@@ -101,83 +82,298 @@ export const legacyPictures: Pictures = {
 };
 
 const picturePath = /^(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*\.(png|jpg)$/;
-/** A manifest's pictures, or an error when it isn't a valid manifest. */
-export function parseManifest(value: unknown): Pictures | string {
-  const pictures =
-    value && typeof value === "object" && "pictures" in value
-      ? (value as { pictures: unknown }).pictures
-      : undefined;
-  if (!pictures || typeof pictures !== "object" || Array.isArray(pictures))
-    return "it has no pictures";
-  const entries = Object.entries(pictures);
-  if (entries.length === 0) return "it lists no pictures";
-  for (const [path, hash] of entries)
+const encodedPath = /^(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{10}\.avif$/;
+
+function entriesOf(value: unknown, pattern: RegExp, name: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return `it has no ${name}`;
+  for (const [path, hash] of Object.entries(value))
     if (
-      !picturePath.test(path) ||
+      !pattern.test(path) ||
       typeof hash !== "string" ||
       !/^[0-9a-f]{64}$/.test(hash)
     )
       return `${path} isn't a valid entry`;
-  return pictures as Pictures;
+  return value as Pictures;
 }
 
-type Manifest =
-  | { kind: "pictures"; pictures: Pictures }
-  | { kind: "missing" }
-  | { kind: "error"; error: string };
+/**
+ * A manifest's pictures and encoded copies, or an error when it isn't a
+ * valid manifest. Manifests from before the encoded copies have none.
+ */
+export function parseManifest(value: unknown): Manifest | string {
+  const object = value && typeof value === "object" ? value : {};
+  const pictures = entriesOf(
+    "pictures" in object ? object.pictures : undefined,
+    picturePath,
+    "pictures",
+  );
+  if (typeof pictures === "string") return pictures;
+  if (Object.keys(pictures).length === 0) return "it lists no pictures";
+  const encoded =
+    "encoded" in object
+      ? entriesOf(object.encoded, encodedPath, "encoded copies")
+      : {};
+  if (typeof encoded === "string") return encoded;
+  return { pictures, encoded };
+}
 
-async function manifestOf(
+/** The committed manifest; an invalid one is an error. */
+export function readManifest(file: URL = manifestFile): Manifest {
+  const parsed = parseManifest(JSON.parse(readFileSync(file, "utf8")));
+  if (typeof parsed === "string")
+    throw new Error(`${file.pathname} is invalid: ${parsed}`);
+  return parsed;
+}
+
+/** Every file a manifest lists, path → hash. */
+export const allPictures = (manifest: Manifest): Pictures => ({
+  ...manifest.pictures,
+  ...manifest.encoded,
+});
+
+/** The media type the bucket serves a file with. */
+export function contentType(path: string) {
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".jpg")) return "image/jpeg";
+  if (path.endsWith(".avif")) return "image/avif";
+  if (path.endsWith(".json")) return "application/json";
+  throw new Error(`${path} isn't a guide picture or the manifest.`);
+}
+
+/**
+ * How long caches keep a file. A picture's bytes never change, so caches
+ * keep it for a year; the manifest changes with each new revision.
+ */
+export function cacheControl(path: string) {
+  return path === "manifest.json"
+    ? "public, max-age=300"
+    : "public, max-age=31536000, immutable";
+}
+
+/**
+ * Whether `bytes` start as a file of `path`'s type does: a PNG signature, a
+ * JPEG start-of-image marker, or an ISO media file of brand `avif`.
+ */
+export function hasSignature(path: string, bytes: Uint8Array) {
+  const text = (start: number, end: number) =>
+    String.fromCharCode(...bytes.subarray(start, end));
+  if (path.endsWith(".png")) return text(0, 8) === "\x89PNG\r\n\x1a\n";
+  if (path.endsWith(".jpg")) return bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (path.endsWith(".avif")) return text(4, 12) === "ftypavif";
+  return false;
+}
+
+type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
+/** A Content-Type's media type, without parameters such as the charset. */
+const mediaType = (type: string) => type.split(";")[0]?.trim().toLowerCase();
+
+/**
+ * How long one request, its body included, may take. A stalled response
+ * fails with its URL rather than using up the release step's time.
+ */
+const requestTimeout = 30_000;
+/**
+ * How long the whole check may take, within the five minutes the iPhone
+ * release gives its step. Files not checked by then are reported.
+ */
+const checkDeadline = 180_000;
+/** How many pictures are fetched at once. */
+const concurrency = 8;
+
+const request = (headers: Headers, signal: AbortSignal): RequestInit => ({
+  headers,
+  redirect: "error",
+  signal,
+});
+
+/** `work` applied to each item, at most `limit` at a time, in item order. */
+async function mapLimited<T, R>(
+  items: T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+) {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return results;
+}
+
+async function served(
   fetcher: Fetch,
-  origin: string,
+  url: URL,
   headers: Headers,
-): Promise<Manifest> {
+  signal: AbortSignal,
+) {
   try {
-    const response = await fetcher(
-      new URL("/exercise-guides/manifest.json", origin),
-      { headers, redirect: "error" },
-    );
-    if (response.status === 404) return { kind: "missing" };
-    if (!response.ok)
-      return { kind: "error", error: `HTTP ${response.status}` };
+    const response = await fetcher(url, request(headers, signal));
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return response.ok
+      ? { hash: sha256(bytes), bytes, headers: response.headers }
+      : { error: `HTTP ${response.status}` };
+  } catch (error) {
+    return { error: String(error) };
+  }
+}
+
+type Served = { manifest: Manifest; headers: Headers } | { error: string };
+
+/** A served manifest, or why it isn't one. */
+async function manifestAt(
+  fetcher: Fetch,
+  url: URL,
+  headers: Headers,
+  signal: AbortSignal,
+): Promise<Served> {
+  try {
+    const response = await fetcher(url, request(headers, signal));
+    if (!response.ok) return { error: `HTTP ${response.status}` };
     const parsed = parseManifest(await response.json());
     return typeof parsed === "string"
-      ? { kind: "error", error: `invalid manifest: ${parsed}` }
-      : { kind: "pictures", pictures: parsed };
+      ? { error: `invalid manifest: ${parsed}` }
+      : { manifest: parsed, headers: response.headers };
   } catch (error) {
-    return { kind: "error", error: String(error) };
+    return { error: String(error) };
   }
 }
 
 /**
- * The problems with a deployment's guide pictures: it must serve a valid
- * manifest that lists every picture in `checkout` with the same hash, and
- * serve each of those pictures byte for byte.
+ * The ways a served manifest differs from the committed one. A served
+ * manifest may list files the checkout's doesn't, from a later upload or
+ * release, but must list each of the checkout's with the same hash.
+ */
+function manifestFailures(label: string, served: Served, expected: Manifest) {
+  if ("error" in served) return [`${label}: ${served.error}`];
+  const listed = allPictures(served.manifest);
+  return Object.entries(allPictures(expected))
+    .filter(([path, hash]) => listed[path] !== hash)
+    .map(([path]) => `${label}: ${path} isn't listed as it is here`);
+}
+
+/** The ways `headers` differ from the media type and cache lifetime of `path`. */
+function headerProblems(label: string, path: string, headers: Headers) {
+  const problems: string[] = [];
+  const type = headers.get("content-type") ?? "none";
+  if (mediaType(type) !== contentType(path))
+    problems.push(`${label}: served as ${type}`);
+  const cache = headers.get("cache-control") ?? "none";
+  if (cache !== cacheControl(path))
+    problems.push(`${label}: cached as ${cache}`);
+  return problems;
+}
+
+/**
+ * The problems with how guide pictures are served:
+ *
+ * - Fitness at `origin` serves a manifest listing every file in `manifest`
+ *   with the same hash, and every picture byte for byte at
+ *   /exercise-guides/<path>, the URLs released builds load.
+ * - The bucket at `assets` serves the manifest and every file it lists byte
+ *   for byte.
+ * - Both serve each file with its media type and cache lifetime, and each
+ *   picture starts as its type does.
+ *
+ * `headers` go only to Fitness, and redirects are refused, so a deployment
+ * protection token never reaches another host. Each request, body included,
+ * fails after `timeout` milliseconds, and the whole check stops after
+ * `deadline`. `onFailure` hears of each problem as it's found.
  */
 export async function checkGuideAssets({
   origin,
-  checkout,
+  manifest,
+  assets = picturesUrl,
   headers = new Headers(),
   fetcher = fetch,
+  timeout = requestTimeout,
+  deadline = checkDeadline,
+  onFailure = () => {},
 }: {
   origin: string;
-  checkout: Pictures;
+  manifest: Manifest;
+  assets?: string;
   headers?: Headers;
   fetcher?: Fetch;
+  timeout?: number;
+  deadline?: number;
+  onFailure?: (failure: string) => void;
 }) {
+  const overall = AbortSignal.timeout(deadline);
+  const signal = () => AbortSignal.any([AbortSignal.timeout(timeout), overall]);
   const failures: string[] = [];
-  const manifest = await manifestOf(fetcher, origin, headers);
-  if (manifest.kind !== "pictures")
-    failures.push(
-      `manifest.json: ${manifest.kind === "error" ? manifest.error : "HTTP 404"}`,
-    );
-  else
-    for (const [path, hash] of Object.entries(checkout))
-      if (manifest.pictures[path] !== hash)
-        failures.push(`manifest.json: ${path} isn't listed as it is here`);
-  for (const [path, hash] of Object.entries(checkout)) {
-    const result = await served(fetcher, origin, path, headers);
-    if ("error" in result) failures.push(`${path}: ${result.error}`);
-    else if (result.hash !== hash) failures.push(`${path}: different bytes`);
+  const report = (problems: string[]) => {
+    for (const problem of problems) onFailure(problem);
+    return problems;
+  };
+  let unchecked = 0;
+  /** The problems with one served file, labelled `label`. */
+  async function file(
+    label: string,
+    url: URL,
+    path: string,
+    hash: string,
+    sent: Headers,
+  ) {
+    if (overall.aborted) {
+      unchecked++;
+      return [];
+    }
+    const result = await served(fetcher, url, sent, signal());
+    if ("error" in result) return report([`${label}: ${result.error}`]);
+    if (result.hash !== hash) return report([`${label}: different bytes`]);
+    if (!hasSignature(path, result.bytes))
+      return report([`${label}: isn't a ${contentType(path)} file`]);
+    return report(headerProblems(label, path, result.headers));
   }
+  /** The problems with a served manifest, labelled `label`. */
+  async function manifestProblems(label: string, url: URL, sent: Headers) {
+    const result = await manifestAt(fetcher, url, sent, signal());
+    return report([
+      ...manifestFailures(label, result, manifest),
+      ...("headers" in result
+        ? headerProblems(label, "manifest.json", result.headers)
+        : []),
+    ]);
+  }
+
+  const site = (path: string) => new URL(`/exercise-guides/${path}`, origin);
+  failures.push(
+    ...(await manifestProblems(
+      "manifest.json",
+      site("manifest.json"),
+      headers,
+    )),
+  );
+  const fromSite = await mapLimited(
+    Object.entries(manifest.pictures),
+    concurrency,
+    ([path, hash]) => file(path, site(path), path, hash, headers),
+  );
+  failures.push(...fromSite.flat());
+  const bucket = (path: string) => new URL(path, assets);
+  const none = new Headers();
+  const assetsManifest = bucket("manifest.json");
+  if (overall.aborted) unchecked++;
+  else
+    failures.push(
+      ...(await manifestProblems(assetsManifest.href, assetsManifest, none)),
+    );
+  const fromBucket = await mapLimited(
+    Object.entries(allPictures(manifest)),
+    concurrency,
+    ([path, hash]) => file(bucket(path).href, bucket(path), path, hash, none),
+  );
+  failures.push(...fromBucket.flat());
+  if (unchecked)
+    failures.push(
+      ...report([
+        `${unchecked} files weren't checked within the ${deadline / 1000}-second limit`,
+      ]),
+    );
   return failures;
 }

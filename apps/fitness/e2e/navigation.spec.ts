@@ -33,6 +33,7 @@ import type { CustomExercise } from "@bent/fitness-contracts/domain";
 import { storePlan } from "@bent/fitness-contracts/proposal";
 import { settleWrites, trackWrites } from "./quiescence";
 import { guideImagePath, guides } from "@bent/fitness-contracts/guides";
+import { serveGuidePictures } from "./guide-pictures";
 import { pendingPrefix } from "../src/storage-keys";
 
 /** Answers the app's own confirmation question in the page. */
@@ -84,6 +85,7 @@ async function removeIllustrationReports() {
 }
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
+  await serveGuidePictures(context);
   page.setDefaultTimeout(10000);
   // The configuration and marker checks run before any lookup or change.
   await (await testDatabase()).end();

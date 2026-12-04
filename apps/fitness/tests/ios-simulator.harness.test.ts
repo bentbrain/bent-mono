@@ -354,18 +354,6 @@ test.skipIf(!configured)(
           for (const key of Object.keys(requests)) delete requests[key];
           return new Response(null, { status: 204 });
         }
-        // The exercise illustrations, as fitness.bent.build serves them.
-        if (
-          request.method === "GET" &&
-          /^\/exercise-guides\/(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*\.(png|jpg)$/.test(
-            path,
-          )
-        ) {
-          const file = Bun.file(new URL(`../public${path}`, import.meta.url));
-          return (await file.exists())
-            ? new Response(file)
-            : fail(404, "not found");
-        }
         if (request.method === "POST" && path === "/__seed") {
           await seed();
           return new Response(null, { status: 204 });

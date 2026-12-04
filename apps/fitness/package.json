@@ -11,7 +11,7 @@
     "build": "vite build && tsc --noEmit",
     "typecheck": "bun scripts/routes.ts && tsc --noEmit",
     "lint": "bun scripts/check-stylesheets.ts && eslint src tests e2e scripts eslint-rules *.ts",
-    "test": "bun scripts/bounded-test.ts tests/domain.test.ts tests/charts.test.ts tests/health.test.ts tests/devices.test.ts tests/beta.test.ts tests/clerk-sdk.test.ts tests/commit-cut-proxy.test.ts tests/guide.test.ts tests/guide-sources.test.ts tests/guide-assets.test.ts tests/illustration-reports.test.ts tests/contract.test.ts tests/contract-raise.test.ts tests/records-contract.test.ts tests/database-access.test.ts tests/sync-drafts.test.ts tests/ui-slots.test.ts tests/photo-objects.test.ts tests/photos-cli.test.ts",
+    "test": "bun scripts/bounded-test.ts tests/domain.test.ts tests/charts.test.ts tests/health.test.ts tests/devices.test.ts tests/beta.test.ts tests/clerk-sdk.test.ts tests/commit-cut-proxy.test.ts tests/guide.test.ts tests/guide-sources.test.ts tests/guide-assets.test.ts tests/guide-pictures.test.ts tests/vercel-guides.test.ts tests/illustration-reports.test.ts tests/contract.test.ts tests/contract-raise.test.ts tests/records-contract.test.ts tests/database-access.test.ts tests/sync-drafts.test.ts tests/ui-slots.test.ts tests/photo-objects.test.ts tests/photos-cli.test.ts",
     "test:integration": "bun scripts/bounded-test.ts tests/*.integration.test.ts",
     "fixtures:wire": "FITNESS_WIRE_FIXTURES=update bun scripts/bounded-test.ts tests/wire.integration.test.ts",
     "knip": "bun scripts/routes.ts && knip",
@@ -42,6 +42,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "3.1162.0",
     "@clerk/testing": "2.3.0",
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/js": "9.39.5",
@@ -57,6 +58,8 @@
     "happy-dom": "21.0.4",
     "knip": "6.44.1",
     "nitro": "3.0.261103-rc",
+    "path-to-regexp": "6.3.0",
+    "sharp": "0.35.5",
     "tailwindcss": "4.3.4",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",

@@ -882,6 +882,7 @@ function fitnessReceipt(f, recordsContract) {
   );
   f.receipt.checks = {
     applicationSmoke: true,
+    guidePictures: true,
     recordsContract,
   };
 }
@@ -935,6 +936,20 @@ test("Fitness promotion requires the staged deployment's records contract reply"
       options.app = fitnessApp;
       options.recordsContract = 5;
       await assert.rejects(releaseVercel(options, f), /runtime checks/);
+    },
+  );
+  // So is the guide pictures check.
+  await trial(
+    "promote",
+    (state, receipt) => {
+      fitnessReceipt({ state, receipt }, contractReply());
+      delete receipt.checks.guidePictures;
+    },
+    async (f, options) => {
+      options.app = fitnessApp;
+      options.recordsContract = 5;
+      await assert.rejects(releaseVercel(options, f), /runtime checks/);
+      assert.equal(f.state.posts.length, 0);
     },
   );
 });

@@ -7,11 +7,20 @@
   ],
   "installCommand": "node ../../scripts/vercel-bun.mjs install --frozen-lockfile",
   "buildCommand": "node ../../scripts/vercel-bun.mjs run build",
+  "rewrites": [
+    {
+      "source": "/exercise-guides/:file([a-z0-9-]+\\.(?:png|jpg))",
+      "destination": "https://assets.bent.build/fitness/exercise-guides/:file"
+    },
+    {
+      "source": "/exercise-guides/thumbs/:file([a-z0-9-]+\\.jpg)",
+      "destination": "https://assets.bent.build/fitness/exercise-guides/thumbs/:file"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "private, no-store" },
         { "key": "Referrer-Policy", "value": "no-referrer" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
@@ -20,6 +29,14 @@
           "value": "geolocation=(), camera=(), microphone=()"
         }
       ]
+    },
+    {
+      "source": "/((?!exercise-guides/(?:manifest\\.json|thumbs/[a-z0-9-]+\\.jpg|[a-z0-9-]+\\.(?:png|jpg))$).*)",
+      "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
+    },
+    {
+      "source": "/exercise-guides/manifest.json",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=300" }]
     }
   ]
 }
