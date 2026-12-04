@@ -68,7 +68,12 @@ import {
   requiredContract,
   storedExercises,
 } from "@bent/fitness-contracts";
-import { runningContract, weekdays } from "@bent/fitness-contracts/running";
+import {
+  runningContract,
+  speaksOnWatch,
+  watchSpeechContract,
+  weekdays,
+} from "@bent/fitness-contracts/running";
 import type { StructuredRun } from "@bent/fitness-contracts/running";
 import { dailyWeights, weeklySummary } from "@bent/fitness-contracts/progress";
 import { dayInfo, sessionName } from "@bent/fitness-contracts/week";
@@ -1774,6 +1779,39 @@ export function updateFoodTargets(
 }
 
 /**
+ * Sets whether Apple Watch speaks run cues that iPhone can't play through
+ * headphones. Fitness saves the choice once every app build it serves reads
+ * it (records contract 9).
+ */
+export function updateRunCues(
+  owner: string,
+  access: AgentConnection,
+  input: { requestId: string; speakOnWatch: boolean },
+) {
+  return once(owner, access, "update_run_cues", input, async (change) => {
+    if ((await change.contract()) < watchSpeechContract)
+      throw new AgentError(
+        "Fitness can't save this choice yet. Change it after the next bent Fitness update.",
+      );
+    const a = account(await change.records());
+    const record = a.records.find((r) => r.id === settingsId);
+    if (!a.settings || !record)
+      throw new AgentError(
+        "Set up Fitness in the app before changing run cues.",
+      );
+    const data = parsed(settingsSchema, {
+      ...a.settings,
+      watchSpeech: input.speakOnWatch,
+    });
+    if (!sameData(data, a.settings))
+      await change.save(changed(record, record.revision, data));
+    // The receipt echoes only the submitted choice.
+    const runCues = { speakOnWatch: input.speakOnWatch };
+    return { full: { runCues }, receipt: { saved: true, runCues } };
+  });
+}
+
+/**
  * Whether proposals can set the planning profile. Fitness saves it once
  * every app build it serves reads it (records contract 3).
  */
@@ -1919,6 +1957,8 @@ export async function getTrainingPlan(owner: string) {
       : null,
     profileSaved: planningProfileSaved(),
     customExercisesSaved: customExercisesSaved(),
+    runCues: settings ? { speakOnWatch: speaksOnWatch(settings) } : null,
+    runCuesSaved: contract >= watchSpeechContract,
     structuredRunsSaved: contract >= runningContract,
     additionalSessionsSaved: contract >= multipleSessionsContract,
     pendingProposal: pending ? proposalSummary(pending) : null,

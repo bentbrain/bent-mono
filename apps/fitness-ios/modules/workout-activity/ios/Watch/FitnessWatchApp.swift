@@ -2,8 +2,8 @@ import HealthKit
 import SwiftUI
 import WatchKit
 
-private let watchAccent = FitnessPalette.volt
-private let watchPrimaryInk = FitnessPalette.voltForeground
+let watchAccent = FitnessPalette.volt
+let watchPrimaryInk = FitnessPalette.voltForeground
 
 @main
 struct FitnessWatchApp: App {
@@ -81,7 +81,9 @@ private struct WorkoutView: View {
   private var phoneMessage: String? { run.plan == nil ? phone.message : nil }
 
   private var runMessage: String? {
-    guard run.plan == nil, phone.snapshot?.workout == nil, phoneMessage == nil else { return nil }
+    guard run.plan == nil, run.finishedRun == nil, phone.snapshot?.workout == nil, phoneMessage == nil else {
+      return nil
+    }
     return run.message
   }
 
@@ -91,8 +93,35 @@ private struct WorkoutView: View {
   }
 
   var body: some View {
+    Group {
+      if let plan = run.plan {
+        RunWorkoutView(run: run, plan: plan)
+      } else if let workout = run.finishedRun, !strength.recording, !strength.awaitingConfirmation {
+        // A strength workout started from iPhone comes first, until it is saved or
+        // discarded. The effort prompt waits for it.
+        RunEffortView(run: run, workout: workout)
+      } else {
+        home
+      }
+    }
+    .tint(watchAccent)
+    .onChange(of: scenePhase, initial: true) { previous, phase in
+      if previous != phase, phase == .active {
+        phone.invalidateFreshness()
+        phone.refresh()
+      }
+      run.setWatchForeground(phase == .active)
+      if phase == .active { Task { await run.resolvePendingEffort() } }
+      strength.setWatchForeground(phase == .active)
+    }
+    .onChange(of: runMessage) { _, message in
+      if let message { AccessibilityNotification.Announcement(message).post() }
+    }
+  }
+
+  private var home: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: run.plan == nil ? 10 : 5) {
+      VStack(alignment: .leading, spacing: 10) {
         if let message = phoneMessage {
           Text(message).font(.footnote)
         } else if let message = runMessage {
@@ -120,9 +149,7 @@ private struct WorkoutView: View {
             .buttonStyle(.plain)
           }
         }
-        if let plan = run.plan {
-          RunWorkoutView(run: run, plan: plan)
-        } else if run.starting {
+        if run.starting {
           ProgressView("Starting run…")
         } else if let snapshot = phone.snapshot, let workout = snapshot.workout {
           activeWorkout(workout, snapshot: snapshot)
@@ -148,19 +175,6 @@ private struct WorkoutView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 4)
       .padding(.bottom, 8)
-    }
-    .id(run.plan != nil)
-    .tint(watchAccent)
-    .onChange(of: scenePhase, initial: true) { previous, phase in
-      if previous != phase, phase == .active {
-        phone.invalidateFreshness()
-        phone.refresh()
-      }
-      run.setWatchForeground(phase == .active)
-      strength.setWatchForeground(phase == .active)
-    }
-    .onChange(of: runMessage) { _, message in
-      if let message { AccessibilityNotification.Announcement(message).post() }
     }
   }
 
@@ -319,129 +333,6 @@ private struct WorkoutView: View {
       .buttonStyle(.borderedProminent)
       .frame(maxWidth: .infinity)
       .disabled(!phone.reachable || phone.sending)
-  }
-}
-
-private struct RunWorkoutView: View {
-  @ObservedObject var run: RunWorkout
-  let plan: RunPlan
-  @State private var confirmFinish = false
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(plan.run.name).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
-      stepStatus
-      recordingStatus
-    }
-    if run.saving {
-      ProgressView("Saving run…")
-    } else {
-      Button(run.paused ? "Resume run" : "Pause run") { run.pauseOrResume() }
-        .accessibilityHint("Pauses or resumes the workout, steps and GPS recording.")
-      if !run.paused, let guidance = run.routeStatus?.guidance {
-        Text(guidance).font(.footnote).accessibilityHidden(true)
-      }
-      if run.progress.index + 1 < plan.run.steps.count {
-        Button("Next step") { run.nextStep() }.disabled(run.paused)
-      }
-      if let halfway = run.halfway {
-        Divider()
-        if halfway.announced {
-          Text("Halfway reached").font(.footnote)
-        } else {
-          Button(halfway.paused ? "Resume halfway tracking" : "Pause halfway tracking") {
-            run.toggleHalfwayTracking()
-          }
-          .disabled(run.paused || halfway.pendingLeg != nil)
-          .accessibilityHint("Changes the turnaround count while your workout keeps recording.")
-          if halfway.paused && !run.paused {
-            Text("Detour in progress. Workout recording continues.").font(.footnote)
-          }
-        }
-        Divider()
-      }
-      Button("Finish run", role: .destructive) { confirmFinish = true }
-        .confirmationDialog("Finish this run?", isPresented: $confirmFinish) {
-          Button("Finish run", role: .destructive) { run.finish() }
-        }
-      Toggle("Spoken cues on iPhone", isOn: $run.voice)
-    }
-  }
-
-  @ViewBuilder
-  private var stepStatus: some View {
-    if let step = run.step {
-      HStack(spacing: 4) {
-        Text(step.name).lineLimit(1)
-        Spacer(minLength: 0)
-        Text("\(run.progress.index + 1)/\(plan.run.steps.count)")
-          .foregroundStyle(.secondary)
-          .fixedSize()
-          .accessibilityLabel("Step \(run.progress.index + 1) of \(plan.run.steps.count)")
-      }
-      .font(.footnote)
-      let remaining = Int(ceil(run.progress.remaining(step, seconds: run.seconds, metres: run.metres)))
-      ViewThatFits(in: .horizontal) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          remainingAmount(remaining, metric: step.metric)
-          pace
-        }
-        VStack(alignment: .leading, spacing: 2) {
-          remainingAmount(remaining, metric: step.metric)
-          pace
-        }
-      }
-    } else {
-      if !plan.run.steps.isEmpty { Text("Run steps complete").font(.headline) }
-      Text("\((run.metres / 1000).formatted(.number.precision(.fractionLength(2)))) km")
-        .font(.footnote)
-        .monospacedDigit()
-    }
-  }
-
-  @ViewBuilder
-  private func remainingAmount(_ remaining: Int, metric: RunPlan.Step.Metric) -> some View {
-    if metric == .time {
-      Text(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))
-        .font(.system(.title2, design: .rounded, weight: .semibold))
-        .monospacedDigit()
-        .accessibilityLabel("\(spokenDuration(remaining)) remaining")
-    } else {
-      Text("\(remaining) m left").font(.title3).monospacedDigit()
-        .accessibilityLabel(remaining == 1 ? "1 metre remaining" : "\(remaining) metres remaining")
-    }
-  }
-
-  @ViewBuilder
-  private var pace: some View {
-    if let pace = run.progress.averagePace(seconds: run.seconds, metres: run.metres) {
-      Text("\(Duration.seconds(Int(pace)).formatted(.time(pattern: .minuteSecond))) /km")
-        .font(.footnote)
-        .monospacedDigit()
-        .accessibilityLabel("\(spokenDuration(Int(pace))) per kilometre")
-    }
-  }
-
-  @ViewBuilder
-  private var recordingStatus: some View {
-    if run.paused {
-      Text("Run paused").font(.caption2)
-    } else {
-      if let status = run.routeStatus {
-        Text(status.rawValue).font(.caption2)
-          .foregroundStyle(status.guidance == nil ? Color.secondary : FitnessPalette.missedDark)
-          .accessibilityHint(status.guidance ?? "")
-      }
-      if run.step?.metric == .distance, run.seconds >= 15, run.metres == 0 {
-        Text("Waiting for distance…").font(.caption2)
-      } else if let feedback = run.paceFeedback {
-        Text(feedback).font(.caption2)
-      }
-    }
-  }
-
-  private func spokenDuration(_ seconds: Int) -> String {
-    Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
   }
 }
 

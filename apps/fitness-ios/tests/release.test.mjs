@@ -1115,6 +1115,7 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
     NSHealthShareUsageDescription: "Read running distance.",
     NSHealthUpdateUsageDescription: "Save recorded runs.",
     NSLocationWhenInUseUsageDescription: "Record an outdoor run route.",
+    NSMotionUsageDescription: "Measure elevation during a run.",
     WKCompanionAppBundleIdentifier: companion.CFBundleIdentifier,
     WKSupportsLiveActivityLaunchAttributeTypes: [],
   };
@@ -1131,6 +1132,9 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
   expect(() => checkWatchInfoPlist({ ...watch, UIBackgroundModes: ["audio"] }, companion, "production")).toThrow(
     "background location",
   );
+  expect(() => checkWatchInfoPlist({ ...watch, NSMotionUsageDescription: undefined }, companion, "production")).toThrow(
+    "motion purpose string",
+  );
   expect(() => checkWatchInfoPlist({ ...watch, CFBundleVersion: "1" }, companion, "production")).toThrow(
     "same version",
   );
@@ -1140,8 +1144,12 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
   const entitlements = {
     "application-identifier": "ABCDEFGHIJ.build.bent.fitness.watchkitapp",
     "com.apple.developer.healthkit": true,
+    "com.apple.developer.weatherkit": true,
   };
   expect(() => checkSignedWatchEntitlements(entitlements, "ABCDEFGHIJ")).not.toThrow();
+  expect(() =>
+    checkSignedWatchEntitlements({ ...entitlements, "com.apple.developer.weatherkit": undefined }, "ABCDEFGHIJ"),
+  ).toThrow("WeatherKit");
   expect(() => checkSignedWatchEntitlements(entitlements, "ZZZZZZZZZZ")).toThrow("team");
   expect(() => checkSignedWatchEntitlements({ ...entitlements, "get-task-allow": true }, "ABCDEFGHIJ")).toThrow(
     "release",

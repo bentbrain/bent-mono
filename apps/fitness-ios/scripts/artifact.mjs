@@ -167,6 +167,8 @@ export function checkWatchInfoPlist(plist, companion, variant) {
     throw new Error("The Watch app requires the Audio background mode for workout haptics.");
   if (!plist.UIBackgroundModes.includes("location") || !plist.NSLocationWhenInUseUsageDescription)
     throw new Error("The Watch app requires background location and a location purpose string for workout routes.");
+  if (!plist.NSMotionUsageDescription)
+    throw new Error("The Watch app requires a motion purpose string to measure elevation during runs.");
   if (
     !Array.isArray(plist.WKSupportsLiveActivityLaunchAttributeTypes) ||
     plist.WKSupportsLiveActivityLaunchAttributeTypes.length !== 0
@@ -183,9 +185,11 @@ export function checkWatchInfoPlist(plist, companion, variant) {
 
 export function checkSignedWatchEntitlements(entitlements, team) {
   const health = "com.apple.developer.healthkit";
+  const weather = "com.apple.developer.weatherkit";
   if (entitlements[health] !== true) throw new Error("The Watch app needs HealthKit.");
+  if (entitlements[weather] !== true) throw new Error("The Watch app needs WeatherKit to save the weather with runs.");
   if (
-    checkSigning(entitlements, [health], watchBundleId("production"), "The Watch app") !== team ||
+    checkSigning(entitlements, [health, weather], watchBundleId("production"), "The Watch app") !== team ||
     entitlements["get-task-allow"] === true
   )
     throw new Error("The release Watch app must be signed for production by the iPhone app's team.");

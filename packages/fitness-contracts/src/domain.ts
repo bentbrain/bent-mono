@@ -282,6 +282,13 @@ export const settingsSchema = z
       .max(40),
     dumbbellsKg: z.array(finite.positive().max(200)).max(60),
     routines: z.array(routineSchema).min(1).max(8),
+    /**
+     * Whether Apple Watch speaks run cues when iPhone can't play them through
+     * headphones or Bluetooth audio. Missing means it does. When false, Apple
+     * Watch only taps, and iPhone speaks each cue through its current audio
+     * output while it is in reach.
+     */
+    watchSpeech: z.boolean().optional(),
     /** Training experience, used when planning. */
     experience: z.enum(experienceLevels).optional(),
     /** The time available for one strength session, in minutes. */

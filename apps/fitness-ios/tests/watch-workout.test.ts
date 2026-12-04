@@ -403,6 +403,12 @@ test("the Watch receives today's structured run with a sign-in scope and an expi
     title: "Trail intervals",
     running: { day, scope, expiresAt: Date.parse("2026-01-06T00:00:00Z"), run, distanceGoalMetres: 5000 },
   });
+  const spoken = watchSnapshot(state, scope, null, now);
+  expect(spoken).toHaveProperty("running");
+  expect(spoken).not.toHaveProperty("running.watchSpeech");
+  // A silent Apple Watch leaves every cue to iPhone.
+  const quiet = { ...state, settings: { ...settings, watchSpeech: false } };
+  expect(watchSnapshot(quiet, scope, null, now)).toMatchObject({ running: { watchSpeech: false } });
   expect(watchSnapshot(context.state, scope, null, now)).not.toHaveProperty("running");
   expect(
     watchSnapshot(

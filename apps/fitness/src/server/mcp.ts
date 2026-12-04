@@ -27,6 +27,7 @@ import {
   searchMeals,
   searchWorkouts,
   updateFoodTargets,
+  updateRunCues,
   updateMeal,
   updateSavedMeal,
   undoLastAddition,
@@ -183,7 +184,7 @@ const add = {
   openWorldHint: false,
 };
 const replace = { ...add, destructiveHint: true };
-const schemaVersion = "1.2.0";
+const schemaVersion = "1.3.0";
 
 function reply(value: Record<string, unknown>): CallToolResult {
   return {
@@ -259,6 +260,7 @@ export function instructions(access: AgentAccess) {
         : []),
       "Use dryRun to check the sessions, replacements and warnings. After saving a proposal, send the review link. The plan changes when the user accepts it in Fitness.",
       "To add runs or strength exercises on specific dates and keep existing sessions, use additionalSessions in fitness_propose_plan and omit schedule and routines. Check additionalSessionsSaved in fitness_get_training_plan first.",
+      "Use fitness_update_run_cues when the user wants Apple Watch to speak run cues or stay silent during runs. Check runCuesSaved in fitness_get_training_plan first.",
     );
   if (access.write || access.targets || access.plan)
     lines.push(
@@ -717,11 +719,30 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Get the training plan",
         description:
-          "Returns the user's training plan, dated additions and any pending proposal. additionalSessionsSaved says whether fitness_propose_plan can add sessions alongside the existing plan. structuredRunsSaved, profileSaved and customExercisesSaved describe the other fields Fitness can save.",
+          "Returns the user's training plan, dated additions and any pending proposal. additionalSessionsSaved says whether fitness_propose_plan can add sessions alongside the existing plan. structuredRunsSaved, profileSaved and customExercisesSaved describe the other fields Fitness can save. runCues.speakOnWatch says whether Apple Watch speaks run cues, and runCuesSaved whether fitness_update_run_cues can change it.",
         inputSchema: {},
         annotations: read,
       },
       () => run(() => getTrainingPlan(owner)),
+    );
+
+    server.registerTool(
+      "fitness_update_run_cues",
+      {
+        title: "Update run cues",
+        description:
+          "Sets whether Apple Watch speaks run cues when iPhone can't play them through headphones or other Bluetooth audio. With speakOnWatch false, Apple Watch taps without speaking, and iPhone speaks each cue through its current audio output while it is in reach. Needs runCuesSaved: true in fitness_get_training_plan.",
+        inputSchema: {
+          requestId,
+          speakOnWatch: z
+            .boolean()
+            .describe(
+              "true lets Apple Watch speak cues; false keeps Apple Watch silent",
+            ),
+        },
+        annotations: { ...replace, idempotentHint: true },
+      },
+      (input) => run(() => updateRunCues(owner, access, input)),
     );
 
     // Strict, so a field this connection isn't offered fails the call

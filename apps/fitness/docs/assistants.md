@@ -4,32 +4,33 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 
 ## Tools
 
-| Tool                          | What it does                                                                                              |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `fitness_get_day`             | One day's food, weigh-in, plan, workouts and runs, with optional section selection                        |
-| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                                                |
-| `fitness_search_meals`        | Logged or saved meals matching part of a name                                                             |
-| `fitness_search_workouts`     | Completed strength workouts filtered by workout or exercise, with optional matching sets                  |
-| `fitness_list_schedule`       | Scheduled strength and run sessions by date, type or status                                               |
-| `fitness_get_protein_summary` | Days with and without logged meals and days at the current protein target                                 |
-| `fitness_get_trends`          | Two to four weeks of weight, logged intake and completed training                                         |
-| `fitness_get_weekly_training` | Weekly planned and completed runs and strength sessions                                                   |
-| `fitness_review_runs`         | Weekly pace comparisons for completed runs matched to their plans                                         |
-| `fitness_help`                | Tool schema version, usage guide and connection permissions                                               |
-| `fitness_list_saved_meals`    | Saved meals                                                                                               |
-| `fitness_add_meals`           | Logs meals to a day, with optional compact totals                                                         |
-| `fitness_update_meal`         | Changes a meal                                                                                            |
-| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                                           |
-| `fitness_update_saved_meal`   | Changes a saved meal                                                                                      |
-| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                            |
-| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                       |
-| `fitness_undo_last_addition`  | Removes a connection's latest unchanged addition batch                                                    |
-| `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                  |
-| `fitness_log_run`             | Records a run today or earlier                                                                            |
-| `fitness_list_exercises`      | The exercise catalogue, with optional name, muscle and equipment filters                                  |
-| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal |
-| `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept       |
-| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                            |
+| Tool                          | What it does                                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `fitness_get_day`             | One day's food, weigh-in, plan, workouts and runs, with optional section selection                         |
+| `fitness_get_history`         | Daily food, weigh-ins, workouts and runs for up to 62 days                                                 |
+| `fitness_search_meals`        | Logged or saved meals matching part of a name                                                              |
+| `fitness_search_workouts`     | Completed strength workouts filtered by workout or exercise, with optional matching sets                   |
+| `fitness_list_schedule`       | Scheduled strength and run sessions by date, type or status                                                |
+| `fitness_get_protein_summary` | Days with and without logged meals and days at the current protein target                                  |
+| `fitness_get_trends`          | Two to four weeks of weight, logged intake and completed training                                          |
+| `fitness_get_weekly_training` | Weekly planned and completed runs and strength sessions                                                    |
+| `fitness_review_runs`         | Weekly pace comparisons for completed runs matched to their plans                                          |
+| `fitness_help`                | Tool schema version, usage guide and connection permissions                                                |
+| `fitness_list_saved_meals`    | Saved meals                                                                                                |
+| `fitness_add_meals`           | Logs meals to a day, with optional compact totals                                                          |
+| `fitness_update_meal`         | Changes a meal                                                                                             |
+| `fitness_add_saved_meals`     | Saves meals for one-tap logging                                                                            |
+| `fitness_update_saved_meal`   | Changes a saved meal                                                                                       |
+| `fitness_update_food_targets` | Changes calorie and protein targets and which of carbs, fat and fibre to track                             |
+| `fitness_delete_entries`      | Removes meals, saved meals, runs or weigh-ins by ID                                                        |
+| `fitness_undo_last_addition`  | Removes a connection's latest unchanged addition batch                                                     |
+| `fitness_log_weight`          | Submits the day's bodyweight in kg or lb                                                                   |
+| `fitness_log_run`             | Records a run today or earlier                                                                             |
+| `fitness_list_exercises`      | The exercise catalogue, with optional name, muscle and equipment filters                                   |
+| `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal  |
+| `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept        |
+| `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                             |
+| `fitness_update_run_cues`     | Sets whether Apple Watch speaks run cues when iPhone can't play them through headphones or Bluetooth audio |
 
 Dates use the account timezone. Single-day tools default to today. Strength workouts are read-only in MCP. Record and correct them in Fitness.
 
@@ -59,12 +60,12 @@ Meal search, workout search and schedule results default to 10 matches per page.
 
 In `fitness_get_day`, the plan, in the full day or the `plan` section, returns each added session's ID, type and name with `fitness:read`, and its run steps or routine with `fitness:plan`.
 
-| Scope             | Allows                                                                                                                                                                                                    |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets                                                                             |
-| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                                                                                                     |
-| `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                      |
-| `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
+| Scope             | Allows                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets                                                                                                                           |
+| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                                                                                                                                                   |
+| `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                                                                    |
+| `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, proposing new plans to accept, and choosing whether Apple Watch speaks run cues: the five planning tools and the `set_up_training` prompt |
 
 A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. Once the app, another device or another connection changes one of those entries, only a connection with read and write access can change it. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
 

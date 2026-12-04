@@ -50,7 +50,7 @@ if (process.env.CI && !configured)
 if (configured)
   process.env.DATABASE_URL = process.env.FITNESS_TEST_DATABASE_URL;
 const owners = Array.from(
-  { length: 8 },
+  { length: 9 },
   () => "integration:" + crypto.randomUUID(),
 );
 const [
@@ -62,7 +62,18 @@ const [
   refused,
   writer,
   additive,
-] = owners as [string, string, string, string, string, string, string, string];
+  voiced,
+] = owners as [
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+];
 const previewOwner = "integration:" + crypto.randomUUID();
 const timezone = "Australia/Brisbane";
 const today = localDate(timezone);
@@ -95,6 +106,7 @@ beforeAll(async () => {
     refused,
     writer,
     additive,
+    voiced,
     previewOwner,
   ])
     await saveRecord(owner, {
@@ -253,6 +265,7 @@ test.skipIf(!configured)(
       "fitness_help",
       "fitness_list_exercises",
       "fitness_propose_plan",
+      "fitness_update_run_cues",
     ]);
     // The planning profile is offered once every served app build reads it.
     const input = tools.find((t) => t.name === "fitness_propose_plan")
@@ -282,6 +295,66 @@ test.skipIf(!configured)(
     const names = (await other.client.listTools()).tools.map((t) => t.name);
     expect(names).not.toContain("fitness_propose_plan");
     expect(other.instructions()).not.toContain("fitness_propose_plan");
+  },
+);
+
+test.skipIf(!configured)(
+  "the connector chooses whether Apple Watch speaks run cues",
+  async () => {
+    const { call, failure, instructions } = await connect(voiced);
+    expect(instructions()).toContain("fitness_update_run_cues");
+    const cues = z.object({
+      runCues: z.object({ speakOnWatch: z.boolean() }).nullable(),
+      runCuesSaved: z.boolean(),
+    });
+    const quiet = { requestId: key(), speakOnWatch: false };
+    await storeContractForTests(8);
+    try {
+      expect(await call("fitness_get_training_plan", {}, cues)).toEqual({
+        runCues: { speakOnWatch: true },
+        runCuesSaved: false,
+      });
+      expect(await failure("fitness_update_run_cues", quiet)).toContain(
+        "can't save this choice yet",
+      );
+      await storeContractForTests(9);
+      const saved = z.object({
+        runCues: z.object({ speakOnWatch: z.boolean() }),
+      });
+      expect(
+        await call(
+          "fitness_update_run_cues",
+          { ...quiet, requestId: key() },
+          saved,
+        ),
+      ).toEqual({ runCues: { speakOnWatch: false } });
+      const stored = await settingsOf(voiced);
+      if (stored?.data.kind !== "settings")
+        throw new Error("Expected settings.");
+      expect(stored.data.watchSpeech).toBe(false);
+      expect(await call("fitness_get_training_plan", {}, cues)).toEqual({
+        runCues: { speakOnWatch: false },
+        runCuesSaved: true,
+      });
+      // The same choice again keeps the revision.
+      await call(
+        "fitness_update_run_cues",
+        { requestId: key(), speakOnWatch: false },
+        saved,
+      );
+      expect((await settingsOf(voiced))?.revision).toBe(stored.revision);
+      await call(
+        "fitness_update_run_cues",
+        { requestId: key(), speakOnWatch: true },
+        saved,
+      );
+      const spoken = await settingsOf(voiced);
+      if (spoken?.data.kind !== "settings")
+        throw new Error("Expected settings.");
+      expect(spoken.data.watchSpeech).toBe(true);
+    } finally {
+      await storeContractForTests(4);
+    }
   },
 );
 
@@ -344,7 +417,7 @@ test.skipIf(!configured)(
   "assistants are refused while Fitness stores a newer contract than this deployment understands",
   async () => {
     const { failure } = await connect(planner);
-    await storeContractForTests(9);
+    await storeContractForTests(10);
     try {
       for (const [name, args] of [
         ["fitness_get_training_plan", {}],

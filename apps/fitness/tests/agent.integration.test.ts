@@ -2159,7 +2159,7 @@ test.skipIf(!configured)(
     });
     expect(summary.food).not.toHaveProperty("meals");
     expect(await call("fitness_help", {}, anything)).toMatchObject({
-      schemaVersion: "1.2.0",
+      schemaVersion: "1.3.0",
     });
     const results = await call(
       "fitness_get_trends",

@@ -3,7 +3,7 @@
  * with OAuth access tokens issued to its own client.
  */
 import { z } from "zod";
-import { runningContract } from "./running";
+import { runningContract, watchSpeechContract } from "./running";
 import {
   mealDetailsContract,
   multipleSessionsContract,
@@ -30,13 +30,14 @@ import type { Entity, Exercise, Routine } from "./domain";
  * - 6: structured runs in the repeating week and on specific dates.
  * - 7: additional planned sessions on a date and their linked results.
  * - 8: nutrition provenance and saved meal serving weights.
+ * - 9: whether Apple Watch speaks run cues (`watchSpeech` in settings).
  *
  * A build declares a contract only once its screens show and keep every
  * field it adds, since Fitness serves those records to any build that
  * declares it. A build declaring a contract declares everything earlier
  * ones add.
  */
-export const appContract = 8;
+export const appContract = 9;
 export const appContractHeader = "X-Fitness-Contract";
 /** The contract a request declares, or 1 when it names none or an invalid one. */
 export function requestContract(value: string | null) {
@@ -151,6 +152,7 @@ function exerciseIds(data: Entity): string[] {
 /** The oldest contract that reads every field `data` uses. */
 function dataContract(data: Entity): number {
   if (data.kind === "settings") {
+    if (data.watchSpeech !== undefined) return watchSpeechContract;
     if (data.extraSessions !== undefined) return multipleSessionsContract;
     if (
       data.weeklyRuns !== undefined ||

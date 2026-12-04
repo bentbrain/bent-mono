@@ -61,6 +61,7 @@ ${inTheBrowser}`;
    - Call \`fitness_list_exercises\` with their \`availableEquipment\` and build a plan from exercises that suit their answers. Catalogue exercises come with written steps and a tutorial video, and most with pictures, so use them wherever one fits.
    - When nothing in the catalogue fits and \`fitness_get_training_plan\` returns \`customExercisesSaved: true\`, write a custom exercise in the proposal's \`customExercises\`, with its equipment, load type, movement pattern, muscles, starting prescription, setup, steps and what to watch for. Set its \`movement\` to a code from \`customMovements\` in \`fitness_list_exercises\` when one fits. Fitness shows it as written by their assistant, with a link to search for a demonstration. Tell them which exercises you wrote.
    - To add runs or strength sessions alongside the current plan on specific dates, check that the training plan returns \`additionalSessionsSaved: true\`. Use \`additionalSessions\` and omit \`schedule\` and \`routines\`. Each strength session includes its own routine and exercises.
+   - When they want Apple Watch to stay silent during runs, or to speak again, and the training plan returns \`runCuesSaved: true\`, call \`fitness_update_run_cues\` with \`speakOnWatch\`. With it off, Apple Watch only taps, and iPhone speaks each cue through its current audio output while it is in reach.
    - Check the sessions, replacements and warnings with \`fitness_propose_plan\` and \`dryRun: true\`. Show them the plan. When they're happy with it, call \`fitness_propose_plan\` and give them the review link it returns, ${origin}/proposal, where they accept or dismiss it.
 `
     : "";
@@ -74,7 +75,7 @@ ${inTheBrowser}`;
       : []),
     ...(planning
       ? [
-          "- `fitness:plan`: read the training plan, with the run steps and routines of planned sessions, and propose new plans for the person to accept.",
+          "- `fitness:plan`: read the training plan, with the run steps and routines of planned sessions, propose new plans for the person to accept, and choose whether Apple Watch speaks run cues.",
         ]
       : []),
   ];

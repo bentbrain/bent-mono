@@ -9,6 +9,10 @@ struct RunPlan: Codable {
   let run: Workout
   let planSessionId: String?
   let label: String?
+  /// False when the runner keeps Apple Watch silent and iPhone speaks the cues.
+  let watchSpeech: Bool?
+
+  var speaksOnWatch: Bool { watchSpeech != false }
 
   struct Workout: Codable {
     let name: String
@@ -45,15 +49,17 @@ struct RunPlan: Codable {
       }
     }
 
+    static func spokenPace(_ seconds: Int) -> String {
+      let remainder = seconds % 60
+      let minutes = seconds / 60
+      if minutes == 0 { return spokenAmount(remainder, "second") }
+      let base = spokenAmount(minutes, "minute")
+      return remainder == 0 ? base : "\(base) \(spokenAmount(remainder, "second"))"
+    }
+
     var instruction: String {
       guard let pace else { return "\(name). \(targetDescription)." }
-      func spokenPace(_ seconds: Int) -> String {
-        let remainder = seconds % 60
-        let minutes = seconds / 60
-        let base = Self.spokenAmount(minutes, "minute")
-        return remainder == 0 ? base : "\(base) \(Self.spokenAmount(remainder, "second"))"
-      }
-      return "\(name). \(targetDescription). Aim for \(spokenPace(pace.fast)) to \(spokenPace(pace.slow)) per kilometre."
+      return "\(name). \(targetDescription). Aim for \(Self.spokenPace(pace.fast)) to \(Self.spokenPace(pace.slow)) per kilometre."
     }
   }
 
@@ -217,6 +223,13 @@ struct HalfwayTracking: Codable {
     guard abs(routeMetres + detourMetres - workoutMetres) <= 1 else { return false }
     // HealthKit estimates the split for samples that span an activity boundary.
     return routeMetres >= max(0, (goalMetres - detourMetres) / 2)
+  }
+
+  /// The workout distance at which the runner reaches the turnaround: half the
+  /// planned route, plus every detour so far.
+  func turnaroundMetres(legs: [LegDistance]) -> Double {
+    let detourMetres = legs.filter { !$0.number.isMultiple(of: 2) }.reduce(0) { $0 + $1.metres }
+    return (goalMetres + detourMetres) / 2
   }
 
   mutating func markAnnounced() {

@@ -325,32 +325,92 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     session.activate()
   }
 
+  /// Answers a Watch run cue message, and returns false for any other message:
+  /// - `runCueOffer`: replies `accept` at once, without speaking.
+  /// - `runCueGrant`: speaks an accepted cue and replies `spoken`.
+  /// - `runCueStatus`: replies `spoken` for a cue whose hand-over answer was lost,
+  ///   or nothing when this iPhone can't account for the cue.
+  /// - `runCue`: an empty cue stops speech. A cue from an earlier Watch release,
+  ///   which leaves every cue to iPhone, plays here.
+  /// Cues belong to the run the runner opened on this iPhone, so their scope must
+  /// match the published snapshot.
+  private func answerRunCue(
+    _ message: [String: Any], session: WCSession, reply: @escaping ([String: Any]) -> Void
+  ) -> Bool {
+    let offer = message["runCueOffer"] as? String
+    let cue = message["runCue"] as? String
+    let grant = message["runCueGrant"] as? String
+    let status = message["runCueStatus"] as? String
+    guard offer != nil || cue != nil || grant != nil || status != nil else { return false }
+    // A locked iPhone can wake in a fresh process. Use the last snapshot
+    // sent to this paired Watch until the account publishes an update.
+    let json = snapshot.isEmpty ? (session.applicationContext["snapshot"] as? String ?? "") : snapshot
+    let scoped = voiceScope.map { scope in
+      snapshotFields(json)?["voiceScope"] as? String == scope && message["scope"] as? String == scope
+    } ?? false
+    if let status {
+      guard scoped, Self.validCueId(status) else {
+        reply([:])
+        return true
+      }
+      DispatchQueue.main.async {
+        RunVoice.shared.status(id: status) { spoken in reply(spoken.map { ["spoken": $0] } ?? [:]) }
+      }
+      return true
+    }
+    if let grant {
+      guard scoped, Self.validCueId(grant) else {
+        reply(["spoken": false])
+        return true
+      }
+      DispatchQueue.main.async {
+        RunVoice.shared.handOver(id: grant) { spoken in reply(["spoken": spoken]) }
+      }
+      return true
+    }
+    let now = Date().timeIntervalSince1970
+    let at = message["at"] as? Double ?? 0
+    if let cue {
+      // An earlier Watch release ignores this reply.
+      reply([:])
+      guard scoped, at >= now - 8, at <= now + 2, cue.utf8.count <= 512 else { return true }
+      DispatchQueue.main.async {
+        if cue.isEmpty {
+          RunVoice.shared.cancel()
+        } else {
+          RunVoice.shared.speakForEarlierWatch(text: cue, at: at, halfway: message["halfway"] as? Bool == true)
+        }
+      }
+      return true
+    }
+    guard let offer, scoped, at >= now - 2, at <= now + 2, !offer.isEmpty, offer.utf8.count <= 512,
+      let id = message["id"] as? String, Self.validCueId(id)
+    else {
+      reply(["accept": false])
+      return true
+    }
+    let announcement = message["announcement"] as? Bool == true
+    let anyOutput = message["anyOutput"] as? Bool == true
+    DispatchQueue.main.async {
+      // The Watch keeps the cue unless this iPhone accepts it and the Watch then hands it over.
+      reply([
+        "accept": RunVoice.shared.offer(
+          id: id, text: offer, at: at, announcement: announcement, anyOutput: anyOutput)
+      ])
+    }
+    return true
+  }
+
+  private static func validCueId(_ id: String) -> Bool {
+    !id.isEmpty && id.utf8.count <= 64
+  }
+
   func session(
     _ session: WCSession, didReceiveMessage message: [String: Any],
     replyHandler: @escaping ([String: Any]) -> Void
   ) {
     queue.async {
-      if let cue = message["runCue"] as? String {
-        // A locked iPhone can wake in a fresh process. Use the last snapshot
-        // sent to this paired Watch until the account publishes an update.
-        let json = self.snapshot.isEmpty ? (session.applicationContext["snapshot"] as? String ?? "") : self.snapshot
-        let now = Date().timeIntervalSince1970
-        if let scope = self.voiceScope, self.snapshotFields(json)?["voiceScope"] as? String == scope,
-          message["scope"] as? String == scope,
-          let at = message["at"] as? Double, at >= now - 8, at <= now + 2,
-          cue.utf8.count <= 512 {
-          let halfway = message["halfway"] as? Bool == true
-          DispatchQueue.main.async {
-            if cue.isEmpty {
-              RunVoice.shared.cancel()
-            } else {
-              RunVoice.shared.receive(cue, at: at, halfway: halfway)
-            }
-          }
-        }
-        replyHandler([:])
-        return
-      }
+      if self.answerRunCue(message, session: session, reply: replyHandler) { return }
       if message["takeStrengthStart"] as? Bool == true {
         replyHandler(self.strengthStartReply())
         return

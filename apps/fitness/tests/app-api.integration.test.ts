@@ -159,7 +159,7 @@ test("app routes ask builds older than the minimum contract to update", async ()
     expect((await four()).status).toBe(426);
     // A newer contract than this deployment understands asks every build
     // to update, and saves are refused the same way.
-    await storeContractForTests(9);
+    await storeContractForTests(10);
     const current = await api.handleRecordsLoad(
       bearer(token(), {}, "/api/app/records"),
     );

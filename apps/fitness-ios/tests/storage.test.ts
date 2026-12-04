@@ -215,6 +215,55 @@ describe("device storage", () => {
     expect(rows("snapshots_v4")).toEqual([]);
   });
 
+  test("keeps the Apple Watch speech choice and the moved queue across a contract 8 downgrade", () => {
+    const { db, sqlite, rows } = device();
+    sqlite.exec(`
+      CREATE TABLE snapshots_v5 (owner TEXT PRIMARY KEY NOT NULL, records TEXT NOT NULL);
+      CREATE TABLE pending_v5 (operation_id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, at INTEGER NOT NULL, item TEXT NOT NULL);
+      CREATE TABLE contracts_v5 (owner TEXT PRIMARY KEY NOT NULL, contract INTEGER NOT NULL);
+      CREATE TABLE drafts (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (owner, key));
+    `);
+    sqlite.query("INSERT INTO snapshots_v5 VALUES (?, ?)").run(owner, JSON.stringify(records));
+    sqlite.query("INSERT INTO contracts_v5 VALUES (?, 8)").run(owner);
+    sqlite.query("INSERT INTO drafts VALUES (?, 'fitness:records:v5', '')").run(owner);
+    const oldChange = change(operation(1), 1);
+    sqlite.query("INSERT INTO pending_v5 VALUES (?, ?, 1, ?)").run(operation(1), owner, JSON.stringify(oldChange));
+
+    openTables(db);
+    const storage = tableStorage(() => db);
+    expect(storage.readSnapshot(owner)).toEqual(records);
+    expect(storage.readContract(owner)).toBe(8);
+    expect(storage.readPending(owner)).toEqual([oldChange]);
+    expect(rows("pending_v5")).toEqual([]);
+
+    const settings = records.find((record) => record.id === settingsId);
+    if (settings?.data.kind !== "settings") throw new Error("Expected settings.");
+    const quiet: RecordEntry = {
+      ...settings,
+      revision: settings.revision + 1,
+      data: { ...settings.data, watchSpeech: false },
+    };
+    const updated = records.map((record) => (record.id === settingsId ? quiet : record));
+    storage.writeSnapshot(owner, updated, 9);
+    const mirror = JSON.parse(
+      String(sqlite.query("SELECT records FROM snapshots_v5 WHERE owner = ?").values(owner)[0]?.[0]),
+    ) as RecordEntry[];
+    const mirrored = mirror.find((record) => record.id === settingsId);
+    expect(mirrored?.revision).toBe(Number.MAX_SAFE_INTEGER - 1);
+    expect(mirrored?.data).not.toHaveProperty("watchSpeech");
+    expect(mirror.map(({ data }) => requiredContract(data)).every((contract) => contract <= 8)).toBe(true);
+    expect(rows("contracts_v5")).toEqual([{ owner, contract: 8 }]);
+
+    openTables(db);
+    expect(storage.readSnapshot(owner)?.find((record) => record.id === settingsId)).toEqual(quiet);
+    expect(storage.readContract(owner)).toBe(9);
+    expect(storage.readPending(owner)).toEqual([oldChange]);
+    sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
+    expect(storage.readSnapshot(owner)).toBeNull();
+    expect(storage.readPending(owner)).toEqual([]);
+    expect(rows("snapshots_v5")).toEqual([]);
+  });
+
   test("a fresh install keeps records, queued changes and the stored contract in its own tables", () => {
     const { db, rows } = device();
     openTables(db);
@@ -521,6 +570,7 @@ describe("device storage", () => {
       { owner: other, key: "fitness:records:v2", value: expect.any(String) },
       { owner: other, key: "fitness:records:v3", value: expect.any(String) },
       { owner: other, key: "fitness:records:v4", value: expect.any(String) },
+      { owner: other, key: "fitness:records:v5", value: expect.any(String) },
       { owner: other, key: recordsMarker, value: expect.any(String) },
     ]);
   });
@@ -532,7 +582,7 @@ describe("device storage", () => {
     storage.writeSnapshot(owner, records, 5);
     storage.addPending(owner, change(operation(1), 1));
     // The marker went without its trigger, as in a database copied without it.
-    sqlite.exec("DROP TRIGGER forget_records_v5");
+    sqlite.exec("DROP TRIGGER forget_records_v6");
     sqlite.query("DELETE FROM drafts WHERE owner = ?").run(owner);
     tableDrafts(() => db).set(owner, "typed", "12");
     openTables(db);
@@ -574,6 +624,7 @@ describe("device storage", () => {
       "fitness:records:v2",
       "fitness:records:v3",
       "fitness:records:v4",
+      "fitness:records:v5",
       recordsMarker,
       "typed",
     ]);
