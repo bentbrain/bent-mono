@@ -54,8 +54,10 @@ writeFileSync(
  * `bg-[#fff]/50`, `bg-[RGB(0_0_0)]`, `shadow-[0_0_4px_red]`,
  * `bg-[linear-gradient(red,blue)]` or `[border:1px_solid_red]`, with or
  * without variants and `!`. Colour names and functions match in any case.
- * Addresses in `url()` and custom property names don't count, so
- * `[border-width:var(--rail_red,3px)]` and `bg-[left]` stay allowed.
+ * Only utilities and properties that take a colour count, and addresses in
+ * `url()` and custom property names don't, so `[font-family:Red_Hat]`,
+ * `[color:var(--color-primary)]`, `[border-width:var(--rail_red,3px)]` and
+ * `bg-[left]` stay allowed.
  */
 /** `word` as a pattern matching it in any case. */
 const anyCase = (word) => word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
@@ -89,14 +91,21 @@ const colourLiteral = [
   "#[0-9a-fA-F]{3,8}(?=[_,)\\]/])",
   `(?:${colourFunctions})\\(`,
   `(?:${namedColours})(?=[_,)\\]/])`,
-  `${anyCase("color")}:`,
 ].join("|");
-/**
- * A bracketed value with a colour literal as one of its parts: after `[`,
- * `_` (a space), `,`, `(` or `:`, and outside `url()` and custom property names.
- */
-const bracketedColour = `[^\\[]*\\[.*(?<=[\\[_,(:])(?<!--[\\w-]*)(?<!${anyCase("url")}\\([^)]*)(?:${colourLiteral}).*`;
-const restrictedColour = `^(?:(?:[^:]+:)*!?${colourUtility}-${tailwindPalette}(?:/\\S+)?!?|${bracketedColour})$`;
+/** A colour literal as one part of a value: after a separator, outside `url()` and custom property names. */
+const colourPart = `(?<=[\\[_,(:])(?<!--[\\w-]*)(?<!${anyCase("url")}\\([^)]*)(?:${colourLiteral})`;
+/** Properties that can take a colour, for arbitrary properties such as `[border:1px_solid_red]`. */
+const colourProperties = `(?:[\\w-]*${anyCase("color")}|${["background", "border", "outline", "box-shadow", "text-shadow", "fill", "stroke", "text-decoration", "column-rule"].map(anyCase).join("|")}(?:-[\\w-]+)?|--[\\w-]+)`;
+const restrictedColour = [
+  "^(?:[^:]+:)*!?(?:",
+  // Tailwind's palette, such as `text-white` or `bg-red-500/50`.
+  `${colourUtility}-${tailwindPalette}(?:/\\S+)?`,
+  // A colour utility's bracketed value, such as `bg-[color:var(--x)]` or `shadow-[0_0_4px_red]`.
+  `|${colourUtility}-\\[(?:${anyCase("color")}:|[^\\]]*?${colourPart})[^\\]]*\\](?:/\\S+)?`,
+  // An arbitrary colour property, such as `[background-color:red]`.
+  `|\\[${colourProperties}:[^\\]]*?${colourPart}[^\\]]*\\]`,
+  ")!?$",
+].join("");
 
 const classes = {
   plugins: { "better-tailwindcss": tailwind },

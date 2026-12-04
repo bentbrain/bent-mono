@@ -32,6 +32,7 @@ describe("class rules", () => {
     "bg-[linear-gradient(red,blue)]",
     "shadow-[0_0_4px_red]",
     "[--accent:#0f0]",
+    "bg-[color:var(--color-card)]",
   ])(
     "%s is a colour outside the tokens",
     async (className) => {
@@ -52,6 +53,8 @@ describe("class rules", () => {
     "[background:url(redirect.png)]",
     "[background:url(red.png)]",
     "[border-width:var(--rail_red,3px)]",
+    "[color:var(--color-primary)]",
+    "[font-family:Red_Hat_Display]",
   ])(
     "%s is allowed",
     async (className) => {

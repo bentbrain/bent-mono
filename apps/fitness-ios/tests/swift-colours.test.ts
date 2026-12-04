@@ -27,11 +27,12 @@ function token(variant: string, name: string) {
 
 /**
  * Colour values written in Swift: RGB or white components, colour spaces,
- * literals, hex, or a named hue. Whole files are scanned, so an initialiser
+ * literals, hex, or a named hue, including one Swift infers from a colour
+ * type, a ternary or a labelled argument. Whole files are scanned, so an initialiser
  * split across lines still counts.
  */
 const literal =
-  /\b(?:Color|UIColor)\(\s*(?:\.(?:sRGB|sRGBLinear|displayP3)\s*,|(?:red|white|hue|displayP3Red)\s*:)|#colorLiteral|\bColor\(\s*hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b/g;
+  /\b(?:Color|UIColor)\(\s*(?:\.(?:sRGB|sRGBLinear|displayP3)\s*,|(?:red|white|hue|displayP3Red)\s*:)|#colorLiteral|\bColor\(\s*hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b|(?::\s*(?:Color|UIColor)\s*=|[?:])\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b/g;
 
 /** Each colour value in `source`, with its line number. */
 function colourValues(source: string) {
@@ -53,6 +54,9 @@ describe("Swift colours", () => {
       "Color.blue",
       ".foregroundStyle(.white)",
       "#colorLiteral(red: 1, green: 1, blue: 1, alpha: 1)",
+      "let accent: Color = .red",
+      ".foregroundStyle(warning ? .orange : .secondary)",
+      ".tint(color: .green)",
     ];
     for (const example of examples)
       expect({ example, found: colourValues(example).length }).toEqual({ example, found: 1 });
