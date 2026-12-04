@@ -14,6 +14,8 @@ import { relation, transaction } from "./db";
 
 /** A report Fitness refused. The message is safe to show. */
 export class ReportRuleError extends Error {}
+/** How many illustration reports one account can keep, open or resolved. */
+export const accountReportLimit = 500;
 
 /**
  * Every sheet Fitness serves, as `<id>-<revision>`. Released builds keep
@@ -64,6 +66,17 @@ export async function saveIllustrationReport(
     throw new ReportRuleError(reportCopy.unknownRevision);
   const [row] = await transaction(async (sql) => {
     await sql`INSERT INTO ${relation(sql, "fitness_accounts")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    // Reports by one account are serialized, so the count holds.
+    await sql`SELECT owner_id FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
+    const [kept] =
+      await sql`SELECT count(*) AS total, count(*) FILTER (WHERE exercise=${report.exercise} AND revision=${report.revision} AND status='open') AS open FROM ${relation(sql, "fitness_illustration_reports")} WHERE owner_id=${owner}`;
+    const counts = z
+      .object({ total: z.coerce.number(), open: z.coerce.number() })
+      .parse(kept);
+    if (counts.open === 0 && counts.total >= accountReportLimit)
+      throw new ReportRuleError(
+        `This account has sent ${accountReportLimit} illustration reports, the most it can.`,
+      );
     return sql`INSERT INTO ${relation(sql, "fitness_illustration_reports")}(owner_id,exercise,revision,reason,note) VALUES(${owner},${report.exercise},${report.revision},${report.reason},${report.note}) ON CONFLICT (owner_id,exercise,revision) WHERE status='open' DO UPDATE SET reason=EXCLUDED.reason, note=EXCLUDED.note, updated_at=now() RETURNING (xmax = 0) AS inserted`;
   });
   return {

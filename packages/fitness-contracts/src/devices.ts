@@ -33,6 +33,7 @@ export const apiErrorCodes = [
   "timezone_changed",
   "import_conflict",
   "device_limit",
+  "installation_limit",
   "enrollment_token_used",
   "stale_enrollment",
   "rate_limited",

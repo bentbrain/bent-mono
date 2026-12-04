@@ -48,6 +48,8 @@ import {
   attemptUsable,
   chargeAmbiguousEnrollment,
   claimSequence,
+  InstallationLimitReached,
+  installationMarkLimit,
   countEnrollmentAttempt,
   deactivateDeviceKey,
   deactivateKeys,
@@ -563,6 +565,12 @@ export async function handleDeviceEnroll(request: Request) {
     if (!(await claimSequence(userId, installationId, enrollmentSequence)))
       return stale();
   } catch (error) {
+    if (error instanceof InstallationLimitReached)
+      return failure(
+        403,
+        "installation_limit",
+        `This account has connected from ${installationMarkLimit} iPhone installations, the most it can. Contact the app owner to connect another.`,
+      );
     // The token is unused either way; the app tries again with a new
     // sequence.
     if (enrollmentBusy(error) || error instanceof CommitOutcomeUnknown)

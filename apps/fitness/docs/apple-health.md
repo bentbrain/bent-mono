@@ -111,6 +111,7 @@ Too many samples fail with `400 too_many_samples`, and a body over 4 MB with `41
 | `403 insufficient_scope`     | The token lacks `fitness:health:enroll`                         | Approve iPhone sync when signing in           |
 | `403 client_not_allowed`     | The OAuth application isn't in `FITNESS_DEVICE_CLIENT_IDS`      | Use the bent Fitness application              |
 | `403 not_invited`            | The account isn't on the invitation list                        | Ask the owner for an invitation               |
+| `403 installation_limit`     | The account has connected from 200 installations                | Ask the owner                                 |
 | `400 invalid_request`        | The body is wrong                                               | Fix it; the same token can retry              |
 | `409 enrollment_token_used`  | This token was already used                                     | Sign in again                                 |
 | `409 stale_enrollment`       | The installation already sent this sequence or a higher one     | Retry with a higher sequence                  |

@@ -129,8 +129,6 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_operations (
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON {{schema}}.fitness_records(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight';
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON {{schema}}.fitness_records(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON {{schema}}.fitness_records(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection';
--- Receipts past retention are removed by account and age.
-CREATE INDEX IF NOT EXISTS fitness_operations_recent ON {{schema}}.fitness_operations(owner_id, created_at);
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   id uuid NOT NULL,
@@ -250,8 +248,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_attempt_windows (
 );
 -- The highest enrollment sequence each installation's app has sent, kept
 -- whatever became of that attempt, so an earlier attempt never takes over
--- from a later one, even a later one that failed. An account keeps the marks
--- of its 100 most recent installations that never enrolled.
+-- from a later one, even a later one that failed.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_device_sequences (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   installation_id uuid NOT NULL,

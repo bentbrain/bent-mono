@@ -104,6 +104,19 @@ export async function loadServed(owner: string, reader: number) {
   });
 }
 /**
+ * Whether a change frees space or is one people need to keep using
+ * Fitness: removing a record, removing a completed workout, or saving
+ * settings for the first time.
+ */
+function recovers(request: Mutation) {
+  return (
+    request.data === null ||
+    (request.data.kind === "workoutCorrection" &&
+      request.data.replacement === null) ||
+    (request.id === settingsId && request.revision === 0)
+  );
+}
+/**
  * Saves one change. With `reader`, the contract the client was built with,
  * a client older than the minimum gets `ReaderOutdated` and nothing saves.
  * The reply carries the stored contract this transaction read.
@@ -123,8 +136,7 @@ export async function saveRecord(
       // The contract the reply's records belong to, from this transaction.
       return { ...result, contract: (await storedContract(sql)).minimum };
     },
-    // Removing a record is always allowed.
-    { exempt: request.data === null },
+    recovers(request),
   );
 }
 /** A record rule rejected the change. The message is safe to show. */
@@ -133,21 +145,20 @@ export class StoreRuleError extends Error {}
 export class AccountLimitReached extends StoreRuleError {}
 /**
  * Each account's storage budget, in bytes. It counts the stored size of
- * records (removed ones keep a small marker), save receipts, plan
- * proposals, Apple Health sample links and device sequence marks, with a
- * fixed amount for each row. Photos have their own limit. Receipts and
- * decided proposals are kept for `retentionDays`, so ordinary use stays far
- * below the budget.
+ * the records the account keeps, its save receipts, plan proposals and
+ * Apple Health sample links, with `rowBytes` for each row. Removed records
+ * don't count. Photos, illustration reports and device connection attempts
+ * have limits of their own.
+ *
+ * Changes that free space or that people need to recover, such as
+ * removing a record or a completed workout and first saving settings, may
+ * go up to `reserveBytes` past the budget.
  */
 export const accountBudget = {
-  bytes: 50 * 1024 * 1024,
+  bytes: 256 * 1024 * 1024,
+  reserveBytes: 5 * 1024 * 1024,
   rowBytes: 64,
-  retentionDays: 90,
 };
-/** The bytes the account uses toward its storage budget. */
-export function accountUsage(owner: string) {
-  return transaction((sql) => footprint(sql, owner));
-}
 /** Sets the budget, for tests. Returns a function that restores it. */
 export function setAccountBudgetForTests(
   budget: Partial<typeof accountBudget>,
@@ -155,6 +166,10 @@ export function setAccountBudgetForTests(
   const earlier = { ...accountBudget };
   Object.assign(accountBudget, budget);
   return () => Object.assign(accountBudget, earlier);
+}
+/** The bytes the account uses toward its storage budget. */
+export function accountUsage(owner: string) {
+  return transaction((sql) => footprint(sql, owner));
 }
 /**
  * The bytes the account uses toward its budget. `pg_column_size` reads a
@@ -164,54 +179,35 @@ async function footprint(sql: TransactionSql, owner: string) {
   const row = accountBudget.rowBytes;
   const [usage] = await sql`
     SELECT
-      (SELECT coalesce(sum(${row} + coalesce(pg_column_size(data), 0)), 0) FROM ${relation(sql, "fitness_records")} WHERE owner_id=${owner})
+      (SELECT coalesce(sum(${row} + pg_column_size(data)), 0) FROM ${relation(sql, "fitness_records")} WHERE owner_id=${owner} AND deleted=false)
       + (SELECT coalesce(sum(${row} + pg_column_size(result)), 0) FROM ${relation(sql, "fitness_operations")} WHERE owner_id=${owner})
       + (SELECT coalesce(sum(${row} + pg_column_size(plan) + coalesce(pg_column_size(plan_details), 0) + pg_column_size(custom_exercise_movements)), 0) FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner})
       + (SELECT count(*) * ${row} FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner})
-      + (SELECT count(*) * ${row} FROM ${relation(sql, "fitness_device_sequences")} WHERE owner_id=${owner})
       AS bytes`;
   return z.coerce.number().parse(usage?.bytes);
 }
 /**
- * Locks the account for writing, removes its receipts and decided
- * proposals past retention, and returns a check to run after the writes,
- * which does nothing for an `exempt` change.
- * The check refuses, rolling back the transaction, when the writes grew
- * the account past its budget. Writes that don't grow it stay allowed, so
- * an account at its budget can still edit and remove what it keeps.
- */
-async function lockBudgeted(
-  sql: TransactionSql,
-  owner: string,
-  exempt: boolean,
-) {
-  await lockAccount(sql, owner);
-  const days = accountBudget.retentionDays;
-  await sql`DELETE FROM ${relation(sql, "fitness_operations")} WHERE owner_id=${owner} AND created_at < now() - make_interval(days => ${days})`;
-  await sql`DELETE FROM ${relation(sql, "fitness_plan_proposals")} WHERE owner_id=${owner} AND status <> 'pending' AND decided_at < now() - make_interval(days => ${days})`;
-  if (exempt) return async () => {};
-  const before = await footprint(sql, owner);
-  return async () => {
-    const after = await footprint(sql, owner);
-    if (after > accountBudget.bytes && after > before)
-      throw new AccountLimitReached(
-        "This account has used its storage. Remove records you no longer need, then try again.",
-      );
-  };
-}
-/**
- * Runs `work` in a transaction under the account lock, within the account's
- * storage budget unless the change is `exempt`.
+ * Runs `work` in a transaction under the account lock. When the work grew
+ * the account past its budget, or past the reserve for a change that
+ * `recovers`, it refuses and the transaction rolls back. A change that
+ * doesn't grow the account is always allowed.
  */
 function budgeted<T>(
   owner: string,
   work: (sql: TransactionSql) => Promise<T>,
-  { exempt = false } = {},
+  recovers = false,
 ): Promise<T> {
   return transaction(async (sql) => {
-    const check = await lockBudgeted(sql, owner, exempt);
+    await lockAccount(sql, owner);
+    const before = await footprint(sql, owner);
     const value = await work(sql);
-    await check();
+    const after = await footprint(sql, owner);
+    const limit =
+      accountBudget.bytes + (recovers ? accountBudget.reserveBytes : 0);
+    if (after > limit && after > before)
+      throw new AccountLimitReached(
+        "This account has used its storage. Remove records you no longer need, then try again.",
+      );
     return value;
   });
 }
@@ -830,9 +826,9 @@ export async function countEnrollmentAttempt(cap: number, pool?: Pool) {
  * whatever became of the later one. Returns false, changing nothing, when
  * a sequence this high was already seen: on the mark, or on an attempt
  * recorded before the mark existed. A lock or statement wait that runs out
- * throws, and nothing changes. An account keeps the marks of its
- * `unenrolledSequenceLimit` most recently claimed installations that never
- * enrolled; an older one's mark is removed.
+ * throws, and nothing changes. An account keeps marks for up to
+ * `installationMarkLimit` installations; a new installation past that
+ * throws `InstallationLimitReached`, and nothing changes.
  */
 export async function claimSequence(
   owner: string,
@@ -843,26 +839,22 @@ export async function claimSequence(
     const [seen] =
       await tx`SELECT coalesce(max(enrollment_sequence), 0) AS recorded FROM ${relation(tx, "fitness_device_enrollments")} WHERE owner_id=${owner} AND installation_id=${installationId}`;
     if (Number(seen?.recorded ?? 0) >= sequence) return false;
+    const [marks] =
+      await tx`SELECT count(*) AS total, count(*) FILTER (WHERE installation_id=${installationId}) AS own FROM ${relation(tx, "fitness_device_sequences")} WHERE owner_id=${owner}`;
+    const { total, own } = z
+      .object({ total: z.coerce.number(), own: z.coerce.number() })
+      .parse(marks);
+    if (own === 0 && total >= installationMarkLimit)
+      throw new InstallationLimitReached();
     const rows =
       await tx`INSERT INTO ${relation(tx, "fitness_device_sequences")}(owner_id, installation_id, max_seen) VALUES(${owner}, ${installationId}, ${sequence}) ON CONFLICT (owner_id, installation_id) DO UPDATE SET max_seen=EXCLUDED.max_seen, updated_at=now() WHERE ${relation(tx, "fitness_device_sequences")}.max_seen < EXCLUDED.max_seen RETURNING 1`;
-    if (rows.length === 0) return false;
-    // Keep the marks of the newest installations that never enrolled. An
-    // installation that enrolled keeps its sequence on its enrollments.
-    await tx`
-      DELETE FROM ${relation(tx, "fitness_device_sequences")} AS s
-      WHERE s.owner_id=${owner}
-        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} e WHERE e.owner_id=s.owner_id AND e.installation_id=s.installation_id)
-        AND s.installation_id NOT IN (
-          SELECT installation_id FROM ${relation(tx, "fitness_device_sequences")} k
-          WHERE k.owner_id=${owner}
-            AND NOT EXISTS (SELECT 1 FROM ${relation(tx, "fitness_device_enrollments")} e WHERE e.owner_id=k.owner_id AND e.installation_id=k.installation_id)
-          ORDER BY k.updated_at DESC LIMIT ${unenrolledSequenceLimit}
-        )`;
-    return true;
+    return rows.length === 1;
   });
 }
-/** How many installations that never enrolled keep a sequence mark. */
-export const unenrolledSequenceLimit = 100;
+/** How many installations an account keeps enrollment sequence marks for. */
+export const installationMarkLimit = 200;
+/** The account has connected from as many installations as it can. */
+export class InstallationLimitReached extends Error {}
 /** Whether a wait for a lock or statement ran out, so nothing changed. */
 export function enrollmentBusy(error: unknown) {
   return lockWaitEnded(error);

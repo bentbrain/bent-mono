@@ -7,11 +7,23 @@ import {
   changeHealth,
   changeOnce,
   claimSequence,
+  InstallationLimitReached,
+  installationMarkLimit,
   saveRecord,
   setAccountBudgetForTests,
-  unenrolledSequenceLimit,
 } from "../src/server/store";
+import {
+  accountReportLimit,
+  ReportRuleError,
+  saveIllustrationReport,
+} from "../src/server/illustration-reports";
+import {
+  defaultSettings,
+  localDate,
+  settingsId,
+} from "@bent/fitness-contracts/domain";
 import type { Mutation } from "@bent/fitness-contracts/domain";
+import { guides } from "@bent/fitness-contracts/guides";
 
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -39,6 +51,7 @@ afterAll(async () => {
     for (const table of [
       "fitness_health_samples",
       "fitness_device_sequences",
+      "fitness_illustration_reports",
       "fitness_plan_proposals",
       "fitness_operations",
       "fitness_records",
@@ -64,37 +77,69 @@ function save(
   });
 }
 /** Limits the account to what it uses now, plus `room` bytes. */
-async function fillBudget(account: string, room = 0) {
+async function fillBudget(account: string, room = 0, reserveBytes = 0) {
   restore();
   restore = setAccountBudgetForTests({
     bytes: (await accountUsage(account)) + room,
+    reserveBytes,
   });
 }
 const full =
   "This account has used its storage. Remove records you no longer need, then try again.";
 
 test.skipIf(!configured)(
-  "an account at its budget can remove records, and removing frees room",
+  "an account at its budget can remove records, and each removal frees space",
   async () => {
     const account = owner();
     const kept = crypto.randomUUID();
-    const removed = Array.from({ length: 4 }, () => crypto.randomUUID());
+    const weighIn = crypto.randomUUID();
     await save(account, meal("x".repeat(160)), kept);
-    for (const id of removed) await save(account, meal("y".repeat(160)), id);
+    const spare = crypto.randomUUID();
+    await save(account, meal("w".repeat(160)), spare);
+    await save(
+      account,
+      { kind: "weight", date: "2026-01-05", kg: 80 },
+      weighIn,
+    );
     await fillBudget(account);
     const refused = save(account, meal("Rice"));
     await expect(refused).rejects.toBeInstanceOf(AccountLimitReached);
     await expect(refused).rejects.toThrow(full);
-    await expect(save(account, meal("Oats"), kept, 1)).rejects.toThrow(full);
-    // Each removal keeps a receipt, so a removal frees a record's data less
-    // the receipt's size.
-    for (const id of removed)
+    await expect(save(account, meal("z".repeat(160)), kept, 1)).rejects.toThrow(
+      full,
+    );
+    // Each removal frees more than it stores, even for the smallest record.
+    for (const id of [weighIn, kept, spare]) {
+      const before = await accountUsage(account);
       expect(await save(account, null, id, 1)).toMatchObject({
         status: "saved",
       });
-    expect(await save(account, meal("Rice"))).toMatchObject({
+      expect(await accountUsage(account)).toBeLessThan(before);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "saving settings for the first time may use the reserve, and only the reserve",
+  async () => {
+    const account = owner();
+    await save(account, meal("Oats"));
+    const settings = defaultSettings(localDate("UTC"), "UTC");
+    await fillBudget(account, 0, 0);
+    await expect(save(account, settings, settingsId)).rejects.toThrow(full);
+    await fillBudget(account, 0, 1024 * 1024);
+    expect(await save(account, settings, settingsId)).toMatchObject({
       status: "saved",
     });
+    // Later settings changes that grow the account use only the budget.
+    await expect(
+      save(
+        account,
+        { ...settings, timezone: "Australia/Brisbane" },
+        settingsId,
+        1,
+      ),
+    ).rejects.toThrow(full);
   },
 );
 
@@ -169,31 +214,44 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "receipts and decided proposals past retention are removed with the next change",
+  "an account keeps sequence marks for a limited number of installations",
   async () => {
     const account = owner();
-    await save(account, meal("Oats"));
+    const first = crypto.randomUUID();
+    expect(await claimSequence(account, first, 1)).toBe(true);
     const sql = database();
-    await sql`INSERT INTO fitness_plan_proposals(owner_id,id,status,plan,created_at,decided_at) VALUES(${account},${crypto.randomUUID()},'replaced','{}'::jsonb, now() - interval '100 days', now() - interval '100 days'), (${account},${crypto.randomUUID()},'pending','{}'::jsonb, now() - interval '100 days', NULL)`;
-    await sql`UPDATE fitness_operations SET created_at = now() - interval '91 days' WHERE owner_id=${account}`;
-    await save(account, meal("Rice"));
-    const [receipts] =
-      await sql`SELECT count(*)::int AS n FROM fitness_operations WHERE owner_id=${account}`;
-    const proposals =
-      await sql`SELECT status FROM fitness_plan_proposals WHERE owner_id=${account}`;
-    expect(receipts?.n).toBe(1);
-    expect(proposals.map((p) => p.status)).toEqual(["pending"]);
+    await sql`INSERT INTO fitness_device_sequences(owner_id, installation_id, max_seen) SELECT ${account}, gen_random_uuid(), 1 FROM generate_series(2, ${installationMarkLimit})`;
+    await expect(
+      claimSequence(account, crypto.randomUUID(), 1),
+    ).rejects.toBeInstanceOf(InstallationLimitReached);
+    // A known installation can still send a higher sequence.
+    expect(await claimSequence(account, first, 2)).toBe(true);
   },
 );
 
 test.skipIf(!configured)(
-  "installations that never enrolled keep a bounded number of sequence marks",
+  "an account keeps a limited number of illustration reports",
   async () => {
     const account = owner();
-    for (let i = 0; i < unenrolledSequenceLimit + 5; i++)
-      expect(await claimSequence(account, crypto.randomUUID(), 1)).toBe(true);
-    const [marks] =
-      await database()`SELECT count(*)::int AS n FROM fitness_device_sequences WHERE owner_id=${account}`;
-    expect(marks?.n).toBe(unenrolledSequenceLimit);
+    const squat = guides.find((guide) => guide.id === "squat");
+    if (!squat) throw new Error("The squat guide is missing.");
+    const report = {
+      exercise: "squat",
+      revision: squat.revision,
+      reason: "body" as const,
+    };
+    await saveIllustrationReport(account, report);
+    const sql = database();
+    await sql`INSERT INTO fitness_illustration_reports(owner_id,exercise,revision,reason,note,status,resolved_at) SELECT ${account}, 'squat', ${squat.revision}, 'body', '', 'resolved', now() FROM generate_series(2, ${accountReportLimit})`;
+    // Updating the open report adds nothing, so it is still allowed.
+    expect(await saveIllustrationReport(account, report)).toEqual({
+      status: "updated",
+    });
+    await sql`UPDATE fitness_illustration_reports SET status='resolved', resolved_at=now() WHERE owner_id=${account}`;
+    const refused = saveIllustrationReport(account, report);
+    await expect(refused).rejects.toBeInstanceOf(ReportRuleError);
+    await expect(refused).rejects.toThrow(
+      `This account has sent ${accountReportLimit} illustration reports, the most it can.`,
+    );
   },
 );
