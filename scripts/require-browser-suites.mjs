@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const RETRY_DELAYS_MS = [5_000, 15_000, 30_000];
+const RETRY_DELAYS_MS = [5_000, 10_000];
 
 /** Runs a read, retrying after a failure with growing pauses. */
 export function withRetries(
@@ -21,19 +21,25 @@ export function withRetries(
   }
 }
 
-/** Keeps each job's results from its newest run attempt only. */
-export function latestAttempts(jobs) {
-  const newest = new Map();
-  for (const job of jobs) {
-    const attempt = Number(job?.run_attempt ?? 1);
-    newest.set(job?.name, Math.max(newest.get(job?.name) ?? 0, attempt));
-  }
-  return jobs.filter(
-    (job) => Number(job?.run_attempt ?? 1) === newest.get(job?.name),
+function ghJson(path, environment, paginate = false) {
+  return JSON.parse(
+    execFileSync(
+      "gh",
+      ["api", ...(paginate ? ["--paginate", "--slurp"] : []), path],
+      {
+        encoding: "utf8",
+        env: environment,
+        timeout: 15_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    ),
   );
 }
 
-function workflowJobs(environment) {
+// GitHub's run jobs endpoint answers HTTP 502 for some large runs, so read
+// the run's check suite instead. `filter=latest` keeps each job's newest
+// attempt, and each check run's details URL names the run it belongs to.
+export function workflowJobs(environment) {
   const repository = environment.GITHUB_REPOSITORY;
   const run = environment.GITHUB_RUN_ID;
   if (
@@ -41,28 +47,35 @@ function workflowJobs(environment) {
     !/^[1-9]\d*$/.test(run ?? "")
   )
     throw new Error("Browser validation requires a GitHub Actions run.");
-  // GitHub answers `filter=latest` with HTTP 502 for some large runs, so read
-  // every attempt and keep the latest one per job in latestAttempts().
-  const pages = JSON.parse(
-    withRetries(() =>
-      execFileSync(
-        "gh",
-        [
-          "api",
-          "--paginate",
-          "--slurp",
-          `/repos/${repository}/actions/runs/${run}/jobs?filter=all&per_page=100`,
-        ],
-        { encoding: "utf8", env: environment, timeout: 30_000 },
-      ),
-    ),
-  );
-  if (
-    !Array.isArray(pages) ||
-    !pages.every((page) => Array.isArray(page?.jobs))
-  )
-    throw new Error("Invalid GitHub Actions job response.");
-  return pages.flatMap((page) => page.jobs);
+  return withRetries(() => {
+    const suite = ghJson(
+      `/repos/${repository}/actions/runs/${run}`,
+      environment,
+    )?.check_suite_id;
+    if (!Number.isSafeInteger(suite) || suite <= 0)
+      throw new Error("Invalid GitHub Actions run response.");
+    const pages = ghJson(
+      `/repos/${repository}/check-suites/${suite}/check-runs?filter=latest&per_page=100`,
+      environment,
+      true,
+    );
+    if (
+      !Array.isArray(pages) ||
+      !pages.every((page) => Array.isArray(page?.check_runs))
+    )
+      throw new Error("Invalid GitHub check run response.");
+    return pages.flatMap((page) =>
+      page.check_runs.map((check) => ({
+        name: check?.name,
+        status: check?.status,
+        conclusion: check?.conclusion,
+        run_id:
+          /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(
+            check?.details_url ?? "",
+          )?.[1] ?? null,
+      })),
+    );
+  });
 }
 
 export function requireBrowserSuites(environment, readJobs = workflowJobs) {
@@ -97,7 +110,7 @@ export function requireBrowserSuites(environment, readJobs = workflowJobs) {
 
   // A successful matrix result can omit a cancelled runner. Check each job
   // in the current run before reporting success to branch protection.
-  const jobs = latestAttempts(readJobs(environment));
+  const jobs = readJobs(environment);
   for (const name of names) {
     const matches = jobs.filter((job) => job?.name === name);
     if (matches.length !== 1)
