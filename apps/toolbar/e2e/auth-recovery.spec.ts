@@ -143,8 +143,11 @@ test('sign-out revokes the grant when a refresh is denied meanwhile', async ({ p
   const denied = page.waitForResponse(
     (response) => response.url().includes('/threads?') && response.status() === 403,
   );
+  // Signing out hides project content without waiting for revocation.
+  await expect(page.locator('[data-feedback-host]')).toBeHidden();
   release();
   await denied;
+  await expect(page.locator('[data-feedback-host]')).toBeHidden();
   await frame.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
   await frame.evaluate(() => {
     const done: unknown = Reflect.get(window, 'releaseGrantLock');

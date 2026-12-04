@@ -151,8 +151,9 @@ function Toolbar() {
   const working = useRef(isWorking);
   working.current = isWorking;
   const sessionPoller = useRef<Poller | null>(null);
-  // Set from the start of sign-out until revocation finishes, so a refresh
-  // failure can't clear the stored grant before sign-out revokes it.
+  // Set from the start of sign-out until revocation finishes. Sign-out hides
+  // project content at once, refreshes stop updating it, and a refresh failure
+  // can't clear the stored grant before sign-out revokes it.
   const signingOut = useRef(false);
   const refreshPoller = useRef<Poller | null>(null);
   const active =
@@ -184,7 +185,7 @@ function Toolbar() {
     [],
   );
   const refresh = useCallback(async () => {
-    if (!auth) return;
+    if (!auth || signingOut.current) return;
     const current = ++version.current;
     const query = new URLSearchParams({ status: 'open', origin: parentOrigin });
     const [list, projects, currentThread] = await Promise.all([
@@ -588,6 +589,9 @@ function Toolbar() {
     signingOut.current = true;
     version.current++;
     cachedThreads.current = [];
+    setVerified(false);
+    setThreads([]);
+    setJobs([]);
     try {
       if (sessionUser) await request('/api/auth/sign-out', { method: 'POST', body: {} });
       await connectionStore.signOut();
