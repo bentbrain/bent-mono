@@ -582,6 +582,9 @@ test('toolbar stays hidden for guests, reuses a later service login, and follows
   ).project;
   const cookies = await page.context().cookies('http://localhost:14320');
   await page.context().clearCookies();
+  const guestCheck = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/me' && response.status() === 401,
+  );
   await page.goto(`http://localhost:14321/?project=${project.id}`);
   const host = page.locator('[data-feedback-host]');
   await expect(host).toHaveCount(1);
@@ -591,10 +594,14 @@ test('toolbar stays hidden for guests, reuses a later service login, and follows
     .toBe(true);
   const frame = page.frames().find((frame) => frame.url().includes('/toolbar?'));
   if (!frame) throw new Error('Toolbar frame missing');
+  // The guest's first session check has finished before the login arrives.
+  await guestCheck;
   await page.context().addCookies(cookies);
-  // Returning to the page checks the session at once instead of waiting for the idle poll.
+  // An idle guest checks the session once a minute. Returning to the tab focuses
+  // the toolbar frame, which checks at once. Headless pages stay visible, so the
+  // test sends the focus event that tab activation delivers.
   await frame.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(host).toBeVisible({ timeout: 15_000 });
+  await expect(host).toBeVisible({ timeout: 5_000 });
   await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
   await expect(frame.getByRole('button', { name: 'New feedback' })).toBeVisible();
   await expect(frame.getByRole('button', { name: 'Sign in to Feedback' })).toHaveCount(0);

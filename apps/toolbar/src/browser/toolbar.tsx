@@ -245,8 +245,8 @@ function Toolbar() {
   useEffect(() => {
     let cancelled = false;
     let checking = false;
-    // A check requested mid-flight runs again afterwards, so a session that
-    // appears during a request is still seen.
+    // A check requested mid-flight runs again afterwards while the page is
+    // visible, so a session that appears during a request is still seen.
     let again = false;
     const check = async () => {
       if (checking) {
@@ -275,13 +275,11 @@ function Toolbar() {
         }
       } finally {
         checking = false;
-        if (again && !cancelled) {
-          again = false;
-          void check();
-        }
+        const retry = again && !cancelled && document.visibilityState !== 'hidden';
+        again = false;
+        if (retry) void check();
       }
     };
-    void check();
     const poller = pollWhileVisible(
       () => void check(),
       () => (engaged.current ? activePollMs : idleSessionPollMs),
@@ -361,10 +359,16 @@ function Toolbar() {
       }
       setError(messageOf(failure));
     };
-    void refresh().catch(fail);
-    const poller = pollWhileVisible(
-      () => void refresh().catch(fail),
-      () => (engaged.current || working.current ? activePollMs : idleRefreshPollMs),
+    // refresh() claims the next version synchronously. Only the latest run may
+    // report a failure, so an older failing request can't undo a newer success.
+    const run = () => {
+      const started = version.current + 1;
+      void refresh().catch((failure: unknown) => {
+        if (version.current === started) fail(failure);
+      });
+    };
+    const poller = pollWhileVisible(run, () =>
+      engaged.current || working.current ? activePollMs : idleRefreshPollMs,
     );
     refreshPoller.current = poller;
     const counter = version;
@@ -375,8 +379,8 @@ function Toolbar() {
     };
   }, [auth, refresh, page, setJobs, setThreads]);
   useEffect(() => {
-    // Opening the toolbar fetches fresh data and moves both polls to the fast
-    // rate; going idle only lengthens the next wait.
+    // Opening the toolbar fetches fresh data, unless a run just started, and
+    // moves both polls to the fast rate. Going idle only lengthens the next wait.
     if (isEngaged) sessionPoller.current?.wake();
     else sessionPoller.current?.reschedule();
     if (isEngaged || isWorking) refreshPoller.current?.wake();

@@ -50,8 +50,7 @@ function fakeBrowser() {
   const focus = () => listeners.window.get('focus')?.();
   return { environment, advance, setVisibility, focus, timers, listeners };
 }
-
-void test('polls at the current delay while the page is visible', () => {
+void test('runs at once, then at the current delay while the page is visible', () => {
   const browser = fakeBrowser();
   let runs = 0;
   let delay = 30_000;
@@ -60,15 +59,29 @@ void test('polls at the current delay while the page is visible', () => {
     () => runs++,
     () => delay,
   );
-  browser.advance(29_999);
-  assert.equal(runs, 0);
-  browser.advance(1);
   assert.equal(runs, 1);
+  browser.advance(29_999);
+  assert.equal(runs, 1);
+  browser.advance(1);
+  assert.equal(runs, 2);
   delay = 5_000;
   browser.advance(30_000);
-  assert.equal(runs, 2);
-  browser.advance(5_000);
   assert.equal(runs, 3);
+  browser.advance(5_000);
+  assert.equal(runs, 4);
+});
+
+void test('the first run happens while hidden, then waits for the page', () => {
+  const browser = fakeBrowser();
+  browser.setVisibility('hidden');
+  let runs = 0;
+  pollIn(
+    browser.environment,
+    () => runs++,
+    () => 5_000,
+  );
+  assert.equal(runs, 1);
+  assert.equal(browser.timers.size, 0);
 });
 
 void test('stops while hidden and runs once when the page returns', () => {
@@ -82,14 +95,35 @@ void test('stops while hidden and runs once when the page returns', () => {
   browser.advance(2_000);
   browser.setVisibility('hidden');
   browser.advance(600_000);
-  assert.equal(runs, 0);
+  assert.equal(runs, 1);
   assert.equal(browser.timers.size, 0);
   browser.setVisibility('visible');
-  assert.equal(runs, 1);
-  browser.focus();
-  assert.equal(runs, 1, 'focus right after visibility shares the same run');
-  browser.advance(5_000);
   assert.equal(runs, 2);
+  browser.focus();
+  assert.equal(runs, 2, 'focus right after visibility shares the same run');
+  browser.advance(5_000);
+  assert.equal(runs, 3);
+});
+
+void test('returning right after a routine poll still runs at once', () => {
+  const browser = fakeBrowser();
+  let runs = 0;
+  pollIn(
+    browser.environment,
+    () => runs++,
+    () => 60_000,
+  );
+  browser.advance(60_000);
+  assert.equal(runs, 2);
+  browser.advance(200);
+  browser.setVisibility('hidden');
+  browser.advance(300);
+  browser.setVisibility('visible');
+  assert.equal(runs, 3);
+  browser.advance(59_999);
+  assert.equal(runs, 3);
+  browser.advance(1);
+  assert.equal(runs, 4);
 });
 
 void test('focus runs at once and restarts the wait', () => {
@@ -102,14 +136,14 @@ void test('focus runs at once and restarts the wait', () => {
   );
   browser.advance(10_000);
   browser.focus();
-  assert.equal(runs, 1);
-  browser.advance(59_999);
-  assert.equal(runs, 1);
-  browser.advance(1);
   assert.equal(runs, 2);
+  browser.advance(59_999);
+  assert.equal(runs, 2);
+  browser.advance(1);
+  assert.equal(runs, 3);
 });
 
-void test('wake, reschedule and stop', () => {
+void test('wake shares a run that just started and otherwise runs now', () => {
   const browser = fakeBrowser();
   let runs = 0;
   let delay = 30_000;
@@ -118,22 +152,36 @@ void test('wake, reschedule and stop', () => {
     () => runs++,
     () => delay,
   );
-  poller.wake();
-  assert.equal(runs, 1, 'the caller’s first run does not delay a wake');
-  poller.wake();
-  assert.equal(runs, 1, 'a second wake within a second shares the run');
-  browser.advance(10_000);
   delay = 5_000;
-  poller.reschedule();
+  poller.wake();
+  assert.equal(runs, 1, 'a wake right after the first run waits');
   browser.advance(5_000);
-  assert.equal(runs, 2);
+  assert.equal(runs, 2, 'the wake restarted the wait at the new delay');
   browser.advance(2_000);
   poller.wake();
   assert.equal(runs, 3);
+  delay = 30_000;
+  poller.reschedule();
+  browser.advance(29_999);
+  assert.equal(runs, 3);
+  browser.advance(1);
+  assert.equal(runs, 4);
+});
+
+void test('stop removes the timer and listeners', () => {
+  const browser = fakeBrowser();
+  let runs = 0;
+  const poller = pollIn(
+    browser.environment,
+    () => runs++,
+    () => 5_000,
+  );
   poller.stop();
   browser.advance(600_000);
+  browser.setVisibility('hidden');
   browser.setVisibility('visible');
-  assert.equal(runs, 3);
+  poller.wake();
+  assert.equal(runs, 1);
   assert.equal(browser.timers.size, 0);
   assert.equal(browser.listeners.document.size + browser.listeners.window.size, 0);
 });

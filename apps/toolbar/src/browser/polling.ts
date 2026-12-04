@@ -21,20 +21,22 @@ const browser = (): PollingEnvironment<number> => ({
   now: () => Date.now(),
 });
 
-// Repeated focus and visibility events within this window share one run.
+// Events and wakes within this window share one run.
 const WAKE_GAP_MS = 1000;
 
 export interface Poller {
-  // Runs now, unless a run started within the last second, then reschedules.
+  // Runs now unless any run started within the last second; then restarts the
+  // wait with the current delay.
   wake: () => void;
   // Restarts the wait with the current delay.
   reschedule: () => void;
   stop: () => void;
 }
 
-// Runs `run` every `delay()` milliseconds while the page is visible. Polling
-// stops while the page is hidden and runs at once when the page returns or the
-// frame regains focus. The caller makes the first run.
+// Runs `run` at once, then every `delay()` milliseconds while the page is
+// visible. Polling stops while the page is hidden. Returning to the page or
+// focusing the frame runs it at once; a visibility change and a focus that
+// arrive together share that run.
 export function pollWhileVisible(run: () => void, delay: () => number): Poller {
   return pollIn(browser(), run, delay);
 }
@@ -47,35 +49,44 @@ export function pollIn<Timer>(
   const { document: page, window: frame } = environment;
   let timer: Timer | undefined;
   let stopped = false;
-  // The caller's first run doesn't count, so an early wake still runs.
-  let last = Number.NEGATIVE_INFINITY;
+  let lastRun = Number.NEGATIVE_INFINITY;
+  let lastResume = Number.NEGATIVE_INFINITY;
+  const hidden = () => page.visibilityState === 'hidden';
   const schedule = () => {
     if (timer !== undefined) environment.clearTimeout(timer);
     timer = undefined;
-    if (stopped || page.visibilityState === 'hidden') return;
+    if (stopped || hidden()) return;
     timer = environment.setTimeout(tick, delay());
   };
   const tick = () => {
     if (stopped) return;
-    last = environment.now();
+    lastRun = environment.now();
     run();
     schedule();
   };
+  // Only an earlier return to the page suppresses this one, so a return right
+  // after a routine poll still catches up at once.
+  const resume = () => {
+    if (!hidden() && environment.now() - lastResume >= WAKE_GAP_MS) {
+      lastResume = environment.now();
+      tick();
+    } else schedule();
+  };
   const wake = () => {
-    if (page.visibilityState !== 'hidden' && environment.now() - last >= WAKE_GAP_MS) tick();
+    if (!hidden() && environment.now() - lastRun >= WAKE_GAP_MS) tick();
     else schedule();
   };
-  page.addEventListener('visibilitychange', wake);
-  frame.addEventListener('focus', wake);
-  schedule();
+  page.addEventListener('visibilitychange', resume);
+  frame.addEventListener('focus', resume);
+  tick();
   return {
     wake,
     reschedule: schedule,
     stop: () => {
       stopped = true;
       if (timer !== undefined) environment.clearTimeout(timer);
-      page.removeEventListener('visibilitychange', wake);
-      frame.removeEventListener('focus', wake);
+      page.removeEventListener('visibilitychange', resume);
+      frame.removeEventListener('focus', resume);
     },
   };
 }
