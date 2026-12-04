@@ -691,9 +691,9 @@ private extension ScreenTourTests {
   /// Checks that the screen and the status bar's text both show the dark
   /// or the light appearance.
   func assertAppearance(
-    dark: Bool, _ message: String, in shot: XCUIScreenshot = XCUIScreen.main.screenshot(),
-    file: StaticString = #filePath, line: UInt = #line
+    dark: Bool, _ message: String, in shot: XCUIScreenshot? = nil, file: StaticString = #filePath, line: UInt = #line
   ) {
+    let shot = shot ?? XCUIScreen.main.screenshot()
     XCTAssertEqual(shot.backgroundIsDark, dark, message, file: file, line: line)
     XCTAssertEqual(shot.statusBarTextIsLight, dark, "\(message), status bar included", file: file, line: line)
   }

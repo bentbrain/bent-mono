@@ -2,6 +2,7 @@ import UIKit
 import XCTest
 
 /// Colours read from a screenshot, for checking which appearance it shows.
+@MainActor
 extension XCUIScreenshot {
   /// Whether the screen's background is dark, read from the left edge
   /// halfway down, where every screen shows its background. Nil when the
