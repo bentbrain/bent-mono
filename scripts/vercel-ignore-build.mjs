@@ -54,12 +54,14 @@ export function shouldBuild(
           "AGENTS.md",
           "SOURCE_PROVENANCE.json",
           ".gitignore",
+          ".gitleaksignore",
         ].includes(file)
       )
         return false;
       if (/^scripts\/[^/]+\.test\.mjs$/.test(file)) return false;
       if (
         [
+          "scripts/lockfile-scope.mjs",
           "scripts/release-scope.mjs",
           "scripts/release-vercel.mjs",
           "scripts/release-vercel-ci.mjs",

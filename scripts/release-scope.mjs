@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockfileChangeAffects } from "./lockfile-scope.mjs";
 import { githubApi } from "./require-release-checks.mjs";
 
 const REPOSITORY = "bentbrain/bent-mono";
@@ -16,6 +17,7 @@ const WORKFLOW_FILE = /^[a-z0-9][a-z0-9-]*\.yml$/;
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const IGNORED_ROOT_FILES = new Set([
+  ".gitleaksignore",
   "README.md",
   "AGENTS.md",
   "LICENSE",
@@ -36,6 +38,7 @@ const IGNORED_SCRIPTS = new Set([
   "scripts/format.mjs",
   "scripts/install-browsers.mjs",
   "scripts/install-playwright.mjs",
+  "scripts/lockfile-scope.mjs",
   "scripts/release-scope.mjs",
   "scripts/release-vercel.mjs",
   "scripts/release-vercel-ci.mjs",
@@ -232,6 +235,7 @@ export function isAppAffected(
       execute("git", args, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 64 * 1024 * 1024,
       });
     const toplevel = git(["-C", root, "rev-parse", "--show-toplevel"]).trim();
     if (git(["-C", toplevel, "rev-parse", "HEAD"]).trim() !== headSha) {
@@ -258,8 +262,18 @@ export function isAppAffected(
       .split("\0")
       .filter(Boolean);
     const inputDirs = appInputDirectories(app, root);
-    const matchedFiles = files.filter((file) =>
-      fileAffectsApp(file, { app, inputDirs }),
+    // The shared lockfile counts only when the change reaches this app's
+    // installed packages.
+    const lockfileAffects = (file) =>
+      file !== "bun.lock" ||
+      lockfileChangeAffects(
+        git(["-C", toplevel, "show", `${baseSha}:bun.lock`]),
+        git(["-C", toplevel, "show", `${headSha}:bun.lock`]),
+        inputDirs,
+      );
+    const matchedFiles = files.filter(
+      (file) =>
+        fileAffectsApp(file, { app, inputDirs }) && lockfileAffects(file),
     );
     return {
       app: app.name,

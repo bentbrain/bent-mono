@@ -20,12 +20,20 @@ function runTimes(id, updated = id) {
 
 function fakeGit(
   files,
-  { headSha = head, isAncestor = true, unavailable = false } = {},
+  { headSha = head, isAncestor = true, unavailable = false, locks } = {},
 ) {
   return (command, args) => {
     assert.equal(command, "git");
     if (unavailable) throw new Error("git unavailable");
     if (args.includes("--show-toplevel")) return "/repo\n";
+    if (args[2] === "show") {
+      const lock = {
+        [`${base}:bun.lock`]: locks?.base,
+        [`${head}:bun.lock`]: locks?.head,
+      }[args[3]];
+      if (lock === undefined) throw new Error("no lockfile");
+      return lock;
+    }
     if (args.includes("rev-parse")) return `${headSha}\n`;
     if (args.includes("merge-base")) {
       if (!isAncestor) throw new Error("not ancestor");
@@ -172,6 +180,9 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "README.md",
     "AGENTS.md",
     "deployments.json",
+    ".gitleaksignore",
+    "scripts/lockfile-scope.mjs",
+    "scripts/lockfile-scope.test.mjs",
   ];
   for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(
@@ -182,14 +193,51 @@ test("isolates app-specific and package-specific changes accurately", () => {
     );
   }
 
-  // Root dependency changes affect every app.
+  // A lockfile change that cannot be read releases every app.
   for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(["bun.lock"]) })
         .affected,
       true,
-      `${app} must deploy when bun.lock changes`,
+      `${app} must deploy when bun.lock cannot be compared`,
     );
+  }
+});
+
+test("releases only the apps whose installed packages a bun.lock change reaches", () => {
+  const lock = (trackmapVite, wwwNext, override) =>
+    JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: {
+        "": { name: "bent-mono" },
+        "apps/trackmap": {
+          name: "@bent/trackmap",
+          dependencies: { vite: "7" },
+        },
+        "apps/www": { name: "bent-build", dependencies: { next: "16" } },
+      },
+      overrides: { postcss: override },
+      packages: {
+        vite: [`vite@${trackmapVite}`, "", {}, "sha512-vite"],
+        next: [`next@${wwwNext}`, "", {}, "sha512-next"],
+      },
+    });
+  const affected = (app, before, after) =>
+    isAppAffected(app, base, head, {
+      execute: fakeGit(["bun.lock"], { locks: { base: before, head: after } }),
+    });
+
+  const nextOnly = [lock("7.0.0", "16.0.0", "8"), lock("7.0.0", "16.0.1", "8")];
+  assert.equal(affected("www", ...nextOnly).affected, true);
+  assert.deepEqual(affected("www", ...nextOnly).matchedFiles, ["bun.lock"]);
+  const trackmap = affected("trackmap", ...nextOnly);
+  assert.equal(trackmap.affected, false);
+  assert.equal(trackmap.reason, "application inputs unchanged");
+
+  // Overrides reach every install.
+  const override = [lock("7.0.0", "16.0.0", "8"), lock("7.0.0", "16.0.0", "9")];
+  for (const app of ["trackmap", "www", "jp", "toolbar"]) {
+    assert.equal(affected(app, ...override).affected, true, app);
   }
 });
 
