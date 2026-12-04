@@ -1115,7 +1115,7 @@ test("the merged pull request number must be a positive safe integer, and a bad 
     );
   }
 });
-async function qualify(env, preload = []) {
+async function qualify(env, preload = [], args = []) {
   const checkout = await mkdtemp(join(tmpdir(), "release-checks-"));
   try {
     const git = (args) =>
@@ -1140,6 +1140,7 @@ async function qualify(env, preload = []) {
         new URL("./require-release-checks.mjs", import.meta.url).pathname,
         "--sha",
         commit,
+        ...args.map((arg) => (arg === "{commit}" ? commit : arg)),
       ],
       { cwd: checkout, encoding: "utf8", timeout: 30_000, env },
     );
@@ -1179,6 +1180,27 @@ test("an unreadable GitHub reply fails with a message naming only the request's 
     result.stderr,
     "GitHub returned an unreadable response for the main branch.\n",
   );
+});
+test("an application release range loads its scope without stalling the command", async () => {
+  // release-scope.mjs imports this command's module; awaiting main() at the
+  // top level left that import unsettled and ended the process with exit 13.
+  const mock = `data:text/javascript,globalThis.fetch=async()=>new Response("{",{status:200})`;
+  const run = (app) =>
+    qualify(
+      { PATH: process.env.PATH, GH_TOKEN: "test-token" },
+      ["--import", mock],
+      ["--previous", "{commit}", "--app", app],
+    );
+  const known = await run("toolbar");
+  assert.equal(known.status, 1);
+  assert.equal(known.stdout, "");
+  assert.equal(
+    known.stderr,
+    "GitHub returned an unreadable response for the main branch.\n",
+  );
+  const unknown = await run("missing-app");
+  assert.equal(unknown.status, 1);
+  assert.equal(unknown.stderr, "Unknown release application.\n");
 });
 test("the local GitHub CLI fallback discards the CLI's diagnostics and shows only a fixed message", async () => {
   const bin = await mkdtemp(join(tmpdir(), "release-checks-gh-"));
