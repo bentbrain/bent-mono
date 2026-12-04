@@ -263,6 +263,36 @@ test("an AVIF copy must match the original it was made from", async () => {
   );
 });
 
+test("restore leaves AVIF copies that neither source has for encode", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
+  const url = pathToFileURL(`${folder}/`);
+  try {
+    // An empty bucket, as before the first upload.
+    const missing = await restore("8069a5bd", {
+      manifest,
+      folder: url,
+      fromGit: (_, path) => pictures[path as keyof typeof pictures],
+      fromBucket: async () => undefined,
+    });
+    expect(missing.sort()).toEqual(Object.keys(encoded).sort());
+    for (const [path, file] of Object.entries(pictures))
+      expect(await readFile(join(folder, path))).toEqual(file);
+    // An original missing from both still stops the restore.
+    await expect(
+      restore(undefined, {
+        manifest: {
+          pictures: { ...manifest.pictures, "absent.png": sha256(bytes("x")) },
+          encoded: {},
+        },
+        folder: url,
+        fromBucket: async () => undefined,
+      }),
+    ).rejects.toThrow("the bucket has absent.png");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("restore never replaces a file that appears during a download", async () => {
   const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
   const url = pathToFileURL(`${folder}/`);

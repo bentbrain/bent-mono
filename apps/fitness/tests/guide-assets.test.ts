@@ -308,6 +308,44 @@ test("Fitness must serve each picture's media type and cache lifetime", async ()
   ]);
 });
 
+test("each failure is reported while later requests are still open", async () => {
+  const site = folder(pictures);
+  const bucket = folder({ ...pictures, ...encoded });
+  const heard: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let bucketAsked = false;
+  const running = checkGuideAssets({
+    origin: production,
+    assets,
+    manifest,
+    onFailure: (failure) => heard.push(failure),
+    fetcher: async (url) => {
+      if (url.origin === production) {
+        const response = site(url.pathname.slice("/exercise-guides/".length));
+        if (url.pathname.endsWith("/row.png"))
+          return new Response(response.body, {
+            headers: {
+              "content-type": "text/html",
+              "cache-control": cacheControl("row.png"),
+            },
+          });
+        return response;
+      }
+      // The bucket answers only once the test lets it.
+      bucketAsked = true;
+      await held;
+      return bucket(url.href.slice(assets.length));
+    },
+  });
+  const until = Date.now() + 2_000;
+  while (!bucketAsked && Date.now() < until) await Bun.sleep(5);
+  expect(bucketAsked).toBeTrue();
+  expect(heard).toEqual(["row.png: served as text/html"]);
+  release();
+  expect(await running).toEqual(["row.png: served as text/html"]);
+});
+
 test("a stalled bucket ends the check at its deadline, reporting as it goes", async () => {
   const site = folder(pictures);
   const heard: string[] = [];

@@ -226,7 +226,9 @@ export type RestoreSources = {
 /**
  * Copies every listed file the local folder lacks from Git `revision` or the
  * bucket. A file is only ever created: one that appears during a download
- * must hold the same bytes, or the restore stops.
+ * must hold the same bytes, or the restore stops. An AVIF copy that neither
+ * has, as before the first upload, is left for `encode`, which makes the
+ * same bytes from its original. Returns those copies.
  */
 export async function restore(
   revision: string | undefined,
@@ -240,6 +242,7 @@ export async function restore(
   if (revision !== undefined && !/^[A-Za-z0-9][\w./-]*$/.test(revision))
     throw new Error(`${revision} is not a Git revision.`);
   let copied = 0;
+  const toEncode: string[] = [];
   for (const [path, hash] of Object.entries(allPictures(manifest))) {
     const present = readIfPresent(local(path, folder));
     if (present && sha256(present) === hash) continue;
@@ -253,6 +256,10 @@ export async function restore(
       fromRevision && sha256(fromRevision) === hash
         ? fromRevision
         : await fromBucket(path);
+    if (!bytes && path in manifest.encoded) {
+      toEncode.push(path);
+      continue;
+    }
     if (!bytes || sha256(bytes) !== hash)
       throw new Error(
         `Neither ${revision ? `Git revision ${revision} nor ` : ""}the bucket has ${path} as the manifest lists it.`,
@@ -260,9 +267,13 @@ export async function restore(
     createPicture(path, bytes, folder);
     copied++;
   }
+  const listed = Object.keys(allPictures(manifest)).length;
   console.log(
-    `${fileURLToPath(folder)} has all ${Object.keys(allPictures(manifest)).length} listed files; ${copied} were copied now.`,
+    toEncode.length
+      ? `${fileURLToPath(folder)} has ${listed - toEncode.length} of ${listed} listed files; ${copied} were copied now. Run encode to make the ${toEncode.length} AVIF copies that neither source has.`
+      : `${fileURLToPath(folder)} has all ${listed} listed files; ${copied} were copied now.`,
   );
+  return toEncode;
 }
 
 /** What an encoded copy was made from: the revision and its original. */
