@@ -1,0 +1,2 @@
+# Synthetic fixture in the Toolbar Vercel error-redaction test (#245): example URL query value, not a credential.
+76bcc0014197781c6d0a765937716e7ed5b310a2:apps/toolbar/tests/vercel-deployment.test.ts:generic-api-key:151
