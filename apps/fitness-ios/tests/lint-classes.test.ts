@@ -26,6 +26,9 @@ describe("class rules", () => {
     "bg-[white]",
     "dark:bg-[rgb(0_0_0)]",
     "[background-color:red]",
+    "[border:1px_solid_red]",
+    "bg-[RED]",
+    "bg-[RGB(255_0_0)]",
   ])(
     "%s is a colour outside the tokens",
     async (className) => {
@@ -34,7 +37,17 @@ describe("class rules", () => {
     30_000,
   );
 
-  test.each(["bg-card", "accent-primary/50", "text-foreground!", "bg-transparent", "bg-[left]", "text-[13px]"])(
+  test.each([
+    "bg-card",
+    "accent-primary/50",
+    "text-foreground!",
+    "bg-transparent",
+    "bg-[left]",
+    "text-[13px]",
+    "[border-width:3px]",
+    "[border-radius:5px]",
+    "[background:url(redirect.png)]",
+  ])(
     "%s is allowed",
     async (className) => {
       expect(await rules(className)).toEqual([]);

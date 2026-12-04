@@ -206,6 +206,9 @@ final class ScreenTourTests: XCTestCase {
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
+    // Start from System, whatever an earlier run left.
+    if app.buttons["System"].firstMatch.waitForExistence(timeout: 5) { app.buttons["System"].firstMatch.tap() }
+    sleep(1)
     capture("appearance-01-system")
     XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device")
     let choice = app.buttons[other].firstMatch
@@ -216,17 +219,19 @@ final class ScreenTourTests: XCTestCase {
     XCTAssertEqual(screenIsDark(), !deviceDark, "\(other) should apply at once")
     app.terminate()
     app.launch()
-    // The first screen the app draws, before the tabs load.
-    XCTAssertEqual(screenIsDark(), !deviceDark, "\(other) should apply from the first screen after a relaunch")
+    // The first app screen that shows: the launch view or the tabs.
+    let first = firstAppScreen()
+    try? first.pngRepresentation.write(to: folder.appendingPathComponent("appearance-03-first-screen.png"))
+    XCTAssertEqual(screenIsDark(first), !deviceDark, "\(other) should apply from the first screen after a relaunch")
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-    capture("appearance-03-\(other.lowercased())-after-relaunch")
+    capture("appearance-04-\(other.lowercased())-after-relaunch")
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     let system = app.buttons["System"].firstMatch
     XCTAssertTrue(system.waitForExistence(timeout: 5), app.debugDescription)
     system.tap()
     sleep(1)
-    capture("appearance-04-system")
+    capture("appearance-05-system")
     XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device again")
   }
 
@@ -647,11 +652,21 @@ private extension ScreenTourTests {
     capture(name)
   }
 
+  /// Screenshots the app as soon as its launch view or its tabs show.
+  func firstAppScreen() -> XCUIScreenshot {
+    let launch = app.descendants(matching: .any)["screen-loading"], tabs = app.tabBars.firstMatch
+    let deadline = Date().addingTimeInterval(30)
+    while Date() < deadline, !launch.exists, !tabs.exists { usleep(50_000) }
+    return app.screenshot()
+  }
+
   /// Whether the screen background is dark, read from a pixel at the left
   /// edge halfway down, where every screen shows its background. Nil when
   /// the screenshot can't be read.
-  func screenIsDark(file: StaticString = #filePath, line: UInt = #line) -> Bool? {
-    let image = XCUIScreen.main.screenshot().image
+  func screenIsDark(
+    _ shot: XCUIScreenshot = XCUIScreen.main.screenshot(), file: StaticString = #filePath, line: UInt = #line
+  ) -> Bool? {
+    let image = shot.image
     guard let cgImage = image.cgImage else {
       XCTFail("The screenshot has no bitmap.", file: file, line: line)
       return nil

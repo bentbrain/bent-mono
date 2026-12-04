@@ -50,21 +50,61 @@ writeFileSync(
 /*
  * Colours come from theme tokens. These patterns catch the other ways to
  * write one: Tailwind's palette (`text-white`, `bg-red-500`), arbitrary
- * values (`bg-[#fff]/50`, `bg-[white]`, `bg-[rgb(0_0_0)]`) and arbitrary
- * colour properties (`[background-color:red]`), with or without variants
- * and `!`. Other arbitrary values, such as `bg-[left]`, stay allowed.
+ * values (`bg-[#fff]/50`, `bg-[white]`, `bg-[RGB(0_0_0)]`) and arbitrary
+ * properties that set a colour (`[background-color:red]`,
+ * `[border:1px_solid_red]`), with or without variants and `!`. CSS colour
+ * names and functions match in any case. Other arbitrary values, such as
+ * `bg-[left]` and `[border-width:3px]`, stay allowed.
  */
+/** `word` as a pattern matching it in any case. */
+const anyCase = (word) => word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
 const namedColours =
   "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
     .split(" ")
+    .map(anyCase)
     .join("|");
+const colourFunctions = [
+  "rgb",
+  "rgba",
+  "hsl",
+  "hsla",
+  "hwb",
+  "lab",
+  "lch",
+  "oklab",
+  "oklch",
+  "color",
+  "color-mix",
+  "light-dark",
+]
+  .map(anyCase)
+  .join("|");
+/** A colour inside an arbitrary value: hex, a colour function or a CSS colour name. */
+const colourValue = `(?:#|(?:${colourFunctions})\\(|(?:${namedColours})(?![a-zA-Z0-9-]))`;
 const colourUtility =
   "(?:bg|text|border(?:-(?:[trblxyse]|bs|be))?|ring|ring-offset|outline|fill|stroke|accent|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|decoration|from|via|to|divide|placeholder|caret)";
 const tailwindPalette =
   "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|taupe|mauve|mist|olive)(?:-\\d{2,3})?";
-const arbitraryColour = `\\[(?:color:|#|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\\(|(?:${namedColours})\\])[^\\]]*\\]?`;
-const colourProperty =
-  "\\[(?:[a-z-]*color|background|fill|stroke|box-shadow|text-shadow|border(?:-[a-z]+)*|outline):[^\\]]*\\]";
+const arbitraryColour = `\\[(?:${anyCase("color")}:|${colourValue})[^\\]]*\\]`;
+const colourShorthands = [
+  "background",
+  "border",
+  "outline",
+  "box-shadow",
+  "text-shadow",
+  "fill",
+  "stroke",
+  "text-decoration",
+  "column-rule",
+]
+  .map(anyCase)
+  .join("|");
+const colourProperty = [
+  // Properties that only set a colour, such as `background-color`.
+  `\\[[\\w-]*${anyCase("color")}:[^\\]]*\\]`,
+  // Shorthands whose value includes a colour, such as `border:1px_solid_red`.
+  `\\[(?:${colourShorthands})(?:-[\\w-]+)?:(?:[^\\]]*[^a-zA-Z0-9\\]-])?${colourValue}[^\\]]*\\]`,
+].join("|");
 const restrictedColour = `^(?:[^:]+:)*!?(?:${colourUtility}-(?:${tailwindPalette}|${arbitraryColour})(?:/\\S+)?|${colourProperty})!?$`;
 
 const classes = {
