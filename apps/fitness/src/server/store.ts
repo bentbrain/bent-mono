@@ -125,6 +125,77 @@ export async function saveRecord(
 }
 /** A record rule rejected the change. The message is safe to show. */
 export class StoreRuleError extends Error {}
+/** The account has used one of its storage or daily write allowances. */
+export class AccountLimitReached extends StoreRuleError {}
+/**
+ * Each account's allowances. Stored records count the records an account
+ * keeps, without deleted ones, so deleting records frees room. The daily
+ * allowances count saves and the bytes their receipts hold over the last
+ * 24 hours, so they also cover repeated changes to the same records.
+ * Deleting a record is always allowed.
+ */
+export const accountLimits = {
+  records: 20_000,
+  recordBytes: 25 * 1024 * 1024,
+  dailySaves: 3_000,
+  dailyBytes: 50 * 1024 * 1024,
+  dailyProposals: 30,
+};
+/** Sets the allowances, for tests. Returns a function that restores them. */
+export function setAccountLimitsForTests(
+  limits: Partial<typeof accountLimits>,
+) {
+  const earlier = { ...accountLimits };
+  Object.assign(accountLimits, limits);
+  return () => Object.assign(accountLimits, earlier);
+}
+const usageRow = z.object({
+  count: z.coerce.number(),
+  bytes: z.coerce.number(),
+});
+/**
+ * Refuses a save of `data` to record `id` that would take the account past
+ * an allowance. Runs under the account lock, so saves to one account are
+ * counted one after another.
+ */
+async function requireRoom(
+  sql: TransactionSql,
+  t: Awaited<ReturnType<typeof tablesIn>>,
+  owner: string,
+  id: string,
+  data: NonNullable<Mutation["data"]>,
+) {
+  const [size] =
+    await sql`SELECT pg_column_size(${sql.json(data)}::jsonb) AS bytes, 1 AS count`;
+  const incoming = usageRow.parse(size).bytes;
+  const [today] =
+    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(result)), 0) AS bytes FROM ${t.operations} WHERE owner_id=${owner} AND created_at > now() - interval '1 day'`;
+  const daily = usageRow.parse(today);
+  if (
+    daily.count >= accountLimits.dailySaves ||
+    daily.bytes + incoming > accountLimits.dailyBytes
+  )
+    throw new AccountLimitReached(
+      "This account has reached today's limit for saved changes. Try again tomorrow.",
+    );
+  const [others] =
+    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(data)), 0) AS bytes FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND id<>${id}`;
+  const [own] =
+    await sql`SELECT count(*) AS count, coalesce(sum(pg_column_size(data)), 0) AS bytes FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND id=${id}`;
+  const stored = usageRow.parse(others);
+  const existing = usageRow.parse(own);
+  // A change that adds no record and doesn't grow one is always allowed, so
+  // an account over its allowance can still edit and trim what it keeps.
+  const adds = existing.count === 0;
+  const grows = adds || incoming > existing.bytes;
+  if (
+    (adds && stored.count + 1 > accountLimits.records) ||
+    (grows && stored.bytes + incoming > accountLimits.recordBytes)
+  )
+    throw new AccountLimitReached(
+      "This account has reached its storage limit. Delete records you no longer need, then try again.",
+    );
+}
 export class ConnectionEntryDenied extends StoreRuleError {}
 export class BatchConflict extends Error {
   constructor(readonly current: RecordEntry | null) {
@@ -178,6 +249,12 @@ function planProposals(sql: TransactionSql, owner: string): PlanProposals {
   return {
     async propose(plan, movements) {
       const t = await tablesIn(sql);
+      const [recent] =
+        await sql`SELECT count(*) AS count, 0 AS bytes FROM ${t.proposals} WHERE owner_id=${owner} AND created_at > now() - interval '1 day'`;
+      if (usageRow.parse(recent).count >= accountLimits.dailyProposals)
+        throw new AccountLimitReached(
+          "This account has reached today's limit for plan proposals. Try again tomorrow.",
+        );
       await sql`UPDATE ${t.proposals} SET status='replaced', decided_at=now() WHERE owner_id=${owner} AND status='pending'`;
       // Earlier deployments can still read the summary. Their review rejects
       // it as incomplete, so only a reader of the full plan can accept it.
@@ -1437,6 +1514,7 @@ async function saveWithin(
   const current = row && !row.deleted ? entry(row) : null;
   const revision = row ? z.number().int().parse(row.revision) : 0;
   if (revision !== request.revision) return { status: "conflict", current };
+  if (request.data) await requireRoom(sql, t, owner, request.id, request.data);
   if (request.data?.kind === "weight") {
     const [sameDay] =
       await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='weight' AND data->>'date'=${request.data.date} AND id<>${request.id}`;

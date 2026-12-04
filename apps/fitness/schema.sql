@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_operations (
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_weight_date ON {{schema}}.fitness_records(owner_id, (data->>'date')) WHERE deleted=false AND data->>'kind'='weight';
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_active_workout ON {{schema}}.fitness_records(owner_id) WHERE deleted=false AND data->>'kind'='workout' AND data->>'finishedAt' IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_workout_correction ON {{schema}}.fitness_records(owner_id, (data->>'workoutId')) WHERE deleted=false AND data->>'kind'='workoutCorrection';
+-- Each account's saves over the last day count toward its daily allowance.
+CREATE INDEX IF NOT EXISTS fitness_operations_recent ON {{schema}}.fitness_operations(owner_id, created_at);
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_plan_proposals (
   owner_id text NOT NULL REFERENCES {{schema}}.fitness_accounts(owner_id),
   id uuid NOT NULL,

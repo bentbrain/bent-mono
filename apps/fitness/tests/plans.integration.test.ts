@@ -10,6 +10,7 @@ import { advertisedScopes } from "../src/server/mcp-http";
 import {
   ProposalReviewStale,
   StoreRuleError,
+  setAccountLimitsForTests,
   decideProposal,
   loadRecords,
   pendingProposal,
@@ -1280,6 +1281,43 @@ test.skipIf(!configured)(
         "Historical-only exercise",
       );
     } finally {
+      await storeContractForTests(4);
+    }
+  },
+);
+
+test.skipIf(!configured)(
+  "an account can receive a limited number of plan proposals a day",
+  async () => {
+    const sql = database();
+    // Earlier tests proposed plans for this account today.
+    await sql`UPDATE fitness_plan_proposals SET created_at = now() - interval '25 hours' WHERE owner_id=${additive}`;
+    const restore = setAccountLimitsForTests({ dailyProposals: 2 });
+    try {
+      await storeContractForTests(7);
+      const { call, failure } = await connect(additive);
+      const propose = () =>
+        call(
+          "fitness_propose_plan",
+          { requestId: key(), ...proposal },
+          proposed,
+        );
+      await propose();
+      await propose();
+      expect(
+        await failure("fitness_propose_plan", {
+          requestId: key(),
+          ...proposal,
+        }),
+      ).toBe(
+        "This account has reached today's limit for plan proposals. Try again tomorrow.",
+      );
+      await storeContractForTests(4);
+      await sql`UPDATE fitness_plan_proposals SET created_at = now() - interval '25 hours' WHERE owner_id=${additive}`;
+      await storeContractForTests(7);
+      await propose();
+    } finally {
+      restore();
       await storeContractForTests(4);
     }
   },
