@@ -16,6 +16,29 @@ const rawControls = {
   meter: "Meter from @bent/ui/sdk/meter",
 };
 
+/** Imports of UI kits other than UI SDK. */
+const otherKits = {
+  group: [
+    "@base-ui/*",
+    "@radix-ui/*",
+    "radix-ui",
+    "@bent/ui/button",
+    "@bent/ui/field",
+  ],
+  message:
+    "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
+};
+
+/** A stylesheet path, with any query or fragment. */
+const stylesheet =
+  "\\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)(?:[?#].*)?$";
+const stylesheetMessage =
+  "Style with Tailwind classes. src/styles.css is the only stylesheet, and only the root route imports it.";
+
+/** Props objects passed to createElement, cloneElement or the JSX runtime. */
+const propsCall =
+  "CallExpression:matches([callee.name=/^(createElement|cloneElement|jsxs?|jsxDEV)$/], [callee.property.name=/^(createElement|cloneElement)$/])";
+
 export default ts.config(
   js.configs.recommended,
   ...ts.configs.recommended,
@@ -50,32 +73,38 @@ export default ts.config(
             "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
         },
         {
-          selector: "JSXAttribute[name.name='style']",
+          selector: `JSXAttribute[name.name='style'], JSXSpreadAttribute Property[key.name='style'], JSXSpreadAttribute Property[key.value='style'], ${propsCall} > ObjectExpression Property[key.name='style'], ${propsCall} > ObjectExpression Property[key.value='style']`,
           message:
             "Style with Tailwind classes. A value only known at runtime may use `style` behind an eslint-disable comment that says why.",
+        },
+        {
+          selector: `ImportExpression[source.value=/${stylesheet}/]`,
+          message: stylesheetMessage,
         },
       ],
       "no-restricted-imports": [
         "error",
         {
           patterns: [
+            otherKits,
+            { regex: stylesheet, message: stylesheetMessage },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The root route loads the Tailwind entry stylesheet as a URL.
+    files: ["src/routes/__root.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            otherKits,
             {
-              group: [
-                "@base-ui/*",
-                "@radix-ui/*",
-                "radix-ui",
-                "@bent/ui/button",
-                "@bent/ui/field",
-              ],
-              message:
-                "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
-            },
-            {
-              // The root route's `../styles.css?url` is the one stylesheet import.
-              regex:
-                "^(?!\\.\\./styles\\.css\\?url$).*\\.(?:css|scss|sass|less)(?:\\?.*)?$",
-              message:
-                "Style with Tailwind classes. src/styles.css is the only stylesheet, and only the root route imports it.",
+              regex: `^(?!\\.\\./styles\\.css\\?url$).*${stylesheet}`,
+              message: stylesheetMessage,
             },
           ],
         },
@@ -121,6 +150,13 @@ export default ts.config(
             {
               pattern:
                 "\\[(?:color:|--[\\w-]+:)?(?:#|rgba?\\(|hsla?\\(|oklch\\(|oklab\\(|lab\\(|lch\\(|color-mix\\(|color\\()",
+              message:
+                "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
+            },
+            {
+              // Named colours such as bg-[red] or [color:navy].
+              pattern:
+                "(?:^|:)!?(?:bg|text|border(?:-[trblxyse])?|outline|ring(?:-offset)?|fill|stroke|shadow|inset-shadow|drop-shadow|decoration|accent|caret|from|via|to|divide|placeholder)-\\[(?:color:)?[a-zA-Z]+\\]|\\[(?:background-|border-|outline-|text-decoration-)?color:[a-zA-Z]+\\]",
               message:
                 "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
             },

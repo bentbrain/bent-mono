@@ -18,7 +18,7 @@ import { ChoiceField, TextField } from "./fields";
 import { Ket } from "./ket";
 import { cardVariants } from "./ui/card";
 import { Page } from "./ui/page";
-import { textLinkVariants } from "./ui/text-link";
+import { plainLinkClass } from "./ui/public-page";
 
 const muted = "mt-0 mb-3.5 text-sm/normal text-muted-foreground";
 
@@ -133,13 +133,7 @@ export function Onboarding({
       </dl>
       <p className="mt-0 mb-4">{summary.introduction}</p>
       {betaOpen && (
-        <Button
-          className={cn(
-            textLinkVariants({ kind: "standalone" }),
-            "hover:decoration-1",
-          )}
-          render={<Link to="/beta" />}
-        >
+        <Button className={plainLinkClass} render={<Link to="/beta" />}>
           Join the iPhone beta
         </Button>
       )}

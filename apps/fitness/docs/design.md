@@ -147,11 +147,11 @@ Every component follows the same rules:
 - **Read tokens from the theme.** Colours, radii, shadows, spacing and type sizes are CSS variables that `src/styles.css` maps into Tailwind's theme. `src/styles.css` is the only stylesheet: the Tailwind import, the tokens and the base layer.
 - **Lint enforces these rules.** `bun run lint` rejects:
   - a `style` prop, unless it sets a value only known at runtime, such as a bar's measured height, and sits behind an `eslint-disable` comment that says why
-  - stylesheet imports other than the root route's `styles.css`, and any stylesheet file besides `src/styles.css`
+  - stylesheet imports, static or dynamic, other than the root route's `styles.css`, and any stylesheet file besides `src/styles.css`
   - classes Tailwind doesn't know, conflicting or duplicate classes, and classes out of Tailwind's order (`bun run lint --fix` sorts them)
-  - arbitrary colour values such as `bg-[#fff]`; use a theme token
+  - arbitrary colour values such as `bg-[#fff]` or `bg-[red]`; use a theme token
 
-  `tests/ui-slots.test.ts` checks that every component in `src/components/ui` sets a `data-slot`.
+  `tests/ui-slots.test.ts` checks that every component in `src/components/ui` sets a `data-slot` on its root element.
 
 The parts available now:
 
