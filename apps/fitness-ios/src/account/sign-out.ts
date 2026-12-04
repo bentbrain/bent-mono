@@ -32,11 +32,10 @@ class CleanupStopped extends Error {
  * An account whose data signing out still has to delete from this iPhone.
  * `signOut` stays true until the sign-out that saved it has removed the
  * sign-in or kept it closed, and `rows` until the account's records, queue
- * and drafts are deleted. `token` is the fingerprint of the sign-in the
- * request ends, or null when it couldn't be read. `id` tells one request for
- * an account from a later one.
+ * and drafts are deleted. `id` tells one request for an account from a
+ * later one.
  */
-export type CleanupRequest = { owner: string; id: string; signOut: boolean; rows: boolean; token: string | null };
+export type CleanupRequest = { owner: string; id: string; signOut: boolean; rows: boolean };
 
 /**
  * The cleanup requests kept on this iPhone. A request is saved before the
@@ -46,10 +45,8 @@ export type CleanupRequest = { owner: string; id: string; signOut: boolean; rows
  */
 export type CleanupRequests = {
   list(): CleanupRequest[];
-  /** Saves a request before signing out of the sign-in fingerprinted `token` and returns it. */
-  add(owner: string, token?: string | null): CleanupRequest;
-  /** Names the fingerprint of the sign-in the sign-out is removing. */
-  ending(request: CleanupRequest, token: string): void;
+  /** Saves a request before signing out and returns it. */
+  add(owner: string): CleanupRequest;
   /** The sign-out has finished; only the account's data is left to delete. */
   signedOut(request: CleanupRequest): void;
   /** The account's records, queue and drafts are gone. */
@@ -144,14 +141,9 @@ async function signOutAndForgetAll(
   requests: CleanupRequests,
 ) {
   let cleared = false;
-  await session.signOut(
-    async () => {
-      cleared = await forgetRequested(pending, requests, cleanup, () => false);
-    },
-    (token) => {
-      for (const request of pending) if (request.signOut) requests.ending(request, token);
-    },
-  );
+  await session.signOut(async () => {
+    cleared = await forgetRequested(pending, requests, cleanup, () => false);
+  });
   // Changes name each request's ID, so the list isn't read again.
   if (session.getState().status === "signedOut")
     for (const request of pending)
@@ -178,17 +170,15 @@ export class SignOutNotStarted extends Error {
  * throws `SignOutNotStarted`. `beforeSignOut` then stops syncing.
  */
 export async function signOutAndForget(
-  session: Pick<Session, "getState" | "signOut" | "savedFingerprint">,
+  session: Pick<Session, "getState" | "signOut">,
   owner: string,
   cleanup: DeviceCleanup,
   requests: CleanupRequests,
   beforeSignOut: () => void = () => undefined,
 ) {
-  // The sign-in's fingerprint, so a later launch ends only this sign-in.
-  const token = await session.savedFingerprint().catch(() => undefined);
   let request: CleanupRequest;
   try {
-    request = requests.add(owner, token ?? null);
+    request = requests.add(owner);
   } catch {
     throw new SignOutNotStarted();
   }
@@ -208,13 +198,11 @@ export async function signOutAndForget(
  * finished is finished first: the sign-in is removed and the data deleted
  * while the app still shows it's opening, so no screen shows that account.
  * Data left by a sign-out that did finish is deleted again before the saved
- * sign-in opens. A request ends only the sign-in it names: one saved after
- * it, as by an older build installed over this one, stays, and the request
- * deletes only the account's data. While the requests or the Keychain can't
- * be read, the state stays `loading` and the app calls this again.
+ * sign-in opens. While the requests can't be read, the state stays
+ * `loading` and the app calls this again.
  */
 export async function openSavedSignIn(
-  session: Pick<Session, "getState" | "restore" | "signOut" | "savedFingerprint">,
+  session: Pick<Session, "getState" | "restore" | "signOut">,
   requests: CleanupRequests,
   cleanup: DeviceCleanup,
 ) {
@@ -222,16 +210,6 @@ export async function openSavedSignIn(
   let pending: CleanupRequest[];
   try {
     pending = requests.list();
-    if (pending.some((request) => request.signOut)) {
-      const saved = await session.savedFingerprint();
-      if (saved === undefined || session.getState().status !== "loading") return;
-      // A request without a fingerprint ends whatever sign-in is saved.
-      pending = pending.map((request) => {
-        if (!request.signOut || !saved || !request.token || request.token === saved) return request;
-        requests.signedOut(request);
-        return { ...request, signOut: false };
-      });
-    }
   } catch {
     return;
   }

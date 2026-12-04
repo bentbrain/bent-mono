@@ -103,12 +103,6 @@ const keys = {
    */
   revokeNext: "fitness.account.revoke-next.v1",
 };
-/** SHA-256 of `text` as lowercase hex, where the runtime has Web Crypto. */
-async function sha256(text: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 /** Refresh this long before the access token expires. */
 const marginMs = 60_000;
 
@@ -143,11 +137,6 @@ export class Session {
     private readonly secrets: SecretStore,
     private readonly now: () => number = Date.now,
     private readonly signOuts: SignOutRecord = memorySignOutRecord(),
-    /**
-     * A one-way fingerprint of a refresh token, which tells one saved
-     * sign-in from another without keeping the token outside the Keychain.
-     */
-    private readonly fingerprint: (token: string) => Promise<string> = sha256,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -216,22 +205,6 @@ export class Session {
     await this.secrets.set(keys.watchVoice, value).catch(() => undefined);
     return value;
   }
-
-  /**
-   * The fingerprint of the sign-in saved in the Keychain, read without
-   * opening it. Null when none is saved; undefined while the saved token or
-   * its fingerprint can't be read. Runs in the credential queue.
-   */
-  savedFingerprint = () =>
-    this.exclusive(async (): Promise<string | null | undefined> => {
-      const saved = await this.secrets.get(keys.refresh).then(
-        (value) => value,
-        () => undefined,
-      );
-      if (saved === undefined) return undefined;
-      if (!saved || isMarker(saved)) return null;
-      return this.fingerprint(saved).catch(() => undefined);
-    });
 
   /** Runs the sign-in and keeps its tokens. Throws when sign-in fails or is cancelled. */
   async signIn() {
@@ -558,10 +531,7 @@ export class Session {
    * record is written first and cleared only once the refresh token is gone.
    * Returns the token that was saved, to revoke, and whether it's gone.
    */
-  private async removeSignIn(
-    confirmed = false,
-    removing?: (fingerprint: string) => void,
-  ): Promise<{ token: string | null; removed: boolean }> {
+  private async removeSignIn(confirmed = false): Promise<{ token: string | null; removed: boolean }> {
     // The record goes first, so a sign-out interrupted at any later step
     // stays closed. It's written on every attempt. When it can't be, a
     // record the caller read as set, or one read as set now, counts, and so
@@ -581,9 +551,6 @@ export class Session {
       () => undefined,
     );
     const token = saved && !isMarker(saved) ? saved : null;
-    // Named before the token changes, so whatever happens next, a sign-in
-    // saved later is told apart from this one.
-    if (token && removing) await this.fingerprint(token).then(removing, () => undefined);
     // The token is kept to ask Clerk again to revoke it before it's deleted
     // or overwritten, so it's never lost before Clerk revokes it. While a
     // token can't be read or kept, it stays in place and the record keeps
@@ -669,20 +636,10 @@ export class Session {
    * sign-in screen appears only once the Keychain and `cleanup` are done; if
    * `cleanup` fails, it says what was left. If the Keychain keeps the
    * sign-in, the state is `signOutUnfinished` until `finishSignOut` deletes it.
-   * `removing` gets the fingerprint of the saved sign-in before the Keychain
-   * changes; an error it throws is ignored.
    */
-  async signOut(cleanup: () => Promise<void> = async () => undefined, removing?: (fingerprint: string) => void) {
+  async signOut(cleanup: () => Promise<void> = async () => undefined) {
     this.close({ status: "signingOut" });
-    const { token: saved, removed } = await this.exclusive(() =>
-      this.removeSignIn(false, (fingerprint) => {
-        try {
-          removing?.(fingerprint);
-        } catch {
-          // The request keeps its earlier fingerprint, or none.
-        }
-      }),
-    );
+    const { token: saved, removed } = await this.exclusive(() => this.removeSignIn());
     let message: string | undefined;
     try {
       await cleanup();

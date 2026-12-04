@@ -438,11 +438,10 @@ const cleanupValue = z.object({
   id: z.uuid(),
   signOut: z.boolean(),
   rows: z.boolean(),
-  token: z.string().nullable(),
 });
 type CleanupValue = z.infer<typeof cleanupValue>;
 /** A request's stored value: JSON with its fields in this order, as SQLite's JSON functions keep it. */
-const encode = ({ id, signOut, rows, token }: CleanupValue) => JSON.stringify({ id, signOut, rows, token });
+const encode = ({ id, signOut, rows }: CleanupValue) => JSON.stringify({ id, signOut, rows });
 
 /**
  * The accounts whose data signing out still has to delete from this iPhone,
@@ -501,7 +500,7 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
           // row is rewritten by its key, since a value read back may not
           // match the stored one (iOS stops reading text at a NUL), and the
           // rewrite must change that one row before the request is listed.
-          const repaired = { id: crypto.randomUUID(), signOut: true, rows: true, token: null };
+          const repaired = { id: crypto.randomUUID(), signOut: true, rows: true };
           const { changes } = changedRows.parse(
             db().runSync("UPDATE device SET value = ? WHERE key = ?", encode(repaired), key),
           );
@@ -509,8 +508,8 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
           return { owner, ...repaired };
         });
     },
-    add: (owner, token = null) => {
-      const request = { owner, id: crypto.randomUUID(), signOut: true, rows: true, token };
+    add: (owner) => {
+      const request = { owner, id: crypto.randomUUID(), signOut: true, rows: true };
       db().runSync(
         "INSERT INTO device (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         key(owner),
@@ -518,7 +517,6 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
       );
       return request;
     },
-    ending: (request, token) => set(request, "token", JSON.stringify(token)),
     signedOut: (request) => set(request, "signOut", "false"),
     rowsDeleted: (request) => set(request, "rows", "false"),
     remove: (request) => void db().runSync(`DELETE FROM device WHERE ${current}`, key(request.owner), request.id),
