@@ -228,9 +228,10 @@ CREATE OR REPLACE TRIGGER fitness_queue_photo_object_update
   AFTER UPDATE OF object_key ON {{schema}}.fitness_photos
   FOR EACH ROW WHEN (OLD.object_key IS NOT NULL AND OLD.object_key IS DISTINCT FROM NEW.object_key)
   EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
--- The bucket that holds Fitness's photo objects, recorded by the first
--- upload, move or cleanup that reaches it. Fitness refuses those in any other bucket, so a
--- copy can't land where cleanup never looks.
+-- The bucket that holds Fitness's photo objects, recorded with the first
+-- photo an upload or move stores there. Fitness refuses uploads, moves,
+-- cleanup and reads with any other bucket, so a copy can't land where
+-- cleanup never looks.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photo_bucket (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   location text NOT NULL,
@@ -521,6 +522,12 @@ $$;
 CREATE OR REPLACE TRIGGER fitness_keep_clerk_deletion
   BEFORE DELETE ON {{schema}}.fitness_pending_clerk_deletions
   FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_keep_clerk_deletion();
+-- The photo trigger functions run as the table owner, so only the owner
+-- may call them or attach them to a table. Their triggers fire for every
+-- role.
+REVOKE ALL ON FUNCTION {{schema}}.fitness_queue_photo_object() FROM PUBLIC;
+REVOKE ALL ON FUNCTION {{schema}}.fitness_require_photo_cleanup() FROM PUBLIC;
+REVOKE ALL ON FUNCTION {{schema}}.fitness_keep_clerk_deletion() FROM PUBLIC;
 
 -- A short-lived bearer receipt lets the browser recover a lost delete response
 -- after Clerk has removed the session. Keep only digests.

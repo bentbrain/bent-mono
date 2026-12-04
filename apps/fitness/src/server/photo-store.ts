@@ -16,10 +16,14 @@ const photoRow = z.object({
   name: z.string(),
   content_type: z.enum(["image/jpeg", "image/png", "image/webp"]),
 });
-/** Where a photo's bytes are: in its row, from before the bucket, or the bucket. */
+/**
+ * Where a photo's bytes are: in its row, from before the bucket, or the
+ * bucket, with the bucket the database records.
+ */
 const photoSource = z.object({
   bytes: z.instanceof(Uint8Array).nullable(),
   object_key: z.string().nullable(),
+  bucket: z.string().nullable(),
 });
 const maxPhotos = 20;
 /** A photo upload the store refused. The message is safe to show. */
@@ -74,31 +78,32 @@ async function reserveObject(
   // The write is authorized from this time; see `PhotoObjects.put`.
   return z.date().parse(row?.created_at);
 }
-/** A key no photo uses, read to check that storage can be reached. */
-const probeKey = `photos/${"0".repeat(64)}`;
-/**
- * Refuses photo storage other than the bucket the database records. When
- * it records none, it records this one once a read shows the bucket exists
- * and these credentials can use it.
- */
-async function requireBucket(sql: TransactionSql, objects: PhotoObjects) {
-  const recorded = () =>
-    sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
-  let [row] = await recorded();
-  if (!row) {
-    await objects.get(probeKey).catch((error: unknown) => {
-      console.error("fitness.photos.bucket_unreachable", {
-        name: error instanceof Error ? error.name : typeof error,
-      });
-      throw new PhotosUnavailable();
-    });
-    await sql`INSERT INTO ${relation(sql, "fitness_photo_bucket")}(location) VALUES(${objects.location}) ON CONFLICT DO NOTHING`;
-    [row] = await recorded();
-  }
-  if (row?.location !== objects.location) {
+/** Throws `PhotosUnavailable` unless `location` names the configured bucket. */
+function requireLocation(objects: PhotoObjects, location: unknown) {
+  if (location !== objects.location) {
     console.error("fitness.photos.bucket_mismatch");
     throw new PhotosUnavailable();
   }
+}
+/**
+ * Refuses photo storage other than the bucket the database records. While
+ * it records none, any bucket passes: no row names an object yet.
+ */
+async function checkBucket(sql: TransactionSql, objects: PhotoObjects) {
+  const [row] =
+    await sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  if (row) requireLocation(objects, row.location);
+}
+/**
+ * Records the configured bucket when the database records none, then
+ * refuses any other. Called in the transaction whose row first names an
+ * object stored there, so only a bucket that took a write is recorded.
+ */
+async function recordBucket(sql: TransactionSql, objects: PhotoObjects) {
+  await sql`INSERT INTO ${relation(sql, "fitness_photo_bucket")}(location) VALUES(${objects.location}) ON CONFLICT DO NOTHING`;
+  const [row] =
+    await sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  requireLocation(objects, row?.location);
 }
 /**
  * Locks the reservation of `key` until the transaction ends, so cleanup
@@ -181,7 +186,7 @@ export async function photoSave(owner: string, input: PhotoUpload) {
   const key = photoObjectKey(owner, data.id);
   const lease = crypto.randomUUID();
   const reservedAt = await transaction(async (sql) => {
-    await requireBucket(sql, objects);
+    await checkBucket(sql, objects);
     await lockAccount(sql, owner);
     if (await alreadySaved(sql, owner, data.id)) return null;
     return reserveObject(sql, owner, key, lease);
@@ -203,6 +208,7 @@ export async function photoSave(owner: string, input: PhotoUpload) {
       await lockAccount(sql, owner);
       if (await alreadySaved(sql, owner, data.id)) return false;
       await endReservation(sql, key);
+      await recordBucket(sql, objects);
       await sql`INSERT INTO ${relation(sql, "fitness_photos")}(owner_id,id,name,content_type,object_key) VALUES(${owner},${data.id},${data.name},${data.type},${key})`;
       return true;
     });
@@ -219,8 +225,8 @@ export async function photoSave(owner: string, input: PhotoUpload) {
  * Claims the queued objects `which` selects and whose rows are gone,
  * removes each from the bucket, and returns how many it removed and how
  * many failed. A claimed entry waits 15 minutes before cleanup claims it
- * again, and its lease is revoked. With nothing to claim it leaves storage
- * alone, so it neither checks nor records the bucket.
+ * again, and its lease is revoked. It never records the bucket, and with
+ * nothing to claim it leaves storage alone.
  */
 async function removeQueued(
   objects: PhotoObjects,
@@ -244,7 +250,7 @@ async function removeQueued(
         SET upload_id = NULL, retry_at = now() + interval '15 minutes'
         FROM due WHERE pending.object_key = due.object_key
         RETURNING pending.object_key`;
-      if (claimed.length) await requireBucket(sql, objects);
+      if (claimed.length) await checkBucket(sql, objects);
       return claimed;
     },
     { pool },
@@ -351,7 +357,7 @@ export async function movePhotoToBucket(
   // locked, so erasure either removes the row first or finds the
   // reservation afterwards.
   const reserved = await transaction(async (sql) => {
-    await requireBucket(sql, objects);
+    await checkBucket(sql, objects);
     const [row] =
       await sql`SELECT content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id} AND bytes IS NOT NULL FOR UPDATE`;
     if (!row) return null;
@@ -383,6 +389,7 @@ export async function movePhotoToBucket(
           RETURNING id`;
       if (!updated) throw new PhotoMoved();
       await endReservation(sql, key);
+      await recordBucket(sql, objects);
     });
   } catch (error) {
     await abandonReservation(objects, key, lease, true);
@@ -395,13 +402,15 @@ export async function movePhotoToBucket(
 /**
  * A photo's bytes: from its row when it was saved before the photo bucket,
  * otherwise from the bucket. Null when the bucket holds nothing for it.
- * Throws `PhotosUnavailable` while the bucket isn't configured.
+ * Throws `PhotosUnavailable` while the bucket isn't configured or isn't
+ * the one the database records.
  */
 async function photoBytes(source: unknown) {
   const row = photoSource.parse(source);
   if (row.bytes) return row.bytes;
   const objects = photoObjects();
   if (!objects || !row.object_key) throw new PhotosUnavailable();
+  requireLocation(objects, row.bucket);
   return objects.get(row.object_key);
 }
 
@@ -415,7 +424,9 @@ const notFound = () =>
 export async function photoResponse(owner: string, id: string) {
   const [row] = await transaction(
     (sql) =>
-      sql`SELECT content_type,bytes,object_key FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id}`,
+      sql`SELECT content_type,bytes,object_key,
+        (SELECT location FROM ${relation(sql, "fitness_photo_bucket")}) AS bucket
+        FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id}`,
   );
   if (!row) return notFound();
   let bytes: Uint8Array | null;

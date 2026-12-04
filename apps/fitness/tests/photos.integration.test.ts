@@ -27,7 +27,9 @@ if (process.env.CI && !configured)
 const isolated = isolatedSchema("fitness_photos");
 if (configured) configure(process.env.FITNESS_TEST_DATABASE_URL ?? "");
 const environment = { ...process.env };
-const { database } = await import("../src/server/db");
+const { database, setDatabaseForTests } = await import("../src/server/db");
+const { handleContractStatus } = await import("../src/server/contract");
+const { handleDeletionCron } = await import("../src/server/account-deletion");
 const api = await import("../src/server/app-api");
 const { PhotoList, appContract } = await import("@bent/fitness-contracts");
 const { setPhotoObjectsForTests, photosUnavailableMessage } =
@@ -106,6 +108,47 @@ async function legacyPhoto(who: string, name = "Bench", bytes = png) {
   await database()`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes) VALUES(${who},${id},${name},'image/png',${bytes})`;
   return id;
 }
+
+/**
+ * A login role with `USAGE` on the schema and exactly the grant blocks
+ * README.md documents for the runtime role.
+ */
+async function runtimeRole() {
+  const admin = database();
+  const readme = await Bun.file(
+    new URL("../README.md", import.meta.url),
+  ).text();
+  const grants = [...readme.matchAll(/```sql\n([\s\S]*?)```/g)].map(
+    (match) => match[1] ?? "",
+  );
+  if (grants.length !== 2)
+    throw new Error("README.md documents two blocks of runtime grants.");
+  const role = "fitness_runtime_" + crypto.randomUUID().replaceAll("-", "");
+  await admin.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'synthetic';
+    GRANT USAGE ON SCHEMA ${isolated.schema} TO ${role}`);
+  for (const block of grants)
+    await admin.unsafe(block.replaceAll("fitness_runtime", role));
+  const url = new URL(isolated.url);
+  url.username = role;
+  url.password = "synthetic";
+  const sql = postgres(url.href, {
+    max: 2,
+    prepare: false,
+    onnotice: () => undefined,
+  });
+  return {
+    role,
+    sql,
+    async end() {
+      await sql.end();
+      await admin.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    },
+  };
+}
+const recorded = async () =>
+  (await database()`SELECT location FROM fitness_photo_bucket`).map(
+    (row) => row.location as string,
+  );
 
 let memory = memoryPhotoObjects();
 beforeAll(async () => {
@@ -477,27 +520,146 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     }
   });
 
-  test("the bucket is recorded only by work that reaches it", async () => {
-    const recorded = async () =>
-      (await database()`SELECT location FROM fitness_photo_bucket`).map(
-        (row) => row.location as string,
-      );
+  test("the bucket is recorded only with the first photo stored in it", async () => {
     // Cleanup with nothing due records nothing.
     setPhotoObjectsForTests(memoryPhotoObjects("memory:wrong").store);
     expect(await removeDuePhotoObjects()).toBe(0);
     expect(await recorded()).toEqual([]);
-    // A bucket that can't be read isn't recorded.
-    const unreachable = memoryPhotoObjects("memory:unreachable");
-    unreachable.failing.get = true;
-    setPhotoObjectsForTests(unreachable.store);
+    // A bucket that allows reads but refuses writes isn't recorded.
+    const readOnly = memoryPhotoObjects("memory:read-only");
+    readOnly.failing.put = true;
+    setPhotoObjectsForTests(readOnly.store);
     expect((await upload(crypto.randomUUID())).status).toBe(503);
     expect(await recorded()).toEqual([]);
-    expect(unreachable.objects.size).toBe(0);
+    // Nor by a move whose photo is gone, or by cleanup.
+    expect(
+      await movePhotoToBucket(readOnly.store, owner, crypto.randomUUID()),
+    ).toBe(false);
+    await endWindows();
+    expect(await removeDuePhotoObjects()).toBe(1);
     expect(await queued()).toEqual([]);
-    // The first upload that reaches its bucket records it.
+    expect(await recorded()).toEqual([]);
+    // Once the settings are corrected, the first stored photo records it.
     setPhotoObjectsForTests(memory.store);
     expect((await upload(crypto.randomUUID())).status).toBe(200);
     expect(await recorded()).toEqual(["memory:test"]);
+  });
+
+  test("a move records the bucket with the first photo it stores", async () => {
+    await legacyPhoto(owner);
+    expect(await movePhotos()).toEqual({ moved: 1, failed: 0 });
+    expect(await recorded()).toEqual(["memory:test"]);
+  });
+
+  test("reads and exports refuse a bucket other than the recorded one, and serve photos saved in Postgres", async () => {
+    const id = crypto.randomUUID();
+    await upload(id);
+    const legacy = await legacyPhoto(owner);
+    const key = (await rows()).find((row) => row.id === id)?.object_key ?? "";
+    // The other bucket holds something under the same key.
+    const elsewhere = memoryPhotoObjects("memory:elsewhere");
+    elsewhere.objects.set(key, { bytes: png, type: "image/png" });
+    setPhotoObjectsForTests(elsewhere.store);
+    const refused = await read(id);
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).toBe(photosUnavailableMessage);
+    expect((await read(legacy)).status).toBe(200);
+    expect((await api.handleExport(request("/api/app/export"))).status).toBe(
+      503,
+    );
+    // Without photos in the bucket, the export goes ahead.
+    await database()`DELETE FROM fitness_photos WHERE id=${id}`;
+    expect((await api.handleExport(request("/api/app/export"))).status).toBe(
+      200,
+    );
+  });
+
+  test("a runtime role with exactly the documented grants passes /api/contract and uploads, reads, exports and removes photos", async () => {
+    const admin = database();
+    const runtime = await runtimeRole();
+    const secret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-photo-cron-secret";
+    try {
+      setDatabaseForTests(runtime.sql);
+      expect((await handleContractStatus()).status).toBe(200);
+      const kept = crypto.randomUUID();
+      const removed = crypto.randomUUID();
+      expect(await (await upload(kept)).json()).toEqual({ saved: true });
+      expect(await (await upload(removed)).json()).toEqual({ saved: true });
+      expect((await read(kept)).status).toBe(200);
+      expect((await api.handleExport(request("/api/app/export"))).status).toBe(
+        200,
+      );
+      // A removal storage refuses stays queued for the cron.
+      memory.failing.remove = true;
+      expect(await (await remove(removed)).json()).toEqual({ deleted: true });
+      expect(memory.objects.size).toBe(2);
+      memory.failing.remove = false;
+      await admin`UPDATE fitness_pending_photo_deletions SET retry_at = now()`;
+      const cron = await handleDeletionCron(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer test-photo-cron-secret" },
+        }),
+      );
+      expect(cron.status).toBe(200);
+      expect(memory.objects.size).toBe(1);
+    } finally {
+      setDatabaseForTests(admin);
+      if (secret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = secret;
+      await runtime.end();
+    }
+    expect(await queued()).toEqual([]);
+    expect((await rows()).map((row) => row.id)).toHaveLength(1);
+  });
+
+  test("a runtime role can't call the photo trigger functions or attach them to a table of its own, and they still fire for it", async () => {
+    const admin = database();
+    const runtime = await runtimeRole();
+    const own = "fitness_own_" + crypto.randomUUID().replaceAll("-", "");
+    try {
+      // Applying the schema again keeps the functions private.
+      await applySchema(admin);
+      await admin.unsafe(`CREATE SCHEMA ${own} AUTHORIZATION ${runtime.role}`);
+      await runtime.sql.unsafe(
+        `CREATE TABLE ${own}.photos(owner_id text, object_key text)`,
+      );
+      for (const name of [
+        "fitness_queue_photo_object",
+        "fitness_require_photo_cleanup",
+        "fitness_keep_clerk_deletion",
+      ]) {
+        const fn = `${isolated.schema}.${name}()`;
+        const denied = new RegExp(
+          `^permission denied for function (${isolated.schema}\\.)?${name}$`,
+        );
+        await expect(runtime.sql.unsafe(`SELECT ${fn}`)).rejects.toThrow(
+          denied,
+        );
+        await expect(
+          runtime.sql.unsafe(
+            `CREATE TRIGGER ${name} AFTER DELETE ON ${own}.photos FOR EACH ROW EXECUTE FUNCTION ${fn}`,
+          ),
+        ).rejects.toThrow(denied);
+      }
+      await upload(crypto.randomUUID());
+      await admin`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner})`;
+      await runtime.sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+      expect((await queued()).length).toBe(1);
+      await expect(
+        runtime.sql`DELETE FROM fitness_pending_clerk_deletions WHERE owner_id=${owner}`,
+      ).rejects.toThrow("Fitness is still removing this account's photos.");
+      await expect(
+        runtime.sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`,
+      ).rejects.toThrow(
+        "Fitness has been updated. Reload this page, then delete your account again.",
+      );
+    } finally {
+      await admin.unsafe(`DROP SCHEMA IF EXISTS ${own} CASCADE`);
+      await admin`DELETE FROM fitness_pending_photo_deletions`;
+      await admin`DELETE FROM fitness_pending_clerk_deletions`;
+      await runtime.end();
+    }
   });
 
   test("an export started before a photo is removed holds the photos that remain", async () => {

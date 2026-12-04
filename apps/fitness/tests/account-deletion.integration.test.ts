@@ -550,6 +550,7 @@ test.skipIf(!configured)(
       fitness_device_sequences, fitness_device_issuance_leases TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports, fitness_pending_photo_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT ON fitness_photo_bucket TO ${admin(role)}`;
+      await admin`GRANT INSERT ON fitness_photos TO ${admin(role)}`;
       setDatabaseForTests(runtime);
       fake.browserUser = owner;
       fake.browserRecentlyVerified = true;
@@ -637,6 +638,7 @@ test.skipIf(!configured)(
       fitness_device_sequences, fitness_device_issuance_leases TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports, fitness_pending_photo_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, INSERT ON fitness_photo_bucket TO ${admin(role)}`;
+      await admin`GRANT INSERT ON fitness_photos TO ${admin(role)}`;
       setDatabaseForTests(runtime);
       // Before the raise: erased, with Clerk's deletion left to the retry.
       fake.browserUser = before;

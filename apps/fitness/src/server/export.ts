@@ -32,8 +32,9 @@ const reportRow = z.object({
 
 /**
  * The bytes of the owner's photos stored in the photo bucket, by photo ID.
- * Throws `PhotosUnavailable` when storage isn't configured or can't be
- * reached, and `PhotoGone` when it lacks one of them.
+ * Throws `PhotosUnavailable` when storage isn't configured, isn't the
+ * bucket the database records or can't be reached, and `PhotoGone` when
+ * it lacks one of them.
  */
 async function bucketPhotos(sql: TransactionSql, owner: string) {
   const photos = new Map<string, Uint8Array>();
@@ -45,6 +46,12 @@ async function bucketPhotos(sql: TransactionSql, owner: string) {
   if (!rows.length) return photos;
   const objects = photoObjects();
   if (!objects) throw new PhotosUnavailable();
+  const [bucket] =
+    await sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  if (bucket?.location !== objects.location) {
+    console.error("fitness.photos.bucket_mismatch");
+    throw new PhotosUnavailable();
+  }
   for (const row of rows) {
     const bytes = await objects.get(row.object_key).catch((error: unknown) => {
       console.error("fitness.photos.export_failed", {
