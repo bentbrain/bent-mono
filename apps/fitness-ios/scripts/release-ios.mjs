@@ -1,34 +1,40 @@
 // Release checks for bent Fitness, run by the Deploy Fitness iOS workflow
-// (.github/workflows/deploy-fitness-ios.yml). The workflow builds the app on its
-// own runner with `eas build --local` and runs the EAS CLI with the Expo token in
-// the steps that need it; these subcommands check what those steps read and
-// write, in files under $RUNNER_TEMP, without the token.
+// (.github/workflows/deploy-fitness-ios.yml). The workflow's build job builds the
+// app on its runner with `eas build --local`, and its submit job verifies the
+// archive and submits it from a fresh runner. Both run the EAS CLI with the Expo
+// token in the steps that need it; these subcommands check what those steps read
+// and write, in files under $RUNNER_TEMP. Only seal-archive and open-archive read
+// the token, to derive the key that protects the archive between the jobs.
 //
 //   check-config [--out <path>] [--static-dir <dir>]
 //   check-profile --eas-package <eas-cli package.json> --plugin-package <eas-cli-local-build-plugin package.json>
 //   oauth-env --env-file <eas env:list output> --out <path>
 //   oauth-value --oauth-file <oauth-env output> --name issuer|clientId
-//   admit [--current-env-file <eas env:list output>] [--check-privacy]   (reads RELEASE_OAUTH_* from its step)
+//   admit [--check-privacy]   (reads RELEASE_OAUTH_* from its step)
 //   same-quality --initial <path> --current <path>
 //   submissions-query --build-list <eas build:list JSON> --sha <sha> --out <path>
 //   check-no-submissions --build-list <path> --sha <sha> --file <EAS GraphQL reply>
 //   check-no-earlier-submit --sha <sha>   (reads GH_TOKEN, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT)
 //   record-build-job --sha <sha> --out <path>   (reads EAS_LOCAL_BUILD_PLUGIN_INPUT, from local-build-plugin.sh)
 //   build-phase --log <eas build log>
-//   verify-archive --archive <ipa> --log <eas build log> --expected <record-build-job output>
-//                  --oauth-file <path> --work-dir <dir> --out <path>
+//   check-build-log --log <eas build log>
+//   seal-archive --archive <ipa> --expected <record-build-job output> --quality <qualification> --sha <sha>
+//                --out <sealed file> --github-output <path>   (reads EXPO_TOKEN and GITHUB_RUN_ID)
+//   open-archive --sealed <sealed file> --sha <sha> --archive-out <ipa> --expected-out <path>
+//                --quality-out <path>   (reads BUILT_RELEASE, EXPO_TOKEN and GITHUB_RUN_ID)
+//   verify-archive --archive <ipa> --expected <build job record> --oauth-file <path> --work-dir <dir> --out <path>
 //   submission-query --submit-output <eas submit output> --out <path>
 //   submission-status --query <submission-query output> --file <EAS GraphQL reply>
 //   summary --file <verify-archive output> --sha <sha> [--status <status>]
 //
 // Nothing here prints the build output or a provider's reply: build-phase
-// prints only a phase name in capitals, and the other checks print only
-// values they have validated.
+// prints only a known EAS build phase name or a fixed message, and the other
+// checks print only values they have validated.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
@@ -473,10 +479,22 @@ export function checkPluginVersion(plugin, jobVersion) {
     fail("The local build plugin must be eas-cli-local-build-plugin at the EAS CLI's build job version.");
 }
 
+/**
+ * Every build phase the pinned build job package defines must be one the
+ * failure report knows, so a new EAS version can't add a phase the report
+ * would leave unnamed.
+ */
+export function checkKnownBuildPhases(buildPhase) {
+  const phases = Object.values(buildPhase ?? {});
+  if (!phases.length || phases.some((phase) => !knownBuildPhases.has(phase)))
+    fail("The EAS build job package names a build phase the failure report does not know; update knownBuildPhases.");
+}
+
 /** Checks the installed local build plugin against the pinned EAS CLI. */
 export function checkLocalBuildPlugin(easCliPackage, pluginPackage) {
-  const { version } = createRequire(easCliPackage)("@expo/eas-build-job");
+  const { version, BuildPhase } = createRequire(easCliPackage)("@expo/eas-build-job");
   checkPluginVersion(JSON.parse(readFileSync(pluginPackage, "utf8")), version);
+  checkKnownBuildPhases(BuildPhase);
 }
 
 /**
@@ -585,6 +603,63 @@ export function checkXcodeLog(text) {
 const ansi = /\u001b\[[0-9;]*m/g;
 
 /**
+ * The build phases of @expo/eas-build-job 27.11.0, the only names the failure
+ * report shows. check-profile requires the pinned package to define no others.
+ */
+export const knownBuildPhases = new Set([
+  "UNKNOWN",
+  "QUEUE",
+  "SPIN_UP_BUILDER",
+  "BUILDER_INFO",
+  "READ_APP_CONFIG",
+  "READ_EAS_JSON",
+  "READ_PACKAGE_JSON",
+  "RUN_EXPO_DOCTOR",
+  "SET_UP_BUILD_ENVIRONMENT",
+  "START_BUILD",
+  "INSTALL_CUSTOM_TOOLS",
+  "SSH_SESSION",
+  "PREPARE_PROJECT",
+  "RESTORE_CACHE",
+  "INSTALL_DEPENDENCIES",
+  "EAS_BUILD_INTERNAL",
+  "PREBUILD",
+  "PREPARE_CREDENTIALS",
+  "CONFIGURE_ANDROID_VERSION",
+  "CALCULATE_EXPO_UPDATES_RUNTIME_VERSION",
+  "CONFIGURE_EXPO_UPDATES",
+  "EAGER_BUNDLE",
+  "SAVE_CACHE",
+  "CACHE_STATS",
+  "UPLOAD_ARTIFACTS",
+  "UPLOAD_APPLICATION_ARCHIVE",
+  "UPLOAD_EMBEDDED_BUNDLE",
+  "UPLOAD_BUILD_ARTIFACTS",
+  "PREPARE_ARTIFACTS",
+  "CLEAN_UP_CREDENTIALS",
+  "COMPLETE_BUILD",
+  "FAIL_BUILD",
+  "FIX_GRADLEW",
+  "RUN_GRADLEW",
+  "GRADLE_BUILD_PROFILE",
+  "INSTALL_PODS",
+  "CONFIGURE_XCODE_PROJECT",
+  "RUN_FASTLANE",
+  "PARSE_XCACTIVITYLOG",
+  "PRE_INSTALL_HOOK",
+  "POST_INSTALL_HOOK",
+  "PRE_UPLOAD_ARTIFACTS_HOOK",
+  "ON_BUILD_SUCCESS_HOOK",
+  "ON_BUILD_ERROR_HOOK",
+  "ON_BUILD_COMPLETE_HOOK",
+  "ON_BUILD_CANCEL_HOOK",
+  "DOWNLOAD_APPLICATION_ARCHIVE",
+  "PARSE_CUSTOM_WORKFLOW_CONFIG",
+  "CUSTOM",
+  "COMPLETE_JOB",
+]);
+
+/**
  * The phases the iOS builder runs after a failure, to clean up and run the
  * error and completion hooks. They log after the phase that failed.
  */
@@ -605,13 +680,18 @@ export const afterFailurePhases = new Set([
  * phase that fails, so that is the last phase named before the cleanup
  * phases, when it reported an error. Otherwise a cleanup phase that reported
  * one failed; without any report, it is the last phase before cleanup. Only a
- * name in capitals counts, so nothing else from the output can reach the log.
+ * line that starts with a name in knownBuildPhases counts as a phase line, so
+ * nothing else from the output can reach the log; null means the output names
+ * no known phase.
  */
 export function failedBuildPhase(text) {
   const lines = String(text)
     .split("\n")
     .map((line) => line.replace(ansi, "").replace(/\r$/, ""));
-  const phaseLine = (line) => /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line ?? "");
+  const phaseLine = (line) => {
+    const match = /^\[([A-Z][A-Z0-9_]{1,63})\] (.*)$/.exec(line ?? "");
+    return match && knownBuildPhases.has(match[1]) ? match : null;
+  };
   // The stack the plugin prints right after an unknown error's empty message.
   const stackStart = (line) => line !== undefined && !phaseLine(line) && /^([A-Za-z]*Error\b|\s+at )/.test(line);
   let main = null;
@@ -759,15 +839,9 @@ export function oauthFromEnvironment(environment = process.env) {
 
 /**
  * The build's OAuth issuer and client, accepted by Fitness production and by
- * the issuer. `current`, when given, is the production EAS environment read
- * again, which must still name the same issuer and client.
+ * the issuer.
  */
-export async function admit(oauth, current) {
-  if (current !== undefined) {
-    const now = checkOAuthSettings(parseEnvList(current));
-    if (now.issuer !== oauth.issuer || now.clientId !== oauth.clientId)
-      fail("The production EAS environment's OAuth settings changed during the release.");
-  }
+export async function admit(oauth) {
   checkProtectedResource(
     await getJsonOk(
       `${FITNESS_ORIGIN}/.well-known/oauth-protected-resource`,
@@ -981,11 +1055,10 @@ export function submissionStatus(reply, submissionId, projectId) {
 }
 
 /**
- * Checks the archive the local build wrote against its log and the version
- * and build number its job named, and returns the build's safe summary.
+ * Checks the archive the local build wrote against the version and build
+ * number its job named, and returns the build's safe summary.
  */
-async function verifyArchive({ archive, log, expected, oauth, workDir }) {
-  checkXcodeLog(await readFile(log, "utf8"));
+async function verifyArchive({ archive, expected, oauth, workDir }) {
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const artifact = await checkArchive(archive, workDir, oauth);
   if (!isBundleVersion(artifact.version) || !isBundleVersion(artifact.buildNumber))
@@ -993,6 +1066,128 @@ async function verifyArchive({ archive, log, expected, oauth, workDir }) {
   if (artifact.buildNumber !== expected.buildNumber || artifact.version !== expected.version)
     fail("The archive's version or build number is not the one its build job named.");
   return summary({ status: "built", version: artifact.version, buildNumber: artifact.buildNumber });
+}
+
+/** The EAS CLI and local build plugin the workflow installs, from apps/fitness-ios/release-toolchain. */
+export const toolchainPackages = ["eas-cli", "eas-cli-local-build-plugin"];
+const npmRegistry = "https://registry.npmjs.org/";
+
+/**
+ * The release toolchain's package.json and package-lock.json, which `npm ci`
+ * installs: exactly the EAS CLI and the local build plugin at eas.json's
+ * version, with no scripts, and a lockfile that resolves every package from
+ * the npm registry with a sha512 integrity hash. Packages bundled inside
+ * another package's tarball carry no hash of their own; that tarball's hash
+ * covers them.
+ */
+export function checkReleaseToolchain(manifest, lock, version) {
+  const expected = Object.fromEntries(toolchainPackages.map((name) => [name, version]));
+  const same = (found) =>
+    found !== null &&
+    typeof found === "object" &&
+    Object.keys(found).length === toolchainPackages.length &&
+    toolchainPackages.every((name) => found[name] === version);
+  const extraFields = ["devDependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "scripts"];
+  if (manifest?.private !== true || !same(manifest.dependencies) || extraFields.some((field) => field in manifest))
+    fail(
+      `The release toolchain must depend on exactly ${Object.keys(expected).join(" and ")} at eas.json's EAS CLI version, with no scripts.`,
+    );
+  const packages = lock?.packages;
+  if (lock?.lockfileVersion !== 3 || !packages || !same(packages[""]?.dependencies))
+    fail("The release toolchain lockfile must be an npm lockfile (version 3) of the toolchain's package.json.");
+  for (const name of toolchainPackages)
+    if (packages[`node_modules/${name}`]?.version !== version)
+      fail("The release toolchain lockfile must lock the EAS CLI and the local build plugin at eas.json's version.");
+  for (const [path, entry] of Object.entries(packages)) {
+    if (path === "") continue;
+    if (!path.startsWith("node_modules/") || entry?.link)
+      fail("The release toolchain lockfile holds a linked package.");
+    if (entry.inBundle === true) continue;
+    if (
+      typeof entry.resolved !== "string" ||
+      !entry.resolved.startsWith(npmRegistry) ||
+      !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity ?? "")
+    )
+      fail("Every package in the release toolchain lockfile must come from the npm registry with a sha512 hash.");
+  }
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const isSha256 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+/**
+ * What the build job hands the submit job, as a job output: the commit, the
+ * archive's SHA-256, the version and build number its build job named, and
+ * the Quality run the build qualified against. Each value is checked, and
+ * the keys are always in this order, since the sealed archive is bound to
+ * this exact text.
+ */
+export function builtRelease(value) {
+  const keys = ["sha", "archiveSha256", "version", "buildNumber", "qualityRunId", "qualityAttempt"];
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Object.keys(value).length !== keys.length ||
+    !SHA.test(value.sha ?? "") ||
+    !isSha256(value.archiveSha256) ||
+    !isBundleVersion(value.version) ||
+    !isBundleVersion(value.buildNumber) ||
+    !isId(value.qualityRunId) ||
+    !isId(value.qualityAttempt)
+  )
+    fail("The build job's release record holds a value that is not a commit, hash, app version or Quality run.");
+  return Object.fromEntries(keys.map((key) => [key, value[key]]));
+}
+
+/** This run's ID, from the runner's environment. */
+export function runIdFrom(environment = process.env) {
+  const runId = environment.GITHUB_RUN_ID ?? "";
+  if (!/^[1-9]\d{0,18}$/.test(runId)) fail("Run this in the release workflow, which sets GITHUB_RUN_ID.");
+  return runId;
+}
+
+/**
+ * The key that seals the archive between the build and submit jobs, derived
+ * with HKDF-SHA256 from the Expo token both jobs receive, this run and the
+ * commit. The artifact is readable by anyone who can read the repository's
+ * Actions artifacts, so it holds only ciphertext.
+ */
+export function archiveKey(token, runId, sha) {
+  if (typeof token !== "string" || token.length < 16) fail("Pass EXPO_TOKEN to seal or open the archive.");
+  return Buffer.from(hkdfSync("sha256", token, `fitness-ios-archive:${runId}`, `bent-fitness-ios:${sha}`, 32));
+}
+
+const ivLength = 12;
+const tagLength = 16;
+
+/** The archive sealed with AES-256-GCM: IV, tag, then ciphertext, bound to the release record's text. */
+export function sealArchive(archive, release, key) {
+  const iv = randomBytes(ivLength);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: tagLength });
+  cipher.setAAD(Buffer.from(JSON.stringify(builtRelease(release))));
+  const body = Buffer.concat([cipher.update(archive), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]);
+}
+
+/**
+ * The archive from its sealed file. It must open with this run's key and the
+ * release record the build job sealed it with, and match the record's hash.
+ */
+export function openSealedArchive(sealed, release, key) {
+  const record = builtRelease(release);
+  if (!Buffer.isBuffer(sealed) || sealed.length <= ivLength + tagLength)
+    fail("The sealed archive is not one the build job sealed.");
+  let archive;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, ivLength), { authTagLength: tagLength });
+    decipher.setAuthTag(sealed.subarray(ivLength, ivLength + tagLength));
+    decipher.setAAD(Buffer.from(JSON.stringify(record)));
+    archive = Buffer.concat([decipher.update(sealed.subarray(ivLength + tagLength)), decipher.final()]);
+  } catch {
+    return fail("The sealed archive did not open with this run's key and the build job's release record.");
+  }
+  if (sha256(archive) !== record.archiveSha256) fail("The archive's SHA-256 is not the one the build job recorded.");
+  return archive;
 }
 
 /** The step summary: status, commit, version and build number. */
@@ -1094,12 +1289,17 @@ export async function writeStaticEasDir(directory, metadata, easJson) {
     await writeFile(join(directory, name), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
 }
 
-/** The pinned EAS CLI version and the EAS project, from the committed config. */
+/** The pinned EAS CLI version, its locked release toolchain and the EAS project, from the committed config. */
 export async function configSummary(root = repoRoot) {
   checkNoEasIgnore(root);
   const easJson = await readJson(join(root, "apps/fitness-ios/eas.json"));
   const easCliVersion = checkEasJson(easJson);
   if (!/^\d+\.\d+\.\d+$/.test(easCliVersion)) fail("eas.json must pin an exact EAS CLI version.");
+  checkReleaseToolchain(
+    await readJson(join(root, "apps/fitness-ios/release-toolchain/package.json")),
+    await readJson(join(root, "apps/fitness-ios/release-toolchain/package-lock.json")),
+    easCliVersion,
+  );
   const metadata = appConfigMetadata(
     await readFile(join(root, "apps/fitness-ios/app.config.ts"), "utf8"),
     await readFile(join(root, "apps/fitness-ios/src/config/variants.ts"), "utf8"),
@@ -1138,9 +1338,8 @@ const commands = {
     process.stdout.write(`${(await readOAuthFile(found))[name]}\n`);
   },
   async admit(argv) {
-    const found = options(argv, { values: ["--current-env-file"], flags: ["--check-privacy"] });
-    const current = found["--current-env-file"] ? await readFile(found["--current-env-file"], "utf8") : undefined;
-    await admit(oauthFromEnvironment(), current);
+    const found = options(argv, { flags: ["--check-privacy"] });
+    await admit(oauthFromEnvironment());
     if (found["--check-privacy"]) await privacyPage();
     console.log("Fitness production and the OAuth issuer accept the build's OAuth client.");
   },
@@ -1179,7 +1378,74 @@ const commands = {
   async "build-phase"(argv) {
     const found = options(argv, { values: ["--log"] });
     const phase = failedBuildPhase(await readFile(required(found, "--log"), "utf8"));
-    console.log(phase ? `The local build stopped in ${phase}.` : "The local build output names no build phase.");
+    console.log(phase ? `The local build stopped in ${phase}.` : "The local build output names no known build phase.");
+  },
+  async "check-build-log"(argv) {
+    const found = options(argv, { values: ["--log"] });
+    checkXcodeLog(await readFile(required(found, "--log"), "utf8"));
+    console.log(`The build output shows the Xcode ${XCODE} check.`);
+  },
+  async "seal-archive"(argv) {
+    const found = options(argv, {
+      values: ["--archive", "--expected", "--quality", "--sha", "--out", "--github-output"],
+    });
+    const sha = requireSha(found["--sha"]);
+    const expected = buildJobRecordFromFile(await readResponse(required(found, "--expected"), "The build job record"));
+    const quality = await readResponse(required(found, "--quality"), "The release qualification");
+    if (expected.sha !== sha || quality?.sha !== sha)
+      fail("The build job record and qualification must name the release commit.");
+    const archive = await readFile(required(found, "--archive"));
+    const release = builtRelease({
+      sha,
+      archiveSha256: sha256(archive),
+      version: expected.version,
+      buildNumber: expected.buildNumber,
+      qualityRunId: quality.qualityRunId,
+      qualityAttempt: quality.qualityAttempt,
+    });
+    const out = required(found, "--out");
+    await mkdir(dirname(out), { recursive: true, mode: 0o700 });
+    await writeFile(out, sealArchive(archive, release, archiveKey(process.env.EXPO_TOKEN, runIdFrom(), sha)), {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await appendFile(required(found, "--github-output"), `release=${JSON.stringify(release)}\n`);
+    console.log(
+      `Sealed ${release.version} (${release.buildNumber}) for the submit job, SHA-256 ${release.archiveSha256}.`,
+    );
+  },
+  async "open-archive"(argv) {
+    const found = options(argv, {
+      values: ["--sealed", "--sha", "--archive-out", "--expected-out", "--quality-out"],
+    });
+    const sha = requireSha(found["--sha"]);
+    let recorded;
+    try {
+      recorded = JSON.parse(process.env.BUILT_RELEASE ?? "");
+    } catch {
+      fail("The build job's release record was not valid JSON.");
+    }
+    const release = builtRelease(recorded);
+    if (release.sha !== sha) fail("The build job's release record names another commit.");
+    const archive = openSealedArchive(
+      await readFile(required(found, "--sealed")),
+      release,
+      archiveKey(process.env.EXPO_TOKEN, runIdFrom(), sha),
+    );
+    const out = required(found, "--archive-out");
+    await mkdir(dirname(out), { recursive: true, mode: 0o700 });
+    await writeFile(out, archive, { mode: 0o600, flag: "wx" });
+    await writeJson(required(found, "--expected-out"), {
+      sha,
+      version: release.version,
+      buildNumber: release.buildNumber,
+    });
+    await writeJson(required(found, "--quality-out"), {
+      sha,
+      qualityRunId: release.qualityRunId,
+      qualityAttempt: release.qualityAttempt,
+    });
+    console.log(`Opened ${release.version} (${release.buildNumber}), SHA-256 ${release.archiveSha256}.`);
   },
   async "record-build-job"(argv) {
     const found = options(argv, { values: ["--sha", "--out"] });
@@ -1189,12 +1455,11 @@ const commands = {
   },
   async "verify-archive"(argv) {
     const found = options(argv, {
-      values: ["--archive", "--log", "--expected", "--oauth-file", "--work-dir", "--out"],
+      values: ["--archive", "--expected", "--oauth-file", "--work-dir", "--out"],
     });
     const expected = buildJobRecordFromFile(await readResponse(required(found, "--expected"), "The build job record"));
     const result = await verifyArchive({
       archive: resolve(required(found, "--archive")),
-      log: resolve(required(found, "--log")),
       expected,
       oauth: await readOAuthFile(found),
       workDir: resolve(required(found, "--work-dir")),

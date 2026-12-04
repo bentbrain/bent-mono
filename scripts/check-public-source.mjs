@@ -3,6 +3,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
+// The Deploy Fitness iOS workflow installs its EAS CLI and local build plugin
+// with `npm ci` from this lockfile, outside the Bun workspace.
+const lockedToolchains = new Set([
+  "apps/fitness-ios/release-toolchain/package-lock.json",
+]);
+
 export function sourceProblems(path, contents) {
   const problems = [];
   const parts = path.split("/");
@@ -36,7 +42,7 @@ export function sourceProblems(path, contents) {
   if (
     name === "pnpm-lock.yaml" ||
     (name === "bun.lock" && path !== "bun.lock") ||
-    name === "package-lock.json"
+    (name === "package-lock.json" && !lockedToolchains.has(path))
   ) {
     problems.push("unexpected secondary package-manager lockfile");
   }
