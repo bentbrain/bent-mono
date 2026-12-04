@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createConnectionStore } from '../src/browser/connection-store.js';
+import { ConnectionError } from '../src/shared/oauth.js';
 
 const key = 'feedback-embed:project:https://site.example';
 const server = 'https://toolbar.example';
@@ -31,7 +32,13 @@ const storage = () => {
 
 // Fakes the browser globals the store uses. While `held` is set, lock requests
 // wait until their signal aborts, as they would behind another tab.
-const browser = (t: TestContext, { revokeStatus = 200 } = {}) => {
+const browser = (
+  t: TestContext,
+  {
+    revokeStatus = 200,
+    token = (): Promise<Response> => Promise.reject(new Error('Unexpected token request')),
+  } = {},
+) => {
   const revoked: string[] = [];
   const state = { held: false, revoked };
   const locks = {
@@ -65,6 +72,7 @@ const browser = (t: TestContext, { revokeStatus = 200 } = {}) => {
     });
   }
   t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    if (url === `${server}/api/auth/oauth2/token`) return token();
     assert.equal(url, `${server}/api/auth/oauth2/revoke`);
     assert.ok(init.body instanceof URLSearchParams);
     state.revoked.push(init.body.get('token') ?? '');
@@ -104,5 +112,34 @@ void test('a failed revocation is reported once and the grant is still forgotten
   store.start(connection);
   await assert.rejects(store.signOut(), /could not be revoked/);
   assert.deepEqual(state.revoked, ['refresh-token']);
+  assert.deepEqual(Object.keys(local), []);
+});
+
+void test('a refresh that finishes after another tab signs out revokes its new token', async (t) => {
+  let respond: () => void = () => undefined;
+  const responded = new Promise<void>((resolve) => {
+    respond = resolve;
+  });
+  const { state, local } = browser(t, {
+    token: async () => {
+      await responded;
+      return Response.json({
+        access_token: 'rotated-access-token',
+        refresh_token: 'rotated-refresh-token',
+        expires_in: 3600,
+      });
+    },
+  });
+  const store = createConnectionStore(key, server, { lockTimeout: 20 });
+  store.start({ ...connection, expiresAt: Date.now() });
+  const refreshing = store.current();
+  // Another tab signs out and removes the shared record while the refresh runs.
+  for (const name of Object.keys(local)) Reflect.deleteProperty(local, name);
+  respond();
+  await assert.rejects(
+    refreshing,
+    (failure) => failure instanceof ConnectionError && failure.terminal,
+  );
+  assert.deepEqual(state.revoked, ['rotated-refresh-token']);
   assert.deepEqual(Object.keys(local), []);
 });

@@ -95,10 +95,18 @@ export function createConnectionStore(
       if (!result.connection) throw new Error('Connection is busy. Try again shortly.');
       const connection = { ...result.connection, user: result.connection.user ?? previous.user };
       if (shared && id) {
-        const record = recordSchema.parse(
+        const record = recordSchema.safeParse(
           JSON.parse(localStorage.getItem(`${prefix}${id}`) ?? 'null'),
         );
-        localStorage.setItem(`${prefix}${id}`, JSON.stringify({ ...record, connection }));
+        if (!record.success) {
+          // Another tab signed out while this refresh ran. Revoke the new token
+          // instead of leaving it valid with no tab holding it.
+          await revokeConnection(server, connection.clientId, connection.refreshToken).catch(
+            () => undefined,
+          );
+          throw new ConnectionError('Your connection expired or was revoked. Sign in again.', true);
+        }
+        localStorage.setItem(`${prefix}${id}`, JSON.stringify({ ...record.data, connection }));
       }
       memory = connection;
       return connection;
