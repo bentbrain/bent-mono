@@ -41,9 +41,9 @@ For a self-service beta, set the Clerk application to [Open access](https://cler
 
 ## Account limits
 
-Each account can store up to 256 MiB. Fitness measures the stored size of the records the account keeps, the receipt it keeps for each saved change, plan proposals and Apple Health sample links, and adds 64 bytes for each of these rows. Removed records don't count. Other limits per account: 20 photos, 500 illustration reports and 200 iPhone installations.
+Each account has a storage budget of 256 MiB. Fitness measures the stored size of the records the account keeps, the receipt it keeps for each saved change, plan proposals and Apple Health sample links, and adds a fixed 64 bytes for each of these rows. Removed records don't count. Other limits per account: 20 photos, 500 illustration reports, and enrollment attempts from 200 iPhone installations.
 
-A change that would take an account past its limit is refused with a message saying so. Removing a record or a completed workout, and saving settings for the first time, can use up to 5 MiB more, so an account at its limit can still free space.
+A change that would take an account past its budget is refused with a message saying so. Removing a record frees its space, less the receipt the removal keeps. Removing records, including through an assistant, hiding a completed workout, and saving settings for the first time can use up to 5 MiB more. Hiding a workout keeps the original and adds a small record, so it doesn't free space.
 
 ## Delete your account
 

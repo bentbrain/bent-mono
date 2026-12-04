@@ -569,7 +569,7 @@ export async function handleDeviceEnroll(request: Request) {
       return failure(
         403,
         "installation_limit",
-        `This account has connected from ${installationMarkLimit} iPhone installations, the most it can. Contact the app owner to connect another.`,
+        `iPhones have tried to connect to this account from ${installationMarkLimit} installations, the most it allows. Contact the app owner to connect another.`,
       );
     // The token is unused either way; the app tries again with a new
     // sequence.

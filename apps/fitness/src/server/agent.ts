@@ -1084,6 +1084,8 @@ async function once(
             : result;
         },
         access,
+        // Removing entries frees space, so it may use the reserve.
+        tool === "delete_entries" || tool === "undo_last_addition",
       ),
     );
     return access.read ? result.full : result.receipt;

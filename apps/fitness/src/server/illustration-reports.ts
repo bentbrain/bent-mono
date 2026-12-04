@@ -68,12 +68,13 @@ export async function saveIllustrationReport(
     await sql`INSERT INTO ${relation(sql, "fitness_accounts")}(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
     // Reports by one account are serialized, so the count holds.
     await sql`SELECT owner_id FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
+    // An open report of this sheet takes the new reason and note.
+    const updated =
+      await sql`UPDATE ${relation(sql, "fitness_illustration_reports")} SET reason=${report.reason}, note=${report.note}, updated_at=now() WHERE owner_id=${owner} AND exercise=${report.exercise} AND revision=${report.revision} AND status='open' RETURNING false AS inserted`;
+    if (updated.length) return updated;
     const [kept] =
-      await sql`SELECT count(*) AS total, count(*) FILTER (WHERE exercise=${report.exercise} AND revision=${report.revision} AND status='open') AS open FROM ${relation(sql, "fitness_illustration_reports")} WHERE owner_id=${owner}`;
-    const counts = z
-      .object({ total: z.coerce.number(), open: z.coerce.number() })
-      .parse(kept);
-    if (counts.open === 0 && counts.total >= accountReportLimit)
+      await sql`SELECT count(*) AS total FROM ${relation(sql, "fitness_illustration_reports")} WHERE owner_id=${owner}`;
+    if (z.coerce.number().parse(kept?.total) >= accountReportLimit)
       throw new ReportRuleError(
         `This account has sent ${accountReportLimit} illustration reports, the most it can.`,
       );

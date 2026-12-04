@@ -144,22 +144,27 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
-  "removing a missing or already removed record stores nothing",
+  "removing a missing record keeps a receipt, so retrying it replays",
   async () => {
     const account = owner();
     const id = crypto.randomUUID();
-    await save(account, meal("Oats"), id);
-    await save(account, null, id, 1);
-    const before = await accountUsage(account);
-    expect(await save(account, null, crypto.randomUUID())).toMatchObject({
+    const removal = {
+      operationId: crypto.randomUUID(),
+      id,
+      revision: 0,
+      data: null,
+    };
+    expect(await saveRecord(account, removal)).toMatchObject({
       status: "saved",
       record: null,
     });
-    expect(await save(account, null, id, 2)).toMatchObject({
+    // The record is created afterwards, but the retry still gets the first reply.
+    await save(account, meal("Oats"), id, 1);
+    expect(await saveRecord(account, removal)).toMatchObject({
       status: "saved",
       record: null,
+      replayed: { current: { id } },
     });
-    expect(await accountUsage(account)).toBe(before);
   },
 );
 
@@ -178,6 +183,20 @@ test.skipIf(!configured)(
     await expect(answer()).rejects.toThrow(full);
     const small = { id: crypto.randomUUID(), fingerprint: "test" };
     await changeOnce(account, small, async () => ({ ok: true }));
+    // A change that frees space, such as an assistant removing entries,
+    // may use the reserve.
+    restore();
+    restore = setAccountBudgetForTests({
+      bytes: await accountUsage(account),
+      reserveBytes: 1024,
+    });
+    await changeOnce(
+      account,
+      { id: crypto.randomUUID(), fingerprint: "test" },
+      async () => ({ deleted: [] }),
+      undefined,
+      true,
+    );
     // Repeating a request reads its receipt and stores nothing new.
     await fillBudget(account);
     expect(

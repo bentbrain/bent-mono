@@ -675,36 +675,44 @@ export async function changeOnce(
   },
   work: (change: AccountChange) => Promise<object>,
   agent?: AgentWriter,
+  /** Whether the change frees space, such as removing entries; see `budgeted`. */
+  recovers = false,
 ): Promise<z.infer<typeof storedResult>> {
-  return budgeted(owner, async (sql) => {
-    const t = await tablesIn(sql);
-    const [previous] =
-      await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
-    if (previous) {
-      const earlier = previous.fingerprint === receipt.earlier?.fingerprint;
-      if (previous.fingerprint !== receipt.fingerprint && !earlier)
-        throw new StoreRuleError(
-          "This request ID was already used for a different change. Use a new request ID.",
-        );
-      if (earlier && !receipt.earlier?.replay)
-        throw new StoreRuleError(savedEarlier);
-      return storedResult.parse(previous.result);
-    }
-    if (receipt.legacy) {
-      // Older receipts have no connection. An exact retry must not repeat
-      // the change or return the earlier connection's data.
-      const [accepted] = await sql`
+  return budgeted(
+    owner,
+    async (sql) => {
+      const t = await tablesIn(sql);
+      const [previous] =
+        await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
+      if (previous) {
+        const earlier = previous.fingerprint === receipt.earlier?.fingerprint;
+        if (previous.fingerprint !== receipt.fingerprint && !earlier)
+          throw new StoreRuleError(
+            "This request ID was already used for a different change. Use a new request ID.",
+          );
+        if (earlier && !receipt.earlier?.replay)
+          throw new StoreRuleError(savedEarlier);
+        return storedResult.parse(previous.result);
+      }
+      if (receipt.legacy) {
+        // Older receipts have no connection. An exact retry must not repeat
+        // the change or return the earlier connection's data.
+        const [accepted] = await sql`
         SELECT 1 FROM ${t.operations}
         WHERE owner_id=${owner} AND id=${receipt.legacy.id}
           AND fingerprint = ANY(${receipt.legacy.fingerprints}::text[])`;
-      if (accepted) throw new StoreRuleError(savedEarlier);
-    }
-    const result = storedResult.parse(
-      JSON.parse(JSON.stringify(await work(accountChange(sql, owner, agent)))),
-    );
-    await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result,created_at) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)},clock_timestamp())`;
-    return result;
-  });
+        if (accepted) throw new StoreRuleError(savedEarlier);
+      }
+      const result = storedResult.parse(
+        JSON.parse(
+          JSON.stringify(await work(accountChange(sql, owner, agent))),
+        ),
+      );
+      await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result,created_at) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)},clock_timestamp())`;
+      return result;
+    },
+    recovers,
+  );
 }
 const storedResult = z.record(z.string(), z.json());
 const savedEarlier =
@@ -1533,9 +1541,6 @@ async function saveWithin(
   const current = row && !row.deleted ? entry(row) : null;
   const revision = row ? z.number().int().parse(row.revision) : 0;
   if (revision !== request.revision) return { status: "conflict", current };
-  // Removing a record that is missing or already removed changes nothing.
-  if (!current && request.data === null)
-    return { status: "saved", record: null, first: true };
   if (request.data?.kind === "weight") {
     const [sameDay] =
       await sql`SELECT id,revision,data,updated_at FROM ${t.records} WHERE owner_id=${owner} AND deleted=false AND data->>'kind'='weight' AND data->>'date'=${request.data.date} AND id<>${request.id}`;
