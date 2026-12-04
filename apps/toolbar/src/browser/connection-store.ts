@@ -13,7 +13,11 @@ const lifetime = 8 * 60 * 60_000;
 
 // sessionStorage holds only a pointer. Copied tabs read and rotate the same record under a lock.
 // If embedded storage or Web Locks is unavailable, each iframe keeps its own grant in memory.
-export function createConnectionStore(key: string, server: string) {
+export function createConnectionStore(
+  key: string,
+  server: string,
+  { lockTimeout = 60_000 }: { lockTimeout?: number } = {},
+) {
   let memory: Connection | null = null;
   let id: string | null = null;
   let shared = false;
@@ -74,7 +78,7 @@ export function createConnectionStore(key: string, server: string) {
     shared && id
       ? navigator.locks.request(
           `${prefix}${id}`,
-          { signal: AbortSignal.timeout(60_000) },
+          { signal: AbortSignal.timeout(lockTimeout) },
           operation,
         )
       : operation();
@@ -111,17 +115,29 @@ export function createConnectionStore(key: string, server: string) {
     }
     id = null;
   };
+  const revokeStored = async () => {
+    try {
+      const connection = read();
+      if (connection) await revokeConnection(server, connection.clientId, connection.refreshToken);
+    } finally {
+      clear();
+    }
+  };
   const signOut = async () => {
     await pending?.catch(() => undefined);
-    return locked(async () => {
-      try {
-        const connection = read();
-        if (connection)
-          await revokeConnection(server, connection.clientId, connection.refreshToken);
-      } finally {
-        clear();
-      }
-    });
+    const attempt = { started: false };
+    try {
+      await locked(() => {
+        attempt.started = true;
+        return revokeStored();
+      });
+    } catch (failure) {
+      if (attempt.started) throw failure;
+      // Another tab kept the grant locked past the timeout. Revoke and forget it
+      // anyway, so a reload can't restore it. A refresh still running in that tab
+      // can't store its new token once the record is gone.
+      await revokeStored();
+    }
   };
   return { read, start, current, signOut, clear };
 }
