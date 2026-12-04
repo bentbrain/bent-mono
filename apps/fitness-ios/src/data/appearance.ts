@@ -16,15 +16,25 @@ const key = "appearance";
 export type AppearanceState = { theme: ThemePreference; unsaved: boolean };
 
 let state: AppearanceState | undefined;
+// Set while the saved choice couldn't be read and no choice has been made
+// since, so a later read can still apply it.
+let readFailed = false;
 const listeners = new Set<() => void>();
 
 function read(): ThemePreference {
   try {
-    return themePreference(deviceValues.get(key));
+    const saved = themePreference(deviceValues.get(key));
+    readFailed = false;
+    return saved;
   } catch {
-    // Without the database the app follows the device.
+    // Without the database the app follows the device until a read works.
+    readFailed = true;
     return "system";
   }
+}
+
+function notify() {
+  for (const listener of listeners) listener();
 }
 
 export const appearance = {
@@ -43,10 +53,23 @@ export const appearance = {
     } catch {
       saved = false;
     }
+    readFailed = false;
     state = { theme: next, unsaved: !saved };
     Uniwind.setTheme(next);
-    for (const listener of listeners) listener();
+    notify();
     return saved;
+  },
+  /**
+   * Reads the saved choice again when the read at launch failed and no
+   * choice has been made since, and applies it once it can be read.
+   */
+  retry() {
+    if (!readFailed) return;
+    const theme = read();
+    if (readFailed || theme === state?.theme) return;
+    state = { theme, unsaved: false };
+    Uniwind.setTheme(theme);
+    notify();
   },
   subscribe(listener: () => void) {
     listeners.add(listener);

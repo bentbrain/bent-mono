@@ -241,12 +241,14 @@ final class ScreenTourTests: XCTestCase {
     sleep(1)
     capture("appearance-05-sign-in")
     assertAppearance(dark: !deviceDark, "\(other) should apply to the sign-in screen")
-    // Signing in again in the same process leaves XCUITest's queries
-    // spinning in UIKit's navigation bar accessibility, so sign in from a
-    // fresh launch. The button can sit below the fold, and tap() scrolls.
+    // Signing in again in the same process leaves XCUITest's queries spinning
+    // in UIKit's navigation bar accessibility (#246), so relaunch, which also
+    // checks that signing out kept the saved choice. tap() scrolls to Sign in.
     app.terminate()
     app.launch()
-    XCTAssertTrue(tap("sign-in", timeout: 30), "The sign-in screen has no Sign in button.")
+    XCTAssertTrue(element("sign-in").waitForExistence(timeout: 30), app.debugDescription)
+    assertAppearance(dark: !deviceDark, "\(other) should stay saved after signing out and relaunching")
+    XCTAssertTrue(tap("sign-in"), "The sign-in screen has no Sign in button.")
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }

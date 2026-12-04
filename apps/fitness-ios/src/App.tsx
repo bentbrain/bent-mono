@@ -34,6 +34,7 @@ import { Ket } from "./ui/Ket";
 import { LaunchScreen, WeekSkeleton } from "./ui/Loading";
 import { AppText } from "./ui/Text";
 import { endAllWorkoutActivities, useWorkoutActivity } from "./screens/week/workout/useWorkoutActivity";
+import { appearance } from "./data/appearance";
 import { reminders } from "./data/reminders";
 import { widget } from "./data/widget";
 
@@ -65,12 +66,26 @@ function Root() {
     clearPickerCopies();
     void openSavedAccount();
   }, []);
+  // A saved Appearance choice that couldn't be read at launch applies once
+  // the database can be read: tried as the session changes, while opening
+  // and each time the app comes to the foreground.
+  const status = state.status;
+  useEffect(() => {
+    appearance.retry();
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") appearance.retry();
+    });
+    return () => subscription.remove();
+  }, [status]);
   // A sign-out record that can't be read yet keeps the app opening; it's
   // read again every few seconds and when the app comes to the foreground.
   const opening = state.status === "loading";
   useEffect(() => {
     if (!opening) return;
-    const timer = setInterval(() => void openSavedAccount(), 5_000);
+    const timer = setInterval(() => {
+      appearance.retry();
+      void openSavedAccount();
+    }, 5_000);
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") void openSavedAccount();
     });
