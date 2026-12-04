@@ -1,30 +1,31 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import type * as AppearanceModule from "../src/data/appearance";
 
-// The device table, which fails to read and write while `broken` is set.
+// The store's module also builds the app's own store, so its native
+// dependencies are replaced to load it.
+void mock.module("uniwind", () => ({ Uniwind: { setTheme: () => undefined } }));
+void mock.module("../src/data/storage", () => ({ deviceValues: { get: () => null, set: () => undefined } }));
+const { appearanceStore } = await import("../src/data/appearance");
+
+// Device values that fail to read and write while `broken` is set.
 const saved = new Map<string, string>();
 let broken = true;
+const storage = {
+  get(key: string) {
+    if (broken) throw new Error("The database could not be opened.");
+    return saved.get(key) ?? null;
+  },
+  set(key: string, value: string) {
+    if (broken) throw new Error("The database could not be opened.");
+    saved.set(key, value);
+  },
+};
 const applied: string[] = [];
 
-void mock.module("uniwind", () => ({ Uniwind: { setTheme: (theme: string) => applied.push(theme) } }));
-void mock.module("../src/data/storage", () => ({
-  deviceValues: {
-    get(key: string) {
-      if (broken) throw new Error("The database could not be opened.");
-      return saved.get(key) ?? null;
-    },
-    set(key: string, value: string) {
-      if (broken) throw new Error("The database could not be opened.");
-      saved.set(key, value);
-    },
-  },
-}));
-
-/** A fresh copy of the store, as at launch. */
-let launches = 0;
+/** A store as at launch, with its saved choice applied. */
 function launch() {
-  launches += 1;
-  return import(`../src/data/appearance.ts?launch=${launches}`) as Promise<typeof AppearanceModule>;
+  const store = appearanceStore(storage, (theme) => applied.push(theme));
+  applied.push(store.get().theme);
+  return store;
 }
 
 beforeEach(() => {
@@ -35,9 +36,8 @@ beforeEach(() => {
 });
 
 describe("the saved Appearance choice", () => {
-  test("applies once the database can be read after a failed read at launch", async () => {
-    const { appearance, applySavedAppearance } = await launch();
-    applySavedAppearance();
+  test("applies once the database can be read after a failed read at launch", () => {
+    const appearance = launch();
     expect(appearance.get()).toEqual({ theme: "system", unsaved: false });
     expect(applied).toEqual(["system"]);
 
@@ -60,9 +60,8 @@ describe("the saved Appearance choice", () => {
     stop();
   });
 
-  test("a choice made after a failed read stays when it can't be saved, and a later read doesn't replace it", async () => {
-    const { appearance, applySavedAppearance } = await launch();
-    applySavedAppearance();
+  test("a choice made after a failed read stays when it can't be saved, and a later read doesn't replace it", () => {
+    const appearance = launch();
     expect(appearance.get()).toEqual({ theme: "system", unsaved: false });
 
     expect(appearance.set("light")).toBe(false);
@@ -72,5 +71,14 @@ describe("the saved Appearance choice", () => {
     appearance.retry();
     expect(appearance.get()).toEqual({ theme: "light", unsaved: true });
     expect(applied).toEqual(["system", "light"]);
+  });
+
+  test("reads the saved choice at launch when the database opens", () => {
+    broken = false;
+    const appearance = launch();
+    expect(appearance.get()).toEqual({ theme: "dark", unsaved: false });
+    expect(appearance.set("light")).toBe(true);
+    expect(saved.get("appearance")).toBe("light");
+    expect(applied).toEqual(["dark", "light"]);
   });
 });
