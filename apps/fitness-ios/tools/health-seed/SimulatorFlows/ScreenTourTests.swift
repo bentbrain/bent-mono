@@ -195,29 +195,31 @@ final class ScreenTourTests: XCTestCase {
     }
   }
 
-  /// Settings → Appearance: Dark turns the app dark at once and again from
-  /// the first screen after a relaunch, and System follows the device.
+  /// Settings → Appearance: the opposite of the device's appearance applies
+  /// at once and from the first screen after a relaunch, and System follows
+  /// the device again. It suits a light or a dark Simulator.
   func testAppearanceTour() throws {
-    // Run with the Simulator in light appearance, so System shows light.
+    let deviceDark = XCUIDevice.shared.appearance == .dark
+    let other = deviceDark ? "Light" : "Dark"
     app.launch()
     if element("sign-in").waitForExistence(timeout: 30) { element("sign-in").tap() }
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), app.debugDescription)
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     capture("appearance-01-system")
-    XCTAssertFalse(screenIsDark(), "System should follow the Simulator's light appearance")
-    let dark = app.buttons["Dark"].firstMatch
-    XCTAssertTrue(dark.waitForExistence(timeout: 5), app.debugDescription)
-    dark.tap()
+    XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device")
+    let choice = app.buttons[other].firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+    choice.tap()
     sleep(1)
-    capture("appearance-02-dark")
-    XCTAssertTrue(screenIsDark(), "Dark should apply at once")
+    capture("appearance-02-\(other.lowercased())")
+    XCTAssertEqual(screenIsDark(), !deviceDark, "\(other) should apply at once")
     app.terminate()
     app.launch()
+    // The first screen the app draws, before the tabs load.
+    XCTAssertEqual(screenIsDark(), !deviceDark, "\(other) should apply from the first screen after a relaunch")
     XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-    sleep(2)
-    capture("appearance-03-dark-after-relaunch")
-    XCTAssertTrue(screenIsDark(), "Dark should apply from the first screen after a relaunch")
+    capture("appearance-03-\(other.lowercased())-after-relaunch")
     openTab("Settings")
     if let section = scrollTo(suffix: "appearance") { reveal(section) }
     let system = app.buttons["System"].firstMatch
@@ -225,28 +227,7 @@ final class ScreenTourTests: XCTestCase {
     system.tap()
     sleep(1)
     capture("appearance-04-system")
-    XCTAssertFalse(screenIsDark(), "System should return to the Simulator's light appearance")
-  }
-
-  /// Whether the screen background is dark, read from a pixel at the left
-  /// edge halfway down, where every tab shows the screen colour.
-  private func screenIsDark() -> Bool {
-    let image = XCUIScreen.main.screenshot().image
-    guard let cgImage = image.cgImage else { return false }
-    let x = Int(3 * image.scale)
-    let y = cgImage.height / 2
-    var pixel = [UInt8](repeating: 0, count: 4)
-    guard
-      let context = CGContext(
-        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return false }
-    context.draw(
-      cgImage,
-      in: CGRect(x: -x, y: -(cgImage.height - 1 - y), width: cgImage.width, height: cgImage.height))
-    let luminance = (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
-    return luminance < 0.5
+    XCTAssertEqual(screenIsDark(), deviceDark, "System should follow the device again")
   }
 
   /// The Week tab and the screens it opens: the week, a strength day and
@@ -330,104 +311,6 @@ final class ScreenTourTests: XCTestCase {
       let confirm = app.alerts.buttons["Discard draft"]
       if confirm.waitForExistence(timeout: 5) { confirm.tap() }
     }
-  }
-
-  /// Turns a picker wheel towards `target`. A wheel can stop a row away
-  /// from the value asked for, so it is read back and turned again.
-  private func turn(_ wheel: XCUIElement, to target: String) {
-    for _ in 0..<5 {
-      wheel.adjust(toPickerWheelValue: target)
-      let shown = (wheel.value as? String) ?? ""
-      if shown == target || shown.hasPrefix("\(target) ") || shown.lowercased() == target.lowercased() { return }
-    }
-  }
-
-  /// The leading number a wheel shows, such as 1 for "1 o'clock".
-  private func number(_ wheel: XCUIElement) -> Int? {
-    Int(((wheel.value as? String) ?? "").prefix { $0.isNumber })
-  }
-
-  /// Sets the open compact time picker as close to `date` as the wheels
-  /// allow, and returns today at the time they show.
-  private func setTime(_ date: Date) -> Date? {
-    let wheels = app.pickerWheels
-    guard wheels.firstMatch.waitForExistence(timeout: 5) else {
-      XCTFail("The time picker shows no wheels.")
-      return nil
-    }
-    let calendar = Calendar.current
-    let hour = calendar.component(.hour, from: date)
-    let minute = calendar.component(.minute, from: date)
-    let twelveHour = wheels.count > 2
-    let shownHour = twelveHour ? (hour % 12 == 0 ? 12 : hour % 12) : hour
-    var afternoon = hour >= 12
-    if twelveHour {
-      // The wheel lists "AM" and "PM" in the case the locale writes them.
-      let period = wheels.element(boundBy: 2)
-      let value = (period.value as? String) ?? ""
-      let target = hour < 12 ? "AM" : "PM"
-      turn(period, to: value == value.lowercased() ? target.lowercased() : target)
-      afternoon = ((period.value as? String) ?? "").lowercased().hasPrefix("p")
-    }
-    turn(wheels.element(boundBy: 0), to: twelveHour ? "\(shownHour)" : String(format: "%02d", shownHour))
-    turn(wheels.element(boundBy: 1), to: String(format: "%02d", minute))
-    guard let setHour = number(wheels.element(boundBy: 0)), let setMinute = number(wheels.element(boundBy: 1)) else {
-      XCTFail("The time picker's wheels can't be read.")
-      return nil
-    }
-    let hour24 = twelveHour ? setHour % 12 + (afternoon ? 12 : 0) : setHour
-    return calendar.date(bySettingHour: hour24, minute: setMinute, second: 0, of: date)
-  }
-
-  /// Sets the reminder a few minutes ahead from the Reminders screen and
-  /// returns when it fires.
-  private func remindSoon() -> Date? {
-    guard tap("reminders-time") else {
-      XCTFail("The Reminders screen has no time picker.")
-      return nil
-    }
-    let set = setTime(Date().addingTimeInterval(180))
-    // Closes the picker.
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    sleep(2)
-    guard let set, set.timeIntervalSinceNow > 20 else {
-      XCTFail("The reminder time could not be set a few minutes ahead.")
-      return nil
-    }
-    return set
-  }
-
-  /// The delivered reminder SpringBoard shows, as a banner or in Notification Center.
-  private func shownReminder() -> XCUIElement {
-    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    let views = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView")
-    let labelled = views.matching(NSPredicate(format: "label CONTAINS %@", "Today:")).firstMatch
-    return labelled.exists ? labelled : views.firstMatch
-  }
-
-  /// Waits on the Home Screen until the reminder's banner shows.
-  private func waitForReminder(_ fireAt: Date) -> Bool {
-    Thread.sleep(forTimeInterval: max(0, fireAt.timeIntervalSinceNow))
-    for _ in 0..<60 {
-      if shownReminder().exists { return true }
-      sleep(1)
-    }
-    XCTFail("No reminder was delivered.")
-    return false
-  }
-
-  /// Checks that the Week tab shows today, the day of the tapped reminder.
-  private func assertWeekShowsToday(_ name: String) {
-    // Coming forward from a tap, the app answers queries only once it is in front.
-    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "Tapping the reminder did not open the app.")
-    sleep(5)
-    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), "The app shows no tab bar.")
-    let panel = element("day-panel")
-    XCTAssertTrue(panel.waitForExistence(timeout: 20), "The Week tab is not showing a day.")
-    XCTAssertTrue(app.tabBars.buttons["Week"].isSelected, "The reminder did not open the Week tab.")
-    // The day panel and the date bar both say "Today" for today's date.
-    XCTAssertTrue(app.staticTexts["Today"].exists, "The Week tab is not showing the reminder's day.")
-    capture(name)
   }
 
   /// Settings with the Reminders row and the Reminders screen off and on.
@@ -664,5 +547,132 @@ private extension ScreenTourTests {
     XCTAssertTrue(art.exists, "Ket is missing from compact \(title).", file: file, line: line)
     XCTAssertLessThan(art.frame.maxX, button.frame.minX, "Ket should sit to the left of \(title).", file: file, line: line)
     return button
+  }
+
+  /// Turns a picker wheel towards `target`. A wheel can stop a row away
+  /// from the value asked for, so it is read back and turned again.
+  func turn(_ wheel: XCUIElement, to target: String) {
+    for _ in 0..<5 {
+      wheel.adjust(toPickerWheelValue: target)
+      let shown = (wheel.value as? String) ?? ""
+      if shown == target || shown.hasPrefix("\(target) ") || shown.lowercased() == target.lowercased() { return }
+    }
+  }
+
+  /// The leading number a wheel shows, such as 1 for "1 o'clock".
+  func number(_ wheel: XCUIElement) -> Int? {
+    Int(((wheel.value as? String) ?? "").prefix { $0.isNumber })
+  }
+
+  /// Sets the open compact time picker as close to `date` as the wheels
+  /// allow, and returns today at the time they show.
+  func setTime(_ date: Date) -> Date? {
+    let wheels = app.pickerWheels
+    guard wheels.firstMatch.waitForExistence(timeout: 5) else {
+      XCTFail("The time picker shows no wheels.")
+      return nil
+    }
+    let calendar = Calendar.current
+    let hour = calendar.component(.hour, from: date)
+    let minute = calendar.component(.minute, from: date)
+    let twelveHour = wheels.count > 2
+    let shownHour = twelveHour ? (hour % 12 == 0 ? 12 : hour % 12) : hour
+    var afternoon = hour >= 12
+    if twelveHour {
+      // The wheel lists "AM" and "PM" in the case the locale writes them.
+      let period = wheels.element(boundBy: 2)
+      let value = (period.value as? String) ?? ""
+      let target = hour < 12 ? "AM" : "PM"
+      turn(period, to: value == value.lowercased() ? target.lowercased() : target)
+      afternoon = ((period.value as? String) ?? "").lowercased().hasPrefix("p")
+    }
+    turn(wheels.element(boundBy: 0), to: twelveHour ? "\(shownHour)" : String(format: "%02d", shownHour))
+    turn(wheels.element(boundBy: 1), to: String(format: "%02d", minute))
+    guard let setHour = number(wheels.element(boundBy: 0)), let setMinute = number(wheels.element(boundBy: 1)) else {
+      XCTFail("The time picker's wheels can't be read.")
+      return nil
+    }
+    let hour24 = twelveHour ? setHour % 12 + (afternoon ? 12 : 0) : setHour
+    return calendar.date(bySettingHour: hour24, minute: setMinute, second: 0, of: date)
+  }
+
+  /// Sets the reminder a few minutes ahead from the Reminders screen and
+  /// returns when it fires.
+  func remindSoon() -> Date? {
+    guard tap("reminders-time") else {
+      XCTFail("The Reminders screen has no time picker.")
+      return nil
+    }
+    let set = setTime(Date().addingTimeInterval(180))
+    // Closes the picker.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+    sleep(2)
+    guard let set, set.timeIntervalSinceNow > 20 else {
+      XCTFail("The reminder time could not be set a few minutes ahead.")
+      return nil
+    }
+    return set
+  }
+
+  /// The delivered reminder SpringBoard shows, as a banner or in Notification Center.
+  func shownReminder() -> XCUIElement {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let views = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView")
+    let labelled = views.matching(NSPredicate(format: "label CONTAINS %@", "Today:")).firstMatch
+    return labelled.exists ? labelled : views.firstMatch
+  }
+
+  /// Waits on the Home Screen until the reminder's banner shows.
+  func waitForReminder(_ fireAt: Date) -> Bool {
+    Thread.sleep(forTimeInterval: max(0, fireAt.timeIntervalSinceNow))
+    for _ in 0..<60 {
+      if shownReminder().exists { return true }
+      sleep(1)
+    }
+    XCTFail("No reminder was delivered.")
+    return false
+  }
+
+  /// Checks that the Week tab shows today, the day of the tapped reminder.
+  func assertWeekShowsToday(_ name: String) {
+    // Coming forward from a tap, the app answers queries only once it is in front.
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "Tapping the reminder did not open the app.")
+    sleep(5)
+    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 90), "The app shows no tab bar.")
+    let panel = element("day-panel")
+    XCTAssertTrue(panel.waitForExistence(timeout: 20), "The Week tab is not showing a day.")
+    XCTAssertTrue(app.tabBars.buttons["Week"].isSelected, "The reminder did not open the Week tab.")
+    // The day panel and the date bar both say "Today" for today's date.
+    XCTAssertTrue(app.staticTexts["Today"].exists, "The Week tab is not showing the reminder's day.")
+    capture(name)
+  }
+
+  /// Whether the screen background is dark, read from a pixel at the left
+  /// edge halfway down, where every screen shows its background. Nil when
+  /// the screenshot can't be read.
+  func screenIsDark(file: StaticString = #filePath, line: UInt = #line) -> Bool? {
+    let image = XCUIScreen.main.screenshot().image
+    guard let cgImage = image.cgImage else {
+      XCTFail("The screenshot has no bitmap.", file: file, line: line)
+      return nil
+    }
+    let x = Int(3 * image.scale), y = cgImage.height / 2
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      let rect = CGRect(x: -x, y: -(cgImage.height - 1 - y), width: cgImage.width, height: cgImage.height)
+      context.draw(cgImage, in: rect)
+      return true
+    }
+    guard drawn else {
+      XCTFail("The screenshot's pixel could not be read.", file: file, line: line)
+      return nil
+    }
+    let luminance = (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
+    return luminance < 0.5
   }
 }

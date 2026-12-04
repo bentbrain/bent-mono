@@ -27,12 +27,9 @@ export function SettingsScreen() {
   const navigation = useTabNavigation<"SettingsTab">();
   const { owner, sync, settings, api } = useConfiguredAccount();
   const reminder = useReminderSettings();
-  const theme = useAppearance();
-  const [themeUnsaved, setThemeUnsaved] = useState(false);
+  const { theme, unsaved: themeUnsaved } = useAppearance();
   function chooseTheme(next: ThemePreference) {
-    const saved = appearance.set(next);
-    setThemeUnsaved(!saved);
-    if (!saved) haptic("error");
+    if (!appearance.set(next)) haptic("error");
   }
   const { assistantSetup } = useSetupAvailability();
   const [exporting, setExporting] = useState(false);

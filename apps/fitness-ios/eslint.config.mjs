@@ -47,13 +47,25 @@ writeFileSync(
   `${globalCss}\n@theme {\n${tokens.map((name) => `  --color-${name}: currentColor;`).join("\n")}\n}\n`,
 );
 
-/* Colour utilities, for the rule that keeps colours to theme tokens. */
+/*
+ * Colours come from theme tokens. These patterns catch the other ways to
+ * write one: Tailwind's palette (`text-white`, `bg-red-500`), arbitrary
+ * values (`bg-[#fff]/50`, `bg-[white]`, `bg-[rgb(0_0_0)]`) and arbitrary
+ * colour properties (`[background-color:red]`), with or without variants
+ * and `!`. Other arbitrary values, such as `bg-[left]`, stay allowed.
+ */
+const namedColours =
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+    .split(" ")
+    .join("|");
 const colourUtility =
-  "^(?:.+:)?(?:bg|text|border(?:-[trblxy])?|ring|ring-offset|outline|fill|stroke|accent|shadow|decoration|from|via|to|divide|placeholder|caret)-";
+  "(?:bg|text|border(?:-(?:[trblxyse]|bs|be))?|ring|ring-offset|outline|fill|stroke|accent|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|decoration|from|via|to|divide|placeholder|caret)";
 const tailwindPalette =
-  "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\\d{2,3})?";
-const arbitraryColour =
-  "\\[(?:color:|#|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\\(|[a-zA-Z]+\\])";
+  "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|taupe|mauve|mist|olive)(?:-\\d{2,3})?";
+const arbitraryColour = `\\[(?:color:|#|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\\(|(?:${namedColours})\\])[^\\]]*\\]?`;
+const colourProperty =
+  "\\[(?:[a-z-]*color|background|fill|stroke|box-shadow|text-shadow|border(?:-[a-z]+)*|outline):[^\\]]*\\]";
+const restrictedColour = `^(?:[^:]+:)*!?(?:${colourUtility}-(?:${tailwindPalette}|${arbitraryColour})(?:/\\S+)?|${colourProperty})!?$`;
 
 const classes = {
   plugins: { "better-tailwindcss": tailwind },
@@ -78,7 +90,7 @@ const classes = {
       {
         restrict: [
           {
-            pattern: `${colourUtility}(?:${arbitraryColour}.*|${tailwindPalette}(?:/\\S+)?)$`,
+            pattern: restrictedColour,
             message: "Use a colour token from global.css instead of a Tailwind palette or arbitrary colour.",
           },
         ],

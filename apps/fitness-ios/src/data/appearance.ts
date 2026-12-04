@@ -11,7 +11,11 @@ import { deviceValues } from "./storage";
  */
 
 const key = "appearance";
-let current: ThemePreference | undefined;
+
+/** The choice in use, and whether saving it for the next launch failed. */
+export type AppearanceState = { theme: ThemePreference; unsaved: boolean };
+
+let state: AppearanceState | undefined;
 const listeners = new Set<() => void>();
 
 function read(): ThemePreference {
@@ -24,24 +28,25 @@ function read(): ThemePreference {
 }
 
 export const appearance = {
-  get(): ThemePreference {
-    current ??= read();
-    return current;
+  get(): AppearanceState {
+    state ??= { theme: read(), unsaved: false };
+    return state;
   },
   /**
    * Applies the choice at once and saves it for the next launch. Returns
    * false when the save fails; the choice then lasts until the app closes.
    */
   set(next: ThemePreference): boolean {
-    current = next;
-    Uniwind.setTheme(next);
-    for (const listener of listeners) listener();
+    let saved = true;
     try {
       deviceValues.set(key, next);
-      return true;
     } catch {
-      return false;
+      saved = false;
     }
+    state = { theme: next, unsaved: !saved };
+    Uniwind.setTheme(next);
+    for (const listener of listeners) listener();
+    return saved;
   },
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -53,10 +58,10 @@ export const appearance = {
 
 /** Applies the saved choice; the app calls it before its first screen. */
 export function applySavedAppearance() {
-  Uniwind.setTheme(appearance.get());
+  Uniwind.setTheme(appearance.get().theme);
 }
 
-/** The Appearance setting, updated when it changes. */
+/** The Appearance setting and its save state, updated when they change. */
 export function useAppearance() {
   return useSyncExternalStore(appearance.subscribe, appearance.get);
 }

@@ -21,7 +21,16 @@ type LoadingImageProps = Omit<ComponentProps<typeof Image>, "source" | "style"> 
  */
 export function LoadingImage(props: LoadingImageProps) {
   const { uri, headers } = props.source;
-  return <SourceImage key={JSON.stringify([uri, headers ?? {}])} {...props} />;
+  const request = JSON.stringify([uri, headers ?? {}]);
+  // A count of source changes keys the view, so the request, which can
+  // carry a sign-in token, stays out of React's component tree.
+  const [shown, setShown] = useState({ request, revision: 0 });
+  let revision = shown.revision;
+  if (shown.request !== request) {
+    revision += 1;
+    setShown({ request, revision });
+  }
+  return <SourceImage key={revision} {...props} />;
 }
 
 function SourceImage({ className, source, onLoad, onError, ...props }: LoadingImageProps) {
