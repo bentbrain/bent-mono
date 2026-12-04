@@ -61,7 +61,6 @@ export function shouldBuild(
       if (/^scripts\/[^/]+\.test\.mjs$/.test(file)) return false;
       if (
         [
-          "scripts/release-lockfile-scope.mjs",
           "scripts/release-scope.mjs",
           "scripts/release-vercel.mjs",
           "scripts/release-vercel-ci.mjs",

@@ -95,7 +95,6 @@ if (task === "browser") {
       "scripts/workspace.test.mjs",
       "scripts/ci-scope.test.mjs",
       "scripts/format.test.mjs",
-      "scripts/release-lockfile-scope.test.mjs",
       "scripts/release-scope.test.mjs",
       "scripts/release-vercel.test.mjs",
       "scripts/release-vercel-ci.test.mjs",
