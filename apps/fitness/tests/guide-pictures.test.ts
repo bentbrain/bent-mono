@@ -4,6 +4,7 @@ import { cacheControl, contentType, sha256 } from "../scripts/guide-assets";
 import type { Manifest } from "../scripts/guide-assets";
 import sharp from "sharp";
 import {
+  encodedProblem,
   encodeSheet,
   encodeThumbnail,
   keyFor,
@@ -156,4 +157,64 @@ test("sheets and thumbnails encode as AVIF at the sizes the apps show", async ()
     ).metadata();
     expect([thumb.width, thumb.height]).toEqual([512, 206]);
   }
+});
+
+test("updates name the ETag they replace, and new files none", async () => {
+  const older: Manifest = { pictures: manifest.pictures, encoded: {} };
+  const objects = stored(files);
+  objects[keyFor("manifest.json")] = bytes(manifestText(older));
+  delete objects[keyFor("row-aaaaaaaaaa.avif")];
+  const { plan } = await planUpload(manifest, files, bucket(objects));
+  const md5 = createHash("md5")
+    .update(bytes(manifestText(older)))
+    .digest("hex");
+  expect(plan.map(({ path, action, etag }) => [path, action, etag])).toEqual([
+    ["row-aaaaaaaaaa.avif", "add", undefined],
+    ["manifest.json", "update", `"${md5}"`],
+  ]);
+});
+
+test("an unreadable or invalid bucket manifest stops the upload", async () => {
+  const objects = {
+    ...stored(files),
+    [keyFor("manifest.json")]: bytes("<html>"),
+  };
+  const invalid = await planUpload(manifest, files, bucket(objects));
+  expect(invalid.conflicts).toEqual([
+    "fitness/exercise-guides/manifest.json is invalid: it isn't JSON",
+  ]);
+  const unreadable = bucket(objects);
+  unreadable.read = async () => {
+    throw new Error("HTTP 503");
+  };
+  await expect(planUpload(manifest, files, unreadable)).rejects.toThrow(
+    "HTTP 503",
+  );
+});
+
+test("an AVIF copy must match the sheet it was made from", async () => {
+  const sheet = (colour: string) =>
+    sharp({
+      create: { width: 1024, height: 1536, channels: 3, background: colour },
+    })
+      .png()
+      .toBuffer();
+  const blue = await sheet("#2050e0");
+  const white = await sheet("#ffffff");
+  expect(await encodedProblem(blue, await encodeSheet(blue), "sheet")).toBe(
+    undefined,
+  );
+  expect(
+    await encodedProblem(blue, await encodeThumbnail(blue), "thumbnail"),
+  ).toBe(undefined);
+  expect(await encodedProblem(blue, await encodeSheet(white), "sheet")).toMatch(
+    /^differs from its original/,
+  );
+  expect(await encodedProblem(blue, await encodeThumbnail(blue), "sheet")).toBe(
+    "is 512 × 206, not 1024 × 1536",
+  );
+  expect(await encodedProblem(blue, blue, "sheet")).toBe("isn't an AVIF image");
+  expect(await encodedProblem(blue, bytes("text"), "sheet")).toBe(
+    "isn't an image",
+  );
 });

@@ -6,10 +6,10 @@
  * changes without a new reviewed source.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { Guide } from "@bent/fitness-contracts/guides";
 
@@ -90,6 +90,36 @@ export const sourcesDirectory = new URL("../guide-sources/", import.meta.url);
 export const workDirectory =
   process.env.FITNESS_GUIDE_WORK ??
   join(homedir(), ".cache/bent-fitness-guides");
+/**
+ * The lock that installs, records and manifest changes take, beside the
+ * contracts file so every run in this checkout shares it whatever its work
+ * folder.
+ */
+export const installLock = fileURLToPath(
+  new URL(
+    "../../../packages/fitness-contracts/src/guides.ts.install-lock",
+    import.meta.url,
+  ),
+);
+/** Runs `work` holding the install lock. */
+export async function withInstallLock<T>(work: () => T | Promise<T>) {
+  try {
+    mkdirSync(installLock);
+  } catch {
+    throw new Error(
+      `Another install is running; remove ${installLock} if it isn't.`,
+    );
+  }
+  try {
+    return await work();
+  } finally {
+    try {
+      rmSync(installLock, { recursive: true, force: true });
+    } catch {
+      console.error(`Remove ${installLock} before the next install.`);
+    }
+  }
+}
 /**
  * The local copy of every file the asset bucket serves, laid out as the
  * manifest names them. `bun scripts/guide-pictures.ts restore` fills it.

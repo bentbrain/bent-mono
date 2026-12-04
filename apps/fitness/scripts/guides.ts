@@ -54,6 +54,7 @@ import {
   guideChecksum,
   illustrationFiles,
   illustrationRevision,
+  installLock,
   panelPrompt,
   picturesDirectory,
   readIfPresent,
@@ -67,7 +68,12 @@ import {
 } from "./guide-source";
 import type { GuideSource } from "./guide-source";
 import { manifestFile, readManifest } from "./guide-assets";
-import { encodeSheet, encodeThumbnail, manifestText } from "./guide-pictures";
+import {
+  encodedProblem,
+  encodeSheet,
+  encodeThumbnail,
+  manifestText,
+} from "./guide-pictures";
 
 const work = workDirectory;
 const [command, id, ...rest] = process.argv.slice(2);
@@ -599,6 +605,20 @@ async function installFrom(id: string, staging: string) {
     source.thumbTop,
     source.thumbHeight,
   );
+  for (const [name, problem] of [
+    ["sheet", await encodedProblem(bytes, encodedSheet, "sheet")],
+    [
+      "thumbnail",
+      await encodedProblem(
+        bytes,
+        encodedThumb,
+        "thumbnail",
+        source.thumbTop,
+        source.thumbHeight,
+      ),
+    ],
+  ])
+    if (problem) throw new Error(`The AVIF ${name} of ${id} ${problem}.`);
   const illustration = sha256(bytes);
   const revision = illustrationRevision(illustration, sha256(thumbBytes));
   const record: GuideSource = {
@@ -620,7 +640,7 @@ async function installFrom(id: string, staging: string) {
   const files = illustrationFiles(id, revision);
   // One lock beside the contracts file, so every install into this
   // checkout waits for the others whatever its work or temporary folder.
-  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
+  const lock = installLock;
   try {
     mkdirSync(lock);
   } catch {
@@ -732,7 +752,7 @@ function record(id: string) {
     throw new Error(`Add ${id} to catalogue.ts and guides.ts first.`);
   // The install lock keeps an install from adding a sheet between the
   // check below and the write.
-  const lock = `${fileURLToPath(contractGuides)}.install-lock`;
+  const lock = installLock;
   try {
     mkdirSync(lock);
   } catch {

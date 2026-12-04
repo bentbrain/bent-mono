@@ -151,39 +151,63 @@ export function cacheControl(path: string) {
     : "public, max-age=31536000, immutable";
 }
 
+/**
+ * Whether `bytes` start as a file of `path`'s type does: a PNG signature, a
+ * JPEG start-of-image marker, or an ISO media file of brand `avif`.
+ */
+export function hasSignature(path: string, bytes: Uint8Array) {
+  const text = (start: number, end: number) =>
+    String.fromCharCode(...bytes.subarray(start, end));
+  if (path.endsWith(".png")) return text(0, 8) === "\x89PNG\r\n\x1a\n";
+  if (path.endsWith(".jpg")) return bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (path.endsWith(".avif")) return text(4, 12) === "ftypavif";
+  return false;
+}
+
 type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
+/** A Content-Type's media type, without parameters such as the charset. */
+const mediaType = (type: string) => type.split(";")[0]?.trim().toLowerCase();
 
 async function served(fetcher: Fetch, url: URL, headers: Headers) {
   try {
     const response = await fetcher(url, { headers, redirect: "error" });
     const bytes = new Uint8Array(await response.arrayBuffer());
     return response.ok
-      ? { hash: sha256(bytes), headers: response.headers }
+      ? { hash: sha256(bytes), bytes, headers: response.headers }
       : { error: `HTTP ${response.status}` };
   } catch (error) {
     return { error: String(error) };
   }
 }
 
-async function manifestAt(fetcher: Fetch, url: URL, headers: Headers) {
+type Served = { manifest: Manifest; headers: Headers } | { error: string };
+
+/** A served manifest, or why it isn't one. */
+async function manifestAt(
+  fetcher: Fetch,
+  url: URL,
+  headers: Headers,
+): Promise<Served> {
   try {
     const response = await fetcher(url, { headers, redirect: "error" });
-    if (!response.ok) return `HTTP ${response.status}`;
+    if (!response.ok) return { error: `HTTP ${response.status}` };
     const parsed = parseManifest(await response.json());
-    return typeof parsed === "string" ? `invalid manifest: ${parsed}` : parsed;
+    return typeof parsed === "string"
+      ? { error: `invalid manifest: ${parsed}` }
+      : { manifest: parsed, headers: response.headers };
   } catch (error) {
-    return String(error);
+    return { error: String(error) };
   }
 }
 
-/** The ways a served manifest differs from the committed one. */
-function manifestFailures(
-  label: string,
-  served: Manifest | string,
-  expected: Manifest,
-) {
-  if (typeof served === "string") return [`${label}: ${served}`];
-  const listed = allPictures(served);
+/**
+ * The ways a served manifest differs from the committed one. A served
+ * manifest may list files the checkout's doesn't, from a later upload or
+ * release, but must list each of the checkout's with the same hash.
+ */
+function manifestFailures(label: string, served: Served, expected: Manifest) {
+  if ("error" in served) return [`${label}: ${served.error}`];
+  const listed = allPictures(served.manifest);
   return Object.entries(allPictures(expected))
     .filter(([path, hash]) => listed[path] !== hash)
     .map(([path]) => `${label}: ${path} isn't listed as it is here`);
@@ -196,7 +220,8 @@ function manifestFailures(
  *   with the same hash, and every picture byte for byte at
  *   /exercise-guides/<path>, the URLs released builds load.
  * - The bucket at `assets` serves the manifest and every file it lists byte
- *   for byte, with its media type and cache lifetime.
+ *   for byte, with its media type and cache lifetime, and each picture
+ *   starts as its type does.
  *
  * `headers` go only to Fitness, and redirects are refused, so a deployment
  * protection token never reaches another host.
@@ -231,22 +256,27 @@ export async function checkGuideAssets({
   const bucket = (path: string) => new URL(path, assets);
   const none = new Headers();
   const assetsManifest = bucket("manifest.json");
-  failures.push(
-    ...manifestFailures(
-      assetsManifest.href,
-      await manifestAt(fetcher, assetsManifest, none),
-      manifest,
-    ),
-  );
+  const stored = await manifestAt(fetcher, assetsManifest, none);
+  failures.push(...manifestFailures(assetsManifest.href, stored, manifest));
+  if ("headers" in stored) {
+    const type = stored.headers.get("content-type") ?? "none";
+    if (mediaType(type) !== contentType("manifest.json"))
+      failures.push(`${assetsManifest.href}: served as ${type}`);
+    const cache = stored.headers.get("cache-control") ?? "none";
+    if (cache !== cacheControl("manifest.json"))
+      failures.push(`${assetsManifest.href}: cached as ${cache}`);
+  }
   for (const [path, hash] of Object.entries(allPictures(manifest))) {
     const url = bucket(path);
     const result = await served(fetcher, url, none);
     if ("error" in result) failures.push(`${url.href}: ${result.error}`);
     else if (result.hash !== hash)
       failures.push(`${url.href}: different bytes`);
+    else if (!hasSignature(path, result.bytes))
+      failures.push(`${url.href}: isn't a ${contentType(path)} file`);
     else {
       const type = result.headers.get("content-type") ?? "none";
-      if (type !== contentType(path))
+      if (mediaType(type) !== contentType(path))
         failures.push(`${url.href}: served as ${type}`);
       const cache = result.headers.get("cache-control") ?? "none";
       if (cache !== cacheControl(path))

@@ -4,28 +4,42 @@ import {
   cacheControl,
   checkGuideAssets,
   contentType,
+  hasSignature,
   parseManifest,
 } from "../scripts/guide-assets";
 import type { Manifest } from "../scripts/guide-assets";
 
-const hash = (text: string) =>
-  createHash("sha256").update(new TextEncoder().encode(text)).digest("hex");
-const hashes = (files: Record<string, string>) =>
+const hash = (bytes: Uint8Array | string) =>
+  createHash("sha256").update(bytes).digest("hex");
+const hashes = (files: Record<string, Buffer>) =>
   Object.fromEntries(
     Object.entries(files).map(([name, bytes]) => [name, hash(bytes)]),
+  );
+/** Synthetic file contents that start as a file of `path`'s type does. */
+function file(path: string, text: string) {
+  const start = path.endsWith(".png")
+    ? [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    : path.endsWith(".jpg")
+      ? [0xff, 0xd8]
+      : [0, 0, 0, 0x1c, ...Buffer.from("ftypavif")];
+  return Buffer.concat([Buffer.from(start), Buffer.from(text)]);
+}
+const files = (texts: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(texts).map(([path, text]) => [path, file(path, text)]),
   );
 
 const production = "https://fitness.bent.build";
 const assets = "https://assets.example.com/fitness/exercise-guides/";
-const pictures = {
+const pictures = files({
   "row.png": "legacy row",
   "row-aaaaaaaaaa.png": "row first revision",
   "thumbs/row-aaaaaaaaaa.jpg": "row first thumb",
-};
-const encoded = {
+});
+const encoded = files({
   "row-aaaaaaaaaa.avif": "row first revision, smaller",
   "thumbs/row-aaaaaaaaaa.avif": "row first thumb, smaller",
-};
+});
 const manifest: Manifest = {
   pictures: hashes(pictures),
   encoded: hashes(encoded),
@@ -34,20 +48,23 @@ const manifest: Manifest = {
 type Serve = (path: string) => Response;
 /** Serves `files` with the bucket's headers, and `listed` as the manifest. */
 function folder(
-  files: Record<string, string>,
+  served: Record<string, Buffer>,
   listed: Manifest | null = manifest,
 ): Serve {
   return (path) => {
     if (path === "manifest.json")
       return listed
-        ? Response.json(listed, {
-            headers: { "cache-control": cacheControl("manifest.json") },
+        ? new Response(JSON.stringify(listed), {
+            headers: {
+              "content-type": contentType("manifest.json"),
+              "cache-control": cacheControl("manifest.json"),
+            },
           })
         : new Response("missing", { status: 404 });
-    const bytes = files[path];
+    const bytes = served[path];
     return bytes === undefined
       ? new Response("missing", { status: 404 })
-      : new Response(bytes, {
+      : new Response(new Uint8Array(bytes), {
           headers: {
             "content-type": contentType(path),
             "cache-control": cacheControl(path),
@@ -84,10 +101,13 @@ test("Fitness and the bucket serving every listed picture pass", async () => {
 test("changed bytes and missing pictures are reported on either host", async () => {
   const failures = await check(
     folder({
-      "row.png": "edited",
-      "row-aaaaaaaaaa.png": pictures["row-aaaaaaaaaa.png"],
+      "row.png": file("row.png", "edited"),
+      "row-aaaaaaaaaa.png": file("row-aaaaaaaaaa.png", "row first revision"),
     }),
-    folder({ ...pictures, "row-aaaaaaaaaa.avif": "edited" }),
+    folder({
+      ...pictures,
+      "row-aaaaaaaaaa.avif": file("row-aaaaaaaaaa.avif", "edited"),
+    }),
   );
   expect(failures).toEqual([
     "row.png: different bytes",
@@ -175,4 +195,58 @@ test("only Fitness gets the request headers, and redirects are refused", async (
     expect(item.token).toBe(
       item.host === "fitness.bent.build" ? "secret" : null,
     );
+});
+
+test("a picture that isn't the type its name says is refused", async () => {
+  const text = Buffer.from("not a picture");
+  const wrong: Manifest = {
+    pictures: manifest.pictures,
+    encoded: { ...manifest.encoded, "row-aaaaaaaaaa.avif": hash(text) },
+  };
+  const failures = await checkGuideAssets({
+    origin: production,
+    assets,
+    manifest: wrong,
+    fetcher: fetcher(
+      folder(pictures, wrong),
+      folder({ ...pictures, ...encoded, "row-aaaaaaaaaa.avif": text }, wrong),
+    ),
+  });
+  expect(failures).toEqual([
+    `${assets}row-aaaaaaaaaa.avif: isn't a image/avif file`,
+  ]);
+  expect(hasSignature("row.png", file("row.png", "x"))).toBe(true);
+  expect(hasSignature("row.avif", file("row.png", "x"))).toBe(false);
+});
+
+test("the bucket's manifest must be JSON with a short cache lifetime", async () => {
+  const bucket = folder({ ...pictures, ...encoded });
+  const failures = await check(folder(pictures), (path) => {
+    const response = bucket(path);
+    if (path !== "manifest.json") return response;
+    return new Response(response.body, {
+      headers: {
+        "content-type": "text/html",
+        "cache-control": cacheControl("row.png"),
+      },
+    });
+  });
+  expect(failures).toEqual([
+    `${assets}manifest.json: served as text/html`,
+    `${assets}manifest.json: cached as public, max-age=31536000, immutable`,
+  ]);
+});
+
+test("served manifests may list more files than the checkout", async () => {
+  const later = files({ "thumbs/row.jpg": "legacy row thumb" });
+  const larger: Manifest = {
+    pictures: { ...manifest.pictures, ...hashes(later) },
+    encoded: manifest.encoded,
+  };
+  expect(
+    await check(
+      folder(pictures, larger),
+      folder({ ...pictures, ...encoded }, larger),
+    ),
+  ).toEqual([]);
 });

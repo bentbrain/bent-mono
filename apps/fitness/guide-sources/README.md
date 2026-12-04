@@ -41,7 +41,7 @@ People can report that an illustration looks wrong from its guide, on the websit
 
 ## Guide pictures
 
-The pictures live in the asset bucket `bent-fitness-assets`, served at `https://assets.bent.build/fitness/exercise-guides/`, and in a local pictures folder, never in Git. Git history before the move to the bucket still holds the original PNG and JPEG files. `public/exercise-guides/manifest.json` lists every file with its SHA-256 hash:
+The pictures live in the asset bucket `bent-fitness-assets`, served at `https://assets.bent.build/fitness/exercise-guides/`, and in a local pictures folder. `public/exercise-guides/manifest.json` lists every file with its SHA-256 hash:
 
 - `pictures`: each approved sheet (`<id>-<revision>.png`, 1024 × 1536) and its JPEG thumbnail (`thumbs/<id>-<revision>.jpg`), the revisions that released builds still use, and the plain `<id>.png` files the earliest builds load. These are the originals: revisions and source checksums are computed from them.
 - `encoded`: the AVIF copy of each sheet and thumbnail, which current builds of both apps load. They are about 5% of the sheet's size and half the JPEG thumbnail's.
@@ -50,9 +50,9 @@ Released iPhone builds and open pages load the originals from `https://fitness.b
 
 `bun scripts/guide-pictures.ts` manages the files. The local folder is `FITNESS_GUIDE_PICTURES`, by default `pictures` in `FITNESS_GUIDE_WORK`.
 
-- `restore` copies every listed file from the bucket into the local folder. `restore --from-git <revision>` takes the PNG and JPEG files from a revision that still has them in `public/exercise-guides`, then the rest from the bucket. Every file must match the manifest's hash.
-- `encode` writes the AVIF copies of any sheet and thumbnail the manifest lists without them, and adds them to the manifest. For a listed copy missing from the local folder, it encodes it again and requires the same bytes.
-- `upload` uploads the files the bucket lacks, then the manifest. `upload --dry-run` lists what would change without changing anything. A picture never changes, so if the bucket holds different bytes for one, or its manifest lists a file this checkout's doesn't, nothing is uploaded. Each picture is cached for a year (`public, max-age=31536000, immutable`) and the manifest for five minutes.
+- `restore` copies every listed file from the bucket into the local folder. `restore --from-git <revision>` first takes PNG and JPEG files from a Git revision that has them in `public/exercise-guides`, such as `8069a5bd`, then the rest from the bucket. Every file must match the manifest's hash.
+- `encode` writes the AVIF copies of any sheet and thumbnail the manifest lists without them, and adds them to the manifest under the install lock. For a listed copy missing from the local folder, it encodes it again and requires the same bytes. Each copy must decode as AVIF at the sheet's or thumbnail's size and match its original to within the encoder's loss.
+- `upload` checks every local file and AVIF copy against the manifest and its original, then uploads the files the bucket lacks, then the manifest. `upload --dry-run` lists what would change without changing anything. A picture never changes, so if the bucket holds different bytes for one, or its manifest is unreadable or lists a file this checkout's doesn't, nothing is uploaded. Each write applies only if the object is still as the plan saw it; if another upload changed it, run `upload` again. Each picture is cached for a year (`public, max-age=31536000, immutable`) and the manifest for five minutes.
 
 `upload` reads the bucket's S3 credentials from `FITNESS_ASSETS_R2_ACCOUNT_ID`, `FITNESS_ASSETS_R2_ACCESS_KEY_ID` and `FITNESS_ASSETS_R2_SECRET_ACCESS_KEY`. `FITNESS_ASSETS_R2_BUCKET` names another bucket. Export them from the credentials file for the session that uploads.
 
@@ -64,8 +64,8 @@ Pictures are only ever added. `tests/guide-sources.test.ts` fails when a change 
 
 Release in this order:
 
-1. From the merged main, run `bun scripts/guide-pictures.ts restore` if the local folder lacks any file, then `bun scripts/guide-pictures.ts upload --dry-run` and `upload`.
-2. Release the website.
+1. Before merging a change that adds pictures, upload them from its final commit: run `bun scripts/guide-pictures.ts restore` if the local folder lacks any file, then `bun scripts/guide-pictures.ts upload --dry-run` and `upload`. The bucket may list pictures before main does.
+2. Release the website. Deploy Vercel promotes Fitness only after the staged deployment and the bucket serve every picture in the release's manifest.
 3. Run `node apps/fitness/scripts/check-guide-assets.ts https://fitness.bent.build`. It checks that Fitness serves the manifest and every original at its released path, and that the bucket serves the manifest and every listed file byte for byte with its media type and cache lifetime.
 4. Release the iPhone app. Its release workflow runs the same check before building and again before submitting, and stops unless both hosts serve every picture in the checkout.
 

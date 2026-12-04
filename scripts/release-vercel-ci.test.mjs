@@ -108,6 +108,8 @@ function mockReleaseHarness({
   // `promotePending` leaves the promotion's alias request pending.
   promotePending = false,
   stageStates = ["BUILDING", "READY"],
+  // What the guide pictures check reports for the staged Fitness deployment.
+  guidePictureFailures = [],
   affected = true,
   promoteFails = false,
   staleAliasAfterPromote = false,
@@ -312,6 +314,7 @@ function mockReleaseHarness({
     throw new Error(`Unexpected Vercel path: ${path}`);
   };
 
+  const guidePictureChecks = [];
   const fetchImpl = async (url, init) => {
     const href = url.toString();
     fetches.push({ href, headers: init?.headers });
@@ -409,6 +412,11 @@ function mockReleaseHarness({
       throw new Error(`Unexpected GitHub path: ${path}`);
     },
     fetchImpl,
+    guidePictureChecks,
+    checkGuidePictures: async (input) => {
+      guidePictureChecks.push(input);
+      return guidePictureFailures;
+    },
     qualify: async () => ({
       sha,
       qualityRunId: 42,
@@ -572,6 +580,9 @@ test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitne
     h.fetches.some((f) => f.href.endsWith(".vercel.app/api/export")),
     true,
   );
+  assert.equal(h.guidePictureChecks.length, 1);
+  assert.match(h.guidePictureChecks[0].origin, /^https:\/\/.+\.vercel\.app$/);
+  assert.ok(h.guidePictureChecks[0].headers["x-vercel-protection-bypass"]);
   assert.equal(
     h.fetches.some((f) =>
       f.href.endsWith(".vercel.app/api/app/illustration-reports"),
@@ -600,6 +611,24 @@ test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitne
     ),
     true,
   );
+});
+
+test("refuses to promote Fitness while the guide pictures aren't served", async () => {
+  const h = mockReleaseHarness({
+    app: fitnessApp,
+    affected: true,
+    guidePictureFailures: [
+      "https://assets.bent.build/fitness/exercise-guides/manifest.json: HTTP 404",
+    ],
+  });
+  await assert.rejects(
+    releaseVercelInCi(
+      { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+      h,
+    ),
+    /doesn't serve 1 guide picture checks, starting with: https:\/\/assets\.bent\.build\/fitness\/exercise-guides\/manifest\.json: HTTP 404/,
+  );
+  assert.equal(h.wasPromoted(), false);
 });
 
 test("rejects Fitness metadata with multiple issuers or readiness endpoints that accept unlisted client IDs", async () => {
@@ -633,6 +662,7 @@ test("rejects Fitness metadata with multiple issuers or readiness endpoints that
         }
         return baseHarness.fetchImpl(url, init);
       },
+      checkGuidePictures: async () => [],
       retryDelayMs: 0,
       sleep: async () => {},
     }),
@@ -662,6 +692,7 @@ test("rejects Fitness metadata with multiple issuers or readiness endpoints that
         }
         return baseHarness.fetchImpl(url, init);
       },
+      checkGuidePictures: async () => [],
       retryDelayMs: 0,
       sleep: async () => {},
     }),

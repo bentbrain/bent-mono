@@ -287,6 +287,7 @@ test("keeps iPhone sync routes closed without provider configuration", async ({
 });
 
 test("lists every catalogue exercise's illustration and thumbnail", async ({
+  page,
   request,
 }) => {
   const illustrated = catalogue.filter((entry) => guideIllustrated(entry.id));
@@ -319,4 +320,17 @@ test("lists every catalogue exercise's illustration and thumbnail", async ({
       );
     }
   }
+  // The browser decodes AVIF from the bucket's URLs.
+  await page.goto("/privacy");
+  const loaded = await page.evaluate(
+    (src) =>
+      new Promise<number>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth);
+        image.onerror = () => reject(new Error(`${src} didn't load`));
+        image.src = src;
+      }),
+    guideImagePath(illustrated[0]?.id ?? "") ?? "",
+  );
+  expect(loaded).toBe(2);
 });
