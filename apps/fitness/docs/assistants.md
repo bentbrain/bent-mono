@@ -35,7 +35,7 @@ Dates use the account timezone. Single-day tools default to today. Strength work
 
 `fitness_get_day` and `fitness_list_saved_meals` return each meal, saved meal, run and weigh-in with its ID and revision; `fitness_get_history` returns daily summaries only. Updates and deletions send the revision they read and fail if the entry changed since.
 
-Every change carries a `requestId` chosen by the assistant. Retry with the same connection, access and ID to get the first result. Reusing that ID with different inputs, or from the same OAuth application after its access changed, fails. If an earlier version of Fitness already saved the request, check the entry in Fitness before submitting it again. A failed call saves nothing.
+Every change carries a `requestId` chosen by the assistant. Retry with the same connection, access and ID within 30 days to get the first result, or at any time for a plan proposal. A later retry fails and changes nothing, so check the entry in Fitness and send a new ID for a new change. Reusing that ID with different inputs, or from the same OAuth application after its access changed, fails. If an earlier version of Fitness already saved the request, check the entry in Fitness before submitting it again. A failed call saves nothing.
 
 `fitness_add_saved_meals` skips meals already saved with the same name and values when the token has `fitness:read`. A write-only token skips repeats within the list it sends.
 

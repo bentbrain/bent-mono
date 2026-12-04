@@ -261,7 +261,10 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     FROM unnest(${tables}::text[], ${privileges}::text[]) AS t(name, privilege)`;
   return row?.granted === true;
 }
-/** The schema can group demand, keep Health session tags and track MCP entry ownership. */
+/**
+ * The schema can group demand, keep Health session tags, track MCP entry
+ * ownership and find receipts to compact by index.
+ */
 async function schemaReady(sql: TransactionSql) {
   const proposals = relationName(sql, "fitness_plan_proposals");
   const demand = relationName(sql, "fitness_custom_exercise_demand");
@@ -282,8 +285,30 @@ async function schemaReady(sql: TransactionSql) {
       WHERE tgrelid = pg_catalog.to_regclass(${demand})
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
-    ) AND ${healthSessionTagColumn(sql)} AND ${proposalDetailsColumn(sql)} AS ready`;
+    ) AND ${healthSessionTagColumn(sql)} AND ${proposalDetailsColumn(sql)}
+      AND ${receiptIndexes(sql)} AS ready`;
   return row?.ready === true;
+}
+
+/**
+ * The partial indexes that keep receipt compaction and undo lookups to the
+ * receipts they need, built and valid on the receipts table.
+ */
+function receiptIndexes(sql: TransactionSql) {
+  const operations = relationName(sql, "fitness_operations");
+  const names = [
+    "fitness_operations_records",
+    "fitness_operations_results",
+    "fitness_operations_undo",
+    "fitness_operations_undo_markers",
+  ].map((name) => relationName(sql, name));
+  return sql`(
+      SELECT count(*) FROM pg_catalog.pg_index
+      WHERE indrelid = pg_catalog.to_regclass(${operations})
+        AND indexrelid = ANY (
+          SELECT pg_catalog.to_regclass(name) FROM unnest(${names}::text[]) AS name)
+        AND indisvalid AND indisready
+    ) = ${names.length}`;
 }
 
 /** The Health ledger can read and write optional session IDs. */

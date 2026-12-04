@@ -20,6 +20,7 @@
     "contract:raise": "bun scripts/contract-raise.ts",
     "demand:custom-exercises": "bun scripts/custom-exercise-demand.ts",
     "reports:illustrations": "bun scripts/illustration-reports.ts",
+    "receipts:compact": "bun scripts/compact-receipts.ts",
     "test:ios-roundtrip": "bun test tests/ios-roundtrip.test.ts"
   },
   "dependencies": {
