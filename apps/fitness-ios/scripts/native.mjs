@@ -65,6 +65,15 @@ async function xcodebuild(args, log, options = {}) {
   console.log(`$ xcodebuild ${args.join(" ")}`);
   const errorLog = `${log}.stderr`;
   const files = { stdout: openSync(log, "w"), stderr: openSync(errorLog, "w") };
+  // A reader that goes away, such as `| head`, closes its pipe with EPIPE.
+  // The build carries on into its logs and still reports its own status.
+  const closed = { stdout: false, stderr: false };
+  const onClosed = {
+    stdout: () => (closed.stdout = true),
+    stderr: () => (closed.stderr = true),
+  };
+  process.stdout.on("error", onClosed.stdout);
+  process.stderr.on("error", onClosed.stderr);
   let status;
   try {
     const child = spawn("xcodebuild", args, { cwd: app, ...options, stdio: ["ignore", "pipe", "pipe"] });
@@ -73,11 +82,18 @@ async function xcodebuild(args, log, options = {}) {
       const target = process[stream];
       source.on("data", (chunk) => {
         writeSync(files[stream], chunk);
+        if (closed[stream]) return;
         // Waits while the terminal or CI pipe is behind, rather than
         // buffering the whole build in memory.
         if (!target.write(chunk)) {
           source.pause();
-          target.once("drain", () => source.resume());
+          const resume = () => {
+            target.off("drain", resume);
+            target.off("error", resume);
+            source.resume();
+          };
+          target.on("drain", resume);
+          target.on("error", resume);
         }
       });
     }
@@ -97,13 +113,17 @@ async function xcodebuild(args, log, options = {}) {
   const summary = errors.length
     ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
     : `\nxcodebuild failed with status ${status}; see ${log} and ${errorLog}.\n`;
-  await new Promise((done) => process.stderr.write(summary, done));
+  if (!closed.stderr) await new Promise((done) => process.stderr.write(summary, () => done()));
   throw new BuildFailure(`xcodebuild failed with status ${status}.`);
 }
 
-/** Resolves once everything written to `stream` so far has been flushed. */
+/**
+ * Resolves once everything written to `stream` so far has been flushed, or
+ * at once when the stream has failed.
+ */
 function flushed(stream) {
-  return new Promise((done) => stream.write("", done));
+  if (stream.destroyed || stream.errored) return Promise.resolve();
+  return new Promise((done) => stream.write("", () => done()));
 }
 
 /** A file's text, or nothing when it is missing or can't be read. */
