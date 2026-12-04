@@ -181,8 +181,8 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "AGENTS.md",
     "deployments.json",
     ".gitleaksignore",
-    "scripts/lockfile-scope.mjs",
-    "scripts/lockfile-scope.test.mjs",
+    "scripts/release-lockfile-scope.mjs",
+    "scripts/release-lockfile-scope.test.mjs",
   ];
   for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(

@@ -64,7 +64,7 @@ test("application and shared build inputs rebuild while unrelated release change
       ".gitignore",
       ".gitleaksignore",
       ".github/codeql/reviewed-flows.json",
-      "scripts/lockfile-scope.mjs",
+      "scripts/release-lockfile-scope.mjs",
       "scripts/release-scope.mjs",
       "scripts/release-vercel.mjs",
       "scripts/release-vercel-ci.mjs",

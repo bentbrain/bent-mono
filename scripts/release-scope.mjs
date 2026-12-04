@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lockfileChangeAffects } from "./lockfile-scope.mjs";
+import { lockfileChangeAffects } from "./release-lockfile-scope.mjs";
 import { githubApi } from "./require-release-checks.mjs";
 
 const REPOSITORY = "bentbrain/bent-mono";
@@ -38,7 +38,7 @@ const IGNORED_SCRIPTS = new Set([
   "scripts/format.mjs",
   "scripts/install-browsers.mjs",
   "scripts/install-playwright.mjs",
-  "scripts/lockfile-scope.mjs",
+  "scripts/release-lockfile-scope.mjs",
   "scripts/release-scope.mjs",
   "scripts/release-vercel.mjs",
   "scripts/release-vercel-ci.mjs",

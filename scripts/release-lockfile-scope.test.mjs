@@ -6,7 +6,7 @@ import {
   parseBunLock,
   reachablePackages,
   resolveKey,
-} from "./lockfile-scope.mjs";
+} from "./release-lockfile-scope.mjs";
 
 // Serialises like bun.lock: two-space JSON with trailing commas.
 function bunLock(lock) {
