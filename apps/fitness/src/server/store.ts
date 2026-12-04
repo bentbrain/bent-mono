@@ -653,15 +653,6 @@ const resultExpired = `Fitness saved this request more than ${receiptRetentionDa
 /** The most receipts one save compacts, so each save's cost stays small. */
 const compactPerSave = 20;
 /**
- * An assistant result that stays past `receiptRetentionDays`: one marked
- * `keep`, or a plan proposal's from a release before that mark, which has
- * the review link. For a query that names the receipt `receipt`.
- */
-function keptResult(sql: TransactionSql) {
-  return sql`(receipt.result ? 'keep' OR receipt.result->'full' ? 'reviewUrl'
-    OR receipt.result->'receipt' ? 'reviewUrl')`;
-}
-/**
  * A newer receipt of the same connection carries an undo batch, for a
  * query that names the receipt `receipt`. Undo reads only the newest.
  */
@@ -680,16 +671,20 @@ function supersededBatch(sql: TransactionSql) {
  * - `fitness_operations_records`: a record save from a release that kept
  *   the saved record, at any age.
  * - `fitness_operations_results`: an assistant request's result older than
- *   `receiptRetentionDays`, unless it stays (`keptResult`).
- * - `fitness_operations_undo`: a marker whose undo batch a newer batch of
- *   its connection replaced.
+ *   `receiptRetentionDays`, unless it stays. The index leaves out results
+ *   that stay, so saves never read them.
+ * - `fitness_operations_undo_markers`: a marker whose undo batch a newer
+ *   batch of its connection replaced.
  */
 function compactableKinds(sql: TransactionSql) {
   return [
     sql`jsonb_typeof(receipt.result->'record') = 'object'`,
+    // A result marked `keep`, or a plan proposal's from a release before
+    // that mark, which has the review link, stays past the window.
     sql`receipt.result ? 'full' AND NOT (receipt.result ? 'keep')
-      AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays})
-      AND NOT ${keptResult(sql)}`,
+      AND NOT (receipt.result->'full' ? 'reviewUrl')
+      AND NOT (receipt.result->'receipt' ? 'reviewUrl')
+      AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays})`,
     sql`receipt.result ? 'undo' AND NOT (receipt.result ? 'full')
       AND ${supersededBatch(sql)}`,
   ];
@@ -729,6 +724,25 @@ async function compactReceipts(
   limit = compactPerSave,
 ): Promise<number> {
   const { operations } = await tablesIn(sql);
+  const rows = await sql`
+    UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
+    WHERE receipt.owner_id=${owner} AND receipt.id IN (
+      ${compactionCandidates(sql, owner, limit)})
+    RETURNING receipt.id`;
+  return rows.length;
+}
+/**
+ * The IDs of up to `limit` of the account's receipts to compact, oldest
+ * first, as a query. Each kind reads its own partial index in index order,
+ * so the query reads about `limit` receipts of each kind however many the
+ * account keeps.
+ */
+export function compactionCandidates(
+  sql: TransactionSql,
+  owner: string,
+  limit: number,
+) {
+  const operations = relation(sql, "fitness_operations");
   const [records, results, batches] = compactableKinds(sql).map(
     (kind) => sql`(
       SELECT receipt.id, receipt.created_at FROM ${operations} receipt
@@ -736,16 +750,12 @@ async function compactReceipts(
       ORDER BY receipt.created_at, receipt.id
       LIMIT ${limit})`,
   );
-  const rows = await sql`
-    UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
-    WHERE receipt.owner_id=${owner} AND receipt.id IN (
-      SELECT candidate.id FROM (
-        ${records} UNION ALL ${results} UNION ALL ${batches}
-      ) candidate
-      ORDER BY candidate.created_at, candidate.id
-      LIMIT ${limit})
-    RETURNING receipt.id`;
-  return rows.length;
+  return sql`
+    SELECT candidate.id FROM (
+      ${records} UNION ALL ${results} UNION ALL ${batches}
+    ) candidate
+    ORDER BY candidate.created_at, candidate.id
+    LIMIT ${limit}`;
 }
 /**
  * Compacts up to `limit` of an account's receipts in a transaction of its

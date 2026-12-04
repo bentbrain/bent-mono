@@ -25,6 +25,7 @@ import { createFitnessMcpServer } from "../src/server/mcp";
 import {
   changeOnce,
   compactAccountReceipts,
+  compactionCandidates,
   loadRecords,
   receiptRetentionDays,
   saveRecord,
@@ -635,5 +636,65 @@ test.skipIf(!configured)(
       expect(row?.held).toBe(1);
     });
     expect(await compacting).toBe(1);
+  },
+);
+
+test.skipIf(!configured)(
+  "finding receipts to compact reads only receipts it can compact",
+  async () => {
+    const pool = new Pool(sql(), isolated.schema);
+    const owners = [await account(), await account()];
+    // Receipts no save can compact: recent assistant additions that carry
+    // an undo batch, and plan proposals from a release before `keep`,
+    // whose results stay past the window.
+    for (const owner of owners) {
+      await sql()`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+        SELECT ${owner}, gen_random_uuid(), 'synthetic',
+          jsonb_build_object('full', jsonb_build_object('added', n), 'receipt', '{}'::jsonb,
+            'undo', jsonb_build_object('connectionId', 'connection-' || (n % 2), 'ids', '[]'::jsonb)),
+          now() - make_interval(secs => n)
+        FROM generate_series(1, 4000) AS n`;
+      await sql()`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+        SELECT ${owner}, gen_random_uuid(), 'synthetic',
+          jsonb_build_object('full', jsonb_build_object('reviewUrl', 'https://fitness.bent.build/plan'),
+            'receipt', jsonb_build_object('reviewUrl', 'https://fitness.bent.build/plan')),
+          now() - make_interval(days => ${receiptRetentionDays + 2}, secs => n)
+        FROM generate_series(1, 1000) AS n`;
+    }
+    await sql()`ANALYZE fitness_operations`;
+    type Node = {
+      "Node Type": string;
+      "Relation Name"?: string;
+      "Actual Rows": number;
+      "Actual Loops": number;
+      "Rows Removed by Filter"?: number;
+      "Rows Removed by Index Recheck"?: number;
+      Plans?: Node[];
+    };
+    const read = (node: Node): number =>
+      (node["Relation Name"] === "fitness_operations"
+        ? node["Actual Rows"] * node["Actual Loops"] +
+          (node["Rows Removed by Filter"] ?? 0) +
+          (node["Rows Removed by Index Recheck"] ?? 0)
+        : 0) + (node.Plans ?? []).reduce((sum, plan) => sum + read(plan), 0);
+    const scans = (node: Node): string[] => [
+      ...(node["Relation Name"] === "fitness_operations"
+        ? [node["Node Type"]]
+        : []),
+      ...(node.Plans ?? []).flatMap(scans),
+    ];
+    const [owner = ""] = owners;
+    const plan = await pool.transaction(async (tx) => {
+      const [row] =
+        await tx`EXPLAIN (ANALYZE, FORMAT JSON) ${compactionCandidates(tx, owner, 20)}`;
+      return z
+        .array(z.object({ Plan: z.custom<Node>() }))
+        .parse(row?.["QUERY PLAN"])[0]?.Plan;
+    });
+    if (!plan) throw new Error("EXPLAIN returned no plan.");
+    expect(scans(plan)).not.toContain("Seq Scan");
+    expect(read(plan)).toBe(0);
+    // The account still compacts nothing, and keeps every receipt.
+    expect(await compactAccountReceipts(owner, 20)).toBe(0);
   },
 );
