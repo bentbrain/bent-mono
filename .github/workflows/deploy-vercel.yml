@@ -18,7 +18,6 @@ on:
           - collage
           - drive
           - trackmap
-          - fitness
       force:
         description: Deploy even if application inputs are unchanged since live production
         required: false
@@ -119,7 +118,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_APP" ] && [ "$INPUT_APP" != "all" ]; then
             printf 'apps=["%s"]\n' "$INPUT_APP" >> "$GITHUB_OUTPUT"
           else
-            echo 'apps=["www","collage","drive","trackmap","fitness"]' >> "$GITHUB_OUTPUT"
+            echo 'apps=["www","collage","drive","trackmap"]' >> "$GITHUB_OUTPUT"
           fi
   deploy:
     name: Deploy ${{ matrix.app }}

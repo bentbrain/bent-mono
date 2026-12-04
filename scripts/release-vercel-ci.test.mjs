@@ -10,7 +10,6 @@ import {
   formatPublicResult,
   HISTORY_LIMIT_TOKEN,
   isProductionRolledBack,
-  normalizeHttpsOrigin,
   PROMOTE_STEP_NAME,
   QUALIFY_JOB_NAME,
   RELEASE_STEP_NAME,
@@ -56,12 +55,12 @@ const MAIN_RUN = {
 
 const sha = "a".repeat(40);
 const prevSha = "9".repeat(40);
-const fitnessApp = {
-  name: "fitness",
-  domains: ["fitness.bent.build"],
-  directory: "apps/fitness",
+const trackmapApp = {
+  name: "trackmap",
+  domains: ["trackmap.bent.build"],
+  directory: "apps/trackmap",
   platform: "vercel",
-  project: "fitness",
+  project: "trackmap",
 };
 const wwwApp = {
   name: "www",
@@ -81,12 +80,10 @@ const projectConfig = {
   teamId: "team_fixture",
   projectId: "prj_fixture",
   requiredCheckId: "chk_quality",
-  oauthClientId: "client_fixture_ios",
-  oauthIssuer: "https://clerk.fitness.bent.build",
 };
 
 function mockReleaseHarness({
-  app = fitnessApp,
+  app = trackmapApp,
   checkName = "Release qualification",
   liveProductionId = "dpl_previous",
   liveProductionSha = prevSha,
@@ -108,12 +105,9 @@ function mockReleaseHarness({
   // `promotePending` leaves the promotion's alias request pending.
   promotePending = false,
   stageStates = ["BUILDING", "READY"],
-  // What the guide pictures check reports for the staged Fitness deployment.
-  guidePictureFailures = [],
   affected = true,
   promoteFails = false,
   staleAliasAfterPromote = false,
-  contractReply = { highest: 6, minimum: 6, deployment: "dpl_staged" },
 } = {}) {
   const testBypassFixture = "test-bypass-fixture-value";
   const project = {
@@ -314,7 +308,6 @@ function mockReleaseHarness({
     throw new Error(`Unexpected Vercel path: ${path}`);
   };
 
-  const guidePictureChecks = [];
   const fetchImpl = async (url, init) => {
     const href = url.toString();
     fetches.push({ href, headers: init?.headers });
@@ -339,61 +332,6 @@ function mockReleaseHarness({
         headers: { location: secondaryRedirectLocation },
       });
     }
-    if (href.endsWith("/api/contract")) {
-      return new Response(JSON.stringify(contractReply), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    if (href.endsWith("/api/export")) {
-      return new Response(
-        "Sign in with your Fitness account to export your data.",
-        {
-          status: 403,
-          headers: { "content-type": "text/plain; charset=utf-8" },
-        },
-      );
-    }
-    if (href.endsWith("/api/app/illustration-reports")) {
-      assert.equal(init?.method, "POST");
-      assert.equal(init?.headers?.["X-Fitness-Contract"], "6");
-      return new Response(JSON.stringify({ error: "unauthorized" }), {
-        status: 401,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    if (href.endsWith("/.well-known/oauth-protected-resource")) {
-      return new Response(
-        JSON.stringify({
-          resource: "https://fitness.bent.build/api/mcp",
-          authorization_servers: [projectConfig.oauthIssuer],
-        }),
-        {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        },
-      );
-    }
-    if (
-      href.includes(
-        `/api/health/devices/ready?clientId=${projectConfig.oauthClientId}`,
-      )
-    ) {
-      return new Response(JSON.stringify({ enrollment: "enabled" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    if (
-      href.includes(
-        "/api/health/devices/ready?clientId=release-check-unlisted-client",
-      )
-    ) {
-      return new Response(JSON.stringify({ code: "client_not_allowed" }), {
-        status: 403,
-        headers: { "content-type": "application/json" },
-      });
-    }
     return new Response("<!doctype html><html><body>OK</body></html>", {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8" },
@@ -412,11 +350,6 @@ function mockReleaseHarness({
       throw new Error(`Unexpected GitHub path: ${path}`);
     },
     fetchImpl,
-    guidePictureChecks,
-    checkGuidePictures: async (input) => {
-      guidePictureChecks.push(input);
-      return guidePictureFailures;
-    },
     qualify: async () => ({
       sha,
       qualityRunId: 42,
@@ -455,37 +388,20 @@ function mockReleaseHarness({
 }
 
 test("resolveProjectConfig reads VERCEL_PROJECTS_JSON and rejects invalid IDs", () => {
-  const cfg = resolveProjectConfig("fitness", {
+  const cfg = resolveProjectConfig("trackmap", {
     VERCEL_ORG_ID: "team_abc",
     VERCEL_PROJECTS_JSON: JSON.stringify({
-      fitness: {
-        projectId: "prj_123",
-        requiredCheckId: "chk_456",
-        oauthClientId: "client_ios_1",
-        oauthIssuer: "https://clerk.fitness.bent.build",
-      },
+      trackmap: { projectId: "prj_123", requiredCheckId: "chk_456" },
     }),
   });
   assert.deepEqual(cfg, {
     teamId: "team_abc",
     projectId: "prj_123",
     requiredCheckId: "chk_456",
-    oauthClientId: "client_ios_1",
-    oauthIssuer: "https://clerk.fitness.bent.build",
   });
   assert.throws(
     () =>
-      resolveProjectConfig("fitness", {
-        VERCEL_ORG_ID: "team_abc",
-        VERCEL_PROJECTS_JSON: JSON.stringify({
-          fitness: { projectId: "prj_123", requiredCheckId: "chk_456" },
-        }),
-      }),
-    /oauthClientId and oauthIssuer/,
-  );
-  assert.throws(
-    () =>
-      resolveProjectConfig("fitness", {
+      resolveProjectConfig("trackmap", {
         VERCEL_ORG_ID: "bad",
         VERCEL_PROJECTS_JSON: "{}",
       }),
@@ -496,7 +412,7 @@ test("resolveProjectConfig reads VERCEL_PROJECTS_JSON and rejects invalid IDs", 
       resolveProjectConfig("www", {
         VERCEL_ORG_ID: "team_abc",
         VERCEL_PROJECTS_JSON: JSON.stringify({
-          fitness: { projectId: "prj_123", requiredCheckId: "chk_456" },
+          trackmap: { projectId: "prj_123", requiredCheckId: "chk_456" },
         }),
       }),
     /Missing or invalid Vercel project configuration/,
@@ -556,10 +472,10 @@ test("builds a selected app even when the Vercel Git ignore command would cancel
   });
 });
 
-test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitness deployment", async () => {
-  const h = mockReleaseHarness({ app: fitnessApp, affected: true });
+test("stages, qualifies the smoke check, promotes, and verifies the live deployment", async () => {
+  const h = mockReleaseHarness({ app: trackmapApp, affected: true });
   const result = await releaseVercelInCi(
-    { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+    { app: trackmapApp, sha, projectConfig },
     h,
   );
   assert.equal(result.status, "promoted");
@@ -573,130 +489,12 @@ test("stages, qualifies smoke + /api/contract, promotes, and verifies live fitne
     ],
   );
   assert.equal(
-    h.fetches.some((f) => f.href === "https://fitness.bent.build/api/contract"),
+    h.fetches.some((f) => /^https:\/\/[^/]+\.vercel\.app\/$/.test(f.href)),
     true,
   );
   assert.equal(
-    h.fetches.some((f) => f.href.endsWith(".vercel.app/api/export")),
+    h.fetches.some((f) => f.href === "https://trackmap.bent.build/"),
     true,
-  );
-  assert.equal(h.guidePictureChecks.length, 1);
-  assert.match(h.guidePictureChecks[0].origin, /^https:\/\/.+\.vercel\.app$/);
-  assert.ok(h.guidePictureChecks[0].headers["x-vercel-protection-bypass"]);
-  assert.equal(
-    h.fetches.some((f) =>
-      f.href.endsWith(".vercel.app/api/app/illustration-reports"),
-    ),
-    true,
-  );
-  assert.equal(
-    h.fetches.some((f) =>
-      f.href.endsWith(".vercel.app/.well-known/oauth-protected-resource"),
-    ),
-    true,
-  );
-  assert.equal(
-    h.fetches.some((f) =>
-      f.href.includes(
-        `.vercel.app/api/health/devices/ready?clientId=${projectConfig.oauthClientId}`,
-      ),
-    ),
-    true,
-  );
-  assert.equal(
-    h.fetches.some((f) =>
-      f.href.includes(
-        ".vercel.app/api/health/devices/ready?clientId=release-check-unlisted-client",
-      ),
-    ),
-    true,
-  );
-});
-
-test("refuses to promote Fitness while the guide pictures aren't served", async () => {
-  const h = mockReleaseHarness({
-    app: fitnessApp,
-    affected: true,
-    guidePictureFailures: [
-      "https://assets.bent.build/fitness/exercise-guides/manifest.json: HTTP 404",
-    ],
-  });
-  await assert.rejects(
-    releaseVercelInCi(
-      { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
-      h,
-    ),
-    /doesn't serve 1 guide picture checks, starting with: https:\/\/assets\.bent\.build\/fitness\/exercise-guides\/manifest\.json: HTTP 404/,
-  );
-  assert.equal(h.wasPromoted(), false);
-});
-
-test("rejects Fitness metadata with multiple issuers or readiness endpoints that accept unlisted client IDs", async () => {
-  const baseHarness = mockReleaseHarness({ app: fitnessApp });
-  await assert.rejects(
-    qualifyStagedDeployment({
-      app: fitnessApp,
-      deployment: { id: "dpl_staged", url: "fitness-staged.vercel.app" },
-      project: {
-        protectionBypass: {
-          "test-bypass-fixture-value": {
-            scope: "automation-bypass",
-            isEnvVar: true,
-          },
-        },
-      },
-      projectConfig,
-      recordsContract: 6,
-      fetchImpl: async (url, init) => {
-        if (url.toString().endsWith("/.well-known/oauth-protected-resource")) {
-          return new Response(
-            JSON.stringify({
-              resource: "https://fitness.bent.build/api/mcp",
-              authorization_servers: [
-                projectConfig.oauthIssuer,
-                "https://extra.example.com",
-              ],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
-        }
-        return baseHarness.fetchImpl(url, init);
-      },
-      checkGuidePictures: async () => [],
-      retryDelayMs: 0,
-      sleep: async () => {},
-    }),
-    /does not match the production issuer/,
-  );
-
-  await assert.rejects(
-    qualifyStagedDeployment({
-      app: fitnessApp,
-      deployment: { id: "dpl_staged", url: "fitness-staged.vercel.app" },
-      project: {
-        protectionBypass: {
-          "test-bypass-fixture-value": {
-            scope: "automation-bypass",
-            isEnvVar: true,
-          },
-        },
-      },
-      projectConfig,
-      recordsContract: 6,
-      fetchImpl: async (url, init) => {
-        if (url.toString().includes("clientId=release-check-unlisted-client")) {
-          return new Response(JSON.stringify({ enrollment: "enabled" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        return baseHarness.fetchImpl(url, init);
-      },
-      checkGuidePictures: async () => [],
-      retryDelayMs: 0,
-      sleep: async () => {},
-    }),
-    /did not reject an unlisted OAuth client ID/,
   );
 });
 
@@ -758,73 +556,9 @@ test("waits for pending Vercel alias assignment (rollbackInfo=true, jobStatus=su
   );
 });
 
-test("rejects primary Fitness domain redirect in verifyLiveProduction", async () => {
-  const h = mockReleaseHarness({
-    app: fitnessApp,
-    liveProductionId: "dpl_staged",
-    aliasDeploymentId: "dpl_staged",
-  });
-  const redirectingVercel = async (path, method, body) => {
-    const res = await h.vercel(path, method, body);
-    if (path.startsWith("/v4/aliases/fitness.bent.build")) {
-      return { ...res, redirect: "other.bent.build" };
-    }
-    return res;
-  };
-  await assert.rejects(
-    verifyLiveProduction({
-      app: fitnessApp,
-      projectId: projectConfig.projectId,
-      deploymentId: "dpl_staged",
-      recordsContract: 6,
-      vercel: redirectingVercel,
-      fetchImpl: async () =>
-        new Response("", {
-          status: 308,
-          headers: { location: "https://other.bent.build/" },
-        }),
-      pollIntervalMs: 1_000,
-      timeoutMs: 25_000,
-      sleep: h.sleep,
-      now: h.now,
-    }),
-    /Primary Fitness domain must serve directly/,
-  );
-});
-
-test("rejects nonnumeric live Fitness contract values and allowlists public stdout result fields", async () => {
-  const h = mockReleaseHarness({
-    app: fitnessApp,
-    liveProductionId: "dpl_staged",
-    aliasDeploymentId: "dpl_staged",
-    contractReply: {
-      highest: "LEAK_NONNUMERIC",
-      minimum: 6,
-      deployment: "dpl_staged",
-    },
-  });
-  await assert.rejects(
-    verifyLiveProduction({
-      app: fitnessApp,
-      projectId: projectConfig.projectId,
-      deploymentId: "dpl_staged",
-      recordsContract: 6,
-      vercel: h.vercel,
-      fetchImpl: h.fetchImpl,
-      pollIntervalMs: 1_000,
-      timeoutMs: 25_000,
-      sleep: h.sleep,
-      now: h.now,
-    }),
-    (error) => {
-      assert.equal(error.code, "LIVE_VERIFICATION_FAILED");
-      assert.equal(error.message.includes("LEAK_NONNUMERIC"), false);
-      return true;
-    },
-  );
-
+test("allowlists public stdout result fields", () => {
   const publicOut = formatPublicResult({
-    app: "fitness",
+    app: "trackmap",
     sha,
     status: "promoted",
     previousProductionId: "dpl_prev",
@@ -833,7 +567,7 @@ test("rejects nonnumeric live Fitness contract values and allowlists public stdo
     extraSecretField: "NEVER_LOG",
     live: {
       deploymentId: "dpl_staged",
-      domains: [{ domain: "fitness.bent.build", redirect: null }],
+      domains: [{ domain: "trackmap.bent.build", redirect: null }],
       contract: { highest: "LEAK", minimum: 6 },
     },
   });
@@ -1039,59 +773,13 @@ test("rejects protected deployments missing automation bypass and rejects unauth
   assert.equal(automationBypassSecret({ protectionBypass: {} }), null);
 });
 
-test("normalizes trailing slash in Fitness OAuth issuer to match iPhone EAS config", async () => {
-  assert.equal(
-    normalizeHttpsOrigin("https://clerk.example.com/"),
-    "https://clerk.example.com",
-  );
-  assert.equal(normalizeHttpsOrigin("https://clerk.example.com//"), null);
-  assert.equal(normalizeHttpsOrigin("https://clerk.example.com/oauth"), null);
-
-  const fromJson = resolveProjectConfig("fitness", {
-    VERCEL_ORG_ID: "team_abc",
-    VERCEL_PROJECTS_JSON: JSON.stringify({
-      fitness: {
-        projectId: "prj_123",
-        requiredCheckId: "chk_456",
-        oauthClientId: "client_ios_1",
-        oauthIssuer: "https://clerk.example.com/",
-      },
-    }),
-  });
-  assert.equal(fromJson.oauthIssuer, "https://clerk.example.com");
-
-  const fromEnv = resolveProjectConfig("fitness", {
-    VERCEL_ORG_ID: "team_abc",
-    VERCEL_PROJECT_ID: "prj_123",
-    VERCEL_REQUIRED_CHECK_ID: "chk_456",
-    FITNESS_OAUTH_CLIENT_ID: "client_ios_1",
-    FITNESS_OAUTH_ISSUER: "https://clerk.example.com/",
-  });
-  assert.equal(fromEnv.oauthIssuer, "https://clerk.example.com");
-
-  const h = mockReleaseHarness({ app: fitnessApp, affected: true });
-  const result = await releaseVercelInCi(
-    {
-      app: fitnessApp,
-      sha,
-      projectConfig: {
-        ...projectConfig,
-        oauthIssuer: "https://clerk.fitness.bent.build/",
-      },
-      recordsContract: 6,
-    },
-    h,
-  );
-  assert.equal(result.status, "promoted");
-});
-
 test("blocks subsequent CI runs after an unresolved stage or promote timeout until reconciled", async () => {
   const dir = await mkdtemp(join(tmpdir(), "release-vercel-unresolved-"));
   try {
     // Case 1: Timed-out POST /v13/deployments leaves inventory unchanged; a second
     // invocation sharing the summary file OR seeing the failed CI run refuses to POST again.
-    const summaryFile = join(dir, "fitness-summary.json");
-    const h1 = mockReleaseHarness({ app: fitnessApp, affected: true });
+    const summaryFile = join(dir, "trackmap-summary.json");
+    const h1 = mockReleaseHarness({ app: trackmapApp, affected: true });
     let createCalls = 0;
     const timeoutCreateVercel = async (path, method = "GET", body) => {
       if (method === "POST" && path === "/v13/deployments") {
@@ -1103,10 +791,9 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     await assert.rejects(
       releaseVercelInCi(
         {
-          app: fitnessApp,
+          app: trackmapApp,
           sha,
           projectConfig,
-          recordsContract: 6,
           summaryFile,
         },
         { ...h1, vercel: timeoutCreateVercel },
@@ -1126,10 +813,9 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     await assert.rejects(
       releaseVercelInCi(
         {
-          app: fitnessApp,
+          app: trackmapApp,
           sha,
           projectConfig,
-          recordsContract: 6,
           summaryFile,
         },
         { ...h1, vercel: timeoutCreateVercel },
@@ -1160,7 +846,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
         return {
           total_count: 1,
           jobs: [
-            { name: "Deploy fitness", status: "queued", conclusion: null },
+            { name: "Deploy trackmap", status: "queued", conclusion: null },
           ],
         };
       }
@@ -1169,7 +855,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               steps: NOT_STARTED_STEPS,
@@ -1182,7 +868,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               steps: UNCERTAIN_STEPS,
@@ -1195,7 +881,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "success",
               steps: RELEASED_STEPS,
@@ -1206,14 +892,13 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
       throw new Error(`Unexpected GitHub path: ${path}`);
     };
 
-    const h2 = mockReleaseHarness({ app: fitnessApp, affected: true });
+    const h2 = mockReleaseHarness({ app: trackmapApp, affected: true });
     await assert.rejects(
       releaseVercelInCi(
         {
-          app: fitnessApp,
+          app: trackmapApp,
           sha,
           projectConfig,
-          recordsContract: 6,
           currentRunId: 102,
           currentRunAttempt: 1,
           eventName: "workflow_run",
@@ -1231,7 +916,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     // Reconciling via workflow_run is rejected; wrong attempt ID is rejected.
     await assert.rejects(
       checkPriorMutationIntent({
-        appName: "fitness",
+        appName: "trackmap",
         currentRunId: 102,
         currentRunAttempt: 1,
         eventName: "workflow_run",
@@ -1245,7 +930,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     );
     await assert.rejects(
       checkPriorMutationIntent({
-        appName: "fitness",
+        appName: "trackmap",
         currentRunId: 102,
         currentRunAttempt: 1,
         eventName: "workflow_dispatch",
@@ -1272,7 +957,7 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     };
     await assert.rejects(
       checkPriorMutationIntent({
-        appName: "fitness",
+        appName: "trackmap",
         currentRunId: 100,
         currentRunAttempt: 2,
         eventName: "workflow_run",
@@ -1288,10 +973,9 @@ test("blocks subsequent CI runs after an unresolved stage or promote timeout unt
     // Manual workflow_dispatch reconciliation matching exact unresolved attempt proceeds.
     const reconciledResult = await releaseVercelInCi(
       {
-        app: fitnessApp,
+        app: trackmapApp,
         sha,
         projectConfig,
-        recordsContract: 6,
         currentRunId: 102,
         currentRunAttempt: 1,
         eventName: "workflow_dispatch",
@@ -1319,7 +1003,7 @@ test("allows automatic retry after an earlier failed qualification", async () =>
           ],
         };
       }
-      // Run 201 dispatched only www (qualify completed, no Deploy fitness job).
+      // Run 201 dispatched only www (qualify completed, no Deploy trackmap job).
       if (path.includes("/runs/201/attempts/1/jobs")) {
         return {
           total_count: 2,
@@ -1339,7 +1023,7 @@ test("allows automatic retry after an earlier failed qualification", async () =>
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               steps: [
@@ -1362,13 +1046,12 @@ test("allows automatic retry after an earlier failed qualification", async () =>
     };
 
     const retryMarker = join(dir, "retry-safe");
-    const summaryFile = join(dir, "summary", "fitness.json");
-    const h = mockReleaseHarness({ app: fitnessApp, affected: true });
+    const summaryFile = join(dir, "summary", "trackmap.json");
+    const h = mockReleaseHarness({ app: trackmapApp, affected: true });
     const common = {
-      app: fitnessApp,
+      app: trackmapApp,
       sha,
       projectConfig,
-      recordsContract: 6,
       retryMarker,
       tempBase: dir,
       summaryFile,
@@ -1438,7 +1121,7 @@ test("catches a failed rerun of an older run that executed after a newer success
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             started_at: "2026-06-01T02:55:00Z",
@@ -1453,7 +1136,7 @@ test("catches a failed rerun of an older run that executed after a newer success
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "failure",
             started_at: "2026-06-01T04:55:00Z",
@@ -1468,7 +1151,7 @@ test("catches a failed rerun of an older run that executed after a newer success
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "failure",
             started_at: "2026-06-01T01:55:00Z",
@@ -1483,7 +1166,7 @@ test("catches a failed rerun of an older run that executed after a newer success
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "failure",
             started_at: "2026-06-01T00:55:00Z",
@@ -1499,7 +1182,7 @@ test("catches a failed rerun of an older run that executed after a newer success
   for (const omitUpdatedAt of [false, true]) {
     await assert.rejects(
       checkPriorMutationIntent({
-        appName: "fitness",
+        appName: "trackmap",
         currentRunId: 103,
         currentRunAttempt: 1,
         eventName: "workflow_run",
@@ -1526,7 +1209,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
     updated_at: `2026-06-01T00:${String(25 - i).padStart(2, "0")}:00Z`,
   }));
   await checkPriorMutationIntent({
-    appName: "fitness",
+    appName: "trackmap",
     currentRunId: 501,
     currentRunAttempt: 1,
     github: async (path) => {
@@ -1560,7 +1243,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
   };
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 601,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -1574,7 +1257,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
     },
   );
   const reconciled = await checkPriorMutationIntent({
-    appName: "fitness",
+    appName: "trackmap",
     currentRunId: 601,
     currentRunAttempt: 1,
     eventName: "workflow_dispatch",
@@ -1603,34 +1286,36 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
       return {
         total_count: 1,
         jobs: [
-          { name: "Deploy fitness", status: "in_progress", conclusion: null },
+          { name: "Deploy trackmap", status: "in_progress", conclusion: null },
         ],
       };
     }
     if (path.includes("/runs/703/attempts/1/jobs")) {
       return {
         total_count: 1,
-        jobs: [{ name: "Deploy fitness", status: "pending", conclusion: null }],
+        jobs: [
+          { name: "Deploy trackmap", status: "pending", conclusion: null },
+        ],
       };
     }
     if (path.includes("/runs/700/attempts/1/jobs")) {
       return {
         total_count: 1,
-        jobs: [{ name: "Deploy fitness", status: "queued", conclusion: null }],
+        jobs: [{ name: "Deploy trackmap", status: "queued", conclusion: null }],
       };
     }
     throw new Error(`Unexpected GitHub path: ${path}`);
   };
 
   await checkPriorMutationIntent({
-    appName: "fitness",
+    appName: "trackmap",
     currentRunId: 701,
     currentRunAttempt: 1,
     github: queuedGithub(false),
   });
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 701,
       currentRunAttempt: 1,
       github: queuedGithub(true),
@@ -1644,7 +1329,7 @@ test("skips single-attempt skipped runs, allows history-limit reconciliation, an
 
 test("first release resumes qualification of its staged candidate after a transient qualification failure", async () => {
   const h = mockReleaseHarness({
-    app: fitnessApp,
+    app: trackmapApp,
     liveProductionId: null,
     liveProductionSha: null,
     aliasDeploymentId: null,
@@ -1663,10 +1348,9 @@ test("first release resumes qualification of its staged candidate after a transi
   };
   const result = await releaseVercelInCi(
     {
-      app: fitnessApp,
+      app: trackmapApp,
       sha,
       projectConfig,
-      recordsContract: 6,
     },
     { ...h, vercel: resumedVercel },
   );
@@ -1768,7 +1452,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
     updated_at: "2026-06-01T08:00:00Z",
   }));
   await checkPriorMutationIntent({
-    appName: "fitness",
+    appName: "trackmap",
     currentRunId: 801,
     currentRunAttempt: 1,
     github: async (path) => {
@@ -1813,7 +1497,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "failure",
             started_at: "2026-06-01T04:55:00Z",
@@ -1828,7 +1512,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             started_at: "2026-05-15T01:00:00Z",
@@ -1843,7 +1527,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             started_at: "2026-06-01T02:55:00Z",
@@ -1858,7 +1542,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
 
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 201,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -1874,7 +1558,7 @@ test("reads page-two reruns, skips queued first-attempt runs without spending bu
   // When maxRunPages is exceeded before covering all runs, emit history-limit.
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 201,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -1902,7 +1586,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   }));
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 1001,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -1916,7 +1600,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
             total_count: 1,
             jobs: [
               {
-                name: "Deploy fitness",
+                name: "Deploy trackmap",
                 status: "completed",
                 conclusion: "success",
                 completed_at: "2026-06-01T03:00:00Z",
@@ -1934,7 +1618,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   );
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 1001,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -1950,7 +1634,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
             total_count: 1,
             jobs: [
               {
-                name: "Deploy fitness",
+                name: "Deploy trackmap",
                 status: "completed",
                 conclusion: "success",
                 started_at: "2026-06-01T02:55:00Z",
@@ -2017,7 +1701,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "success",
               completed_at: iso(newestMs),
@@ -2031,7 +1715,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               completed_at: iso(newestMs + hourMs),
@@ -2045,7 +1729,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           total_count: 1,
           jobs: [
             {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               steps: RETRY_SAFE_STEPS,
@@ -2057,7 +1741,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
     };
     const check = () =>
       checkPriorMutationIntent({
-        appName: "fitness",
+        appName: "trackmap",
         currentRunId: 50_001,
         currentRunAttempt: 1,
         eventName: "workflow_run",
@@ -2119,7 +1803,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   // 2b. A queued rerun outside the page limit can finish long after a recent success.
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 3001,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -2144,7 +1828,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
             total_count: 1,
             jobs: [
               {
-                name: "Deploy fitness",
+                name: "Deploy trackmap",
                 status: "completed",
                 conclusion: "success",
                 started_at: "2026-06-01T02:55:00Z",
@@ -2163,7 +1847,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   // 3. Array-valued reconciledRun is rejected (no String coercion).
   await assert.rejects(
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 4001,
       currentRunAttempt: 1,
       eventName: "workflow_dispatch",
@@ -2180,15 +1864,14 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
   const dir = await mkdtemp(join(tmpdir(), "release-vercel-preflight-"));
   try {
     const retryMarker = join(dir, "retry-safe");
-    const summaryFile = join(dir, "summary", "fitness.json");
-    const hPreflight = mockReleaseHarness({ app: fitnessApp, affected: true });
+    const summaryFile = join(dir, "summary", "trackmap.json");
+    const hPreflight = mockReleaseHarness({ app: trackmapApp, affected: true });
     await assert.rejects(
       releaseVercelInCi(
         {
-          app: fitnessApp,
+          app: trackmapApp,
           sha,
           projectConfig,
-          recordsContract: 6,
           retryMarker,
           tempBase: dir,
           summaryFile,
@@ -2210,7 +1893,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
 
     // The next run accepts the completed retry check for this failed preflight.
     await checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 5002,
       currentRunAttempt: 1,
       eventName: "workflow_run",
@@ -2234,7 +1917,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
             total_count: 1,
             jobs: [
               {
-                name: "Deploy fitness",
+                name: "Deploy trackmap",
                 status: "completed",
                 conclusion: "failure",
                 steps: [
@@ -2274,7 +1957,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
     { deployments: [{ ...ready, commitSha: undefined }], blocked: true },
   ]) {
     const hFirst = mockReleaseHarness({
-      app: fitnessApp,
+      app: trackmapApp,
       liveProductionId: null,
       liveProductionSha: null,
       aliasDeploymentId: null,
@@ -2311,7 +1994,7 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
           id: priorScenario.id,
           project: { id: projectConfig.projectId },
           team: { id: projectConfig.teamId },
-          name: fitnessApp.project,
+          name: trackmapApp.project,
           target: "production",
           readyState: priorScenario.readyState,
           nodeVersion: "24.x",
@@ -2333,10 +2016,9 @@ test("checks incomplete history, preflight no-mutation markers, reconciliation i
     };
     const release = releaseVercelInCi(
       {
-        app: fitnessApp,
+        app: trackmapApp,
         sha,
         projectConfig,
-        recordsContract: 6,
       },
       { ...hFirst, vercel: recoveryVercel },
     );
@@ -2362,12 +2044,11 @@ test("an acknowledged stage with a failed retry marker write requires reconcilia
   const dir = await mkdtemp(join(tmpdir(), "release-vercel-acknowledged-"));
   try {
     const retryMarker = join(dir, "retry-safe");
-    const summaryFile = join(dir, "summary", "fitness.json");
+    const summaryFile = join(dir, "summary", "trackmap.json");
     const config = {
-      app: fitnessApp,
+      app: trackmapApp,
       sha,
       projectConfig,
-      recordsContract: 6,
       retryMarker,
       tempBase: dir,
       summaryFile,
@@ -2422,7 +2103,7 @@ test("a superseded job that skipped its release does not settle an earlier uncer
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             completed_at: "2026-06-01T03:00:00Z",
@@ -2436,7 +2117,7 @@ test("a superseded job that skipped its release does not settle an earlier uncer
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "failure",
             completed_at: "2026-06-01T02:00:00Z",
@@ -2449,7 +2130,7 @@ test("a superseded job that skipped its release does not settle an earlier uncer
   };
   const check = (steps) =>
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 32,
       eventName: "workflow_run",
       github: history(steps),
@@ -2533,14 +2214,14 @@ test("runs from other refs neither settle nor block Vercel releases", async () =
       jobs: [
         id === "41"
           ? {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "success",
               completed_at: "2026-06-01T03:00:00Z",
               steps: RELEASED_STEPS,
             }
           : {
-              name: "Deploy fitness",
+              name: "Deploy trackmap",
               status: "completed",
               conclusion: "failure",
               completed_at: "2026-06-01T02:00:00Z",
@@ -2551,7 +2232,7 @@ test("runs from other refs neither settle nor block Vercel releases", async () =
   };
   const check = (branch) =>
     checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 42,
       eventName: "workflow_run",
       github: history(branch),
@@ -2592,7 +2273,7 @@ test("a long rollback pause or queue backlog still reaches the last release", as
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             completed_at: "2026-06-01T01:00:00Z",
@@ -2605,7 +2286,7 @@ test("a long rollback pause or queue backlog still reaches the last release", as
       total_count: 1,
       jobs: [
         {
-          name: "Deploy fitness",
+          name: "Deploy trackmap",
           status: "completed",
           conclusion: id % 2 ? "failure" : "success",
           steps: id % 2 ? RETRY_SAFE_STEPS : jobSteps("skipped"),
@@ -2615,7 +2296,7 @@ test("a long rollback pause or queue backlog still reaches the last release", as
   };
   assert.deepEqual(
     await checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 701,
       eventName: "workflow_dispatch",
       github,
@@ -2626,7 +2307,7 @@ test("a long rollback pause or queue backlog still reaches the last release", as
 
 test("lookups wait for runs a later page could put ahead of them", async () => {
   // Page one holds 100 recent runs of other apps. Page two holds an older
-  // run whose Fitness rerun finished after all of them.
+  // run whose Trackmap rerun finished after all of them.
   const pageOne = Array.from({ length: 100 }, (_, i) => ({
     ...MAIN_RUN,
     id: 900 - i,
@@ -2660,7 +2341,7 @@ test("lookups wait for runs a later page could put ahead of them", async () => {
         total_count: 1,
         jobs: [
           {
-            name: "Deploy fitness",
+            name: "Deploy trackmap",
             status: "completed",
             conclusion: "success",
             completed_at: "2026-06-03T00:00:00Z",
@@ -2677,7 +2358,7 @@ test("lookups wait for runs a later page could put ahead of them", async () => {
   };
   assert.deepEqual(
     await checkPriorMutationIntent({
-      appName: "fitness",
+      appName: "trackmap",
       currentRunId: 901,
       eventName: "workflow_run",
       github,
@@ -2711,7 +2392,7 @@ test("a Vercel instant rollback pauses automatic releases of that app until a di
     true,
   );
 
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   for (const [affected, force] of [
     [true, false],
     [false, false],
@@ -2764,7 +2445,7 @@ test("a Vercel instant rollback pauses automatic releases of that app until a di
   // Once before staging, then at both qualifications of promotion admission.
   assert.deepEqual(
     dispatched.rangeChecks,
-    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+    Array(3).fill({ app: "trackmap", previous: prevSha, sha }),
   );
 });
 
@@ -2791,10 +2472,9 @@ test("an alias change after the check, such as a rollback to the same deployment
     await assert.rejects(
       releaseVercelInCi(
         {
-          app: fitnessApp,
+          app: trackmapApp,
           sha,
           projectConfig,
-          recordsContract: 6,
           supersedeRollback,
           eventName: "workflow_dispatch",
         },
@@ -2810,13 +2490,13 @@ test("an alias change after the check, such as a rollback to the same deployment
 });
 
 test("a release checks every pull request between live production and the release commit before staging", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const released = mockReleaseHarness();
   assert.equal((await releaseVercelInCi(options, released)).status, "promoted");
   // Once before staging, then at both qualifications of promotion admission.
   assert.deepEqual(
     released.rangeChecks,
-    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+    Array(3).fill({ app: "trackmap", previous: prevSha, sha }),
   );
 
   const skipped = mockReleaseHarness({ affected: false });
@@ -2863,7 +2543,7 @@ test("a release checks every pull request between live production and the releas
 });
 
 test("the range starts only from a live deployment whose Git source matches its metadata", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   // Metadata names the release commit, but production was built from an older one.
   const forged = mockReleaseHarness({
     liveProductionSha: sha,
@@ -2899,7 +2579,7 @@ test("the range starts only from a live deployment whose Git source matches its 
 });
 
 test("the range also starts from each commit a production domain still serves", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   // The project's production target moved to a newer commit, while a domain
   // still serves an older deployment that the promotion will replace.
   const newer = "5".repeat(40);
@@ -2913,8 +2593,8 @@ test("the range also starts from each commit a production domain still serves", 
     served.rangeChecks,
     Array(3)
       .fill([
-        { app: "fitness", previous: newer, sha },
-        { app: "fitness", previous: prevSha, sha },
+        { app: "trackmap", previous: newer, sha },
+        { app: "trackmap", previous: prevSha, sha },
       ])
       .flat(),
   );
@@ -2987,7 +2667,7 @@ test("the range also starts from each commit a production domain still serves", 
   );
   assert.deepEqual(
     unassigned.rangeChecks,
-    Array(3).fill({ app: "fitness", previous: prevSha, sha }),
+    Array(3).fill({ app: "trackmap", previous: prevSha, sha }),
   );
   const foreign = mockReleaseHarness({ aliasDeploymentId: "dpl_older" });
   await assert.rejects(
@@ -3006,13 +2686,13 @@ test("the range also starts from each commit a production domain still serves", 
 });
 
 test("the range covers every production domain of the Vercel project", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const newer = "5".repeat(40);
   const domainsPath = `/v9/projects/${projectConfig.projectId}/domains?`;
   const bothStarts = Array(3)
     .fill([
-      { app: "fitness", previous: newer, sha },
-      { app: "fitness", previous: prevSha, sha },
+      { app: "trackmap", previous: newer, sha },
+      { app: "trackmap", previous: prevSha, sha },
     ])
     .flat();
 
@@ -3094,7 +2774,10 @@ test("the range covers every production domain of the Vercel project", async () 
     ],
     [null, /production domains could not be read/],
     [
-      { domains: [{ name: "fitness.bent.build" }], pagination: { next: 1700 } },
+      {
+        domains: [{ name: "trackmap.bent.build" }],
+        pagination: { next: 1700 },
+      },
       /production domains could not be read/,
     ],
     [{ pagination: { next: null } }, /production domains could not be read/],
@@ -3103,14 +2786,14 @@ test("the range covers every production domain of the Vercel project", async () 
       {
         domains: Array.from({ length: 100 }, (_, index) =>
           index === 0
-            ? { name: "fitness.bent.build" }
+            ? { name: "trackmap.bent.build" }
             : { name: `alias-${index}.example.bent.build` },
         ),
       },
       /production domains could not be read/,
     ],
     [
-      { domains: [{ name: "fitness.bent.build" }], pagination: {} },
+      { domains: [{ name: "trackmap.bent.build" }], pagination: {} },
       /production domains could not be read/,
     ],
   ]) {
@@ -3140,7 +2823,7 @@ test("the range covers every production domain of the Vercel project", async () 
       vercel: async (path, method, body) =>
         path.startsWith(domainsPath)
           ? {
-              domains: [{ name: "fitness.bent.build" }],
+              domains: [{ name: "trackmap.bent.build" }],
               pagination: { next: cursor++ },
             }
           : endless.vercel(path, method, body),
@@ -3162,7 +2845,7 @@ test("the range covers every production domain of the Vercel project", async () 
       vercel: async (path, method, body) =>
         path.startsWith(domainsPath)
           ? {
-              domains: [{ name: "fitness.bent.build" }],
+              domains: [{ name: "trackmap.bent.build" }],
               pagination: { next: cycle[domainReads++ % cycle.length] },
             }
           : cycling.vercel(path, method, body),
@@ -3194,14 +2877,14 @@ test("the range covers every production domain of the Vercel project", async () 
     }),
     {
       code: "REVIEW_CHECK_FAILED",
-      message: /production domains of fitness changed during the release/,
+      message: /production domains of trackmap changed during the release/,
     },
   );
   assert.equal(added.wasPromoted(), false);
 });
 
 test("without a production target, the range starts from each served deployment", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const served = mockReleaseHarness({
     liveProductionId: null,
     aliasDeploymentId: "dpl_older",
@@ -3209,11 +2892,11 @@ test("without a production target, the range starts from each served deployment"
   await releaseVercelInCi(options, served).catch(() => {});
   assert.ok(served.rangeChecks.length > 0);
   for (const check of served.rangeChecks)
-    assert.deepEqual(check, { app: "fitness", previous: prevSha, sha });
+    assert.deepEqual(check, { app: "trackmap", previous: prevSha, sha });
 });
 
 test("a production domain that moves during the build stops promotion", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const moved = mockReleaseHarness();
   let staged = false;
   await assert.rejects(
@@ -3232,7 +2915,7 @@ test("a production domain that moves during the build stops promotion", async ()
     }),
     {
       code: "REVIEW_CHECK_FAILED",
-      message: /production domains of fitness changed during the release/,
+      message: /production domains of trackmap changed during the release/,
     },
   );
   assert.equal(moved.wasPromoted(), false);
@@ -3242,7 +2925,7 @@ test("promotion reads main and Quality after walking the release range", async (
   const h = mockReleaseHarness();
   const events = [];
   const result = await releaseVercelInCi(
-    { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+    { app: trackmapApp, sha, projectConfig },
     {
       ...h,
       qualify: async (commit) => {
@@ -3277,7 +2960,7 @@ test("a review withdrawn while the candidate builds stops promotion", async () =
   let calls = 0;
   await assert.rejects(
     releaseVercelInCi(
-      { app: fitnessApp, sha, projectConfig, recordsContract: 6 },
+      { app: trackmapApp, sha, projectConfig },
       {
         ...h,
         checkRange: async () => {
@@ -3298,14 +2981,14 @@ test("a review withdrawn while the candidate builds stops promotion", async () =
 
 test("a first release checks its own commit's changes at the check and at promotion", async () => {
   const firstRelease = {
-    app: fitnessApp,
+    app: trackmapApp,
     liveProductionId: null,
     liveProductionSha: null,
     aliasDeploymentId: null,
     stageStates: ["READY"],
     affected: true,
   };
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const h = mockReleaseHarness(firstRelease);
   assert.equal((await releaseVercelInCi(options, h)).status, "promoted");
   assert.ok(h.rangeChecks.length >= 2);
@@ -3331,7 +3014,7 @@ test("a first release checks its own commit's changes at the check and at promot
 });
 
 test("a promotion that turns automatic domain assignment back on turns it off again", async () => {
-  const options = { app: fitnessApp, sha, projectConfig, recordsContract: 6 };
+  const options = { app: trackmapApp, sha, projectConfig };
   const restored = mockReleaseHarness({ autoAssignAfterPromote: true });
   assert.equal((await releaseVercelInCi(options, restored)).status, "promoted");
   assert.deepEqual(restored.patches, [

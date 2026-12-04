@@ -14,7 +14,6 @@ const applications = {
   drive: "products/drive",
   trackmap: "apps/trackmap",
   stay: "apps/stay",
-  fitness: "apps/fitness",
 };
 function git(files, options = {}) {
   return (command, args) => {
@@ -85,7 +84,7 @@ test("application and shared build inputs rebuild while unrelated release change
       shouldBuild(
         app,
         environment,
-        git([directory + "/deleted.ts", "apps/fitness/moved.ts"]),
+        git([directory + "/deleted.ts", "apps/home/moved.ts"]),
       ),
       true,
     );

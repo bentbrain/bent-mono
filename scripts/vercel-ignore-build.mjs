@@ -8,7 +8,6 @@ const directories = {
   drive: "products/drive",
   trackmap: "apps/trackmap",
   stay: "apps/stay",
-  fitness: "apps/fitness",
 };
 const sha = /^[a-f0-9]{40}$/;
 

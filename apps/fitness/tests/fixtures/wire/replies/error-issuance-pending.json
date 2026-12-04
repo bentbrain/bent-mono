@@ -1,7 +1,0 @@
-{
-  "status": 503,
-  "body": {
-    "error": "This account is busy. Try again shortly.",
-    "code": "issuance_pending"
-  }
-}
