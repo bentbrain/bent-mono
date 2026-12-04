@@ -2008,7 +2008,7 @@ describe("the release subcommands", () => {
     expect(toolchainPackages).toEqual(["eas-cli", "eas-cli-local-build-plugin"]);
     expect(manifest.dependencies).toEqual({ "eas-cli": "27.11.0", "eas-cli-local-build-plugin": "27.11.0" });
     // The overrides take the patched cross-spawn, tar and ws that eas-cli 27.11.0 pins below.
-    expect(manifest.overrides).toEqual({ "cross-spawn": "7.1.2", tar: "7.5.24", ws: "8.23.1" });
+    expect(manifest.overrides).toEqual({ "cross-spawn": "7.1.2", tar: "8.1.0", ws: "8.23.1" });
     for (const [name, pinned] of Object.entries(manifest.overrides))
       for (const [path, entry] of Object.entries(lock.packages))
         if (path.endsWith(`node_modules/${name}`)) expect(entry.version).toBe(pinned);
