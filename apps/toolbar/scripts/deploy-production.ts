@@ -35,6 +35,36 @@ export async function releaseToolbar(operations: {
   await operations.health();
 }
 
+// Cloudflare can serve the previous Worker version for a short time after deploy.
+const HEALTH_ATTEMPTS = 12;
+const HEALTH_INTERVAL_MS = 5_000;
+export async function verifyToolbarHealth(
+  origin: string,
+  sha: string,
+  read: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
+) {
+  const health = z.object({
+    ok: z.literal(true),
+    assetVersion: z.literal(sha),
+    serviceOrigin: z.literal(origin),
+  });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await read(`${origin}/health`, {
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) throw new Error('Toolbar production health failed.');
+      return health.parse(await response.json());
+    } catch (error) {
+      if (attempt >= HEALTH_ATTEMPTS) throw error;
+      await pause(HEALTH_INTERVAL_MS);
+    }
+  }
+}
+
 const directory = fileURLToPath(new URL('../', import.meta.url));
 const privateNames = [
   'GH_TOKEN',
@@ -129,19 +159,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     worker: () =>
       run(sha, ['run', 'deploy:worker', '--var', `ASSET_VERSION:${sha}`], ['CLOUDFLARE_API_TOKEN']),
     health: async () => {
-      const origin = originSchema.parse(process.env.FEEDBACK_URL);
-      const response = await fetch(`${origin}/health`, {
-        redirect: 'error',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) throw new Error('Toolbar production health failed.');
-      const health = z.object({
-        ok: z.literal(true),
-        assetVersion: z.literal(sha),
-        serviceOrigin: z.literal(origin),
-      });
-      health.parse(await response.json());
+      await verifyToolbarHealth(originSchema.parse(process.env.FEEDBACK_URL), sha);
       console.log('Toolbar production release and canonical origin verified.');
     },
   });
