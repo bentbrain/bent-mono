@@ -1,7 +1,8 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import type * as AppearanceModule from "../src/data/appearance";
 
-// The device table, which fails to read while `broken` is set.
-const saved = new Map<string, string>([["appearance", "dark"]]);
+// The device table, which fails to read and write while `broken` is set.
+const saved = new Map<string, string>();
 let broken = true;
 const applied: string[] = [];
 
@@ -18,10 +19,24 @@ void mock.module("../src/data/storage", () => ({
     },
   },
 }));
-const { appearance, applySavedAppearance } = await import("../src/data/appearance");
+
+/** A fresh copy of the store, as at launch. */
+let launches = 0;
+function launch() {
+  launches += 1;
+  return import(`../src/data/appearance.ts?launch=${launches}`) as Promise<typeof AppearanceModule>;
+}
+
+beforeEach(() => {
+  saved.clear();
+  saved.set("appearance", "dark");
+  broken = true;
+  applied.length = 0;
+});
 
 describe("the saved Appearance choice", () => {
-  test("applies once the database can be read after a failed read at launch", () => {
+  test("applies once the database can be read after a failed read at launch", async () => {
+    const { appearance, applySavedAppearance } = await launch();
     applySavedAppearance();
     expect(appearance.get()).toEqual({ theme: "system", unsaved: false });
     expect(applied).toEqual(["system"]);
@@ -45,13 +60,17 @@ describe("the saved Appearance choice", () => {
     stop();
   });
 
-  test("a choice that couldn't be saved stays for the session, and a later read doesn't replace it", () => {
-    broken = true;
+  test("a choice made after a failed read stays when it can't be saved, and a later read doesn't replace it", async () => {
+    const { appearance, applySavedAppearance } = await launch();
+    applySavedAppearance();
+    expect(appearance.get()).toEqual({ theme: "system", unsaved: false });
+
     expect(appearance.set("light")).toBe(false);
     expect(appearance.get()).toEqual({ theme: "light", unsaved: true });
+
     broken = false;
-    saved.set("appearance", "dark");
     appearance.retry();
     expect(appearance.get()).toEqual({ theme: "light", unsaved: true });
+    expect(applied).toEqual(["system", "light"]);
   });
 });
