@@ -38,7 +38,8 @@ struct RunSplits: Codable {
   private var splitStart: Mark
   private var lastSample: Mark
   private var lastSplitPace: Double?
-  private var waiting: Waiting?
+  /// Completed splits not yet announced, oldest first.
+  private var waiting: [Waiting] = []
 
   /// Starts counting at the given point, so a recovered run doesn't repeat earlier splits.
   init(seconds: Double = 0, metres: Double = 0) {
@@ -53,7 +54,7 @@ struct RunSplits: Codable {
   /// A split waits while a planned cue is expected within `window` seconds of it.
   mutating func update(seconds: Double, metres: Double, plannedCueIn: Double?) -> Split? {
     record(seconds: seconds, metres: metres)
-    guard let due = waiting else { return nil }
+    guard let due = waiting.first else { return nil }
     if let plannedCueIn, seconds - due.since + max(0, plannedCueIn) <= Self.window { return nil }
     return take()
   }
@@ -75,14 +76,18 @@ struct RunSplits: Codable {
     return Split(kilometres: next, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), approaching: true)
   }
 
-  /// Records the run's final totals and returns a completed split still waiting for
-  /// a planned cue, for the end of the run.
-  mutating func flush(seconds: Double, metres: Double) -> Split? {
+  /// Records the run's final totals and returns the completed splits still waiting
+  /// for a planned cue, oldest first, for the end of the run.
+  mutating func flush(seconds: Double, metres: Double) -> [Split] {
     record(seconds: seconds, metres: metres)
-    return take()
+    var splits: [Split] = []
+    while let split = take() { splits.append(split) }
+    return splits
   }
 
-  /// Marks a kilometre the runner crossed since the last sample as waiting.
+  /// Marks the newest kilometre the runner crossed since the last sample as waiting,
+  /// after any that already wait. A distance jump across several kilometres
+  /// announces only the newest, since the pace of the others is unknown.
   private mutating func record(seconds: Double, metres: Double) {
     let reached = Int(max(0, metres) / Self.splitMetres)
     if reached > completed, metres > lastSample.metres {
@@ -94,16 +99,16 @@ struct RunSplits: Codable {
       splitStart = Mark(seconds: crossing, metres: boundary)
       lastSplitPace = pace
       if announced < reached {
-        waiting = Waiting(
-          kilometres: reached, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), since: seconds)
+        waiting.append(Waiting(
+          kilometres: reached, secondsPerKilometre: Int((pace * Self.splitMetres).rounded()), since: seconds))
       }
     }
     lastSample = Mark(seconds: max(seconds, lastSample.seconds), metres: max(metres, lastSample.metres))
   }
 
   private mutating func take() -> Split? {
-    guard let due = waiting else { return nil }
-    waiting = nil
+    guard !waiting.isEmpty else { return nil }
+    let due = waiting.removeFirst()
     announced = max(announced, due.kilometres)
     return Split(kilometres: due.kilometres, secondsPerKilometre: due.secondsPerKilometre)
   }

@@ -731,7 +731,7 @@ export function createFitnessMcpServer(owner: string, access: AgentConnection) {
       {
         title: "Update run cues",
         description:
-          "Sets whether Apple Watch speaks run cues when iPhone can't play them through headphones. With speakOnWatch false, iPhone speaks every cue through its current audio output and Apple Watch taps without speaking. Needs runCuesSaved: true in fitness_get_training_plan.",
+          "Sets whether Apple Watch speaks run cues when iPhone can't play them through headphones or other Bluetooth audio. With speakOnWatch false, iPhone speaks every cue through its current audio output and Apple Watch taps without speaking. Needs runCuesSaved: true in fitness_get_training_plan.",
         inputSchema: {
           requestId,
           speakOnWatch: z

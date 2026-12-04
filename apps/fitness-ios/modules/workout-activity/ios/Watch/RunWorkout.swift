@@ -194,6 +194,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       isRunning: { [weak self] in self?.session?.state == .running && self?.pauseRequested == false },
       isForeground: { [weak self] in self?.watchForeground == true },
       didStartRecording: { [weak self] in self?.saveCheckpoint() },
+      // The weather origin saves with the checkpoint before the route data does.
+      didAcceptFirstLocation: { [weak self] location in self?.weather?.update(near: location) },
       statusChanged: { [weak self] status in
         if self?.routeStatus != status { self?.routeStatus = status }
       })
@@ -458,8 +460,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       let workout = try await builder.finishWorkout()
       // Apple Health takes an effort score from watchOS 11.
       if #available(watchOS 11.0, *) { askForEffort(workout, start: builder.startDate ?? startedAt ?? date, end: date) }
-      let lastSplit = splits.flush(seconds: builder.elapsedTime(at: date), metres: recordedDistance(builder))
-      showSaveResult(segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded, lastSplit: lastSplit)
+      let waiting = splits.flush(seconds: builder.elapsedTime(at: date), metres: recordedDistance(builder))
+      showSaveResult(segmentsSaved: segmentsSaved, routeResult: route?.result() ?? .notRecorded, waitingSplits: waiting)
     } catch {
       builder.discardWorkout()
       message = "Apple Health could not save this run."

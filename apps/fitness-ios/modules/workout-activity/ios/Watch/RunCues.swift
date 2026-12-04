@@ -51,10 +51,12 @@ extension RunWorkout {
   func cancelCue() {
     RunSpeech.shared.cancel()
     guard let scope = plan?.voiceScope else { return }
-    WatchConnection.shared.runCue("", scope: scope)
+    WatchConnection.shared.cancelRunCues(scope: scope)
   }
 
-  func showSaveResult(segmentsSaved: Bool, routeResult: RunRoute.SaveResult, lastSplit: RunSplits.Split? = nil) {
+  func showSaveResult(
+    segmentsSaved: Bool, routeResult: RunRoute.SaveResult, waitingSplits: [RunSplits.Split] = []
+  ) {
     var details = ["Run saved to Apple Health."]
     if !segmentsSaved { details.append("Run steps could not be saved.") }
     details.append(routeSaveMessage(routeResult))
@@ -62,8 +64,8 @@ extension RunWorkout {
     let fullySaved = segmentsSaved && routeResult == .saved
     WKInterfaceDevice.current().play(fullySaved ? .success : .notification)
     let summary = fullySaved ? "Run complete." : "Run saved. Check your Watch for details."
-    // A kilometre still waiting for a planned cue follows the summary.
-    say([summary, lastSplit?.announcement].compactMap { $0 }.joined(separator: " "), announcement: true, final: true)
+    // Kilometres still waiting for a planned cue follow the summary.
+    say(([summary] + waitingSplits.map(\.announcement)).joined(separator: " "), announcement: true, final: true)
   }
 
   func routeSaveMessage(_ result: RunRoute.SaveResult) -> String {

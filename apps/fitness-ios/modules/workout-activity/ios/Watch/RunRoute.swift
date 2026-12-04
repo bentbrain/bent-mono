@@ -31,6 +31,7 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
   private let isRunning: () -> Bool
   private let isForeground: () -> Bool
   private let didStartRecording: () -> Void
+  private let didAcceptFirstLocation: (CLLocation) -> Void
   private let statusChanged: (Status) -> Void
   private var activeSince: Date?
   private var lastLocationAt: Date?
@@ -53,11 +54,13 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
     isRunning: @escaping () -> Bool,
     isForeground: @escaping () -> Bool,
     didStartRecording: @escaping () -> Void,
+    didAcceptFirstLocation: @escaping (CLLocation) -> Void,
     statusChanged: @escaping (Status) -> Void
   ) {
     self.isRunning = isRunning
     self.isForeground = isForeground
     self.didStartRecording = didStartRecording
+    self.didAcceptFirstLocation = didAcceptFirstLocation
     self.statusChanged = statusChanged
     hasLocations = recoveredLocations
     coverageInterrupted = recovering
@@ -198,7 +201,10 @@ final class RunRoute: NSObject, CLLocationManagerDelegate {
       lastLocationAt = location.timestamp
     }
     guard let newest = accepted.last else { return }
-    if firstLocation == nil { firstLocation = accepted.first }
+    if firstLocation == nil, let first = accepted.first {
+      firstLocation = first
+      didAcceptFirstLocation(first)
+    }
     let previous = insertion
     insertion = Task { [weak self, builder] in
       await previous?.value

@@ -60,8 +60,8 @@ final class RunSplitsTests: XCTestCase {
     // A step ends at 310 seconds, so the 1 km split waits for it.
     XCTAssertEqual(run(&splits, from: 0, to: 304, secondsPerKm: 300) { 310 - $0 }, [])
     XCTAssertEqual(
-      splits.flush(seconds: 305, metres: 1_016.7), RunSplits.Split(kilometres: 1, secondsPerKilometre: 300))
-    XCTAssertNil(splits.flush(seconds: 305, metres: 1_016.7))
+      splits.flush(seconds: 305, metres: 1_016.7), [RunSplits.Split(kilometres: 1, secondsPerKilometre: 300)])
+    XCTAssertEqual(splits.flush(seconds: 305, metres: 1_016.7), [])
     XCTAssertEqual(run(&splits, from: 306, to: 400, secondsPerKm: 300), [])
   }
 
@@ -77,7 +77,17 @@ final class RunSplitsTests: XCTestCase {
     var splits = RunSplits()
     _ = splits.update(seconds: 299.4, metres: 998, plannedCueIn: nil)
     XCTAssertEqual(
-      splits.flush(seconds: 300.3, metres: 1_001), RunSplits.Split(kilometres: 1, secondsPerKilometre: 300))
+      splits.flush(seconds: 300.3, metres: 1_001), [RunSplits.Split(kilometres: 1, secondsPerKilometre: 300)])
+  }
+
+  func testRunEndingAcrossAnotherSplitKeepsTheWaitingOne() {
+    var splits = RunSplits()
+    _ = splits.update(seconds: 299.4, metres: 998, plannedCueIn: nil)
+    // A step ends 10 seconds after 1 km, so that split waits for it.
+    XCTAssertNil(splits.update(seconds: 300.3, metres: 1_001, plannedCueIn: 10))
+    // The final totals cross 2 km as well.
+    XCTAssertEqual(
+      splits.flush(seconds: 600.3, metres: 2_001).map(\.kilometres), [1, 2])
   }
 
   func testPlannedCueWellBeforeTheSplitLeavesItAlone() {

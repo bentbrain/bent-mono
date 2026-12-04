@@ -325,59 +325,81 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
     session.activate()
   }
 
-  /// Answers a Watch run cue offer (`runCue`) or hand-over (`runCueGrant`), and
-  /// returns false for any other message. Cues belong to the run the runner opened on
-  /// this iPhone, so their scope must match the published snapshot.
+  /// Answers a Watch run cue message, and returns false for any other message:
+  /// - `runCueOffer`: replies `accept` at once, without speaking.
+  /// - `runCueGrant`: speaks an accepted cue and replies `spoken`.
+  /// - `runCueStatus`: replies `spoken` for a cue whose hand-over answer was lost.
+  /// - `runCue`: an empty cue stops speech. A cue from an earlier Watch release plays
+  ///   at once and replies `handled`.
+  /// Cues belong to the run the runner opened on this iPhone, so their scope must
+  /// match the published snapshot.
   private func answerRunCue(
     _ message: [String: Any], session: WCSession, reply: @escaping ([String: Any]) -> Void
   ) -> Bool {
+    let offer = message["runCueOffer"] as? String
     let cue = message["runCue"] as? String
-    let grant = message["runCueGrant"] as? String
-    guard cue != nil || grant != nil else { return false }
+    let followUp = (message["runCueGrant"] as? String).map { ($0, true) }
+      ?? (message["runCueStatus"] as? String).map { ($0, false) }
+    guard offer != nil || cue != nil || followUp != nil else { return false }
     // A locked iPhone can wake in a fresh process. Use the last snapshot
     // sent to this paired Watch until the account publishes an update.
     let json = snapshot.isEmpty ? (session.applicationContext["snapshot"] as? String ?? "") : snapshot
     let scoped = voiceScope.map { scope in
       snapshotFields(json)?["voiceScope"] as? String == scope && message["scope"] as? String == scope
     } ?? false
-    if let grant {
-      guard scoped, !grant.isEmpty, grant.utf8.count <= 64 else {
+    if let followUp {
+      let (id, grant) = followUp
+      guard scoped, Self.validCueId(id) else {
         reply(["spoken": false])
         return true
       }
       DispatchQueue.main.async {
-        RunVoice.shared.handOver(id: grant) { spoken in reply(["spoken": spoken]) }
+        let answer: (Bool) -> Void = { spoken in reply(["spoken": spoken]) }
+        if grant {
+          RunVoice.shared.handOver(id: id, spoken: answer)
+        } else {
+          RunVoice.shared.status(id: id, spoken: answer)
+        }
       }
       return true
     }
+    let text = offer ?? cue ?? ""
     let now = Date().timeIntervalSince1970
-    guard let cue, scoped, let at = message["at"] as? Double, at >= now - 2, at <= now + 2,
-      cue.utf8.count <= 512
-    else {
-      reply(["accept": false])
-      return true
-    }
-    if cue.isEmpty {
-      DispatchQueue.main.async {
-        RunVoice.shared.cancel()
-        reply(["accept": false])
-      }
-      return true
-    }
-    guard let id = message["id"] as? String, !id.isEmpty, id.utf8.count <= 64 else {
-      reply(["accept": false])
+    guard scoped, let at = message["at"] as? Double, at >= now - 2, at <= now + 2, text.utf8.count <= 512 else {
+      reply(offer == nil ? ["handled": false] : ["accept": false])
       return true
     }
     let announcement = message["announcement"] as? Bool == true
     let anyOutput = message["anyOutput"] as? Bool == true
+    if offer == nil {
+      DispatchQueue.main.async {
+        if text.isEmpty {
+          RunVoice.shared.cancel()
+          reply(["handled": true])
+        } else {
+          RunVoice.shared.speak(text: text, at: at, announcement: announcement, anyOutput: anyOutput) { handled in
+            reply(["handled": handled])
+          }
+        }
+      }
+      return true
+    }
+    guard !text.isEmpty, let id = message["id"] as? String, Self.validCueId(id) else {
+      reply(["accept": false])
+      return true
+    }
     DispatchQueue.main.async {
       // The Watch keeps the cue unless this iPhone accepts it and the Watch then hands it over.
       reply([
         "accept": RunVoice.shared.offer(
-          id: id, text: cue, at: at, announcement: announcement, anyOutput: anyOutput)
+          id: id, text: text, at: at, announcement: announcement, anyOutput: anyOutput)
       ])
     }
     return true
+  }
+
+  private static func validCueId(_ id: String) -> Bool {
+    !id.isEmpty && id.utf8.count <= 64
   }
 
   func session(
