@@ -20,7 +20,7 @@ final class RunSpeech: NSObject, AVSpeechSynthesizerDelegate {
   func speak(_ text: String, announcement: Bool) {
     if let current {
       if current.announcement {
-        if announcement { queued = Array((queued + [text]).suffix(2)) }
+        if announcement { queued.append(text) }
         return
       }
       self.current = nil

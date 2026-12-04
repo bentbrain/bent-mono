@@ -74,6 +74,8 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   private var handedOver: [String: Cue] = [:]
   private var current: (utterance: AVSpeechUtterance, cue: Cue)?
   private var currentStarted = false
+  /// The latest cue an earlier Watch release sent while its halfway cue played.
+  private var legacyFollowUp: (text: String, at: Double)?
   private var queued: [Cue] = []
   private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
@@ -93,7 +95,12 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     id: String, text: String, at: Double, announcement: Bool, anyOutput: Bool, maxAge: Double = 2
   ) -> Bool {
     let now = Date()
-    offered = offered.filter { now.timeIntervalSince($0.value.offeredAt) < Self.offerLifetime }
+    // An expired offer keeps its known result, so a late hand-over or status request gets it.
+    for (id, cue) in offered where now.timeIntervalSince(cue.offeredAt) >= Self.offerLifetime {
+      offered[id] = nil
+      cue.answer(false)
+      handedOver[id] = cue
+    }
     // Unsettled cues stay until they play or go back.
     handedOver = handedOver.filter { entry in
       entry.value.answeredAt.map { now.timeIntervalSince($0) < Self.resultLifetime } ?? true
@@ -108,7 +115,11 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   /// false when it can't play here, so the Watch speaks it.
   func handOver(id: String, spoken: @escaping (Bool) -> Void) {
     guard let cue = offered.removeValue(forKey: id) else {
-      spoken(false)
+      if let settled = handedOver[id] {
+        settled.wait(spoken)
+      } else {
+        spoken(false)
+      }
       return
     }
     // The result stays available, so a status request can recover a lost answer.
@@ -148,10 +159,17 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   /// Plays a cue from a Watch release that sends it in one message and never speaks
-  /// it itself. Such cues play through any output and queue in order, as before.
-  func speakForEarlierWatch(text: String, at: Double) {
+  /// it itself, by that release's rules: cues play through any output within 8
+  /// seconds of sending, a new cue replaces the one playing, and the halfway cue plays
+  /// in full, followed by the latest cue sent while it played.
+  func speakForEarlierWatch(text: String, at: Double, halfway: Bool) {
+    guard Date().timeIntervalSince1970 - at < 8 else { return }
+    if let current, current.cue.announcement, !halfway {
+      legacyFollowUp = (text, at)
+      return
+    }
     let id = UUID().uuidString
-    guard offer(id: id, text: text, at: at, announcement: true, anyOutput: true, maxAge: 8) else { return }
+    guard offer(id: id, text: text, at: at, announcement: halfway, anyOutput: true, maxAge: 8) else { return }
     handOver(id: id) { _ in }
   }
 
@@ -163,6 +181,7 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   /// Stops every cue. With `returning`, queued cues go back to the Watch.
   private func stop(returning: Bool) {
     offered = [:]
+    legacyFollowUp = nil
     let waiting = queued
     queued = []
     if current != nil {
@@ -216,10 +235,14 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   private func playNext() {
-    if queued.isEmpty {
-      releaseAudio()
-    } else {
+    if !queued.isEmpty {
       play(queued.removeFirst())
+    } else if let followUp = legacyFollowUp {
+      legacyFollowUp = nil
+      releaseAudio()
+      speakForEarlierWatch(text: followUp.text, at: followUp.at, halfway: false)
+    } else {
+      releaseAudio()
     }
   }
 

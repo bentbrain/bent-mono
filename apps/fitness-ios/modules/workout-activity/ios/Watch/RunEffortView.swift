@@ -88,7 +88,8 @@ struct RunEffortView: View {
         WKInterfaceDevice.current().play(.success)
       } catch {
         WKInterfaceDevice.current().play(.failure)
-        run.report("Apple Health could not save your effort.")
+        // The run's own save result stays with the effort error.
+        run.report([run.message, "Apple Health could not save your effort."].compactMap { $0 }.joined(separator: " "))
       }
       run.endEffortPrompt()
     }

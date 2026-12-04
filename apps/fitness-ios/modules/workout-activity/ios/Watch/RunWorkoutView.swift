@@ -182,9 +182,9 @@ private struct RunMetrics: View {
 
   private var status: (text: String, color: Color)? {
     if run.paused { return ("Paused", watchPause) }
-    if let halfway = run.halfway, halfway.paused, !halfway.announced { return ("Halfway paused", .orange) }
-    if let route = run.routeStatus, route.guidance != nil { return (route.rawValue, .orange) }
-    if run.step?.metric == .distance, run.seconds >= 15, run.metres == 0 { return ("Waiting for distance…", .orange) }
+    if let halfway = run.halfway, halfway.paused, !halfway.announced { return ("Halfway paused", FitnessPalette.missedDark) }
+    if let route = run.routeStatus, route.guidance != nil { return (route.rawValue, FitnessPalette.missedDark) }
+    if run.step?.metric == .distance, run.seconds >= 15, run.metres == 0 { return ("Waiting for distance…", FitnessPalette.missedDark) }
     if let feedback = run.paceFeedback { return (feedback, paceColor) }
     if let route = run.routeStatus, route != .recording { return (route.rawValue, .secondary) }
     return nil

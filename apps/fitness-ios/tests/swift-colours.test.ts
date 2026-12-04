@@ -29,11 +29,11 @@ function token(variant: string, name: string) {
 /**
  * Colour values written in Swift: RGB or white components, colour spaces,
  * literals, hex, or a named hue, including one Swift infers from a colour
- * type, a ternary or a labelled argument. Whole files are scanned, so an initialiser
+ * type, a ternary, a labelled argument or a tuple element. Whole files are scanned, so an initialiser
  * split across lines still counts.
  */
 const literal =
-  /\b(?:Color|UIColor)\(\s*(?:\.(?:sRGB|sRGBLinear|displayP3)\s*,|(?:red|white|hue|displayP3Red)\s*:)|#colorLiteral|\bColor\(\s*hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b|(?::\s*(?:Color|UIColor)\s*=|[?:])\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b/g;
+  /\b(?:Color|UIColor)\(\s*(?:\.(?:sRGB|sRGBLinear|displayP3)\s*,|(?:red|white|hue|displayP3Red)\s*:)|#colorLiteral|\bColor\(\s*hex|\b(?:Color|UIColor)\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|\.(?:foregroundStyle|foregroundColor|tint|fill|stroke|background)\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b|(?::\s*(?:Color|UIColor)\s*=|[?:])\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\b|,\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|grey|black|white)\s*\)/g;
 
 /** Each colour value in `source`, with its line number. */
 function colourValues(source: string) {
@@ -58,6 +58,7 @@ describe("Swift colours", () => {
       "let accent: Color = .red",
       ".foregroundStyle(warning ? .orange : .secondary)",
       ".tint(color: .green)",
+      'return ("Paused", .orange)',
     ];
     for (const example of examples)
       expect({ example, found: colourValues(example).length }).toEqual({ example, found: 1 });

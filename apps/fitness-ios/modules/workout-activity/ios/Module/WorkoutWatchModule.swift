@@ -378,7 +378,7 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         if cue.isEmpty {
           RunVoice.shared.cancel()
         } else {
-          RunVoice.shared.speakForEarlierWatch(text: cue, at: at)
+          RunVoice.shared.speakForEarlierWatch(text: cue, at: at, halfway: message["halfway"] as? Bool == true)
         }
       }
       return true
