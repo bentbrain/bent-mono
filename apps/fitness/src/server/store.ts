@@ -631,20 +631,31 @@ export async function changeOnce(
     );
     await sql`INSERT INTO ${t.operations}(owner_id,id,fingerprint,result,created_at) VALUES(${owner},${receipt.id},${receipt.fingerprint},${sql.json(result)},clock_timestamp())`;
     const batch = undoConnection.safeParse(result.undo);
-    if (batch.success) {
-      // Undo reads only the connection's newest batch, so a marker that
-      // kept the batch before this one keeps only its ID and fingerprint.
-      await sql`UPDATE ${t.operations} SET result='{"compacted":true}'::jsonb
-        WHERE owner_id=${owner} AND result ? 'undo' AND NOT (result ? 'full')
-          AND result->'undo'->>'connectionId'=${batch.data.connectionId}
-          AND id<>${receipt.id}`;
-    }
+    if (batch.success)
+      await sql`${compactEarlierMarkers(sql, owner, batch.data.connectionId, receipt.id)}`;
     await compactReceipts(sql, owner);
     return result;
   });
 }
 const storedResult = z.record(z.string(), z.json());
 const undoConnection = z.object({ connectionId: z.string() });
+/**
+ * Undo reads only a connection's newest batch, so when receipt `id` saves
+ * a new batch, the marker that kept the batch before it keeps only its ID
+ * and fingerprint. As a statement, which reads only the connection's
+ * markers through `fitness_operations_undo_markers`.
+ */
+export function compactEarlierMarkers(
+  sql: TransactionSql,
+  owner: string,
+  connectionId: string,
+  id: string,
+) {
+  return sql`UPDATE ${relation(sql, "fitness_operations")}
+    SET result='{"compacted":true}'::jsonb
+    WHERE owner_id=${owner} AND result ? 'undo' AND NOT (result ? 'full')
+      AND result->'undo'->>'connectionId'=${connectionId} AND id<>${id}`;
+}
 const savedEarlier =
   "An earlier version of Fitness saved this request. Check the entry in Fitness before sending it again.";
 

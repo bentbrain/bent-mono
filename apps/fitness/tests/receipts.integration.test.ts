@@ -18,6 +18,7 @@ import {
   settingsId,
 } from "@bent/fitness-contracts/domain";
 import type { Mutation, RecordEntry } from "@bent/fitness-contracts/domain";
+import type { PendingQuery, Row, TransactionSql } from "postgres";
 import { Pool } from "../src/server/db";
 import { grantConnection } from "../src/server/auth";
 import type { AgentAccess, AgentConnection } from "../src/server/auth";
@@ -25,6 +26,7 @@ import { createFitnessMcpServer } from "../src/server/mcp";
 import {
   changeOnce,
   compactAccountReceipts,
+  compactEarlierMarkers,
   compactionCandidates,
   loadRecords,
   receiptRetentionDays,
@@ -693,16 +695,26 @@ test.skipIf(!configured)(
       ...(node.Plans ?? []).flatMap(scans),
     ];
     const [owner = ""] = owners;
-    const plan = await pool.transaction(async (tx) => {
-      const [row] =
-        await tx`EXPLAIN (ANALYZE, FORMAT JSON) ${compactionCandidates(tx, owner, 20)}`;
-      return z
-        .array(z.object({ Plan: z.custom<Node>() }))
-        .parse(row?.["QUERY PLAN"])[0]?.Plan;
-    });
-    if (!plan) throw new Error("EXPLAIN returned no plan.");
-    expect(scans(plan)).not.toContain("Seq Scan");
-    expect(read(plan)).toBe(0);
+    const explain = (query: (tx: TransactionSql) => PendingQuery<Row[]>) =>
+      pool.transaction(async (tx) => {
+        const [row] = await tx`EXPLAIN (ANALYZE, FORMAT JSON) ${query(tx)}`;
+        const plan = z
+          .array(z.object({ Plan: z.custom<Node>() }))
+          .parse(row?.["QUERY PLAN"])[0]?.Plan;
+        if (!plan) throw new Error("EXPLAIN returned no plan.");
+        return plan;
+      });
+    // A save looks for receipts to compact, and a new batch on a busy
+    // connection clears that connection's earlier marker.
+    for (const plan of [
+      await explain((tx) => compactionCandidates(tx, owner, 20)),
+      await explain((tx) =>
+        compactEarlierMarkers(tx, owner, "connection-0", key()),
+      ),
+    ]) {
+      expect(scans(plan)).not.toContain("Seq Scan");
+      expect(read(plan)).toBe(0);
+    }
     // The backfill also checks markers, and compacts none of these, since
     // each holds its connection's newest batch.
     expect(await compactAccountReceipts(owner, 20)).toBe(0);
