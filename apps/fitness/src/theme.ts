@@ -2,8 +2,12 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 
-/** The Appearance setting: follow the device, or always light or dark. */
-export type ThemePreference = "system" | "light" | "dark";
+import {
+  themePreference,
+  type ThemePreference,
+} from "@bent/fitness-contracts/appearance";
+
+export type { ThemePreference };
 export type Appearance = "light" | "dark";
 
 /** The cookie that keeps the Appearance setting for the server's render. */
@@ -15,15 +19,11 @@ export const themeColors: Record<Appearance, string> = {
   dark: "#1c2016",
 };
 
-function preference(value: string | undefined): ThemePreference {
-  return value === "light" || value === "dark" ? value : "system";
-}
-
 /** Reads the Appearance setting from the request's cookie, or the page's. */
 export const readThemePreference = createIsomorphicFn()
-  .server(() => preference(getCookie(themeCookie)))
+  .server(() => themePreference(getCookie(themeCookie)))
   .client(() =>
-    preference(
+    themePreference(
       document.cookie
         .split("; ")
         .find((entry) => entry.startsWith(`${themeCookie}=`))

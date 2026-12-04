@@ -654,7 +654,7 @@ test.skipIf(!configured)(
       data: { kind: "weight", date: "2026-01-05", kg: 70 },
     });
     if (first.status !== "saved") throw new Error("The first save conflicted");
-    // A retry returns the first reply, with the record as it is now.
+    // A retry returns the first reply's status, with the record as it is now.
     expect(
       await saveRecord(ownerA, {
         ...request,
@@ -662,7 +662,7 @@ test.skipIf(!configured)(
       }),
     ).toEqual({
       status: "saved",
-      record: first.record,
+      record: null,
       replayed: { current: first.record },
       contract: 4,
     });

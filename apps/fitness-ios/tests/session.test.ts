@@ -1118,6 +1118,7 @@ test("recovers the deleted account after the browser is dismissed and Clerk ends
             localCopies.delete(id);
           },
           clearPickerCopies: () => undefined,
+          clearExports: () => undefined,
           clearImages: async () => undefined,
           clearWidget: () => widget.signOut(relaunched.generation()),
         }),

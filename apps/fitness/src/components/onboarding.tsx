@@ -13,8 +13,14 @@ import {
   setupCopy,
 } from "@bent/fitness-contracts/onboarding";
 import type { Sync } from "../sync";
+import { cn } from "@bent/ui/utils";
 import { ChoiceField, TextField } from "./fields";
 import { Ket } from "./ket";
+import { cardVariants } from "./ui/card";
+import { Page } from "./ui/page";
+import { plainLinkClass } from "./ui/public-page";
+
+const muted = "mt-0 mb-3.5 text-sm/normal text-muted-foreground";
 
 export function Onboarding({
   sync,
@@ -53,13 +59,16 @@ export function Onboarding({
   }
 
   return (
-    <section className="welcome card" data-feedback-private>
-      <div className="ket-row">
+    <Page
+      className={cn(cardVariants(), "mb-4 block p-6 sm:p-6")}
+      data-feedback-private
+    >
+      <div className="inline-flex items-center gap-2.5">
         <Ket expression="nudge" motion size={112} />
-        <h1>{setupCopy.title}</h1>
+        <h1 className="m-0">{setupCopy.title}</h1>
       </div>
-      <div className="form-grid">
-        <h2>{setupCopy.profile}</h2>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5">
+        <h2 className="col-span-full m-0">{setupCopy.profile}</h2>
         <TextField
           label={setupCopy.goal}
           value={goal}
@@ -78,16 +87,19 @@ export function Onboarding({
             if (value === "kg" || value === "lb") setUnits(value);
           }}
         />
-        <p className="muted">Timezone · {timezone}</p>
+        <p className={muted}>Timezone · {timezone}</p>
         {error && (
-          <p role="alert" className="error">
+          <p
+            role="alert"
+            className="col-span-full mt-0 mb-4 rounded-md border border-missed-border bg-missed-soft px-4 py-3.5"
+          >
             {error}
           </p>
         )}
       </div>
-      <h2>{setupCopy.starter}</h2>
-      <p>{setupCopy.starterDescription}</p>
-      <div className="setup-actions">
+      <h2 className="mt-0 mb-3">{setupCopy.starter}</h2>
+      <p className="mt-0 mb-4">{setupCopy.starterDescription}</p>
+      <div className="my-4 flex flex-wrap items-center gap-[0.65rem]">
         <Button appearance="primary" onClick={() => save(false)}>
           {setupCopy.save}
         </Button>
@@ -98,28 +110,33 @@ export function Onboarding({
         )}
       </div>
       {assistantAvailable && (
-        <p className="muted">{setupCopy.assistantDescription}</p>
+        <p className={muted}>{setupCopy.assistantDescription}</p>
       )}
-      <dl className="tally">
-        <div>
-          <dt>Strength</dt>
-          <dd>{summary.strength}</dd>
-        </div>
-        <div>
-          <dt>Runs</dt>
-          <dd>{summary.runs}</dd>
-        </div>
-        <div>
-          <dt>Food</dt>
-          <dd>{summary.food}</dd>
-        </div>
+      <dl className="my-4 grid grid-cols-2 gap-2.5">
+        {[
+          { term: "Strength", value: summary.strength },
+          { term: "Runs", value: summary.runs },
+          { term: "Food", value: summary.food },
+        ].map(({ term, value }) => (
+          <div
+            key={term}
+            className="rounded-md border border-transparent bg-muted px-4 py-3.5 last:odd:col-span-full"
+          >
+            <dt className="mb-1 text-[0.8125rem] font-semibold text-muted-foreground">
+              {term}
+            </dt>
+            <dd className="m-0 grid gap-2 text-[0.9375rem] font-semibold text-foreground">
+              {value}
+            </dd>
+          </div>
+        ))}
       </dl>
-      <p>{summary.introduction}</p>
+      <p className="mt-0 mb-4">{summary.introduction}</p>
       {betaOpen && (
-        <Button className="text-link" render={<Link to="/beta" />}>
+        <Button className={plainLinkClass} render={<Link to="/beta" />}>
           Join the iPhone beta
         </Button>
       )}
-    </section>
+    </Page>
   );
 }

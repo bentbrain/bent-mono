@@ -1,11 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@bent/ui/sdk/button";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogTitle,
-} from "@ui-sdk/react/dialog";
+import { Dialog } from "@ui-sdk/react/dialog";
+import { cn } from "@bent/ui/utils";
 import {
   Field,
   FieldDescription,
@@ -27,6 +23,15 @@ import type {
 import { reportIllustration } from "../server/report-functions";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
+import {
+  SheetBackdrop,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  sheetCloseClass,
+} from "./ui/sheet";
+import { textLinkVariants } from "./ui/text-link";
 
 const reasons = illustrationReportReasons.map(({ value, label }) => ({
   value,
@@ -119,7 +124,10 @@ export function IllustrationReport({
     <>
       <Button
         ref={opener}
-        className="text-link report-link"
+        className={cn(
+          textLinkVariants({ kind: "standalone" }),
+          "min-h-9 text-meta",
+        )}
         aria-haspopup="dialog"
         onClick={open}
       >
@@ -127,47 +135,61 @@ export function IllustrationReport({
         {reportCopy.action}
       </Button>
       <Dialog open={isOpen} onOpenChange={setOpen}>
-        <DialogBackdrop className="sheet-backdrop" />
-        <DialogContent
-          className="sheet report-sheet"
+        <SheetBackdrop />
+        <SheetContent
+          className="sm:max-w-120"
           // The sheet renders outside the private guide it reports on.
           data-feedback-private
           data-feedback-redact
           finalFocus={() => opener.current}
         >
-          <div className="sheet-body">
-            <div className="sheet-head">
-              <DialogTitle>{reportCopy.title}</DialogTitle>
-              <Button
-                className="icon-button"
-                aria-label="Close report"
-                onClick={close}
-              >
-                <Icon name="close" />
-              </Button>
-            </div>
+          <SheetHeader>
+            <SheetTitle>{reportCopy.title}</SheetTitle>
+            <Button
+              className={sheetCloseClass}
+              aria-label="Close report"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </Button>
+          </SheetHeader>
+          <SheetBody>
             {confirmation ? (
-              <div className="report-sent" role="status">
-                <Icon name="check" size={28} />
-                <h3>{confirmation.title}</h3>
-                <p>{confirmation.body}</p>
-                <Button ref={done} appearance="primary" onClick={close}>
+              <div
+                data-slot="report-sent"
+                className="grid justify-items-start gap-2"
+                role="status"
+              >
+                <Icon name="check" size={28} className="text-done" />
+                <h3 className="m-0 text-card-title">{confirmation.title}</h3>
+                <p className="m-0 text-secondary-foreground">
+                  {confirmation.body}
+                </p>
+                <Button
+                  ref={done}
+                  appearance="primary"
+                  className="mt-2"
+                  onClick={close}
+                >
                   {reportCopy.done}
                 </Button>
               </div>
             ) : (
               <form
-                className="report-form"
+                className="grid gap-4"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void send();
                 }}
               >
-                <p className="muted">
-                  <strong>{name}</strong> · {reportCopy.intro}
+                <p className="m-0 text-sm text-muted-foreground">
+                  <strong className="text-foreground">{name}</strong> ·{" "}
+                  {reportCopy.intro}
                 </p>
-                <div className="report-reasons">
-                  <h3 id={legend}>{reportCopy.reasonLabel}</h3>
+                <div className="grid gap-1">
+                  <h3 id={legend} className="m-0 text-card-title">
+                    {reportCopy.reasonLabel}
+                  </h3>
                   <Radios
                     items={reasons}
                     value={reason}
@@ -195,12 +217,19 @@ export function IllustrationReport({
                       setError(null);
                     }}
                   />
-                  <FieldDescription className="report-hint">
+                  <FieldDescription className="m-0 text-meta text-muted-foreground">
                     {reportCopy.noteHint}
                   </FieldDescription>
                 </Field>
-                {error && <p role="alert">{error}</p>}
-                <div className="form-actions">
+                {error && (
+                  <p
+                    role="alert"
+                    className="m-0 text-meta font-semibold text-missed-soft-foreground"
+                  >
+                    {error}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
                   <Button
                     appearance="primary"
                     type="submit"
@@ -226,8 +255,8 @@ export function IllustrationReport({
                 </div>
               </form>
             )}
-          </div>
-        </DialogContent>
+          </SheetBody>
+        </SheetContent>
       </Dialog>
     </>
   );

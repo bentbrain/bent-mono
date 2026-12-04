@@ -4,7 +4,7 @@ import {
   createNavigationContainerRef,
   createStaticNavigation,
 } from "@react-navigation/native";
-import type { StaticParamList } from "@react-navigation/native";
+import type { StaticParamList, Theme } from "@react-navigation/native";
 import { createNativeBottomTabNavigator } from "@react-navigation/bottom-tabs/unstable";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,15 +27,22 @@ import { useAppTaps } from "./taps";
 import { takeLaunchWidgetLink, useWidgetSnapshot } from "./widget";
 
 /*
+ * Status bar text that contrasts with the app's appearance. The screens'
+ * "auto" style reads the device's setting, which Settings → Appearance can
+ * override, so each stack sets it from the navigation theme.
+ */
+const screenOptions = ({ theme }: { theme: Theme }) => ({ statusBarStyle: theme.dark ? "light" : "dark" }) as const;
+
+/*
  * The route table. Each tab has its own native stack, so pushed screens
  * keep the tab bar, as in Apple's own apps. Sheets and full-screen flows
  * that belong to no tab sit on the root stack above the tabs.
  */
-const WeekStack = createNativeStackNavigator({ screens: weekScreens });
-const ExercisesStack = createNativeStackNavigator({ screens: exerciseScreens });
-const FoodStack = createNativeStackNavigator({ screens: foodScreens });
-const ProgressStack = createNativeStackNavigator({ screens: progressScreens });
-const SettingsStack = createNativeStackNavigator({ screens: settingsScreens });
+const WeekStack = createNativeStackNavigator({ screenOptions, screens: weekScreens });
+const ExercisesStack = createNativeStackNavigator({ screenOptions, screens: exerciseScreens });
+const FoodStack = createNativeStackNavigator({ screenOptions, screens: foodScreens });
+const ProgressStack = createNativeStackNavigator({ screenOptions, screens: progressScreens });
+const SettingsStack = createNativeStackNavigator({ screenOptions, screens: settingsScreens });
 
 const Tabs = createNativeBottomTabNavigator({
   screenOptions: { headerShown: false },
@@ -79,6 +86,7 @@ const Tabs = createNativeBottomTabNavigator({
 });
 
 const RootStack = createNativeStackNavigator({
+  screenOptions,
   screens: {
     Tabs: { screen: Tabs, options: { headerShown: false } },
     ...rootScreens,
@@ -88,9 +96,9 @@ const RootStack = createNativeStackNavigator({
 type RootParamList = StaticParamList<typeof RootStack>;
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
+  // eslint-disable-next-line @typescript-eslint/no-namespace -- React Navigation types its routes through this global namespace.
   namespace ReactNavigation {
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the interface takes its members from the root stack.
     interface RootParamList extends StaticParamList<typeof RootStack> {}
   }
 }

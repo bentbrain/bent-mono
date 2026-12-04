@@ -1,5 +1,8 @@
 import { Ket } from "../components/ket";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { cn } from "@bent/ui/utils";
+import { Wordmark } from "../components/ui/public-page";
+import { textLinkVariants } from "../components/ui/text-link";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -15,15 +18,19 @@ export const Route = createFileRoute("/privacy")({
   component: Privacy,
 });
 
+/** Spacing and colour for the policy's headings, paragraphs and lists. */
+const heading = "mt-[18px] mb-0";
+const text = "m-0 max-w-[65ch] text-secondary-foreground";
+const list = cn(text, "grid list-disc gap-2 pl-[1.25em]");
+
 function Privacy() {
   return (
-    <main className="privacy">
-      <div className="wordmark ket-brand">
-        <Ket size={28} />
-        bent<span>/</span>fitness
-      </div>
-      <h1>bent Fitness privacy</h1>
-      <p>
+    <main className="mx-auto grid max-w-[720px] gap-3.5 px-gutter pt-8 pb-16">
+      <Wordmark before={<Ket size={28} className="me-[7px]" />} />
+      <h1 className="mt-2 mb-0 text-[length:clamp(2rem,8vw,3rem)]">
+        bent Fitness privacy
+      </h1>
+      <p className={text}>
         bent Fitness is the iPhone app for your Fitness account at
         fitness.bent.build. You use it to plan and log training, food and
         bodyweight, and it can send your Apple Health weigh-ins and runs to the
@@ -31,15 +38,15 @@ function Privacy() {
         it is kept and how to remove it.
       </p>
 
-      <h2>Your Fitness account in the app</h2>
-      <p>
+      <h2 className={heading}>Your Fitness account in the app</h2>
+      <p className={text}>
         When you sign in, you approve the app to read and change your Fitness
         account: workouts, runs, meals, saved meals, weigh-ins, settings and
         equipment photos. Everything you enter in the app is saved to your
         account at fitness.bent.build. The app keeps its sign-in in the Keychain
         on that iPhone only.
       </p>
-      <p>
+      <p className={text}>
         So the app opens without a connection, it keeps a copy of your account
         on the iPhone: your entries and settings, changes waiting to be saved,
         workout values you have typed but not saved yet, and equipment photos it
@@ -54,8 +61,8 @@ function Privacy() {
         then sign in and sign out from Settings to remove the copy.
       </p>
 
-      <h2>The Apple Watch companion</h2>
-      <p>
+      <h2 className={heading}>The Apple Watch companion</h2>
+      <p className={text}>
         The iPhone sends the current training plan or workout and your daily
         food totals and targets to your paired Apple Watch through Watch
         Connectivity. The watch can show the last plan or workout it received
@@ -65,8 +72,8 @@ function Privacy() {
         out clears the watch's copy when it receives the update from the iPhone.
       </p>
 
-      <h2>What Apple Health sync reads</h2>
-      <ul>
+      <h2 className={heading}>What Apple Health sync reads</h2>
+      <ul className={list}>
         <li>
           Weigh-ins: each body mass sample, with its time and weight in
           kilograms.
@@ -76,20 +83,20 @@ function Privacy() {
           distance.
         </li>
       </ul>
-      <p>
+      <p className={text}>
         The app asks Apple Health for read access to body mass, workouts and
         walking and running distance, which it uses to find a run's distance.
         You choose what to share on the Health permission screen and can change
         it at any time.
       </p>
-      <p>
+      <p className={text}>
         During a strength workout, Fitness on Apple Watch records the workout in
         Apple Health with your permission. It reads heart rate and active energy
         to show them on the watch, and saves the strength workout with its
         active energy to Apple Health when the workout ends. These details stay
         in Apple Health and aren't sent to your Fitness account.
       </p>
-      <p>
+      <p className={text}>
         During a structured run, Fitness on Apple Watch reads running distance
         to track steps and give pace feedback. With your permission, it saves
         the workout and completed steps to Apple Health. If you grant location
@@ -99,8 +106,8 @@ function Privacy() {
         account.
       </p>
 
-      <h2>Where it goes</h2>
-      <p>
+      <h2 className={heading}>Where it goes</h2>
+      <p className={text}>
         The iPhone uploads your entries and Health samples to fitness.bent.build
         over HTTPS. Exercise illustrations also load from fitness.bent.build,
         and an exercise's tutorial opens on YouTube when you choose it. The app
@@ -108,20 +115,20 @@ function Privacy() {
         on the iPhone hold status codes and counts, not Health values or
         entries.
       </p>
-      <p>
+      <p className={text}>
         If you connect an AI assistant on the Fitness website, the assistant can
         access the data covered by the permissions you approve. Plan access can
         include your goal, routines, equipment and any limitations you recorded.
         Review the permissions and the assistant provider's privacy policy
         before connecting.
       </p>
-      <p>
+      <p className={text}>
         When you connect Apple Health in the app's Settings, the app uses your
         sign-in, which includes approval for iPhone sync, to get a device key
         from Fitness. That key can import weigh-ins and runs into your account
         and do nothing else:
       </p>
-      <ul>
+      <ul className={list}>
         <li>
           Fitness saves each new weigh-in and run as an entry. A weigh-in or run
           that matches one you already entered stays linked to your entry.
@@ -142,8 +149,8 @@ function Privacy() {
         </li>
       </ul>
 
-      <h2>How it is kept</h2>
-      <p>
+      <h2 className={heading}>How it is kept</h2>
+      <p className={text}>
         Fitness stores your entries in a private database for your account. For
         each Health sample it has synced, it keeps the sample's time, the entry
         it became or matched, and for runs the distance and duration, so a later
@@ -153,7 +160,7 @@ function Privacy() {
         record is more than two days old and its device key can no longer
         import, Fitness deletes it the next time any iPhone connects.
       </p>
-      <p>
+      <p className={text}>
         When you report a problem with an exercise illustration, Fitness keeps
         the exercise, the version of the illustration you were viewing, the
         reason you chose, your note and when you sent it, linked to your
@@ -162,15 +169,15 @@ function Privacy() {
         illustration has been checked. Reports stay with your account and are
         part of its export.
       </p>
-      <p>
+      <p className={text}>
         On the iPhone, the app keeps the Health sync device key in the Keychain
         on that device only. Its sync progress file holds Health query
         positions, the IDs of samples waiting to be sent and counts from recent
         syncs, and is excluded from backups.
       </p>
 
-      <h2>Disconnect or delete</h2>
-      <ul>
+      <h2 className={heading}>Disconnect or delete</h2>
+      <ul className={list}>
         <li>
           Disconnect under Settings → Apple Health stops syncing and clears the
           app's sync progress on the iPhone straight away, then asks Fitness to
@@ -202,7 +209,10 @@ function Privacy() {
           if you want it to stop too.
         </li>
         <li>
-          In Settings, choose <Link to="/delete-account">Delete account</Link>
+          In Settings, choose{" "}
+          <Link to="/delete-account" className={textLinkVariants()}>
+            Delete account
+          </Link>{" "}
           to permanently remove your sign-in and the data stored for your
           account. Fitness keeps a one-way digest of the old account ID to
           prevent queued sync from recreating the account. To remove offline

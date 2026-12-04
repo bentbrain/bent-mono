@@ -179,6 +179,9 @@ function LiveKet({
       state.remove();
       focus?.();
       blur?.();
+      // The surface is gone after unmount, taking its context with it, so
+      // only a renderer replaced while the surface stays is disposed.
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the surface as it is when the effect ends.
       if (surface.current) renderer.dispose();
     };
   }, [context, expression, continuous, appearance, navigation]);

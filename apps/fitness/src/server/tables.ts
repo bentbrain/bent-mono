@@ -24,8 +24,8 @@ export const fitnessTables = [
  * one can't insert, update, delete or truncate them.
  *
  * - `fitness_records`: the synced records every reader loads.
- * - `fitness_operations`: each save's result, with copies of its records,
- *   which a repeated save returns.
+ * - `fitness_operations`: a receipt for each save, so a repeated save is
+ *   never applied twice. Assistant requests keep their results for a time.
  * - `fitness_plan_proposals`: the plans assistants propose, which name
  *   exercises from the catalogue the contract covers.
  * - `fitness_health_samples`: which record and revision each Apple Health

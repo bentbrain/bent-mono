@@ -1,27 +1,36 @@
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import { openBrowserAsync } from "expo-web-browser";
 import { useState } from "react";
-import { ActivityIndicator, Alert } from "react-native";
+import { ActivityIndicator, Alert, View } from "react-native";
 import { fitnessOrigin, useConfiguredAccount } from "../../account/AccountProvider";
 import { openAccountDeletion, openAssistantSetup, signOutAndClearAccount } from "../../account/website";
 import { useSetupAvailability } from "../../account/setup";
 import { setupCopy } from "@bent/fitness-contracts/onboarding";
+import { appearanceCopy, themeChoices } from "@bent/fitness-contracts/appearance";
+import type { ThemePreference } from "@bent/fitness-contracts/appearance";
+import { appearance, useAppearance } from "../../data/appearance";
 import { useReminderSettings } from "../../data/reminders";
 import { clockText } from "../../logic/reminders";
 import { useTabNavigation } from "../../navigation/hooks";
+import { Button } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { Notice } from "../../ui/Layout";
 import { TabScreen } from "../../ui/TabScreen";
 import { ListRow, ListSection } from "../../ui/List";
+import { Segmented } from "../../ui/Form";
 import { AppText } from "../../ui/Text";
 import { signOutMessage } from "./rules";
 import { shareJson } from "./share";
 
-/** The Settings tab: profile, plan, equipment, reminders, Apple Health, data and the account. */
+/** The Settings tab: profile, plan, equipment, reminders, appearance, Apple Health, data and the account. */
 export function SettingsScreen() {
   const navigation = useTabNavigation<"SettingsTab">();
   const { owner, sync, settings, api } = useConfiguredAccount();
   const reminder = useReminderSettings();
+  const { theme, unsaved: themeUnsaved } = useAppearance();
+  function chooseTheme(next: ThemePreference) {
+    if (!appearance.set(next)) haptic("error");
+  }
   const { assistantSetup } = useSetupAvailability();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -128,6 +137,27 @@ export function SettingsScreen() {
           testID="open-reminders"
         />
       </ListSection>
+
+      <ListSection title={appearanceCopy.title} footer={appearanceCopy.note("on this iPhone")} testID="appearance">
+        <View className="p-3">
+          <Segmented
+            label={appearanceCopy.label}
+            options={themeChoices}
+            value={theme}
+            onChange={chooseTheme}
+            testID="appearance-theme"
+          />
+        </View>
+      </ListSection>
+      {themeUnsaved ? (
+        <Notice
+          tone="danger"
+          testID="appearance-error"
+          action={<Button label="Try again" tone="plain" size="compact" onPress={() => chooseTheme(theme)} />}
+        >
+          {`${themeChoices.find((choice) => choice.value === theme)?.label ?? "This"} applies until the app closes, because this iPhone couldn't save it. Try again to keep it.`}
+        </Notice>
+      ) : null}
 
       <ListSection title="Apple Health">
         <ListRow

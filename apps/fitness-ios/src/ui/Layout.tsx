@@ -42,7 +42,7 @@ export function Screen({
       ref={scrollRef}
       testID={testID}
       className="flex-1 bg-screen"
-      contentContainerClassName={cn("gap-8 px-4 pb-12 pt-3", className)}
+      contentContainerClassName={cn("gap-8 px-4 pt-3 pb-12", className)}
       contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
@@ -273,6 +273,7 @@ const meterVariants = cva("h-2 overflow-hidden rounded-full", {
     tone: {
       default: "bg-meter-track",
       done: "bg-meter-track",
+      missed: "bg-meter-track",
       onInk: "bg-ink-foreground/15",
     },
   },
@@ -280,8 +281,9 @@ const meterVariants = cva("h-2 overflow-hidden rounded-full", {
 });
 
 /**
- * A bar showing a share of the work done: volt on an ink track, or green
- * for a met plan. Screen readers skip it; give the value in text beside it.
+ * A bar showing a share of the work done: volt on an ink track, green for
+ * a reached target and orange for one gone over. Screen readers skip it;
+ * give the value in text beside it.
  */
 export function Meter({
   fraction,
@@ -292,7 +294,7 @@ export function Meter({
   tone?: NonNullable<VariantProps<typeof meterVariants>["tone"]>;
   className?: string;
 }) {
-  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  const percent = Math.min(1, Math.max(0, fraction)) * 100;
   return (
     <View
       data-slot="meter"
@@ -301,7 +303,10 @@ export function Meter({
       importantForAccessibility="no-hide-descendants"
     >
       <View
-        className={cn("h-full rounded-full", tone === "done" ? "bg-done" : "bg-meter-fill")}
+        className={cn(
+          "h-full rounded-full",
+          tone === "done" ? "bg-done" : tone === "missed" ? "bg-missed" : "bg-meter-fill",
+        )}
         // eslint-disable-next-line no-restricted-syntax -- the fill's width is the measured fraction.
         style={{ width: `${percent}%` }}
       />

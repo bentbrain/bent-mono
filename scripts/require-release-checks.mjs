@@ -582,16 +582,14 @@ async function main() {
       ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"))
       : {};
   validateReleaseEvent(process.env, event, sha);
+  // An unknown application fails before any GitHub request.
+  const affectsApp = options.app ? await applicationFilter(options.app) : null;
   const result = await requireReleaseChecks(sha, githubApi);
   const previous = options.previous ?? null;
   if (previous) {
     result.previousRelease = previous;
     result.rangePullRequests = await requireReleaseRange(
-      {
-        previous,
-        sha,
-        affectsApp: options.app ? await applicationFilter(options.app) : null,
-      },
+      { previous, sha, affectsApp },
       githubApi,
     );
     // The range check takes many requests; main or Quality may have moved.
@@ -608,7 +606,9 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   // Only this script's own messages are shown, never a stack or another error's text.
-  await main().catch((error) => {
+  // release-scope.mjs imports this module, so the entry must finish evaluating
+  // before main() loads it; a top-level await here would never settle.
+  void main().catch((error) => {
     console.error(
       error instanceof QualificationError
         ? error.message

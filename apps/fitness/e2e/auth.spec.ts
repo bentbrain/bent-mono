@@ -160,7 +160,9 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   await expect(
     page.getByRole("link", { name: /Watch tutorial/ }).first(),
   ).toHaveAttribute("href", "https://www.youtube.com/watch?v=MeIiIdhvXT4");
-  const illustrated = page.locator(".exercise-illustration img").first();
+  const illustrated = page
+    .locator("[data-slot=exercise-illustration] img")
+    .first();
   await expect(illustrated).toHaveAttribute(
     "src",
     guideImagePath("squat") ?? "",
@@ -176,7 +178,7 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     )
     .toBe(true);
   await expect(
-    page.locator(".exercise-illustration a").first(),
+    page.locator("[data-slot=exercise-illustration] a").first(),
   ).toHaveAttribute("target", "_blank");
   await page.screenshot({
     path: `private/screenshots/workout-${info.project.name}.png`,
@@ -364,7 +366,9 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   await page.getByText("All weigh-ins", { exact: true }).click();
   await expect(
-    page.locator(".list-row").getByText("154.35 lb", { exact: true }),
+    page
+      .locator("[data-slot=list-row]")
+      .getByText("154.35 lb", { exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
@@ -413,7 +417,7 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     .getByRole("link", { name: "Week", exact: true })
     .click();
   await page.reload();
-  await expect(page.locator(".subtitle")).toHaveText(
+  await expect(page.locator("[data-slot=page-description]")).toHaveText(
     "Synthetic private cloud goal",
   );
   const panel = page
@@ -423,7 +427,10 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
     );
   if (!panel) throw new Error("Toolbar panel did not load.");
   await expect(panel.locator("#context")).toBeAttached();
-  for (const selector of [".subtitle", ".content > section"]) {
+  for (const selector of [
+    "[data-slot=page-description]",
+    "[data-slot=content] > section",
+  ]) {
     await panel.evaluate(() =>
       window.parent.postMessage(
         { type: "feedback:select" },
@@ -436,9 +443,11 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
       "Synthetic private cloud goal",
     );
     await expect(panel.locator("#context")).toContainText(
-      selector === ".subtitle" ? '"tag":"p"' : '"tag":"section"',
+      selector === "[data-slot=page-description]"
+        ? '"tag":"p"'
+        : '"tag":"section"',
     );
-    if (selector === ".subtitle")
+    if (selector === "[data-slot=page-description]")
       await expect(panel.locator("#context")).toContainText(
         "[Private element]",
       );

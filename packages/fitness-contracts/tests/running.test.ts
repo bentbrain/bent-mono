@@ -906,3 +906,168 @@ test("a dated run replacing a moved session names that session", () => {
   ).weeks[0]?.runs.find((run) => run.date === wednesday);
   expect(item?.replacesLabel).toBe(routine.name);
 });
+
+test("proposalRunSchedule counts repeating runs the proposal leaves alone and sizes bars by one measure", () => {
+  const easyTime = structuredRunSchema.parse({
+    name: "Easy 30",
+    steps: [{ name: "Easy", metric: "time", target: 1800 }],
+  });
+  const long5k = structuredRunSchema.parse({
+    name: "Steady 5K",
+    steps: [
+      {
+        name: "Steady",
+        metric: "distance",
+        target: 5000,
+        pace: { fast: 330, slow: 345 },
+      },
+    ],
+  });
+  const current = settingsSchema.parse({
+    ...settings,
+    weeklyRuns: { Tuesday: easyTime, Thursday: easyTime },
+  });
+  const dated = {
+    summary: "Two weeks of steady Saturdays.",
+    datedRuns: { "2026-12-05": long5k, "2026-12-12": long5k },
+  };
+  const totals = (plan: ReturnType<typeof storePlan>) => {
+    const checked = reviewPlan(current, plan, monday);
+    if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+    return proposalRunSchedule(current, plan, monday, checked.settings);
+  };
+  const silent = totals(storePlan(dated));
+  const resent = totals(
+    storePlan({
+      ...dated,
+      weeklyRuns: { Tuesday: easyTime, Thursday: easyTime },
+    }),
+  );
+  for (const view of [silent, resent]) {
+    expect(view.weeks[0]?.runs.map(({ date }) => date)).toEqual([
+      "2026-12-01",
+      "2026-12-03",
+      "2026-12-05",
+    ]);
+    expect(view.weeks[0]?.totalSeconds).toBe(
+      resent.weeks[0]?.totalSeconds ?? -1,
+    );
+  }
+  expect(silent.weeks[0]?.runs.map(({ source }) => source)).toEqual([
+    "existing",
+    "existing",
+    "dated",
+  ]);
+  // Times for every run, so a 30-minute run and a 5 km run share one scale.
+  expect(silent.barMeasure).toBe("seconds");
+  const [easy, , steady] = silent.weeks[0]?.runs ?? [];
+  expect(easy?.barValue).toBe(1800);
+  expect(steady?.barValue).toBe(
+    steady?.timeline.rawEstimatedSeconds ?? steady?.timeline.estimatedSeconds,
+  );
+  expect(silent.barMax).toBe(
+    Math.max(...silent.weeks.flatMap((w) => w.runs.map((r) => r.barValue!))),
+  );
+  // Runs on dates before today stay out of the week.
+  const later = proposalRunSchedule(current, storePlan(dated), "2026-12-02");
+  expect(later.weeks[0]?.runs.map(({ date }) => date)).toEqual([
+    "2026-12-03",
+    "2026-12-05",
+  ]);
+});
+
+test("proposalRunSchedule counts Easy runs without set steps and marks one-off existing runs", () => {
+  const easyTime = structuredRunSchema.parse({
+    name: "Easy 30",
+    steps: [{ name: "Easy", metric: "time", target: 1800 }],
+  });
+  const long5k = structuredRunSchema.parse({
+    name: "Steady 5K",
+    steps: [{ name: "Steady", metric: "distance", target: 5000 }],
+  });
+  // Tuesday and Thursday are Easy runs with no steps; Friday has a run saved
+  // for that date only.
+  const current = settingsSchema.parse({
+    ...settings,
+    dayPlans: { "2026-12-04": { type: "run", routine: null, run: easyTime } },
+  });
+  const plan = storePlan({
+    summary: "A steady Saturday.",
+    datedRuns: { "2026-12-05": long5k },
+  });
+  const checked = reviewPlan(current, plan, monday);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  const view = proposalRunSchedule(current, plan, monday, checked.settings);
+  const week = view.weeks[0];
+  expect(week?.openRuns.map(({ date, oneOff }) => [date, oneOff])).toEqual([
+    ["2026-12-01", false],
+    ["2026-12-03", false],
+  ]);
+  expect(
+    week?.runs.map(({ date, source, oneOff }) => [date, source, oneOff]),
+  ).toEqual([
+    ["2026-12-04", "existing", true],
+    ["2026-12-05", "dated", undefined],
+  ]);
+  // The Easy runs have no length, so the week shows no partial total.
+  expect(week?.totalSeconds).toBeUndefined();
+  expect(week?.totalDistanceMetres).toBeUndefined();
+  // Additional runs the plan already has on a date count too, and an Easy
+  // one leaves the total unknown.
+  const extras = settingsSchema.parse({
+    ...current,
+    extraSessions: {
+      "2026-12-02": [
+        {
+          id: "00000000-0000-4000-8000-0000000000e1",
+          type: "run",
+          run: easyTime,
+        },
+        { id: "00000000-0000-4000-8000-0000000000e2", type: "run" },
+      ],
+    },
+  });
+  const extrasChecked = reviewPlan(extras, plan, monday);
+  if (!extrasChecked.ok) throw new Error(JSON.stringify(extrasChecked.errors));
+  const extrasWeek = proposalRunSchedule(
+    extras,
+    plan,
+    monday,
+    extrasChecked.settings,
+  ).weeks[0];
+  // Saved additional runs sit beside the day's session, not in its place.
+  expect(
+    extrasWeek?.runs.map(({ date, source, oneOff, additional }) => [
+      date,
+      source,
+      oneOff,
+      additional,
+    ]),
+  ).toEqual([
+    ["2026-12-02", "existing", true, true],
+    ["2026-12-04", "existing", true, undefined],
+    ["2026-12-05", "dated", undefined, undefined],
+  ]);
+  expect(
+    extrasWeek?.openRuns.map(({ date, oneOff, additional }) => [
+      date,
+      oneOff,
+      additional,
+    ]),
+  ).toEqual([
+    ["2026-12-01", false, false],
+    ["2026-12-02", true, true],
+    ["2026-12-03", false, false],
+  ]);
+  expect(extrasWeek?.totalSeconds).toBeUndefined();
+  // Easy runs before today stay out, like other runs.
+  const later = proposalRunSchedule(
+    current,
+    plan,
+    "2026-12-02",
+    checked.settings,
+  );
+  expect(later.weeks[0]?.openRuns.map(({ date }) => date)).toEqual([
+    "2026-12-03",
+  ]);
+});

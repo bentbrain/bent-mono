@@ -16,14 +16,18 @@ import {
   bodyChart,
   daysBetween,
   parseWeighIn,
-  replacedWeighIn,
+  removeWeighIn,
   roundedWeight,
+  saveWeighIn,
+  seenWeighIn,
   shownWeight,
   weighInLabels,
+  weighInEdit,
+  weighInMovedOn,
   weighInOn,
   weightLimits,
 } from "./summary";
-import type { Weigh } from "./summary";
+import type { Weigh, WeighInEdit } from "./summary";
 
 export function BodyScreen() {
   const { date } = useConfiguredAccount();
@@ -40,6 +44,8 @@ function Bodyweight() {
   const [saved, setSaved] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // The version of the weigh-in Edit opened; saving checks it's still current.
+  const [editing, setEditing] = useState<WeighInEdit>();
 
   const daily = dailyWeights(sync.records);
   const chart = bodyChart(daily);
@@ -54,18 +60,33 @@ function Bodyweight() {
       haptic("error");
       return;
     }
-    if (sync.put(result.data, replacedWeighIn(sync.records, result.data.date))) {
+    const outcome = saveWeighIn(sync, sync.getRecords(), result.data, editing);
+    if (outcome.result === "saved") {
+      setEditing(undefined);
       haptic("success");
       setSaved(`Saved ${shownWeight(result.data.kg, units)} for ${formatDate(result.data.date)}.`);
       setFormDate(date);
       setWeight("");
       setError("");
+    } else if ("edit" in outcome) {
+      // A second Save replaces only the version now shown for the form's date.
+      setEditing(outcome.edit);
+      haptic("error");
+      setSaved("");
+      setError(
+        outcome.result === "exists"
+          ? weighInMovedOn.saveExists(formatDate(result.data.date))
+          : outcome.result === "changed"
+            ? weighInMovedOn.saveChanged
+            : weighInMovedOn.saveRemoved,
+      );
     } else {
       haptic("error");
       setError("This weigh-in could not be saved. Check the message above.");
     }
   }
   function remove(weigh: Weigh) {
+    const seen = seenWeighIn(sync.records, weigh.id);
     haptic("warning");
     Alert.alert("Remove weigh-in?", `Remove weigh-in for ${formatDate(weigh.date)}?`, [
       { text: "Cancel", style: "cancel" },
@@ -73,15 +94,21 @@ function Bodyweight() {
         text: "Remove",
         style: "destructive",
         onPress: () => {
-          if (sync.put(null, weigh.id)) {
+          const outcome = removeWeighIn(sync, seen);
+          if (outcome === "saved") {
             haptic("success");
             setSaved(`Removed the weigh-in for ${formatDate(weigh.date)}.`);
+          } else if (outcome !== "failed") {
+            haptic("error");
+            setSaved("");
+            setError(outcome === "changed" ? weighInMovedOn.removeChanged : weighInMovedOn.removeRemoved);
           }
         },
       },
     ]);
   }
   function edit(weigh: Weigh) {
+    setEditing(weighInEdit(sync.records, weigh.date));
     setFormDate(weigh.date);
     setWeight(String(displayLoad(weigh.kg, units)));
     setSaved("");
@@ -105,7 +132,7 @@ function Bodyweight() {
           Latest 7 weigh-ins · average
         </AppText>
         <View className="flex-row items-baseline gap-1.5">
-          <AppText textRole="display" weight="bold" style={{ fontVariant: ["tabular-nums"] }} testID="body-average">
+          <AppText textRole="display" weight="bold" numeric testID="body-average">
             {chart.average !== null ? roundedWeight(chart.average, units) : "—"}
           </AppText>
           <AppText tone="muted">{units}</AppText>
@@ -217,7 +244,7 @@ function Bodyweight() {
                 accessibilityHint="Shows this day"
                 trailing={
                   <View className="flex-row items-center gap-1">
-                    <AppText weight="semibold" style={{ fontVariant: ["tabular-nums"] }}>
+                    <AppText weight="semibold" numeric>
                       {displayLoad(weigh.kg, units)} {units}
                     </AppText>
                     <Button

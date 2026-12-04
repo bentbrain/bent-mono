@@ -14,7 +14,7 @@ function JsonBlock({ text, testID }: { text: string; testID?: string }) {
   return (
     <Card className="p-3">
       <ScrollView horizontal showsHorizontalScrollIndicator>
-        <AppText textRole="caption" testID={testID} selectable style={{ fontFamily: "Menlo" }}>
+        <AppText textRole="caption" testID={testID} selectable className="font-mono">
           {text}
         </AppText>
       </ScrollView>

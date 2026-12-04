@@ -9,6 +9,7 @@
 const { withDangerousMod, withEntitlementsPlist, withInfoPlist, withXcodeProject } = require("expo/config-plugins");
 const fs = require("node:fs");
 const path = require("node:path");
+const { separateSharedSources } = require("./build-files");
 const { withWatchTarget } = require("./watch-target");
 
 const targetName = "WorkoutActivityExtension";
@@ -18,6 +19,7 @@ const sources = [
   "Extension/WidgetKet.swift",
   "Shared/WorkoutActivityAttributes.swift",
   "Shared/TodaySnapshot.swift",
+  "Shared/FitnessPalette.swift",
 ];
 const ketExpressions = ["default", "nudge", "focus", "rest", "wink", "celebrate"];
 const ketResources = ketExpressions.flatMap((expression) => [
@@ -126,9 +128,7 @@ function ensureExtensionResources(project, targetUuid) {
     const filePath = normalize(ref?.path ?? ref?.name ?? child.comment);
     if (filePath) groupRefsByPath.set(filePath, child.value);
   }
-  const bundledRefs = new Set(
-    (resources.files ?? []).map((item) => buildFiles[item.value]?.fileRef).filter(Boolean),
-  );
+  const bundledRefs = new Set((resources.files ?? []).map((item) => buildFiles[item.value]?.fileRef).filter(Boolean));
   for (const resource of ketResources) {
     let fileRef = groupRefsByPath.get(resource);
     if (!fileRef) {
@@ -159,7 +159,12 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
     return;
   }
   const groupDir = path.join(iosDir, targetName);
-  const files = sources.map((file) => path.relative(groupDir, path.join(moduleDir, "ios", file)).split(path.sep).join("/"));
+  const files = sources.map((file) =>
+    path
+      .relative(groupDir, path.join(moduleDir, "ios", file))
+      .split(path.sep)
+      .join("/"),
+  );
 
   const settings = {
     PRODUCT_NAME: '"$(TARGET_NAME)"',
@@ -208,12 +213,19 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
   project.addToPbxNativeTargetSection(target);
   project.addToPbxProjectSection(target);
   const attributes = project.pbxProjectSection()[project.getFirstProject().uuid].attributes;
-  attributes.TargetAttributes = { ...(attributes.TargetAttributes ?? {}), [target.uuid]: { CreatedOnToolsVersion: "16.0" } };
+  attributes.TargetAttributes = {
+    ...(attributes.TargetAttributes ?? {}),
+    [target.uuid]: { CreatedOnToolsVersion: "16.0" },
+  };
   const app = project.getFirstTarget().uuid;
   project.addTargetDependency(app, [target.uuid]);
 
   // The extension's sources, in a group that points at this module.
-  const group = project.addPbxGroup([...files, ...ketResources, "Info.plist", entitlementsFile], targetName, targetName);
+  const group = project.addPbxGroup(
+    [...files, ...ketResources, "Info.plist", entitlementsFile],
+    targetName,
+    targetName,
+  );
   const main = project.getFirstProject().firstProject.mainGroup;
   project.addToPbxGroup(group.uuid, main);
   // The xcode package writes unset file properties as "undefined"; leave them out.
@@ -221,9 +233,11 @@ function addExtensionTarget(project, { bundleId, version, buildNumber, moduleDir
   for (const ref of [product.fileRef, ...group.pbxGroup.children.map((child) => child.value)]) {
     const entry = references[ref];
     if (entry && typeof entry === "object")
-      for (const key of Object.keys(entry)) if (entry[key] === undefined || entry[key] === "undefined") delete entry[key];
+      for (const key of Object.keys(entry))
+        if (entry[key] === undefined || entry[key] === "undefined") delete entry[key];
   }
-  project.addBuildPhase(files, "PBXSourcesBuildPhase", "Sources", target.uuid);
+  const { buildPhase: compiled } = project.addBuildPhase(files, "PBXSourcesBuildPhase", "Sources", target.uuid);
+  separateSharedSources(project, group.pbxGroup, compiled);
   project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
   project.addBuildPhase(ketResources, "PBXResourcesBuildPhase", "Resources", target.uuid);
 
@@ -268,7 +282,13 @@ function withWorkoutActivity(config) {
         ...config.extra?.eas?.build,
         experimental: {
           ...config.extra?.eas?.build?.experimental,
-          ios: { ...ios, appExtensions: [...extensions, { targetName, bundleIdentifier: bundleId, entitlements: { [appGroupsKey]: [group] } }] },
+          ios: {
+            ...ios,
+            appExtensions: [
+              ...extensions,
+              { targetName, bundleIdentifier: bundleId, entitlements: { [appGroupsKey]: [group] } },
+            ],
+          },
         },
       },
     },

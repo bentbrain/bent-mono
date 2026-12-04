@@ -78,7 +78,7 @@ export function Eyebrow({ className, tone = "muted", ...props }: Omit<AppTextPro
       textRole="caption"
       weight="bold"
       tone={tone}
-      className={cn("uppercase tracking-widest", className)}
+      className={cn("tracking-widest uppercase", className)}
       {...props}
     />
   );

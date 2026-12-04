@@ -67,7 +67,7 @@ export function RoutineEditor({
           haptic("selection");
           onToggle();
         }}
-        className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-card-alt rounded-card border-continuous"
+        className="min-h-14 flex-row items-center gap-3 rounded-card px-4 py-3 border-continuous active:bg-card-alt"
         testID={`routine-toggle-${ri}`}
       >
         <View className="min-w-0 flex-1 gap-0.5">
@@ -174,7 +174,7 @@ function ExerciseEditor({
   const key = `${routineIndex}-${position}`;
   return (
     <View
-      className="gap-3 border border-border bg-card-alt p-3 rounded-control border-continuous"
+      className="gap-3 rounded-control border border-border bg-card-alt p-3 border-continuous"
       testID={`exercise-${key}`}
     >
       <View className="flex-row items-center gap-3">

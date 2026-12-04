@@ -1,14 +1,15 @@
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import { File } from "expo-file-system";
-import { Image } from "expo-image";
+import { LoadingImage } from "../../ui/Image";
 import { launchImageLibraryAsync, UIImagePickerPreferredAssetRepresentationMode } from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, View } from "react-native";
+import { Alert, View } from "react-native";
 import type { PhotoSummary } from "@bent/fitness-contracts";
 import { useAccount } from "../../account/AccountProvider";
 import { Button, IconButton } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
 import { Notice, SectionTitle } from "../../ui/Layout";
+import { Skeleton, SkeletonGroup } from "../../ui/Skeleton";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
 import { clearPickerCopies } from "./pickerFiles";
@@ -145,14 +146,25 @@ export function PhotoLibrary() {
           {error}
         </Notice>
       ) : null}
-      {photos === null && !error ? <ActivityIndicator accessibilityLabel="Loading equipment photos" /> : null}
+      {photos === null && !error ? (
+        <SkeletonGroup label="Loading equipment photos" className="-mx-1 flex-row flex-wrap">
+          {[0, 1].map((index) => (
+            <View key={index} className="w-1/2 p-1">
+              <View className="gap-1.5 rounded-card bg-card p-1.5 border-continuous">
+                <Skeleton className="aspect-square" />
+                <Skeleton className="mx-1 mb-0.5 h-4 w-2/3" />
+              </View>
+            </View>
+          ))}
+        </SkeletonGroup>
+      ) : null}
       {photos?.length === 0 ? (
         <AppText textRole="footnote" tone="muted" className="px-1">
           No equipment photos yet.
         </AppText>
       ) : null}
       {photos?.length ? (
-        <View className="flex-row flex-wrap" style={{ marginHorizontal: -4 }}>
+        <View className="-mx-1 flex-row flex-wrap">
           {photos.map((photo) => (
             <PhotoTile key={photo.id} photo={photo} onRemove={() => remove(photo)} />
           ))}
@@ -178,12 +190,12 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
   }, [api, photo.id]);
   return (
     <View className="w-1/2 p-1" testID={`photo-${photo.id}`}>
-      <View className="gap-1.5 bg-card p-1.5 rounded-card border-continuous">
-        <View className="aspect-square items-center justify-center overflow-hidden bg-card-alt rounded-control border-continuous">
+      <View className="gap-1.5 rounded-card bg-card p-1.5 border-continuous">
+        <View className="aspect-square items-center justify-center overflow-hidden rounded-control bg-card-alt border-continuous">
           {source && !failed ? (
-            <Image
+            <LoadingImage
               source={source}
-              style={{ width: "100%", height: "100%" }}
+              className="size-full"
               contentFit="cover"
               cachePolicy="memory-disk"
               transition={150}
@@ -193,9 +205,9 @@ function PhotoTile({ photo, onRemove }: { photo: PhotoSummary; onRemove: () => v
           ) : failed ? (
             <Symbol name="photo" size={28} tintColorClassName="accent-chevron" />
           ) : (
-            <ActivityIndicator />
+            <Skeleton className="size-full rounded-none bg-foreground/10" />
           )}
-          <View className="absolute right-1.5 top-1.5">
+          <View className="absolute top-1.5 right-1.5">
             <IconButton
               icon="trash"
               label={`Remove photo ${photo.name}`}

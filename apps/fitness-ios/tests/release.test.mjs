@@ -1,4 +1,4 @@
-/* global Bun */
+/* global Bun -- the Bun test runner provides it. */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {

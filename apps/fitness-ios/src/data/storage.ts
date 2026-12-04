@@ -2,7 +2,15 @@ import { defaultDatabaseDirectory, openDatabaseSync } from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 import type { DeletionHandoff } from "../account/deletion-handoff";
 import { FitnessHealth } from "../../modules/fitness-health";
-import { forgetAccountIn, openTables, preparedDatabase, tableDrafts, tableSignOutRecord, tableStorage } from "./tables";
+import {
+  forgetAccountIn,
+  openTables,
+  preparedDatabase,
+  tableCleanupRequests,
+  tableDrafts,
+  tableSignOutRecord,
+  tableStorage,
+} from "./tables";
 import type { SyncStorage } from "./sync-engine";
 
 /**
@@ -49,6 +57,9 @@ export const deviceValues = {
 /** Set while a sign-out's refresh token may still be in the Keychain. */
 export const signOutRecord = tableSignOutRecord(database);
 
+/** Accounts whose data on this iPhone signing out still has to delete. */
+export const cleanupRequests = tableCleanupRequests(database);
+
 const handoffListeners = new Set<() => void>();
 export const deletionHandoffs = {
   subscribe(listener: () => void) {
@@ -76,7 +87,7 @@ export const deletionHandoffs = {
   },
 };
 
-/** Deletes everything this iPhone keeps for the account. */
-export function forgetAccount(owner: string) {
-  forgetAccountIn(database(), owner);
+/** Deletes everything this iPhone keeps for the account; `also` runs in the same transaction. */
+export function forgetAccount(owner: string, also?: () => void) {
+  forgetAccountIn(database(), owner, also);
 }

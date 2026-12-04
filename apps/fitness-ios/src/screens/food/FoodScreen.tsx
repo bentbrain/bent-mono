@@ -6,7 +6,7 @@ import { useCSSVariable } from "uniwind";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button, IconButton } from "../../ui/Button";
 import { ListRow, ListSection } from "../../ui/List";
-import { Card, Notice, SectionTitle } from "../../ui/Layout";
+import { Card, Meter, Notice, SectionTitle } from "../../ui/Layout";
 import { TabScreen } from "../../ui/TabScreen";
 import { AppText } from "../../ui/Text";
 import { SelectableChart, useSelectionColors } from "../../ui/charts";
@@ -320,7 +320,7 @@ function Total({
       <AppText textRole="caption" weight="medium" tone="muted" className="uppercase">
         {label}
       </AppText>
-      <AppText textRole={compact ? "title" : "display"} weight="bold" style={{ fontVariant: ["tabular-nums"] }}>
+      <AppText textRole={compact ? "title" : "display"} weight="bold" numeric>
         {value}
       </AppText>
       <AppText textRole={compact ? "caption" : "footnote"} tone="muted">
@@ -328,17 +328,11 @@ function Total({
       </AppText>
       {progress === null ? null : (
         <View
-          className={cn("overflow-hidden rounded-full bg-meter-track", compact ? "h-1.5" : "h-2")}
+          accessible
           accessibilityRole="progressbar"
           accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
         >
-          <View
-            className={cn(
-              "h-full rounded-full",
-              tone === "missed" ? "bg-missed" : tone === "done" ? "bg-done" : "bg-meter-fill",
-            )}
-            style={{ width: `${progress * 100}%` }}
-          />
+          <Meter fraction={progress} tone={tone} className={compact ? "h-1.5" : "h-2"} />
         </View>
       )}
       {note ? (

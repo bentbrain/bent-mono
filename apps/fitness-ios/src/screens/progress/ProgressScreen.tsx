@@ -186,7 +186,7 @@ export function ProgressScreen() {
                     <AppText textRole="caption" tone="muted">
                       Strength
                     </AppText>
-                    <AppText weight="semibold" style={{ fontVariant: ["tabular-nums"] }}>
+                    <AppText weight="semibold" numeric>
                       {countText(week.strength)}
                     </AppText>
                   </View>
@@ -194,7 +194,7 @@ export function ProgressScreen() {
                     <AppText textRole="caption" tone="muted">
                       Runs
                     </AppText>
-                    <AppText weight="semibold" style={{ fontVariant: ["tabular-nums"] }}>
+                    <AppText weight="semibold" numeric>
                       {countText(week.runs)}
                     </AppText>
                   </View>
@@ -218,12 +218,7 @@ export function ProgressScreen() {
           {trend.average !== null ? (
             <>
               <View className="gap-0.5">
-                <AppText
-                  textRole="display"
-                  weight="bold"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                  testID="progress-weight-average"
-                >
+                <AppText textRole="display" weight="bold" numeric testID="progress-weight-average">
                   {shownWeight(trend.average, units)}
                 </AppText>
                 <AppText textRole="footnote" tone="muted">

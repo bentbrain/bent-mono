@@ -100,16 +100,16 @@ test.beforeEach(async ({ page, context }) => {
   await page.goto("/");
   await clerk.signIn({ page, emailAddress: email });
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const setup = page.getByRole("button", { name: "Set up my plan" });
   if (await setup.isVisible()) await setup.click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByRole("link", { name: "Edit repeating week" }).click();
   await page.getByLabel("Plan start date").fill("2026-01-05");
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Week", exact: true })
@@ -136,13 +136,17 @@ test("plan preview is read-only and browser back returns to Today", async ({
   await expect(
     page.getByRole("heading", { name: "Strength A", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".plan-exercise")).toHaveCount(6);
+  await expect(page.locator("[data-slot=plan-exercise]")).toHaveCount(6);
   await expect(page.getByRole("timer")).toHaveCount(0);
   await expect(
-    page.locator(".plan-exercise").filter({ hasText: "Supported one-arm row" }),
+    page
+      .locator("[data-slot=plan-exercise]")
+      .filter({ hasText: "Supported one-arm row" }),
   ).toContainText("2 × 10–15 reps each side");
   await expect(
-    page.locator(".plan-exercise").filter({ hasText: "Forearm plank" }),
+    page
+      .locator("[data-slot=plan-exercise]")
+      .filter({ hasText: "Forearm plank" }),
   ).toContainText("2 × 20–40 seconds");
   await expect(
     page.getByRole("button", {
@@ -187,11 +191,13 @@ test("main navigation returns to today and the date picker adds browser history 
   page,
 }) => {
   await expect(page).toHaveURL(/\/\?date=2026-01-05$/);
-  await expect(page.locator(".date-label")).toContainText("Mon 5 Jan 2026");
-  await expect(page.locator(".page-head .ket-live + h1")).toHaveText(
-    "Your week",
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Mon 5 Jan 2026",
   );
-  await expect(page.locator(".now-panel [data-ket]")).toHaveCount(0);
+  await expect(
+    page.locator("[data-slot=page-title]:has([data-ket-live]) h1"),
+  ).toHaveText("Your week");
+  await expect(page.locator("[data-slot=now-panel] [data-ket]")).toHaveCount(0);
   await page.getByRole("link", { name: "Food", exact: true }).click();
   await expect(page).toHaveURL(/\/food$/);
   await expect(page.getByRole("link", { name: /^Back to today/ })).toHaveCount(
@@ -202,7 +208,9 @@ test("main navigation returns to today and the date picker adds browser history 
   ).toHaveText("Food");
   await expect(page).toHaveTitle("Food · Fitness · bent.build");
   await expect(
-    page.locator(".page-head .ket-live:has([data-ket-live=default]) + h1"),
+    page.locator(
+      "[data-slot=page-head] [data-slot=ket]:has([data-ket-live=default]) + h1",
+    ),
   ).toHaveText("Food");
   await expect(page.locator("h1")).toBeFocused();
   const today = await page.getByLabel("Choose date").inputValue();
@@ -211,7 +219,9 @@ test("main navigation returns to today and the date picker adds browser history 
   await page.getByLabel("Choose date").fill("2026-01-06");
   await expect(page).toHaveURL(/date=2026-01-06/);
   await expect(page).toHaveURL(/\/food\?date=2026-01-06/);
-  await expect(page.locator(".date-label")).toContainText("Tue 6 Jan 2026");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Tue 6 Jan 2026",
+  );
   await expect(
     page.getByRole("heading", { name: "Logged on Tue 6 Jan 2026" }),
   ).toBeVisible();
@@ -240,7 +250,7 @@ test("main navigation returns to today and the date picker adds browser history 
   await expect(
     page.getByRole("heading", { level: 1, name: "Your week" }),
   ).toBeVisible();
-  await page.locator(".app-brand").click();
+  await page.locator("[data-slot=app-brand]").click();
   await expect(page).toHaveURL(/\/$/);
 });
 test("starting a workout runs elapsed time and preserves timers and draft across navigation", async ({
@@ -282,7 +292,7 @@ test("starting a workout runs elapsed time and preserves timers and draft across
   await page.screenshot({
     path: `private/screenshots/workout-rest-running-${info.project.name}.png`,
   });
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.reload();
   await expect(rest).not.toContainText("Not running");
   await page.getByRole("button", { name: "Skip rest", exact: true }).click();
@@ -303,7 +313,7 @@ test("starting a workout runs elapsed time and preserves timers and draft across
     await page.getByText("Rest controls", { exact: true }).click();
   await page.getByRole("combobox", { name: "Rest length" }).click();
   await page.getByRole("option", { name: "1:15", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("button", { name: "Goblet squat set 2 complete", exact: true })
     .click();
@@ -312,7 +322,7 @@ test("starting a workout runs elapsed time and preserves timers and draft across
     .getByRole("button", { name: "Start new 1:15 rest", exact: true })
     .click();
   await expect(rest.locator("strong")).toHaveText(/^1:(1[0-5]|0\d)$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.reload();
   await expect(rest.locator("strong")).toHaveText(/^1:\d{2}$/);
   await expect(page.getByRole("button", { name: /Restart/ })).toHaveCount(0);
@@ -396,7 +406,7 @@ test("finishing a workout opens history and browser Back keeps it completed", as
     .getByRole("button", { name: "Finish workout", exact: true })
     .click();
   await expect(page).toHaveURL(/\/history\?date=2026-01-05/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved", {
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved", {
     timeout: 20000,
   });
   await expect(
@@ -426,11 +436,11 @@ test("finishing a workout opens history and browser Back keeps it completed", as
       .getByRole("status")
       .filter({ hasText: `Restored the original results for ${label}.` }),
   ).toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(completion).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(/\/plan\?date=2026-01-05/);
-  await expect(page.locator(".plan-summary")).toContainText(
+  await expect(page.locator("[data-slot=plan-summary]")).toContainText(
     "You recorded Strength A for Mon 5 Jan 2026.",
   );
   await page.goto(workoutUrl);
@@ -448,7 +458,9 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
   await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
   await page
@@ -458,7 +470,7 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Week", exact: true })
@@ -468,10 +480,12 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
   await page
     .getByRole("link", { name: "View workout plan", exact: true })
     .click();
-  await expect(page.locator(".plan-exercise").first()).toContainText(
+  await expect(page.locator("[data-slot=plan-exercise]").first()).toContainText(
     "1 × 8–12 reps",
   );
-  await expect(page.locator(".subtitle")).toContainText("up to 2 sets each");
+  await expect(page.locator("[data-slot=page-description]")).toContainText(
+    "up to 2 sets each",
+  );
   await page
     .getByRole("button", {
       name: "Log workout for Mon 5 Jan 2026",
@@ -490,7 +504,9 @@ test("introductory plan matches a custom one-set workout", async ({ page }) => {
       exact: true,
     }),
   ).toHaveCount(0);
-  await expect(page.locator(".set-count")).toContainText("0/11 sets");
+  await expect(page.locator("[data-slot=set-count]")).toContainText(
+    "0/11 sets",
+  );
 });
 
 test("toolbar configure, navigation and selection redact private activity URL parameters", async ({
@@ -499,7 +515,9 @@ test("toolbar configure, navigation and selection redact private activity URL pa
   const privateRoutine = "Synthetic private teaching plan";
   await page.getByRole("link", { name: "Edit repeating week" }).click();
   await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
   await page
@@ -509,7 +527,7 @@ test("toolbar configure, navigation and selection redact private activity URL pa
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Week", exact: true })
@@ -544,7 +562,7 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     ),
   );
   await expect(page.locator("html")).toHaveCSS("cursor", "crosshair");
-  await page.locator(".plan-preview").dispatchEvent("click");
+  await page.locator("[data-slot=page]").dispatchEvent("click");
   await expect(payloads).toContainText("feedback:selected");
   await page
     .getByRole("button", {
@@ -566,7 +584,7 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     ),
   );
   await expect(page.locator("html")).toHaveCSS("cursor", "crosshair");
-  await page.locator(".content > section").dispatchEvent("click");
+  await page.locator("[data-slot=content] > section").dispatchEvent("click");
   await expect(payloads).toContainText("[Private element]");
   for (const secret of ["2026-01-05", routineId, workoutId])
     await expect(payloads).not.toContainText(secret);
@@ -574,7 +592,10 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  for (const target of [".exercise-tile .tile-text small", ".content"]) {
+  for (const target of [
+    "[data-slot=exercise-tile] small",
+    "[data-slot=content]",
+  ]) {
     await panel.evaluate(() =>
       window.parent.postMessage(
         { type: "feedback:select" },
@@ -586,11 +607,14 @@ test("toolbar configure, navigation and selection redact private activity URL pa
     await expect(payloads).not.toContainText(privateRoutine);
   }
   await page
-    .locator(".exercise-tile")
+    .locator("[data-slot=exercise-tile]")
     .filter({ hasText: "Goblet squat" })
     .click();
   await expect(page).toHaveURL(/guides\?exercise=squat/);
-  for (const target of [".exercise-detail .fact-list", ".content"]) {
+  for (const target of [
+    "[data-slot=exercise-detail] [data-slot=fact-list]",
+    "[data-slot=content]",
+  ]) {
     await panel.evaluate(() =>
       window.parent.postMessage(
         { type: "feedback:select" },
@@ -631,7 +655,7 @@ async function startPastWorkout(page: Page) {
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
   const workoutId = new URL(page.url()).searchParams.get("workoutId");
   if (!workoutId) throw Error("Missing synthetic workout ID");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   return workoutId;
 }
 async function keepTypedValues(page: Page, key: string, values: object) {
@@ -647,7 +671,7 @@ async function openSecondTab(page: Page, path: string) {
   other.setDefaultTimeout(10000);
   await setupClerkTestingToken({ page: other });
   await other.goto(path);
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   return other;
 }
 async function setUnits(page: Page, units: "Kilograms" | "Pounds") {
@@ -659,9 +683,9 @@ async function setUnits(page: Page, units: "Kilograms" | "Pounds") {
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.goto("/?date=2026-01-05");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 }
 async function workoutData(page: Page, id: string) {
   const record = (await records(page)).find((item) => item.id === id);
@@ -685,7 +709,7 @@ test("the Appearance setting switches light and dark and the server keeps it", a
   const html = await (await page.request.get("/settings")).text();
   expect(html).toMatch(/<html lang="en" class="dark">/);
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(
     page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", {
       name: "Dark",
@@ -763,7 +787,9 @@ test("week days link to each day, and future plans start today", async ({
   ).toBeVisible();
   // A future plan becomes today's workout and does not move the date.
   await page.goto("/?date=2030-01-07");
-  await expect(page.locator(".date-label")).toContainText("Mon 7 Jan 2030");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Mon 7 Jan 2030",
+  );
   await week
     .getByRole("link", { name: /^Wed 9 Jan 2030: Strength [AB], Planned$/ })
     .click();
@@ -774,7 +800,7 @@ test("week days link to each day, and future plans start today", async ({
     .getByRole("button", { name: "Do this workout today", exact: true })
     .click();
   await expect(page).toHaveURL(/\/workout\?workoutId=[^&]+$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const workoutId = new URL(page.url()).searchParams.get("workoutId") ?? "";
   const settings = (await records(page)).find(
     (record) => record.data.kind === "settings",
@@ -826,7 +852,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
     if (request.method() === "POST" && request.url().includes("/_serverFn/"))
       writes.push(request.url());
   });
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   const reps = page.getByRole("spinbutton", {
     name: "Goblet squat set 1 reps",
     exact: true,
@@ -861,13 +887,15 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
     done: true,
   });
   // The pinned timer bar stays compact.
-  const bar = await page.locator(".workout-timing").boundingBox();
+  const bar = await page.locator("[data-slot=workout-timing]").boundingBox();
   expect(bar?.height ?? 999).toBeLessThan(110);
   // Skip a set: finishing needs every set done or skipped.
   await page
     .getByRole("button", { name: "Goblet squat set 2 skip", exact: true })
     .click();
-  await expect(page.locator(".set-count")).toContainText("1 skipped");
+  await expect(page.locator("[data-slot=set-count]")).toContainText(
+    "1 skipped",
+  );
   const finish = page.getByRole("button", {
     name: "Finish workout",
     exact: true,
@@ -884,7 +912,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
   await expect(rest).toContainText(/0:(29|30)/);
   await page.clock.fastForward("00:32");
   await expect(rest).toContainText("Rest done");
-  await expect(page.locator(".rest-announcement")).toHaveText(
+  await expect(page.locator("[data-slot=rest-announcement]")).toHaveText(
     "Rest done. Next: Flat dumbbell bench press, set 1.",
   );
   await expect(page.locator("html")).toHaveAttribute(
@@ -895,7 +923,7 @@ test("typed set values save when leaving the set, invalid text stays, sets can b
     path: `private/screenshots/workout-rest-done-${info.project.name}.png`,
   });
   const remaining = page
-    .locator(".set:not(.is-skipped)")
+    .locator("[data-slot=set]:not([data-state=skipped])")
     .getByRole("button", { name: / set \d+ complete$/ });
   while ((await remaining.count()) > 0) await remaining.first().click();
   await expect(finish).toBeEnabled();
@@ -937,7 +965,7 @@ test("typed values recovered on this device save automatically unless they chang
   });
   await expect(held).toHaveValue("12");
   await expect(held).toHaveAttribute("aria-invalid", "true");
-  await expect(page.locator(".sync-state")).toHaveText(
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText(
     "Unsaved input on device",
   );
   await expect
@@ -949,7 +977,7 @@ test("typed values recovered on this device save automatically unless they chang
   // Leaving the held field saves the typed value on purpose.
   await held.focus();
   await page.locator("h1").click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect(
     (await workoutData(page, workoutId)).exercises[0]?.sets[1]?.value,
   ).toBe(12);
@@ -964,7 +992,7 @@ test("history corrects, removes and restores workouts without changing the origi
   await page
     .getByRole("button", { name: "Finish workout", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved", {
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved", {
     timeout: 20000,
   });
   const original = await workoutData(page, workoutId);
@@ -988,8 +1016,8 @@ test("history corrects, removes and restores workouts without changing the origi
   await page.getByRole("link", { name: "Week", exact: true }).click();
   await expect(page).toHaveURL(/\/history/);
   await page.getByRole("button", { name: "Save correction" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const entry = page.locator(".history-entry", {
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  const entry = page.locator("[data-slot=history-entry]", {
     hasText: label.split(" on ")[0],
   });
   await expect(
@@ -1008,7 +1036,7 @@ test("history corrects, removes and restores workouts without changing the origi
     .getByRole("button", { name: `Restore original results for ${label}` })
     .click();
   await answer(page, "Restore");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(entry.first()).not.toContainText("Corrected");
   // Remove, then restore from Removed workouts.
   await page.getByRole("button", { name: `Remove ${label}` }).click();
@@ -1021,7 +1049,7 @@ test("history corrects, removes and restores workouts without changing the origi
   await expect(
     page.getByRole("heading", { name: "Removed workouts" }),
   ).toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.goto("/?date=2026-01-05");
   await expect(
     page.getByRole("link", {
@@ -1031,7 +1059,7 @@ test("history corrects, removes and restores workouts without changing the origi
   await page.goto("/history");
   await page.getByRole("button", { name: `Restore ${label}` }).click();
   await answer(page, "Restore");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   all = await records(page);
   expect(all.find((record) => record.id === workoutId)?.data).toEqual(original);
   expect(all.some((record) => record.data.kind === "workoutCorrection")).toBe(
@@ -1041,7 +1069,9 @@ test("history corrects, removes and restores workouts without changing the origi
   await page
     .getByRole("link", { name: "Mon 5 Jan 2026: Strength A, Done" })
     .click();
-  await page.getByRole("link", { name: "View results", exact: true }).click();
+  await page
+    .getByRole("link", { name: "View results for Strength A", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/history\?date=2026-01-05/);
   // Runs can be edited and removed.
   await page.goto("/run?date=2026-01-06");
@@ -1057,7 +1087,7 @@ test("history corrects, removes and restores workouts without changing the origi
   await page.getByRole("button", { name: `Remove ${run}` }).click();
   await answer(page, "Remove");
   await expect(page.getByText("30 min · 4 km")).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect((await records(page)).some((r) => r.data.kind === "run")).toBe(false);
 });
 
@@ -1073,16 +1103,16 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await goal.fill("Synthetic stronger goal");
   const save = page.getByRole("button", { name: "Save settings", exact: true });
   await save.click();
-  await expect(page.locator(".save-settings [role=status]")).toHaveText(
-    "Settings saved.",
-  );
+  await expect(
+    page.locator("[data-slot=save-settings] [role=status]"),
+  ).toHaveText("Settings saved.");
   await expect(save).toBeFocused();
   await page.getByLabel(/Dumbbell sizes/).fill("5, abc");
   await save.click();
   await expect(page.locator("#dumbbell-error")).toContainText(
     "Enter dumbbell sizes as positive numbers separated by commas",
   );
-  await expect(page.locator(".settings-error")).toBeFocused();
+  await expect(page.locator("[data-slot=settings-error]")).toBeFocused();
   await page.getByRole("button", { name: "Go to this setting" }).click();
   await expect(page.getByLabel(/Dumbbell sizes/)).toBeFocused();
   await page.getByLabel(/Dumbbell sizes/).fill("5, 7.5");
@@ -1092,17 +1122,19 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await expect(page).toHaveURL(/\/settings/);
   await expect(page.getByLabel(/Dumbbell sizes/)).toHaveValue("5, 7.5");
   await save.click();
-  await expect(page.locator(".save-settings [role=status]")).toHaveText(
-    "Settings saved.",
-  );
+  await expect(
+    page.locator("[data-slot=save-settings] [role=status]"),
+  ).toHaveText("Settings saved.");
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
   await expect(page).toHaveTitle("Repeating week · Fitness · bent.build");
   await expect(page.getByText(/Strength days take turns/)).toBeVisible();
   await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
-  const routine = page.locator(".routine-editor").first();
+  const routine = page.locator("[data-slot=routine-editor]").first();
   await routine.getByRole("button", { name: /^Add an exercise/ }).click();
   await expect(
     page.getByRole("menuitem", {
@@ -1133,7 +1165,7 @@ test("settings confirm saves, explain errors, warn before losing edits and expor
   await page
     .getByRole("button", { name: "Export account data and photos" })
     .click();
-  await expect(page.locator(".settings-error")).toContainText(
+  await expect(page.locator("[data-slot=settings-error]")).toContainText(
     "Export did not finish. No file was saved.",
   );
   expect(downloaded).toBe(false);
@@ -1165,7 +1197,7 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await expect(
     page.getByText("Added Synthetic oats for Mon 5 Jan 2026."),
   ).toBeVisible();
-  await expect(page.locator(".list-row")).toContainText(
+  await expect(page.locator("[data-slot=list-row]")).toContainText(
     "351 kcal · 12g protein",
   );
   // Hovering a day of the seven-day chart shows its totals, and each day's
@@ -1177,14 +1209,14 @@ test("food entries can be edited and removed, and the body chart labels recorded
   );
   // The totals show below the days, for the day shown until another is
   // hovered or focused, so they never cover a day.
-  const dayCard = page.locator(".food-side .chart-card");
+  const dayCard = page.locator("[data-slot=food-side] [data-slot=chart-card]");
   await expect(dayCard).toContainText("Mon 5 Jan 2026");
   await expect(dayCard).toContainText("351 kcal");
   await expect(dayCard).toContainText("12 g");
-  const firstDay = page.locator(".day-strip li").first();
+  const firstDay = page.locator("[data-slot=day-strip] li").first();
   await firstDay.hover();
   await expect(dayCard).toContainText("Tue 30 Dec 2025");
-  const strip = await page.locator(".day-strip").boundingBox();
+  const strip = await page.locator("[data-slot=day-strip]").boundingBox();
   const card = await dayCard.boundingBox();
   expect(card && strip && card.y >= strip.y + strip.height).toBe(true);
   // The totals stay while the pointer moves onto them; Escape returns to the
@@ -1217,23 +1249,23 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await page.getByLabel("Calories · kcal").fill("300");
   await page.getByRole("button", { name: "Save food changes" }).click();
   await expect(
-    page.locator(".list-row", { hasText: /synthetic oats/ }),
+    page.locator("[data-slot=list-row]", { hasText: /synthetic oats/ }),
   ).toContainText("300 kcal");
   await page
     .getByRole("button", { name: "Remove synthetic oats", exact: true })
     .click();
   await answer(page, "Cancel");
   await expect(
-    page.locator(".list-row", { hasText: /synthetic oats/ }),
+    page.locator("[data-slot=list-row]", { hasText: /synthetic oats/ }),
   ).toHaveCount(1);
   await page
     .getByRole("button", { name: "Remove synthetic oats", exact: true })
     .click();
   await answer(page, "Remove");
   await expect(
-    page.locator(".list-row", { hasText: /synthetic oats/ }),
+    page.locator("[data-slot=list-row]", { hasText: /synthetic oats/ }),
   ).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await openBodyweight(page);
   for (const [date, kg] of [
     ["2026-01-05", "70.25"],
@@ -1242,17 +1274,19 @@ test("food entries can be edited and removed, and the body chart labels recorded
     await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
     await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
     await page.getByRole("button", { name: "Save weigh-in" }).click();
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   }
-  await expect(page.locator(".big-number")).toHaveText("70.7 kg");
-  const chart = page.locator(".weight-chart");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("70.7 kg");
+  const chart = page.locator("[data-slot=weight-chart]");
   await expect(chart).toContainText("High 71.2 kg");
   await expect(chart).toContainText("Low 70.3 kg");
   await expect(chart).toContainText("Mon 5 Jan");
   await expect(chart).toContainText("Tue 6 Jan");
   // Hovering shows the nearest weigh-in, and Escape hides it with focus
   // elsewhere.
-  const weightCard = page.locator(".chart-frame .chart-card");
+  const weightCard = page.locator(
+    "[data-slot=chart-frame] [data-slot=chart-card]",
+  );
   await chart.hover({ position: { x: 2, y: 100 } });
   await expect(weightCard).toContainText("Mon 5 Jan 2026");
   await expect(weightCard).toContainText("70.3 kg");
@@ -1280,7 +1314,7 @@ test("food entries can be edited and removed, and the body chart labels recorded
   await expect(weightCard).toHaveCount(0);
   await page.getByText("All weigh-ins", { exact: true }).click();
   await expect(
-    page.locator(".list-row").getByText("70.25 kg", { exact: true }),
+    page.locator("[data-slot=list-row]").getByText("70.25 kg", { exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Remove weigh-in Tue 6 Jan 2026" })
@@ -1305,7 +1339,7 @@ test("recovered weights keep the units they were typed in when units change else
   await first.fill("0");
   await second.fill("0");
   await page.locator("h1").click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const zero = await workoutData(page, workoutId);
   expect(zero.exercises[0]?.sets[0]?.loadKg).toBe(0);
   expect(zero.exercises[0]?.sets[1]?.loadKg).toBe(0);
@@ -1323,7 +1357,7 @@ test("recovered weights keep the units they were typed in when units change else
     )
     .toBe(10);
   await expect(first).toHaveValue("22.05");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // 22 lb was typed before the tab closed. The units then change to kg.
   await page.getByRole("link", { name: "Back to week", exact: true }).click();
   await keepTypedValues(page, key, {
@@ -1339,7 +1373,7 @@ test("recovered weights keep the units they were typed in when units change else
     .toBeCloseTo(9.979, 3);
   await expect(second).toHaveValue("9.98");
   await expect(first).toHaveValue("10");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // Values kept without units save other fields and hold the weight.
   await page.getByRole("link", { name: "Back to week", exact: true }).click();
   const before = await workoutData(page, workoutId);
@@ -1377,7 +1411,7 @@ test("recovered weights keep the units they were typed in when units change else
   // Leaving the set confirms the weight in the units shown beside it.
   await second.focus();
   await page.locator("h1").click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect(
     (await workoutData(page, workoutId)).exercises[0]?.sets[1]?.loadKg,
   ).toBe(12);
@@ -1387,7 +1421,7 @@ test("sections open offline on their first visit and typed workout values save a
   page,
 }) => {
   const workoutId = await startPastWorkout(page);
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   // A value kept only in this page shows the app was not reloaded.
   await page.evaluate(() => Reflect.set(window, "fitnessVisit", "open"));
   const weight = page.getByRole("spinbutton", {
@@ -1437,7 +1471,7 @@ test("sections open offline on their first visit and typed workout values save a
 test("food edits keep typed changes when another tab changes or removes the entry", async ({
   page,
 }) => {
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   await page.goto("/food?date=2026-01-05");
   await page.getByLabel("Meal or snack").fill("Synthetic breakfast");
   await page.getByLabel("Calories · kcal").fill("550");
@@ -1462,8 +1496,8 @@ test("food edits keep typed changes when another tab changes or removes the entr
     .click();
   await other.getByLabel("Calories · kcal").fill("777");
   await other.getByRole("button", { name: "Save food changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  const conflict = page.locator(".edit-conflict");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText(
     "Synthetic breakfast · 777 kcal · 30g protein",
@@ -1493,7 +1527,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
     .click();
   await other.getByLabel("Protein · g", { exact: true }).fill("31");
   await other.getByRole("button", { name: "Save food changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(conflict).toContainText("777 kcal · 31g protein");
   await page.getByRole("button", { name: "Save my changes instead" }).click();
   await expect(
@@ -1517,7 +1551,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
     .getByRole("button", { name: "Remove Local breakfast edit", exact: true })
     .click();
   await answer(other, "Remove");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(conflict).toContainText("was removed on another device");
   await expect(page.getByLabel("Calories · kcal")).toHaveValue("600");
   await expect(
@@ -1546,7 +1580,7 @@ test("food edits keep typed changes when another tab changes or removes the entr
 test("loading the cloud version preserves an open food edit and an unreadable draft", async ({
   page,
 }) => {
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   await page.goto("/food?date=2026-01-05");
   await page.getByLabel("Meal or snack").fill("Synthetic lunch");
   await page.getByLabel("Calories · kcal").fill("500");
@@ -1566,7 +1600,7 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
   await edit.click();
   await page.getByLabel("Calories · kcal").fill("510");
   await page.getByRole("button", { name: "Save food changes" }).click();
-  await expect(page.locator(".list-row")).toContainText("510 kcal");
+  await expect(page.locator("[data-slot=list-row]")).toContainText("510 kcal");
   await page.getByLabel("Meal or snack").fill("Pending snack");
   await page.getByLabel("Calories · kcal").fill("200");
   await page.getByLabel("Protein · g", { exact: true }).fill("10");
@@ -1674,7 +1708,7 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
   expect(
     (await records(page)).filter((r) => r.data.kind === "meal"),
   ).toHaveLength(1);
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("Synthetic lunch · 999 kcal");
   await expect(page.getByLabel("Meal or snack")).toHaveValue("Offline lunch");
   await expect(
@@ -1709,7 +1743,7 @@ test("loading the cloud version preserves an open food edit and an unreadable dr
 test("run edits keep typed changes when another tab changes or removes the run", async ({
   page,
 }) => {
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   await page.goto("/run?date=2026-01-06");
   await page.getByLabel("Duration · minutes").fill("25");
   await page.getByLabel("Distance · km").fill("4");
@@ -1727,8 +1761,8 @@ test("run edits keep typed changes when another tab changes or removes the run",
   );
   await other.getByLabel("Duration · minutes").fill("40");
   await other.getByRole("button", { name: "Save run changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  const conflict = page.locator(".edit-conflict");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText("Tue 6 Jan 2026 · 40 min · 4 km");
   await expect(page.getByLabel("Notes")).toHaveValue("Local note");
@@ -1739,7 +1773,7 @@ test("run edits keep typed changes when another tab changes or removes the run",
   // The other tab removes the run.
   await other.getByRole("button", { name: `Remove ${label}` }).click();
   await answer(other, "Remove");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(conflict).toContainText("was removed on another device");
   await expect(page.getByLabel("Notes")).toHaveValue("Local note");
   expect((await records(page)).some((r) => r.data.kind === "run")).toBe(false);
@@ -1760,7 +1794,7 @@ test("correction saves explain unhandled sets and keep typed changes when the cl
 }) => {
   const failures: string[] = [];
   page.on("pageerror", (error) => failures.push(error.message));
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   const workoutId = await startPastWorkout(page);
   const sets = page.getByRole("button", { name: / set \d+ complete$/ });
   while ((await sets.count()) > 0) await sets.first().click();
@@ -1837,7 +1871,7 @@ test("correction saves explain unhandled sets and keep typed changes when the cl
   await expect(
     page.getByRole("heading", { name: "Review the conflict" }),
   ).toHaveCount(0);
-  const conflict = page.locator(".edit-conflict");
+  const conflict = page.locator("[data-slot=edit-conflict]");
   await expect(conflict).toContainText("changed on another device");
   await expect(conflict).toContainText("Mon 5 Jan 2026 · Cloud reason");
   await expect(weight(1)).toHaveValue("4.5");
@@ -1960,13 +1994,13 @@ test("a partial migration failure cannot restore input after Skip", async ({
         exact: true,
       })
       .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect(await storedTypedValues(page, key)).toEqual({});
   await page.screenshot({
     path: `../../private/fitness-redesign/sol04-after-${info.project.name}.png`,
   });
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   for (const set of [1, 2]) {
     await expect(
       page.getByRole("spinbutton", {
@@ -2060,7 +2094,7 @@ test("two tabs on one workout keep each other's typed values through reloads", a
   await reps(page, 1).fill("");
   await page.locator("h1").click();
   await expect(reps(page, 1)).toHaveAttribute("aria-invalid", "true");
-  await expect(page.locator(".sync-state")).toHaveText(
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText(
     "Unsaved input on device",
   );
   // Tab B types in set 2. Both typed values stay on the device.
@@ -2071,7 +2105,7 @@ test("two tabs on one workout keep each other's typed values through reloads", a
   });
   // Tab B saves its set. Tab A's value stays.
   await other.locator("h1").click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect(await stored()).toEqual({
     "0:0:value": expect.objectContaining({ text: "" }),
   });
@@ -2096,7 +2130,7 @@ test("two tabs on one workout keep each other's typed values through reloads", a
   // Saving the held field is a deliberate choice.
   await reps(page, 1).fill("9");
   await page.locator("h1").click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   saved = await workoutData(page, workoutId);
   expect(saved.exercises[0]?.sets[0]?.value).toBe(9);
   expect(saved.exercises[0]?.sets[1]?.value).toBe(11);
@@ -2108,14 +2142,18 @@ test("the week board selects days in place, keeps date context and starts today'
 }) => {
   const before = await records(page);
   const week = page.getByRole("navigation", { name: "Training week" });
-  await expect(page.locator(".week-totals")).toContainText("0 of 3 planned");
+  await expect(page.locator("[data-slot=week-totals]")).toContainText(
+    "0 of 3 planned",
+  );
   // A rest day explains what comes next without starting anything.
   await week
     .getByRole("link", { name: "Thu 8 Jan 2026: Rest, Rest day" })
     .click();
   await expect(page).toHaveURL(/\/\?date=2026-01-08$/);
-  await expect(page.locator(".date-label")).toContainText("Thu 8 Jan 2026");
-  const panel = page.locator(".now-panel");
+  await expect(page.locator("[data-slot=date-label]")).toContainText(
+    "Thu 8 Jan 2026",
+  );
+  const panel = page.locator("[data-slot=now-panel]");
   await expect(panel.getByRole("heading", { name: "Rest" })).toBeVisible();
   await expect(panel).toContainText("Next: Fri 9 Jan 2026 · Strength A");
   // A planned strength day lists its exercises with guides.
@@ -2132,7 +2170,7 @@ test("the week board selects days in place, keeps date context and starts today'
   await expect(sheet).toContainText("Strength A · 3 × 8–12 reps · 2:00 rest");
   // The sheet renders outside the screen. A catalogue guide's details,
   // which include your last results, keep their own privacy marks.
-  await expect(sheet.locator(".exercise-detail")).toHaveAttribute(
+  await expect(sheet.locator("[data-slot=exercise-detail]")).toHaveAttribute(
     "data-feedback-redact",
   );
   await page.keyboard.press("Escape");
@@ -2162,7 +2200,7 @@ test("the week board selects days in place, keeps date context and starts today'
   }
   await start.click();
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const workoutId = new URL(page.url()).searchParams.get("workoutId") ?? "";
   expect((await workoutData(page, workoutId)).date).toBe(today);
 });
@@ -2189,16 +2227,18 @@ test("plan actions stay in reach and exercise guides keep session values", async
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Exercises", exact: true })
     .click();
-  await expect(page.locator(".exercise-tile")).toHaveCount(catalogue.length);
+  await expect(page.locator("[data-slot=exercise-tile]")).toHaveCount(
+    catalogue.length,
+  );
   await page.getByRole("link", { name: /^Supported one-arm row/ }).click();
   await expect(page).toHaveURL(/\/guides\?exercise=row$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "Supported one-arm row" }),
   ).toBeVisible();
-  await expect(page.locator(".fact-list")).toContainText(
+  await expect(page.locator("[data-slot=fact-list]")).toContainText(
     "Log the reps for your left and right side separately.",
   );
-  await expect(page.locator(".fact-list")).toContainText(
+  await expect(page.locator("[data-slot=fact-list]")).toContainText(
     "Strength A · 3 × 10–15 reps each side · 2:00 rest",
   );
   await expect(
@@ -2222,15 +2262,14 @@ test("plan actions stay in reach and exercise guides keep session values", async
   const before = await help.boundingBox();
   // Leaving the field saves it without moving the controls.
   await page.locator("h1").click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect((await help.boundingBox())?.y).toBe(before?.y);
   await weight.fill("7.5");
   await help.click();
   const sheet = page.getByRole("dialog", { name: "Goblet squat" });
-  await expect(sheet.locator(".exercise-illustration img")).toHaveAttribute(
-    "src",
-    guideImagePath("squat") ?? "",
-  );
+  await expect(
+    sheet.locator("[data-slot=exercise-illustration] img"),
+  ).toHaveAttribute("src", guideImagePath("squat") ?? "");
   await sheet.getByRole("button", { name: "Close guide" }).click();
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`workoutId=${workoutId}`));
@@ -2238,7 +2277,7 @@ test("plan actions stay in reach and exercise guides keep session values", async
   await expect(
     page.getByRole("timer", { name: "Workout elapsed time" }),
   ).toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   expect(
     (await workoutData(page, workoutId)).exercises[0]?.sets[0]?.loadKg,
   ).toBe(7.5);
@@ -2253,11 +2292,15 @@ test("food steps between days, adds saved meals in one tap and compares the week
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByLabel("Save as a regular meal").check();
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".food-totals")).toContainText("350");
-  await expect(page.locator(".food-totals")).toContainText("kcal left");
+  await expect(page.locator("[data-slot=food-totals]")).toContainText("350");
+  await expect(page.locator("[data-slot=food-totals]")).toContainText(
+    "kcal left",
+  );
   await page.getByRole("link", { name: "Next day, Tue 6 Jan 2026" }).click();
   await expect(page).toHaveURL(/\/food\?date=2026-01-06$/);
-  await expect(page.locator(".food-screen > .entries")).toHaveCount(0);
+  await expect(
+    page.locator("[data-slot=page] > [data-slot=entries]"),
+  ).toHaveCount(0);
   await page
     .getByRole("button", {
       name: "Add saved meal 1: Synthetic oats to Tue 6 Jan 2026",
@@ -2266,10 +2309,10 @@ test("food steps between days, adds saved meals in one tap and compares the week
   await expect(
     page.getByText("Added Synthetic oats for Tue 6 Jan 2026."),
   ).toBeVisible();
-  await expect(page.locator(".food-screen > .entries .list-row")).toHaveCount(
-    1,
-  );
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(
+    page.locator("[data-slot=page] > [data-slot=entries] [data-slot=list-row]"),
+  ).toHaveCount(1);
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const strip = page.getByRole("list", {
     name: "Calories for the last 7 days",
   });
@@ -2313,14 +2356,18 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   await page
     .getByRole("button", { name: "Finish workout", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved", {
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved", {
     timeout: 20000,
   });
   await page.goto("/progress");
-  const squat = page.locator(".strength-card", { hasText: "Goblet squat" });
+  const squat = page.locator("[data-slot=strength-card]", {
+    hasText: "Goblet squat",
+  });
   await expect(squat).toContainText("One session so far: 0 kg × 8");
-  await expect(page.locator(".strength-card")).toHaveCount(6);
-  await expect(page.locator(".session-list")).toContainText("Strength A");
+  await expect(page.locator("[data-slot=strength-card]")).toHaveCount(6);
+  await expect(page.locator("[data-slot=session-list]")).toContainText(
+    "Strength A",
+  );
   // A later session with a heavier squat, as saved by another device.
   const first = await workoutData(page, workoutId);
   const later = structuredClone(first);
@@ -2340,7 +2387,7 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   );
   // Each session's popover shows its best set and the change from the last.
   const squatChart = squat.getByRole("img");
-  const squatCard = squat.locator(".chart-card");
+  const squatCard = squat.locator("[data-slot=chart-card]");
   await squatChart.hover({ position: { x: 1, y: 1 } });
   await expect(squatCard).toContainText("Mon 5 Jan 2026");
   await expect(squatCard).toContainText("0 kg × 8");
@@ -2360,20 +2407,24 @@ test("progress starts empty, then compares sessions, strength and bodyweight fro
   await expect(squatCard).toHaveCount(0);
   // Timed and sided exercises stay separate and show the weaker side.
   await expect(
-    page.locator(".strength-card", { hasText: "Supported one-arm row" }),
+    page.locator("[data-slot=strength-card]", {
+      hasText: "Supported one-arm row",
+    }),
   ).toContainText("each side");
   // Bodyweight compares averages only with enough weigh-ins.
   await openBodyweight(page);
   await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
   await page.getByLabel("Weight · kg", { exact: true }).fill("70");
   await page.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("navigation", { name: "Page sections" })
     .getByRole("link", { name: "Overview", exact: true })
     .click();
-  await expect(page.locator(".weight-summary")).toContainText("70.0 kg");
-  await expect(page.locator(".weight-summary")).toContainText(
+  await expect(page.locator("[data-slot=weight-summary]")).toContainText(
+    "70.0 kg",
+  );
+  await expect(page.locator("[data-slot=weight-summary]")).toContainText(
     "Record more than 7 weigh-ins to compare averages.",
   );
   await page
@@ -2471,7 +2522,7 @@ test("reorganise days manually preserves the next week and recovers after reload
     // Save waits until the drag ends, even from the keyboard.
     await expect(save).toBeDisabled();
     await panel
-      .locator("form.reorganise-actions")
+      .locator("form[data-slot=reorganise-actions]")
       .evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect(panel).toBeVisible();
     await page.mouse.up();
@@ -2507,7 +2558,7 @@ test("reorganise days manually preserves the next week and recovers after reload
       name: new RegExp(`^Move ${routine.name}, Thu`),
     }),
   ).toBeFocused();
-  await expect(panel.locator(".move-preview")).toHaveText(
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
     /^4 days change: Mon \d+, Tue \d+, Wed \d+, Thu \d+\.$/,
   );
   await page.screenshot({
@@ -2516,9 +2567,9 @@ test("reorganise days manually preserves the next week and recovers after reload
   });
   await panel.getByRole("button", { name: "Save week", exact: true }).click();
   await expect(panel).not.toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const exported = exportSchema.parse(
     await (await page.request.get("/api/export")).json(),
   );
@@ -2554,7 +2605,7 @@ test("reorganise days manually preserves the next week and recovers after reload
     .getByRole("button", { name: "Reset week to repeating plan" })
     .click();
   await answer(page, "Reset week");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const reset = exportSchema
     .parse(await (await page.request.get("/api/export")).json())
     .records.find((r) => r.data.kind === "settings");
@@ -2578,7 +2629,9 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     .first()
     .focus();
   await page.keyboard.press("ArrowDown");
-  await expect(panel.locator(".move-preview")).toHaveText(/^2 days change/);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
+    /^2 days change/,
+  );
   // Browser Back shows another week, so the unsaved arrangement closes with it.
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`date=${monday}`));
@@ -2592,7 +2645,7 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     .click();
   const rows = panel.getByRole("listitem");
   const name = (
-    await rows.nth(0).locator(".week-order-session").innerText()
+    await rows.nth(0).locator("[data-slot=week-order-session]").innerText()
   ).trim();
   const handle = await rows.nth(0).getByRole("button").boundingBox();
   const sheet = await panel.boundingBox();
@@ -2618,7 +2671,7 @@ test("reorganise closes when the week changes and scrolls while dragging by touc
     type: "touchEnd",
     touchPoints: [],
   });
-  const preview = panel.locator(".move-preview");
+  const preview = panel.locator("[data-slot=move-preview]");
   await expect(preview).toHaveText(/^\d+ days? changes?:/);
   const kept = await rows.allInnerTexts();
   // A cancelled touch puts the week back as it was before that drag.
@@ -2689,7 +2742,9 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   const editor = await context.newPage();
   await editor.goto("/schedule");
   await editor
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
   await editor
@@ -2699,14 +2754,14 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await editor
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(editor.locator(".sync-state")).toHaveText("Saved");
+  await expect(editor.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // The goal under the Week heading can be just as long.
   await editor.goto("/settings");
   await editor.locator("#goal").fill(long);
   await editor
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(editor.locator(".sync-state")).toHaveText("Saved");
+  await expect(editor.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await editor.close();
   // The name wraps, so no page grows wider than the screen: Exercises, and
   // each day of the week, including strength days and the rest days before them.
@@ -2720,7 +2775,7 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
     "/",
   ]) {
     await page.goto(path);
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
@@ -2780,7 +2835,7 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.move(at.x, at.y + 8, { steps: 2 });
-  await expect(saturday).toHaveClass(/is-lifted/);
+  await expect(saturday).toHaveAttribute("data-lifted", "true");
   await page.mouse.move(at.x + 1, at.y + 9);
   expect(await saturday.boundingBox()).toEqual(before);
   await page.mouse.up();
@@ -2828,7 +2883,7 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
     await expect(rows.nth(6)).toContainText(long);
   }
   await page.mouse.up();
-  const preview = await panel.locator(".move-preview").innerText();
+  const preview = await panel.locator("[data-slot=move-preview]").innerText();
   expect(preview).toMatch(/^\d+ days? changes?:/);
   // Escape first puts a selected session back, from anywhere in the sheet.
   await rows.first().getByRole("button").press("Enter");
@@ -2841,16 +2896,18 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await expect(
     panel.getByRole("button", { name: /^Cancel moving / }),
   ).toHaveCount(0);
-  await expect(panel.locator(".move-preview")).toHaveText(preview);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(preview);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   // Only a visible row chooses a day: not the sticky header covering one.
   await page
     .getByRole("button", { name: "Reorganise week", exact: true })
     .click();
-  const head = panel.locator(".sheet-head");
+  const head = panel.locator("[data-slot=sheet-header]");
   await panel.evaluate((sheet) => {
-    const top = sheet.querySelector(".sheet-head")?.getBoundingClientRect();
+    const top = sheet
+      .querySelector("[data-slot=sheet-header]")
+      ?.getBoundingClientRect();
     const row = sheet.querySelectorAll("li")[1]?.getBoundingClientRect();
     if (top && row) sheet.scrollTop += row.top - top.bottom;
   });
@@ -2867,8 +2924,11 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   const clear = async () => {
     const top = await head.boundingBox();
     const sheet = await panel.boundingBox();
+    // A move handle in a day's row, not another button in the sheet.
     const focused = await panel
-      .locator(".week-order-handle:focus")
+      .getByRole("listitem")
+      .getByRole("button", { name: /^Move / })
+      .and(panel.locator(":focus"))
       .boundingBox();
     if (!top || !sheet || !focused) throw Error("Missing focused handle");
     expect(focused.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
@@ -2911,7 +2971,9 @@ test("reorganise keeps long sessions steady, ignores a release outside the list 
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.move(at.x, thursday.y, { steps: 8 });
-  await expect(panel.locator(".move-preview")).toHaveText(/days? changes?:/);
+  await expect(panel.locator("[data-slot=move-preview]")).toHaveText(
+    /days? changes?:/,
+  );
   await page.mouse.move(wide.x - 20, thursday.y, { steps: 6 });
   await page.mouse.up();
   await expect(panel.getByText("No changes yet.")).toBeVisible();
@@ -2924,13 +2986,13 @@ test("the date bar keeps its height when the date changes", async ({
     await page.setViewportSize({ width, height: 800 });
     for (const path of ["/", "/food", "/body"]) {
       await page.goto(path);
-      await expect(page.locator(".sync-state")).toHaveText("Saved");
-      const today = await page.locator(".date-bar").boundingBox();
+      await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+      const today = await page.locator("[data-slot=date-bar]").boundingBox();
       await page.goto(`${path}?date=2026-01-06`);
       await expect(
         page.getByRole("link", { name: /^Back to today/ }),
       ).toBeVisible();
-      const other = await page.locator(".date-bar").boundingBox();
+      const other = await page.locator("[data-slot=date-bar]").boundingBox();
       expect(other?.height, `${path} at ${width} px`).toBe(today?.height);
     }
   }
@@ -2959,7 +3021,7 @@ test("reorganise rejects a stale plan when another tab saves settings", async ({
   await other
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await panel.getByRole("button", { name: "Save week", exact: true }).click();
   // The sheet refuses the save once this tab has the other tab's change;
   // before then, the cloud refuses it as a conflicting edit.
@@ -3033,7 +3095,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   };
   await writeCustomExercises(page, [highRow, sideRaise]);
   await page.goto("/guides");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const tile = page.getByRole("link", { name: /^Cable high row/ });
   await expect(tile).toContainText("Written by your assistant");
   await tile.click();
@@ -3062,7 +3124,7 @@ test("exercises an assistant wrote show their guide and switch to an illustrated
   ).toBeVisible();
   await page.getByRole("button", { name: "Use the illustrated guide" }).click();
   await expect(page).toHaveURL(/exercise=raise$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
   expect(saved.customExercises?.map((e) => e.id)).toEqual([highRow.id]);
@@ -3102,7 +3164,7 @@ test("an illustration takes one problem report per sheet, from its page or a gui
   if (!squat) throw Error("Missing squat guide");
   try {
     await page.goto("/guides?exercise=squat");
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
     await page.screenshot({
       path: `private/screenshots/report-guide-${info.project.name}.png`,
       fullPage: true,
@@ -3243,7 +3305,7 @@ test("a current page sends the changes an older page queued", async ({
   page,
   context,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const owner = await ownerId(page);
   // Pages from releases before records contract 5 queue under v1.
   const legacy = `fitness:pending:v1:${owner}:`;
@@ -3275,7 +3337,7 @@ test("a current page sends the changes an older page queued", async ({
   const before = weighIn("2026-01-05", Date.now());
   await queue(page, before);
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(() => saved(before.request.id)).toBe(true);
   await expect.poll(pendingKeys).toEqual([]);
 
@@ -3292,7 +3354,7 @@ test("a current page sends the changes an older page queued", async ({
 test("a replayed save keeps the newer version this page loaded", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const owner = await ownerId(page);
   const prefix = `fitness:pending:v2:${owner}:`;
   const id = crypto.randomUUID();
@@ -3326,7 +3388,7 @@ test("a replayed save keeps the newer version this page loaded", async ({
   await queue(change(1, 82.4, Date.now() + 1));
   await page.reload();
   await expect.poll(revision).toBe(2);
-  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("82.4 kg");
 
   // The first change again, as a page does when Fitness saved it but the
   // reply was lost. Fitness answers with its original receipt, and the
@@ -3334,15 +3396,15 @@ test("a replayed save keeps the newer version this page loaded", async ({
   await queue(first);
   await page.reload();
   await expect.poll(pendingKeys).toEqual([]);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".big-number")).toHaveText("82.4 kg");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("82.4 kg");
   expect(await revision()).toBe(2);
 });
 
 test("a replayed save of a weigh-in removed elsewhere stays removed when the next load fails", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const owner = await ownerId(page);
   const prefix = `fitness:pending:v2:${owner}:`;
   const id = crypto.randomUUID();
@@ -3377,7 +3439,7 @@ test("a replayed save of a weigh-in removed elsewhere stays removed when the nex
   await page.reload();
   await expect.poll(saved).toBe(false);
   await expect.poll(pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
 
   // The page sends the first change again, as when Fitness saved it but
   // the reply was lost, then can't load the account afterwards.
@@ -3402,7 +3464,7 @@ test("a replayed save of a weigh-in removed elsewhere stays removed when the nex
   await page.reload();
   await expect.poll(pendingKeys).toEqual([]);
   await expect.poll(() => refused).toBeGreaterThan(0);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
   await page.unroute("**/_serverFn/**");
   expect(await saved()).toBe(false);
 });
@@ -3520,7 +3582,7 @@ const markers = ["replayed", "first"] as const;
 test("a first reply repeated without markers, as earlier releases send it, can't bring back a weigh-in removed elsewhere", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const first = q.change(0, 81.5);
@@ -3532,7 +3594,7 @@ test("a first reply repeated without markers, as earlier releases send it, can't
   await page.reload();
   await expect.poll(q.saved).toBe(false);
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
 
   // The page sends the first change again, as when Fitness saved it but
   // the reply was lost, then can't load the account afterwards.
@@ -3548,19 +3610,19 @@ test("a first reply repeated without markers, as earlier releases send it, can't
     });
   await expect.poll(() => counts.refused).toBeGreaterThan(0);
   expect(counts.stripped).toBe(1);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
   // Once a load succeeds, it settles the change as Fitness has it.
   await page.unroute("**/_serverFn/**");
   await page.reload();
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
   expect(await q.saved()).toBe(false);
 });
 
 test("a change an older page queued can't bring back a weigh-in removed elsewhere", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const first = q.change(0, 81.5);
@@ -3583,18 +3645,18 @@ test("a change an older page queued can't bring back a weigh-in removed elsewher
       acknowledgedAt: expect.any(Number),
     });
   await expect.poll(() => counts.refused).toBeGreaterThan(0);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
   await page.unroute("**/_serverFn/**");
   await page.reload();
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("— kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("— kg");
   expect(await q.saved()).toBe(false);
 });
 
 test("an unsent change an older page queued shows once Fitness marks its first save, even when the next load fails", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // Drop the loads after the save, and keep the reply as Fitness sends it.
@@ -3603,7 +3665,7 @@ test("an unsent change an older page queued shows once Fitness marks its first s
   await page.reload();
   await expect.poll(q.pendingKeys).toEqual([]);
   await expect.poll(() => counts.refused).toBeGreaterThan(0);
-  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("81.5 kg");
   await page.unroute("**/_serverFn/**");
   expect(await q.saved()).toBe(true);
 });
@@ -3611,7 +3673,7 @@ test("an unsent change an older page queued shows once Fitness marks its first s
 test("an unsent change an older page queued is kept until a load shows it when Fitness doesn't mark its first save", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const counts = await olderReplies(page, markers);
@@ -3630,14 +3692,14 @@ test("an unsent change an older page queued is kept until a load shows it when F
   await page.unroute("**/_serverFn/**");
   await page.reload();
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("81.5 kg");
 });
 
 test("a change waiting for a load settles by itself once the page is back online", async ({
   page,
   context,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // Fitness answers without markers, then the load after the save fails.
@@ -3656,15 +3718,15 @@ test("a change waiting for a load settles by itself once the page is back online
   await context.setOffline(true);
   await context.setOffline(false);
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("81.5 kg");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 });
 
 test("a page whose first load failed loads again by itself once back online, and settles a waiting change", async ({
   page,
   context,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // A change Fitness saved and answered without markers waits for a load.
@@ -3693,14 +3755,14 @@ test("a page whose first load failed loads again by itself once back online, and
   await context.setOffline(true);
   await context.setOffline(false);
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("81.5 kg");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 });
 
 test("a save that fails after the page came back online is sent again by itself", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // Saves that start before the test releases them hang, then fail.
@@ -3732,7 +3794,7 @@ test("a save that fails after the page came back online is sent again by itself"
   await expect.poll(() => failed).toBe(1);
   await page.unroute("**/_serverFn/**");
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // Fitness has the weigh-in.
   await expect
     .poll(async () => JSON.stringify(await records(page)))
@@ -3742,7 +3804,7 @@ test("a save that fails after the page came back online is sent again by itself"
 test("the load after a save, when it fails for want of a connection, runs once the page is back online", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // The save goes through; the load after it hangs, then fails.
@@ -3779,7 +3841,7 @@ test("the load after a save, when it fails for want of a connection, runs once t
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => loadsAfter).toBeGreaterThan(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.unroute("**/_serverFn/**");
 });
 
@@ -3787,7 +3849,7 @@ test("Retry connection runs the load a failed pass left due once, and again when
   page,
   context,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const owner = await ownerId(page);
   await openBodyweight(page);
   // The save goes through; the load after it fails. The retry's load
@@ -3817,7 +3879,7 @@ test("Retry connection runs the load a failed pass left due once, and again when
   failing = false;
   await page.getByRole("button", { name: "Retry connection" }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(() => loadsAfter).toBe(1);
   // No second load follows it.
   await page.waitForTimeout(1500);
@@ -3857,7 +3919,7 @@ test("Retry connection runs the load a failed pass left due once, and again when
   await expect(page.locator("body")).toHaveAttribute("data-probes", "2");
   release();
   await expect.poll(() => loadsAfter).toBe(2);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.unroute("**/_serverFn/**");
 });
 
@@ -3887,7 +3949,7 @@ function withString(text: string, field: string, value: string) {
 test("Fitness refuses a save queued for another account and the change stays in the browser", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // The save names an account other than the one signed in.
@@ -3915,7 +3977,7 @@ test("Fitness refuses a save queued for another account and the change stays in 
   await page.unroute("**/_serverFn/**");
   await page.getByRole("button", { name: "Retry connection" }).click();
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect
     .poll(async () => JSON.stringify(await records(page)))
     .toContain('"date":"2026-01-05","kg":70');
@@ -3925,7 +3987,7 @@ test("a load Fitness doesn't answer fails after its deadline, and the next one r
   page,
 }) => {
   test.setTimeout(120000);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // The first load hangs and never gets an answer.
   let stop = () => {};
   const stopped = new Promise<void>((resolve) => (stop = resolve));
@@ -3945,7 +4007,7 @@ test("a load Fitness doesn't answer fails after its deadline, and the next one r
   // The lane moves on: Retry connection's load runs and answers.
   await page.getByRole("button", { name: "Retry connection" }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   stop();
   await page.unroute("**/_serverFn/**");
 });
@@ -3976,13 +4038,13 @@ test("the account opens, saves and retries without AbortSignal.any or AbortSigna
     ),
   ).toBe(false);
   await page.getByRole("button", { name: "Retry connection" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.unroute("**/_serverFn/**");
   await openBodyweight(page);
   await page.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-05");
   await page.getByLabel("Weight · kg", { exact: true }).fill("70");
   await page.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect
     .poll(async () => JSON.stringify(await records(page)))
     .toContain('"date":"2026-01-05","kg":70');
@@ -3992,7 +4054,7 @@ test("the account opens, saves and retries without AbortSignal.any or AbortSigna
 test("a save Fitness kept but whose reply was lost is sent again with its operation and keeps a newer edit", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // Fitness saves the weigh-in, and its reply never arrives.
@@ -4022,7 +4084,9 @@ test("a save Fitness kept but whose reply was lost is sent again with its operat
   await changeElsewhere(saved[0]?.id ?? "", 82);
   await page.getByRole("button", { name: "Retry connection" }).click();
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  await expect(page.locator("[data-slot=big-number]")).toHaveText(
+    /^82(\.0)? kg$/,
+  );
   // The same operation went out twice, and Fitness kept one weigh-in.
   expect(sent).toHaveLength(2);
   for (const body of sent) expect(body).toContain(operationId);
@@ -4040,7 +4104,7 @@ const outdated =
 test("a page answered by a deployment from before records contract 5 asks to be reloaded", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // That deployment's load leaves out the records contract.
   let stripped = 0;
   await page.route("**/_serverFn/**", async (route) => {
@@ -4058,7 +4122,7 @@ test("a page answered by a deployment from before records contract 5 asks to be 
 test("a save answered by a deployment from before records contract 5 asks to reload and keeps the change", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   // That deployment reads a save as the change alone, so it refuses this
@@ -4157,7 +4221,7 @@ async function retryWhileSaving(page: Page) {
 test("a load requested during a replayed save waits for its reply, then shows the newer weigh-in", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const first = q.change(0, 81.5);
@@ -4179,14 +4243,16 @@ test("a load requested during a replayed save waits for its reply, then shows th
   hold.release();
   // The load after that pass fails, so nothing corrects a stale reply.
   await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
-  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  await expect(page.locator("[data-slot=big-number]")).toHaveText(
+    /^82(\.0)? kg$/,
+  );
   await page.unroute("**/_serverFn/**");
 });
 
 test("a load requested during a replayed removal waits for its reply, then shows the weigh-in added back", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const first = q.change(0, 81.5);
@@ -4211,14 +4277,16 @@ test("a load requested during a replayed removal waits for its reply, then shows
   expect(hold.state.loads).toBe(0);
   hold.release();
   await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
-  await expect(page.locator(".big-number")).toHaveText(/^83(\.0)? kg$/);
+  await expect(page.locator("[data-slot=big-number]")).toHaveText(
+    /^83(\.0)? kg$/,
+  );
   await page.unroute("**/_serverFn/**");
 });
 
 test("accepting a proposal while a replayed save is in flight shows the newer load", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const owner = await ownerId(page);
   const q = await weighInQueue(page);
   const first = q.change(0, 81.5);
@@ -4253,7 +4321,7 @@ test("accepting a proposal while a replayed save is in flight shows the newer lo
       )})`,
   );
   await page.goto("/proposal");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // The decision's reply waits until the test lets it through.
   let decide = () => {};
   const decided = new Promise<void>((resolve) => (decide = resolve));
@@ -4291,13 +4359,15 @@ test("accepting a proposal while a replayed save is in flight shows the newer lo
   await expect.poll(() => hold.state.loads).toBeGreaterThan(1);
   await page.unroute("**/_serverFn/**");
   await openBodyweight(page);
-  await expect(page.locator(".big-number")).toHaveText(/^82(\.0)? kg$/);
+  await expect(page.locator("[data-slot=big-number]")).toHaveText(
+    /^82(\.0)? kg$/,
+  );
 });
 
 test("a page back online before its first load fails loads again by itself when the failure arrives", async ({
   page,
 }) => {
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const q = await weighInQueue(page);
   await openBodyweight(page);
   const saved = q.change(0, 81.5);
@@ -4332,8 +4402,8 @@ test("a page back online before its first load fails loads again by itself when 
   await expect.poll(() => failed).toBe(held);
   await page.unroute("**/_serverFn/**");
   await expect.poll(q.pendingKeys).toEqual([]);
-  await expect(page.locator(".big-number")).toHaveText("81.5 kg");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=big-number]")).toHaveText("81.5 kg");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 });
 
 /** `text`, a server function reply, with its records contract set to `contract`. */
@@ -4381,7 +4451,7 @@ test("while Fitness stores contract 4, a guide says an exercise contract 5 added
     return route.fulfill({ response, body: reply.text });
   });
   await page.goto("/guides?exercise=leg-press");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(
     page.getByRole("heading", { name: "Seated leg press", level: 1 }),
   ).toBeVisible();
@@ -4414,17 +4484,21 @@ test("catalogue exercises without an illustration show their written guide and v
   };
   await writeCustomExercises(page, [facePull]);
   await page.goto("/guides");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const tile = page.getByRole("link", { name: /^Seated leg press/ });
-  await expect(tile.locator(".exercise-thumb.is-empty")).toHaveCount(1);
+  await expect(
+    tile.locator("[data-slot=exercise-thumb][data-empty]"),
+  ).toHaveCount(1);
   await expect(tile).not.toContainText("Written by your assistant");
   await tile.click();
   await expect(page).toHaveURL(/exercise=leg-press$/);
   await expect(
     page.getByRole("heading", { name: "Seated leg press", level: 1 }),
   ).toBeVisible();
-  await expect(page.locator(".exercise-page .eyebrow")).toHaveCount(0);
-  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(page.locator("[data-slot=page-eyebrow]")).toHaveCount(0);
+  await expect(page.locator("[data-slot=exercise-illustration]")).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", {
       name: "Report a problem with this illustration",
@@ -4455,8 +4529,10 @@ test("catalogue exercises without an illustration show their written guide and v
   ).toBeVisible();
   await page.getByRole("button", { name: "Use the catalogue guide" }).click();
   await expect(page).toHaveURL(/exercise=face-pull$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".exercise-illustration")).toHaveCount(0);
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=exercise-illustration]")).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("link", { name: /Watch tutorial/ }),
   ).toBeVisible();
@@ -4492,12 +4568,12 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   await expect(
     page.getByRole("heading", { name: "New training plan" }),
   ).toBeVisible();
-  const exercise = page.locator(".proposal-exercise", {
+  const exercise = page.locator("[data-slot=proposal-exercise]", {
     hasText: "Cable high row",
   });
   await expect(exercise).toContainText("Written by your assistant");
   await expect(exercise).toContainText("3 × 12–15 reps · Stack weight");
-  const written = page.locator(".proposal-written");
+  const written = page.locator("[data-slot=proposal-written]");
   await expect(
     written.getByRole("heading", { name: "Written by your assistant" }),
   ).toBeVisible();
@@ -4507,7 +4583,7 @@ test("a proposal shows the exercises an assistant wrote and accepting saves them
   ).toBeVisible();
   await page.getByRole("button", { name: "Accept plan" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const saved = (await records(page)).find((r) => r.id === settingsId)?.data;
   if (saved?.kind !== "settings") throw Error("Missing settings");
   expect(saved.customExercises).toEqual([highRow]);
@@ -4620,46 +4696,50 @@ test("a running proposal separates dated blocks from ongoing weekly runs and ren
   await expect(
     page.getByRole("heading", { name: /[23]-week run block/i }),
   ).toBeVisible();
-  await expect(page.locator(".proposal-handoff")).toContainText(
+  await expect(page.locator("[data-slot=proposal-handoff]")).toContainText(
     "nothing doubles up",
   );
   await expect(
     page.getByRole("heading", { name: "Ongoing repeating runs" }),
   ).toBeVisible();
   // Weekly runs are shown in the ongoing phase, not duplicated as walls of text in Also changes.
-  await expect(page.locator(".proposal-changes")).toContainText(
+  await expect(page.locator("[data-slot=proposal-changes]")).toContainText(
     "Run a faster 5K this season",
   );
-  await expect(page.locator(".proposal-changes")).not.toContainText(
+  await expect(page.locator("[data-slot=proposal-changes]")).not.toContainText(
     "Every Tuesday",
   );
   // Clicking a segment in the horizontal run timeline reveals step readout details.
   const firstSegment = page
-    .locator(".proposal-week-stack .run-timeline-seg")
+    .locator(
+      "[data-slot=proposal-week-stack] [data-slot=run-timeline-bar] button",
+    )
     .nth(1);
   await firstSegment.click();
   await expect(
-    page.locator(".proposal-week-stack .run-timeline-readout"),
+    page.locator(
+      "[data-slot=proposal-week-stack] [data-slot=run-timeline-readout]",
+    ),
   ).toContainText("4:10–4:20 /km");
   // Switching to the desktop Calendar view renders the matrix and inline inspector.
   await page.getByRole("button", { name: "Calendar" }).click();
-  await expect(page.locator(".proposal-calendar")).toBeVisible();
-  await expect(page.locator(".proposal-calendar-inspector")).toContainText(
-    "400m Speed Intro",
-  );
+  await expect(page.locator("[data-slot=proposal-calendar]")).toBeVisible();
+  await expect(
+    page.locator("[data-slot=proposal-calendar-inspector]"),
+  ).toContainText("400m Speed Intro");
   await page.getByRole("button", { name: "Accept plan" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // Week DayPanel and RunScreen both display the shared RunTimeline bar.
   await page.goto(`/?date=${w1Tue}`);
   await expect(
-    page.locator(".day-run-preview .run-timeline-bar"),
+    page.locator("[data-slot=day-run-preview] [data-slot=run-timeline-bar]"),
   ).toBeVisible();
   await page.goto(`/run?date=${w1Tue}`);
   await expect(
-    page.locator(".run-steps-block .run-timeline-bar"),
+    page.locator("[data-slot=run-steps-block] [data-slot=run-timeline-bar]"),
   ).toBeVisible();
-  await expect(page.locator(".run-group-list")).toContainText(
+  await expect(page.locator("[data-slot=run-group-list]")).toContainText(
     "2 × Fast 400 m (Jog recovery 90 sec between)",
   );
 });
@@ -4668,12 +4748,12 @@ test("a question about a record closes when another tab changes it", async ({
   page,
 }) => {
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill("Synthetic oats");
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const other = await openSecondTab(page, "/food");
   await page
     .getByRole("button", { name: "Remove Synthetic oats", exact: true })
@@ -4688,13 +4768,13 @@ test("a question about a record closes when another tab changes it", async ({
     .click();
   await other.getByLabel("Calories · kcal").fill("400");
   await other.getByRole("button", { name: "Save food changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   // An answer can't remove a version the person didn't see.
   await expect(question).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Remove Synthetic oats", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".entries")).toContainText("400");
+  await expect(page.locator("[data-slot=entries]")).toContainText("400");
   await other.close();
 });
 

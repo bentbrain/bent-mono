@@ -645,7 +645,7 @@ export class Session {
       await cleanup();
     } catch {
       message =
-        "You're signed out, but some of your data on this iPhone could not be removed. Sign in and out again to remove it.";
+        "You're signed out, but some of your data on this iPhone could not be removed yet. Fitness tries again each time you open it.";
     }
     // A retry while `cleanup` ran may have deleted the sign-in already.
     const done = removed || (await this.exclusive(() => this.signOutPending())) === false;
