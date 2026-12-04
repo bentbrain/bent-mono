@@ -165,10 +165,40 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
   id uuid NOT NULL,
   name text NOT NULL,
   content_type text NOT NULL CHECK (content_type IN ('image/jpeg','image/png','image/webp')),
-  bytes bytea NOT NULL CHECK (octet_length(bytes) <= 5242880),
+  bytes bytea CHECK (octet_length(bytes) <= 5242880),
+  object_key text,
   created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (owner_id,id)
+  PRIMARY KEY (owner_id,id),
+  CONSTRAINT fitness_photos_one_source CHECK ((bytes IS NULL) <> (object_key IS NULL))
 );
+-- A photo's bytes live in the photo bucket under object_key, an opaque
+-- digest. Photos saved before the bucket keep their bytes here until
+-- scripts/photos-to-r2.ts moves them; each row holds exactly one of the two.
+-- Rows written by earlier deployments carry bytes and no key, so they
+-- satisfy the check and those deployments keep reading them.
+ALTER TABLE {{schema}}.fitness_photos ADD COLUMN IF NOT EXISTS object_key text;
+ALTER TABLE {{schema}}.fitness_photos ALTER COLUMN bytes DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_photos'::regclass AND conname = 'fitness_photos_one_source') THEN
+    ALTER TABLE {{schema}}.fitness_photos ADD CONSTRAINT fitness_photos_one_source CHECK ((bytes IS NULL) <> (object_key IS NULL));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_photo_object_key ON {{schema}}.fitness_photos(object_key);
+-- Photo objects to remove from the bucket: those of removed photos and
+-- erased accounts, and those an upload writes before its row commits.
+-- upload_id belongs to the upload still writing the object; cleanup clears
+-- it, so that upload can no longer save a row naming the object. The daily
+-- account deletion job removes the objects whose retry_at has passed.
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
+  object_key text PRIMARY KEY,
+  owner_id text NOT NULL,
+  upload_id uuid,
+  retry_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_owner ON {{schema}}.fitness_pending_photo_deletions(owner_id);
+CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_retry ON {{schema}}.fitness_pending_photo_deletions(retry_at);
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
 -- that record's date and revision, and a run sample's measurements and plan tag.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (

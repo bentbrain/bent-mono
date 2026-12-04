@@ -1,0 +1,442 @@
+import { applySchema } from "./apply-schema";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import {
+  bearer as fakeBearer,
+  configure,
+  installClerkFake,
+  iosClient,
+  resource,
+  syntheticOwner,
+} from "./clerk-fake";
+import { isolatedSchema } from "./isolated-schema";
+import { memoryPhotoObjects } from "./memory-photo-objects";
+
+const fake = installClerkFake();
+const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
+if (process.env.CI && !configured)
+  throw new Error("FITNESS_TEST_DATABASE_URL is required in CI.");
+const isolated = isolatedSchema("fitness_photos");
+if (configured) configure(process.env.FITNESS_TEST_DATABASE_URL ?? "");
+const environment = { ...process.env };
+const { database } = await import("../src/server/db");
+const api = await import("../src/server/app-api");
+const { PhotoList, appContract } = await import("@bent/fitness-contracts");
+const { setPhotoObjectsForTests, photosUnavailableMessage } =
+  await import("../src/server/photo-objects");
+const { photoSave, removeDuePhotoObjects } =
+  await import("../src/server/photo-store");
+const { movePhotos } = await import("../scripts/photos-to-r2");
+
+const owner = syntheticOwner.id;
+const other = "user_photos_other_owner";
+const png = Buffer.from([
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+]);
+const pngBase64 = png.toString("base64");
+
+function token() {
+  const value = "oat_" + crypto.randomUUID();
+  fake.oauth.set(value, {
+    userId: owner,
+    clientId: iosClient,
+    scopes: ["openid", "offline_access", "fitness:read", "fitness:write"],
+    aud: resource,
+  });
+  return value;
+}
+function request(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("X-Fitness-Contract", String(appContract));
+  if (init.body) headers.set("content-type", "application/json");
+  return fakeBearer(token(), { ...init, headers }, path);
+}
+const upload = (id: string, name = "Rack", base64 = pngBase64) =>
+  api.handlePhotoUpload(
+    request("/api/app/photos", {
+      method: "POST",
+      body: JSON.stringify({ id, name, type: "image/png", base64 }),
+    }),
+  );
+const read = (id: string) =>
+  api.handlePhotoRead(request(`/api/app/photos/${id}`), id);
+const remove = (id: string) =>
+  api.handlePhotoDelete(
+    request(`/api/app/photos/${id}`, { method: "DELETE" }),
+    id,
+  );
+const list = async () =>
+  PhotoList.parse(
+    await (await api.handlePhotoList(request("/api/app/photos"))).json(),
+  ).photos;
+async function rows(who = owner) {
+  return [
+    ...(await database()<
+      { id: string; bytes: Uint8Array | null; object_key: string | null }[]
+    >`SELECT id::text AS id, bytes, object_key FROM fitness_photos WHERE owner_id=${who} ORDER BY created_at`),
+  ];
+}
+async function queued() {
+  return [
+    ...(await database()<
+      { object_key: string; owner_id: string; upload_id: string | null }[]
+    >`SELECT object_key, owner_id, upload_id::text AS upload_id FROM fitness_pending_photo_deletions ORDER BY created_at`),
+  ];
+}
+/** A photo saved before the photo bucket, as earlier deployments write it. */
+async function legacyPhoto(who: string, name = "Bench", bytes = png) {
+  const id = crypto.randomUUID();
+  await database()`INSERT INTO fitness_accounts(owner_id) VALUES(${who}) ON CONFLICT DO NOTHING`;
+  await database()`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes) VALUES(${who},${id},${name},'image/png',${bytes})`;
+  return id;
+}
+
+let memory = memoryPhotoObjects();
+beforeAll(async () => {
+  if (!configured) return;
+  await isolated.create();
+  await applySchema(database());
+});
+afterAll(async () => {
+  setPhotoObjectsForTests();
+  if (configured) await isolated.drop();
+});
+beforeEach(async () => {
+  fake.reset();
+  Object.assign(process.env, environment);
+  memory = memoryPhotoObjects();
+  setPhotoObjectsForTests(memory.store);
+  if (!configured) return;
+  await database()`DELETE FROM fitness_photos`;
+  await database()`DELETE FROM fitness_pending_photo_deletions`;
+});
+afterEach(() => setPhotoObjectsForTests());
+
+describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
+  test("uploads, lists, reads and removes a photo through the bucket", async () => {
+    const id = crypto.randomUUID();
+    expect(await (await upload(id)).json()).toEqual({ saved: true });
+    const [row] = await rows();
+    expect(row?.bytes).toBeNull();
+    expect(row?.object_key).toMatch(/^photos\/[0-9a-f]{64}$/);
+    expect([...memory.objects.keys()]).toEqual([row?.object_key ?? ""]);
+    expect(memory.objects.get(row?.object_key ?? "")?.type).toBe("image/png");
+    expect(await queued()).toEqual([]);
+    expect(await list()).toEqual([{ id, name: "Rack", type: "image/png" }]);
+
+    const response = await read(id);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("content-security-policy")).toContain(
+      "sandbox",
+    );
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+
+    expect(await (await remove(id)).json()).toEqual({ deleted: true });
+    expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+    expect((await read(id)).status).toBe(404);
+  });
+
+  test("a retried upload saves once and leaves one object", async () => {
+    const id = crypto.randomUUID();
+    expect((await upload(id)).status).toBe(200);
+    expect(await (await upload(id, "Renamed")).json()).toEqual({
+      saved: true,
+    });
+    expect(await list()).toEqual([{ id, name: "Rack", type: "image/png" }]);
+    expect(memory.objects.size).toBe(1);
+    // An upload that finds the photo saved while it wrote discards its copy.
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      await photoSave(owner, {
+        id: second,
+        name: "First",
+        type: "image/png",
+        base64: pngBase64,
+      });
+    };
+    const second = crypto.randomUUID();
+    expect(await (await upload(second, "Second")).json()).toEqual({
+      saved: true,
+    });
+    expect((await list()).map((photo) => photo.name)).toEqual([
+      "Rack",
+      "First",
+    ]);
+    expect(memory.objects.size).toBe(2);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("keeps the size, type and 20-photo limits", async () => {
+    const wrong = await upload(
+      crypto.randomUUID(),
+      "Note",
+      Buffer.from("not an image").toString("base64"),
+    );
+    expect(wrong.status).toBe(422);
+    expect(await wrong.json()).toMatchObject({
+      error: "Choose a JPEG, PNG or WebP photo under 2 MB.",
+    });
+    // One byte over 2 MB, which the upload schema still accepts.
+    const large = Buffer.concat([
+      png,
+      Buffer.alloc(2 * 1024 * 1024 + 1 - png.length),
+    ]);
+    await expect(
+      photoSave(owner, {
+        id: crypto.randomUUID(),
+        name: "Large",
+        type: "image/png",
+        base64: large.toString("base64"),
+      }),
+    ).rejects.toThrow("Choose a JPEG, PNG or WebP photo under 2 MB.");
+    for (let i = 0; i < 19; i++)
+      expect((await upload(crypto.randomUUID(), `Photo ${i}`)).status).toBe(
+        200,
+      );
+    // A photo saved before the bucket counts toward the limit.
+    await legacyPhoto(owner);
+    const refused = await upload(crypto.randomUUID(), "One too many");
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error:
+        "Keep up to 20 equipment photos. Remove a photo before adding another.",
+    });
+    expect(memory.objects.size).toBe(19);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("an upload the bucket refuses saves nothing and leaves its object queued for cleanup", async () => {
+    memory.failing.put = true;
+    memory.failing.remove = true;
+    const response = await upload(crypto.randomUUID());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: "Fitness had a problem. Try again shortly.",
+    });
+    expect(await rows()).toEqual([]);
+    const [entry] = await queued();
+    expect(entry?.owner_id).toBe(owner);
+    expect(entry?.upload_id).toBeNull();
+    memory.failing.put = false;
+    memory.failing.remove = false;
+    expect(await removeDuePhotoObjects()).toBe(1);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("an upload whose object cleanup reclaimed saves nothing", async () => {
+    memory.hooks.beforePut = async () => {
+      await database()`UPDATE fitness_pending_photo_deletions SET upload_id = NULL`;
+    };
+    const response = await upload(crypto.randomUUID());
+    expect(response.status).toBe(500);
+    expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("cleanup leaves an upload still writing its object alone, and never removes a saved photo's object", async () => {
+    let cleaned = -1;
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      cleaned = await removeDuePhotoObjects();
+    };
+    expect((await upload(crypto.randomUUID())).status).toBe(200);
+    expect(cleaned).toBe(0);
+    const [row] = await rows();
+    // An entry naming a saved photo's object is dropped without removing it.
+    await database()`INSERT INTO fitness_pending_photo_deletions(object_key, owner_id) VALUES(${row?.object_key ?? ""}, ${owner})`;
+    expect(await removeDuePhotoObjects()).toBe(0);
+    expect(await queued()).toEqual([]);
+    expect(memory.objects.size).toBe(1);
+  });
+
+  test("a removed photo's object is queued when the bucket can't remove it, and the daily cleanup removes it", async () => {
+    const id = crypto.randomUUID();
+    await upload(id);
+    memory.failing.remove = true;
+    expect(await (await remove(id)).json()).toEqual({ deleted: true });
+    expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(1);
+    expect((await queued()).length).toBe(1);
+    // A failed attempt waits 15 minutes before the next.
+    memory.failing.remove = false;
+    expect(await removeDuePhotoObjects()).toBe(0);
+    await database()`UPDATE fitness_pending_photo_deletions SET retry_at = now()`;
+    const previous = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-photo-cron-secret";
+    try {
+      const { handleDeletionCron } =
+        await import("../src/server/account-deletion");
+      const cron = await handleDeletionCron(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer test-photo-cron-secret" },
+        }),
+      );
+      expect(await cron.json()).toEqual({ completed: 0 });
+    } finally {
+      if (previous === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previous;
+    }
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("reads and exports photos saved before the bucket from their bytes", async () => {
+    const legacy = await legacyPhoto(owner, "Bench");
+    await upload(crypto.randomUUID(), "Rack");
+    const response = await read(legacy);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+    const exported = (await (
+      await api.handleExport(request("/api/app/export"))
+    ).json()) as { photos: { name: string; type: string; base64: string }[] };
+    expect(exported.photos).toEqual([
+      expect.objectContaining({
+        name: "Bench",
+        type: "image/png",
+        base64: pngBase64,
+      }),
+      expect.objectContaining({
+        name: "Rack",
+        type: "image/png",
+        base64: pngBase64,
+      }),
+    ]);
+    expect(await (await remove(legacy)).json()).toEqual({ deleted: true });
+    expect(await queued()).toEqual([]);
+  });
+
+  test("without photo storage, uploads and stored photos are unavailable and everything else works", async () => {
+    const stored = crypto.randomUUID();
+    await upload(stored, "Rack");
+    const legacy = await legacyPhoto(owner, "Bench");
+    setPhotoObjectsForTests(null);
+
+    const refused = await upload(crypto.randomUUID());
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({
+      error: photosUnavailableMessage,
+      code: "server_error",
+    });
+    expect((await list()).map((photo) => photo.name)).toEqual([
+      "Rack",
+      "Bench",
+    ]);
+    const unavailable = await read(stored);
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get("cache-control")).toBe("no-store");
+    expect(await unavailable.text()).toBe(photosUnavailableMessage);
+    expect((await read(legacy)).status).toBe(200);
+
+    const exportRefused = await api.handleExport(request("/api/app/export"));
+    expect(exportRefused.status).toBe(503);
+    expect(await exportRefused.json()).toMatchObject({
+      error: photosUnavailableMessage,
+    });
+    const { browserExport } = await import("../src/server/export");
+    const page = await browserExport(owner);
+    expect(page.status).toBe(503);
+    expect(await page.text()).toBe(photosUnavailableMessage);
+
+    // Removing works, and the object waits for storage to return.
+    expect(await (await remove(stored)).json()).toEqual({ deleted: true });
+    expect((await queued()).length).toBe(1);
+    expect(await removeDuePhotoObjects()).toBe(0);
+    const exported = (await (
+      await api.handleExport(request("/api/app/export"))
+    ).json()) as { photos: { name: string }[] };
+    expect(exported.photos.map((photo) => photo.name)).toEqual(["Bench"]);
+    const status = await (
+      await import("../src/server/contract")
+    ).handleContractStatus();
+    expect(status.status).toBe(200);
+
+    setPhotoObjectsForTests(memory.store);
+    expect(await removeDuePhotoObjects()).toBe(1);
+    expect(memory.objects.size).toBe(0);
+  });
+
+  test("a stored photo whose object is missing reads as not found", async () => {
+    const id = crypto.randomUUID();
+    await upload(id);
+    memory.objects.clear();
+    expect((await read(id)).status).toBe(404);
+    memory.failing.get = true;
+    const failed = await read(id);
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).toBe(photosUnavailableMessage);
+  });
+
+  test("earlier deployments keep saving and reading photos after the migration", async () => {
+    const sql = database();
+    const id = crypto.randomUUID();
+    await sql`INSERT INTO fitness_accounts(owner_id) VALUES(${owner}) ON CONFLICT DO NOTHING`;
+    // The statements deployments before the photo bucket run.
+    await sql`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes) VALUES(${owner},${id},'Rack','image/png',${png})`;
+    const [row] =
+      await sql`SELECT content_type,bytes FROM fitness_photos WHERE owner_id=${owner} AND id=${id}`;
+    expect(Buffer.from(row?.bytes as Uint8Array)).toEqual(png);
+    // A row holds its bytes or an object key, never both or neither.
+    await expect(
+      sql`INSERT INTO fitness_photos(owner_id,id,name,content_type) VALUES(${owner},${crypto.randomUUID()},'Empty','image/png')`,
+    ).rejects.toThrow("fitness_photos_one_source");
+    await expect(
+      sql`INSERT INTO fitness_photos(owner_id,id,name,content_type,bytes,object_key) VALUES(${owner},${crypto.randomUUID()},'Both','image/png',${png},'photos/synthetic')`,
+    ).rejects.toThrow("fitness_photos_one_source");
+    // Applying schema.sql again changes nothing.
+    await applySchema(sql);
+    expect((await rows()).length).toBe(1);
+  });
+
+  test("the move script copies photos to the bucket, checks them and clears their bytes, and can run again", async () => {
+    const mine = await legacyPhoto(owner, "Bench");
+    const theirs = await legacyPhoto(other, "Rower");
+    const already = crypto.randomUUID();
+    await upload(already, "Rack");
+    memory.failing.put = true;
+    expect(await movePhotos()).toEqual({ moved: 0, failed: 2 });
+    expect((await rows()).filter((row) => row.bytes).length).toBe(1);
+    expect(await queued()).toEqual([]);
+    memory.failing.put = false;
+
+    expect(await movePhotos()).toEqual({ moved: 2, failed: 0 });
+    for (const who of [owner, other])
+      for (const row of await rows(who)) {
+        expect(row.bytes).toBeNull();
+        expect(
+          Buffer.from(memory.objects.get(row.object_key ?? "")?.bytes ?? []),
+        ).toEqual(png);
+      }
+    expect(memory.objects.size).toBe(3);
+    expect(await queued()).toEqual([]);
+    expect(await movePhotos()).toEqual({ moved: 0, failed: 0 });
+    expect(Buffer.from(await (await read(mine)).arrayBuffer())).toEqual(png);
+    expect((await rows(other)).map((row) => row.id)).toEqual([theirs]);
+  });
+
+  test("the move script discards a copy that doesn't match", async () => {
+    await legacyPhoto(owner, "Bench");
+    const put = memory.store.put;
+    memory.store.put = (key, _bytes, type) =>
+      put(key, new Uint8Array([1, 2, 3]), type);
+    try {
+      expect(await movePhotos()).toEqual({ moved: 0, failed: 1 });
+    } finally {
+      memory.store.put = put;
+    }
+    expect((await rows())[0]?.bytes).not.toBeNull();
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+  });
+});

@@ -180,7 +180,7 @@ function DeleteAccount() {
           <PublicText role="status">
             {outcome?.complete
               ? "Your Fitness account and stored data were deleted."
-              : "Your stored Fitness data was deleted. Fitness will retry deleting your sign-in each day."}
+              : "Your Fitness records were deleted. Fitness will retry deleting the rest of your account each day."}
           </PublicText>
           {showNativeReturn && nativeReturn && (
             <Button

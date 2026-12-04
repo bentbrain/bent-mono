@@ -263,7 +263,8 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
 }
 /**
  * The schema can group demand, keep Health session tags, track MCP entry
- * ownership and find receipts to compact by index.
+ * ownership, find receipts to compact by index and keep photos in the
+ * photo bucket.
  */
 async function schemaReady(sql: TransactionSql) {
   const proposals = relationName(sql, "fitness_plan_proposals");
@@ -286,7 +287,7 @@ async function schemaReady(sql: TransactionSql) {
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
     ) AND ${healthSessionTagColumn(sql)} AND ${proposalDetailsColumn(sql)}
-      AND ${receiptIndexes(sql)} AS ready`;
+      AND ${receiptIndexes(sql)} AND ${photoObjectColumns(sql)} AS ready`;
   return row?.ready === true;
 }
 
@@ -309,6 +310,25 @@ function receiptIndexes(sql: TransactionSql) {
           SELECT pg_catalog.to_regclass(name) FROM unnest(${names}::text[]) AS name)
         AND indisvalid AND indisready
     ) = ${names.length}`;
+}
+
+/**
+ * Photos can name an object in the photo bucket in place of their bytes,
+ * and removed objects can be queued.
+ */
+export function photoObjectColumns(sql: TransactionSql) {
+  const photos = relationName(sql, "fitness_photos");
+  const pending = relationName(sql, "fitness_pending_photo_deletions");
+  return sql`EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${photos})
+        AND attname = 'object_key'
+        AND atttypid = 'text'::regtype AND NOT attisdropped AND NOT attnotnull
+    ) AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${photos})
+        AND attname = 'bytes' AND NOT attisdropped AND NOT attnotnull
+    ) AND pg_catalog.to_regclass(${pending}) IS NOT NULL`;
 }
 
 /** The Health ledger can read and write optional session IDs. */

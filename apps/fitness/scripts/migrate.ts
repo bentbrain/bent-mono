@@ -7,6 +7,7 @@ import {
 import { fitnessTables } from "../src/server/tables";
 import {
   healthSessionTagColumn,
+  photoObjectColumns,
   proposalDetailsColumn,
 } from "../src/server/contract";
 import {
@@ -87,7 +88,7 @@ export async function migrate(
         // with Fitness's schema.
         await tx.unsafe(template);
         const [schema] =
-          await tx`SELECT ${healthSessionTagColumn(tx)} AS health_ready, ${proposalDetailsColumn(tx)} AS proposals_ready`;
+          await tx`SELECT ${healthSessionTagColumn(tx)} AS health_ready, ${proposalDetailsColumn(tx)} AS proposals_ready, ${photoObjectColumns(tx)} AS photos_ready`;
         if (schema?.health_ready !== true)
           throw new MigrationRefused(
             "Fitness's Health sample session column must allow a UUID or null.",
@@ -95,6 +96,10 @@ export async function migrate(
         if (schema?.proposals_ready !== true)
           throw new MigrationRefused(
             "Fitness's proposal details column must allow JSONB or null.",
+          );
+        if (schema?.photos_ready !== true)
+          throw new MigrationRefused(
+            "Fitness's photos must allow an object key or bytes, with a queue for removed objects.",
           );
         await target?.beforeCommit?.();
       });

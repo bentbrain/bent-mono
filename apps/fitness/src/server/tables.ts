@@ -6,6 +6,7 @@ export const fitnessTables = [
   "fitness_operations",
   "fitness_plan_proposals",
   "fitness_photos",
+  "fitness_pending_photo_deletions",
   "fitness_health_samples",
   "fitness_device_enrollments",
   "fitness_device_issuance_leases",

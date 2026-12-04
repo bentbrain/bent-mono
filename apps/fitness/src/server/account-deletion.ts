@@ -5,6 +5,7 @@ import { clerkNotFound } from "./auth";
 import { storedContract } from "./contract";
 import { relation, transaction } from "./db";
 import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
+import { removeDuePhotoObjects, removeOwnerPhotoObjects } from "./photo-store";
 
 /** What the deletion page shows when a newer Fitness release stores the records. */
 const deletionOutdatedMessage =
@@ -23,6 +24,11 @@ async function eraseFitnessData(owner: string, state?: string) {
     await sql`DELETE FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner}`;
     await sql`DELETE FROM ${relation(sql, "fitness_device_issuance_leases")} WHERE owner_id=${owner}`;
     await sql`DELETE FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner}`;
+    // Objects in the photo bucket are queued with the rows' removal and
+    // removed once erasure commits; the daily retry removes any left.
+    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id)
+      SELECT object_key, owner_id FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND object_key IS NOT NULL
+      ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL, retry_at = now()`;
     await sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner}`;
     // Read under a shared lock, so a raise waits for erasure to finish, and
     // erasure refuses a stored contract newer than this code understands.
@@ -64,8 +70,13 @@ export async function deleteFitnessAccount(owner: string, state?: string) {
     };
   }
 
+  // Deletion is complete once the photo objects and the Clerk sign-in are
+  // gone. Whatever remains is retried daily.
+  const photosRemoved = await removeOwnerPhotoObjects(userId).catch(
+    () => false,
+  );
   const deleted = await finishClerkDeletion(userId).catch(() => false);
-  return deleted ? { deleted: true } : { pending: true };
+  return deleted && photosRemoved ? { deleted: true } : { pending: true };
 }
 
 export async function hasPendingDeletion(owner: string) {
@@ -81,6 +92,8 @@ export async function recoverDeletion(owner: string, state: string) {
   const [receipt] = await transaction(
     (sql) => sql`SELECT EXISTS(
         SELECT 1 FROM ${relation(sql, "fitness_pending_clerk_deletions")} WHERE owner_id=${owner}
+      ) OR EXISTS(
+        SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner}
       ) AS pending
       FROM ${relation(sql, "fitness_account_deletion_receipts")}
       WHERE state_digest=sha256(convert_to(${state}, 'UTF8'))
@@ -108,8 +121,17 @@ async function finishClerkDeletion(owner: string) {
   return true;
 }
 
-/** Claims a bounded batch. Expired claims can run again if a worker stops. */
+/**
+ * Claims a bounded batch of Clerk deletions and removes a bounded batch of
+ * queued photo objects. Expired claims can run again if a worker stops.
+ * Returns how many Clerk deletions finished.
+ */
 async function retryPendingDeletions() {
+  await removeDuePhotoObjects().catch((error: unknown) => {
+    console.error("fitness.photos.cleanup_failed", {
+      name: error instanceof Error ? error.name : typeof error,
+    });
+  });
   await transaction(
     (sql) =>
       sql`DELETE FROM ${relation(sql, "fitness_account_deletion_receipts")} WHERE expires_at <= now()`,

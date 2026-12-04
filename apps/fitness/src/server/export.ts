@@ -5,6 +5,8 @@ import { proposalColumns, proposalOf } from "./store";
 import { requireReader, storedContractReadOnly } from "./contract";
 import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
 import { pageOutdatedMessage } from "../page-outdated";
+import { PhotosUnavailable, photoObjects } from "./photo-objects";
+import { photoBytes } from "./photo-store";
 
 /** Thrown inside an export's snapshot once the client stops the download. */
 class ExportCancelled extends Error {}
@@ -55,6 +57,13 @@ export async function exportResponse(owner: string, reader?: number) {
     async (sql) => {
       const { minimum } = await storedContractReadOnly(sql);
       requireReader(reader, minimum);
+      // Without photo storage, an export that would miss photos stored
+      // there is refused before it starts.
+      if (!photoObjects()) {
+        const [stored] =
+          await sql`SELECT 1 FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND object_key IS NOT NULL LIMIT 1`;
+        if (stored) throw new PhotosUnavailable();
+      }
       ready();
       push(
         encoder.encode(
@@ -116,7 +125,7 @@ export async function exportResponse(owner: string, reader?: number) {
       }
       push(encoder.encode('],"photos":['));
       separator = "";
-      for await (const rows of sql`SELECT id,name,content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
+      for await (const rows of sql`SELECT id,name,content_type,bytes,object_key FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} ORDER BY created_at`.cursor(
         1,
       )) {
         for (const row of rows) {
@@ -125,9 +134,10 @@ export async function exportResponse(owner: string, reader?: number) {
               id: z.string(),
               name: z.string(),
               content_type: z.string(),
-              bytes: z.instanceof(Uint8Array),
             })
             .parse(row);
+          const bytes = await photoBytes(row);
+          if (!bytes) throw new Error("A stored photo's object is missing.");
           push(
             encoder.encode(
               separator +
@@ -135,7 +145,7 @@ export async function exportResponse(owner: string, reader?: number) {
                   id: photo.id,
                   name: photo.name,
                   type: photo.content_type,
-                  base64: Buffer.from(photo.bytes).toString("base64"),
+                  base64: Buffer.from(bytes).toString("base64"),
                 }),
             ),
           );
@@ -172,8 +182,9 @@ export async function exportResponse(owner: string, reader?: number) {
 /**
  * The export a signed-in page downloads. When this deployment is older
  * than the records Fitness stores it answers 409 with the message pages
- * show to reload, and when the database holds no contract 503, before any
- * record is sent.
+ * show to reload, and when the database holds no contract, or photo
+ * storage isn't configured and the account has photos stored there, 503,
+ * before any record is sent.
  */
 export async function browserExport(owner: string) {
   try {
@@ -182,7 +193,10 @@ export async function browserExport(owner: string) {
     const headers = { "Cache-Control": "no-store" };
     if (error instanceof ReaderOutdated)
       return new Response(pageOutdatedMessage, { status: 409, headers });
-    if (error instanceof ContractUnavailable)
+    if (
+      error instanceof ContractUnavailable ||
+      error instanceof PhotosUnavailable
+    )
       return new Response(error.message, { status: 503, headers });
     throw error;
   }
