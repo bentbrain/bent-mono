@@ -40,6 +40,7 @@ const IGNORED_SCRIPTS = new Set([
   "scripts/release-vercel.mjs",
   "scripts/release-vercel-ci.mjs",
   "scripts/require-browser-suites.mjs",
+  "scripts/require-ios-native.mjs",
   "scripts/require-no-pending-migrations.mjs",
   "scripts/require-release-checks.mjs",
   "scripts/vercel-ignore-build.mjs",
