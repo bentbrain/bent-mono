@@ -87,6 +87,7 @@ const png = Buffer.from([
 async function clean() {
   const sql = database();
   await sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+  await sql`DELETE FROM fitness_pending_photo_deletions WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;

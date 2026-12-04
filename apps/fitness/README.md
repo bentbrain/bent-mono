@@ -55,7 +55,9 @@ Fitness keeps each photo's name, type and account in Postgres and its bytes in a
 
 While any of them is unset or malformed, uploads and reads of photos stored in the bucket answer `503` with "Equipment photos are unavailable right now. Try again later.", and so does an export of an account with photos there. Listing and removing photos, records, sync, exports of other accounts, account deletion and `/api/contract` work as usual. Photos saved before the bucket keep their bytes in `fitness_photos.bytes`, and Fitness reads them from there until they move.
 
-An upload reserves a new object in `fitness_pending_photo_deletions` for one hour, writes it, then names it in the photo's row and ends the reservation in one transaction. Only that upload can name the object, and only while its reservation stands. When any statement removes a row that names an object, or changes its key, a trigger queues the object in the same transaction. Fitness removes queued objects once the change commits, and the daily account deletion job removes those left behind, waiting until a reservation's hour ends so an object still being written is never missed. Account deletion revokes the account's reservations, removes its objects and reports the deletion pending until none remain, retrying daily as it does for the Clerk sign-in. An export reads the account's photos from the bucket before it starts, so it answers `503` rather than stopping part way. The provider checks upload a photo, so give them a development bucket.
+An upload reserves a new object in `fitness_pending_photo_deletions` for one hour, writes it, then names it in the photo's row and ends the reservation in one transaction. Only that upload can name the object, and only while its reservation stands. The write is presigned as of the reservation and valid for 10 minutes, so R2 refuses one that starts later. When any statement removes a row that names an object, or changes its key, a trigger queues the object in the same transaction. Fitness removes queued objects once the change commits, and the daily account deletion job removes those left behind, waiting until a reservation's hour ends. Account deletion revokes the account's reservations, removes its objects and reports the deletion pending until none remain, retrying daily as it does for the Clerk sign-in. Erasure from a release before the photo bucket can't finish while the account has objects queued, so it asks the person to try again. An export reads the account's photos from the bucket before it starts, so it answers `503` rather than stopping part way. If the bucket refuses or times out an upload, the upload answers `503` too.
+
+`fitness_photo_bucket` records the first bucket Fitness uploads to, moves photos to or cleans up. Uploads, moves and cleanup with any other bucket are refused, so a copy can't land where cleanup never looks. To change buckets, copy the objects and update that row by hand. The provider checks upload a photo, so give them a development bucket and a development database; their cleanup removes the photos' objects and stops when it can't.
 
 ### Moving photos to the bucket
 
@@ -63,7 +65,7 @@ Release in this order:
 
 1. Create the bucket and its API token, and set the four variables for the `fitness` project's production environment.
 2. Run **Deploy Fitness Database** with `operation` set to `migrate`. `schema.sql` adds `object_key`, lets `bytes` be null, checks that each row has one of the two, and adds the removal queue and its trigger. The live website keeps saving and reading photos with their bytes.
-3. If the runtime role doesn't own the tables, grant it `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_pending_photo_deletions`. `/api/contract` answers `503` until it has them, so the next step's qualification waits for them.
+3. If the runtime role doesn't own the tables, grant it `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_pending_photo_deletions`, and `SELECT` and `INSERT` on `fitness_photo_bucket`. `/api/contract` answers `503` until it has them, so the next step's qualification waits for them.
 4. Run or resume **Deploy Vercel** for Fitness. New uploads go to the bucket.
 5. From `apps/fitness`, with `DATABASE_URL` set to the production database owner connection, `FITNESS_DATABASE_SCHEMA` if production uses one, and the four variables, run `bun run photos:move`. It prints how many photos are in Postgres and in the bucket and changes nothing; it doesn't check the bucket settings. Then run `bun run photos:move --apply`. Each photo is copied, read back and checked before its row names the object and clears `bytes`, one photo at a time. It prints counts only and exits 1 when a photo failed; run it again to carry on, until it reports no photos left in Postgres.
 
@@ -114,6 +116,7 @@ A runtime role that doesn't own the tables needs these grants for website qualif
 - `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`, `fitness_health_samples` and `fitness_illustration_reports`.
 - `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
 - `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations`, `fitness_plan_proposals` and `fitness_pending_photo_deletions`.
+- `SELECT` and `INSERT` on `fitness_photo_bucket`.
 
 `/api/contract` answers `503` until the runtime grants and schema are ready. During manual qualification, send an illustration report and download an export from the staged website. Release the website before a TestFlight build that uses its APIs.
 
@@ -130,6 +133,7 @@ GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples,
   fitness_device_enrollments, fitness_device_sequences,
   fitness_device_issuance_leases, fitness_illustration_reports TO fitness_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_photo_deletions TO fitness_runtime;
+GRANT SELECT, INSERT ON fitness_photo_bucket TO fitness_runtime;
 ```
 
 Both record sync and deletion need `USAGE` on the Fitness schema. `/api/contract` checks record sync privileges. During account deletion qualification, verify erasure, receipt recovery and scheduled retry with a disposable account using the runtime role.

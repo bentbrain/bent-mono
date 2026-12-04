@@ -225,6 +225,37 @@ CREATE OR REPLACE TRIGGER fitness_queue_photo_object_update
   AFTER UPDATE OF object_key ON {{schema}}.fitness_photos
   FOR EACH ROW WHEN (OLD.object_key IS NOT NULL AND OLD.object_key IS DISTINCT FROM NEW.object_key)
   EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
+-- The bucket that holds Fitness's photo objects, recorded by the first
+-- upload, move or cleanup. Fitness refuses those in any other bucket, so a
+-- copy can't land where cleanup never looks.
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photo_bucket (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  location text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Erasure that doesn't remove photo objects, as in releases before the
+-- photo bucket, can't finish while the account has objects queued: it
+-- would report the account deleted with its photos still stored. Fitness
+-- declares fitness.photo_objects = 'removed' in erasure that removes them.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_require_photo_cleanup()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF coalesce(current_setting('fitness.photo_objects', true), '') <> 'removed'
+    AND EXISTS (
+      SELECT 1 FROM {{schema}}.fitness_pending_photo_deletions
+      WHERE owner_id = OLD.owner_id
+    ) THEN
+    RAISE EXCEPTION 'Fitness has been updated. Reload this page, then delete your account again.' USING ERRCODE = '55000';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
+  BEFORE DELETE ON {{schema}}.fitness_accounts
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_require_photo_cleanup();
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
 -- that record's date and revision, and a run sample's measurements and plan tag.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (

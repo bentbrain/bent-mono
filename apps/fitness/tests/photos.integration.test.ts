@@ -223,9 +223,10 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
   test("an upload the bucket refuses saves nothing, and its object stays queued until its window ends", async () => {
     memory.failing.put = true;
     const response = await upload(crypto.randomUUID());
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({
-      error: "Fitness had a problem. Try again shortly.",
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: photosUnavailableMessage,
+      code: "server_error",
     });
     expect(await rows()).toEqual([]);
     const [entry] = await queued();
@@ -268,6 +269,110 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect(memory.objects.size).toBe(1);
     expect(await removeOwnerPhotoObjects(owner)).toBe(false);
     await endWindows();
+    expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+    expect(memory.objects.size).toBe(0);
+  });
+
+  test("a write that starts after its reservation was cleaned up is refused and leaves nothing", async () => {
+    // The request stalls past the window; cleanup then drains the
+    // reservation before the write starts.
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      await endWindows();
+      expect(await removeDuePhotoObjects()).toBe(1);
+      memory.clock.now = () => Date.now() + 2 * 60 * 60 * 1000;
+    };
+    expect((await upload(crypto.randomUUID())).status).toBe(503);
+    expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+
+    const legacy = await legacyPhoto(owner);
+    memory.clock.now = () => Date.now();
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      await endWindows();
+      expect(await removeDuePhotoObjects()).toBe(1);
+      memory.clock.now = () => Date.now() + 2 * 60 * 60 * 1000;
+    };
+    expect(await movePhotos()).toEqual({ moved: 0, failed: 1 });
+    expect(
+      (await rows()).find((row) => row.id === legacy)?.bytes,
+    ).not.toBeNull();
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+  });
+
+  test("a move's reservation keeps account erasure pending until the move's object is gone", async () => {
+    await legacyPhoto(owner);
+    let finished: boolean | undefined;
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      // Erasure removes the row after the move read it.
+      await database()`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+      finished = await removeOwnerPhotoObjects(owner);
+    };
+    // Erasure revoked the move's reservation, so the move can't finish.
+    expect(await movePhotos()).toEqual({ moved: 0, failed: 1 });
+    expect(finished).toBe(false);
+    expect(memory.objects.size).toBe(1);
+    await endWindows();
+    expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+    expect(memory.objects.size).toBe(0);
+  });
+
+  test("erasure by earlier releases can't finish while the account has photo objects queued", async () => {
+    const sql = database();
+    const erase = (who: string, declared: boolean) =>
+      sql.begin(async (tx) => {
+        if (declared)
+          await tx`SELECT set_config('fitness.photo_objects', 'removed', true)`;
+        await tx`DELETE FROM fitness_photos WHERE owner_id=${who}`;
+        await tx`DELETE FROM fitness_accounts WHERE owner_id=${who}`;
+      });
+    // Photos that keep their bytes queue nothing, so earlier releases erase
+    // those accounts as before.
+    await legacyPhoto(other);
+    await erase(other, false);
+    expect(await rows(other)).toEqual([]);
+
+    await upload(crypto.randomUUID());
+    await expect(erase(owner, false)).rejects.toThrow(
+      "Fitness has been updated. Reload this page, then delete your account again.",
+    );
+    expect((await rows()).length).toBe(1);
+    expect(await queued()).toEqual([]);
+    await erase(owner, true);
+    expect((await queued()).length).toBe(1);
+    expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+    expect(memory.objects.size).toBe(0);
+  });
+
+  test("uploads, moves and cleanup refuse a bucket other than the one the database records", async () => {
+    const id = crypto.randomUUID();
+    await upload(id);
+    const legacy = await legacyPhoto(owner);
+    const elsewhere = memoryPhotoObjects("memory:elsewhere");
+    setPhotoObjectsForTests(elsewhere.store);
+    const refused = await upload(crypto.randomUUID());
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      error: photosUnavailableMessage,
+    });
+    expect(await movePhotos()).toEqual({ moved: 0, failed: 1 });
+    expect(
+      (await rows()).find((row) => row.id === legacy)?.bytes,
+    ).not.toBeNull();
+    expect(await (await remove(id)).json()).toEqual({ deleted: true });
+    await expect(removeDuePhotoObjects()).rejects.toThrow(
+      photosUnavailableMessage,
+    );
+    await expect(removeOwnerPhotoObjects(owner)).rejects.toThrow(
+      photosUnavailableMessage,
+    );
+    expect(memory.objects.size).toBe(1);
+    expect(elsewhere.objects.size).toBe(0);
+    setPhotoObjectsForTests(memory.store);
     expect(await removeOwnerPhotoObjects(owner)).toBe(true);
     expect(memory.objects.size).toBe(0);
   });
@@ -492,8 +597,8 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
   test("the move script discards a copy that doesn't match", async () => {
     await legacyPhoto(owner, "Bench");
     const put = memory.store.put;
-    memory.store.put = (key, _bytes, type) =>
-      put(key, new Uint8Array([1, 2, 3]), type);
+    memory.store.put = (key, _bytes, type, reservedAt) =>
+      put(key, new Uint8Array([1, 2, 3]), type, reservedAt);
     try {
       expect(await movePhotos()).toEqual({ moved: 0, failed: 1 });
     } finally {

@@ -250,8 +250,10 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     ["fitness_health_samples", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_illustration_reports", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_photos", ["SELECT"]],
-    // Removing a photo or erasing an account queues the photo's object.
+    // Removing a photo or erasing an account queues the photo's object,
+    // and uploads and cleanup check the bucket the database records.
     ["fitness_pending_photo_deletions", all],
+    ["fitness_photo_bucket", ["SELECT", "INSERT"]],
   ];
   const tables = needed.flatMap(([table, privileges]) =>
     privileges.map(() => relationName(sql, table)),
@@ -317,11 +319,14 @@ function receiptIndexes(sql: TransactionSql) {
 
 /**
  * Photos can name an object in the photo bucket in place of their bytes,
- * and removed objects can be queued.
+ * removing or changing a row queues its object, erasure that doesn't
+ * remove objects is refused, and the bucket can be recorded.
  */
 export function photoObjectColumns(sql: TransactionSql) {
   const photos = relationName(sql, "fitness_photos");
   const pending = relationName(sql, "fitness_pending_photo_deletions");
+  const bucket = relationName(sql, "fitness_photo_bucket");
+  const accounts = relationName(sql, "fitness_accounts");
   return sql`EXISTS (
       SELECT 1 FROM pg_catalog.pg_attribute
       WHERE attrelid = pg_catalog.to_regclass(${photos})
@@ -331,7 +336,17 @@ export function photoObjectColumns(sql: TransactionSql) {
       SELECT 1 FROM pg_catalog.pg_attribute
       WHERE attrelid = pg_catalog.to_regclass(${photos})
         AND attname = 'bytes' AND NOT attisdropped AND NOT attnotnull
-    ) AND pg_catalog.to_regclass(${pending}) IS NOT NULL`;
+    ) AND pg_catalog.to_regclass(${pending}) IS NOT NULL
+      AND pg_catalog.to_regclass(${bucket}) IS NOT NULL
+      AND (
+        SELECT count(*) FROM pg_catalog.pg_trigger
+        WHERE tgenabled = 'O' AND (
+          (tgrelid = pg_catalog.to_regclass(${photos})
+            AND tgname IN ('fitness_queue_photo_object_delete', 'fitness_queue_photo_object_update'))
+          OR (tgrelid = pg_catalog.to_regclass(${accounts})
+            AND tgname = 'fitness_require_photo_cleanup')
+        )
+      ) = 3`;
 }
 
 /** The Health ledger can read and write optional session IDs. */

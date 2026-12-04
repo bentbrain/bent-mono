@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   photoObjectKey,
   photoObjects,
+  presignV4,
   r2PhotoObjects,
   signatureV4,
 } from "../src/server/photo-objects";
@@ -36,6 +37,24 @@ test("signs requests as AWS Signature Version 4 does", () => {
     }),
   ).toBe(
     "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+  );
+});
+
+test("presigns requests as AWS Signature Version 4 does", () => {
+  // The presigned URL example in Amazon S3's Signature Version 4 reference.
+  expect(
+    presignV4({
+      method: "GET",
+      url: new URL("https://examplebucket.s3.amazonaws.com/test.txt"),
+      region: "us-east-1",
+      service: "s3",
+      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      amzDate: "20130524T000000Z",
+      expires: 86400,
+    }).href,
+  ).toBe(
+    "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
   );
 });
 
@@ -81,7 +100,8 @@ test("the R2 store signs path-style requests to the account's endpoint", async (
     new Response(null, { status: 204 }),
     new Response(null, { status: 204 }),
   ]);
-  await store.put(key, bytes, "image/png");
+  const reservedAt = new Date("2026-12-01T01:58:00.123Z");
+  await store.put(key, bytes, "image/png", reservedAt);
   expect(await store.get(key)).toEqual(bytes);
   expect(await store.get(key)).toBeNull();
   await store.remove(key);
@@ -96,20 +116,32 @@ test("the R2 store signs path-style requests to the account's endpoint", async (
   ]);
   const [put, get] = requests;
   if (!put || !get) throw new Error("Missing requests.");
-  expect(put.url).toBe(
+  // The write is presigned as of its reservation, valid for 10 minutes.
+  const putUrl = new URL(put.url);
+  expect(putUrl.origin + putUrl.pathname).toBe(
     `https://${accountId}.r2.cloudflarestorage.com/fitness-photos-test/${key}`,
   );
+  expect(Object.fromEntries(putUrl.searchParams)).toEqual({
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": "SYNTHETICACCESSKEY/20261201/auto/s3/aws4_request",
+    "X-Amz-Date": "20261201T015800Z",
+    "X-Amz-Expires": "600",
+    "X-Amz-SignedHeaders": "host",
+    "X-Amz-Signature": expect.stringMatching(/^[0-9a-f]{64}$/),
+  });
   expect(header(put.init, "content-type")).toBe("image/png");
-  expect(header(put.init, "x-amz-date")).toBe("20261201T020304Z");
-  expect(header(put.init, "x-amz-content-sha256")).toBe(
-    createHash("sha256").update(bytes).digest("hex"),
+  expect(header(put.init, "authorization")).toBeNull();
+  expect(get.url).toBe(
+    `https://${accountId}.r2.cloudflarestorage.com/fitness-photos-test/${key}`,
   );
-  expect(header(put.init, "authorization")).toMatch(
-    /^AWS4-HMAC-SHA256 Credential=SYNTHETICACCESSKEY\/20261201\/auto\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
+  expect(header(get.init, "x-amz-date")).toBe("20261201T020304Z");
+  expect(header(get.init, "x-amz-content-sha256")).toBe(
+    createHash("sha256").update("").digest("hex"),
   );
-  expect(header(get.init, "authorization")).toContain(
-    "SignedHeaders=host;x-amz-content-sha256;x-amz-date,",
+  expect(header(get.init, "authorization")).toMatch(
+    /^AWS4-HMAC-SHA256 Credential=SYNTHETICACCESSKEY\/20261201\/auto\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
   );
+  expect(store.location).toBe(`r2:${accountId}/fitness-photos-test`);
   expect(put.init.redirect).toBe("manual");
 });
 
@@ -124,7 +156,7 @@ test("the R2 store reports failures without R2's reply", async () => {
     new Response("<Error><Code>NoSuchBucket</Code></Error>", { status: 404 }),
     new Response("<Error><Code>NoSuchBucket</Code></Error>", { status: 404 }),
   ]);
-  const put = store.put(key, new Uint8Array([1]), "image/png");
+  const put = store.put(key, new Uint8Array([1]), "image/png", new Date());
   await expect(put).rejects.toThrow("Photo storage PUT answered 403.");
   await expect(store.get(key)).rejects.toThrow(
     "Photo storage GET answered 500.",

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PhotoUpload } from "@bent/fitness-contracts";
 import type { PhotoSummary } from "@bent/fitness-contracts";
 import { relation, transaction } from "./db";
+import type { Pool } from "./db";
 import {
   PhotosUnavailable,
   photoObjectKey,
@@ -67,8 +68,24 @@ async function reserveObject(
   key: string,
   lease: string,
 ) {
-  await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
-    VALUES(${key}, ${owner}, ${lease}, now() + interval '1 hour')`;
+  const [row] =
+    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
+    VALUES(${key}, ${owner}, ${lease}, now() + interval '1 hour') RETURNING created_at`;
+  // The write is authorized from this time; see `PhotoObjects.put`.
+  return z.date().parse(row?.created_at);
+}
+/**
+ * Refuses photo storage other than the bucket the database records,
+ * recording this one when it records none.
+ */
+async function requireBucket(sql: TransactionSql, objects: PhotoObjects) {
+  await sql`INSERT INTO ${relation(sql, "fitness_photo_bucket")}(location) VALUES(${objects.location}) ON CONFLICT DO NOTHING`;
+  const [row] =
+    await sql`SELECT location FROM ${relation(sql, "fitness_photo_bucket")}`;
+  if (row?.location !== objects.location) {
+    console.error("fitness.photos.bucket_mismatch");
+    throw new PhotosUnavailable();
+  }
 }
 /**
  * Locks the reservation of `key` until the transaction ends, so cleanup
@@ -150,18 +167,21 @@ export async function photoSave(owner: string, input: PhotoUpload) {
   if (!objects) throw new PhotosUnavailable();
   const key = photoObjectKey(owner, data.id);
   const lease = crypto.randomUUID();
-  const reserved = await transaction(async (sql) => {
+  const reservedAt = await transaction(async (sql) => {
+    await requireBucket(sql, objects);
     await lockAccount(sql, owner);
-    if (await alreadySaved(sql, owner, data.id)) return false;
-    await reserveObject(sql, owner, key, lease);
-    return true;
+    if (await alreadySaved(sql, owner, data.id)) return null;
+    return reserveObject(sql, owner, key, lease);
   });
-  if (!reserved) return { saved: true as const };
+  if (!reservedAt) return { saved: true as const };
   try {
-    await objects.put(key, bytes, data.type);
+    await objects.put(key, bytes, data.type, reservedAt);
   } catch (error) {
     await abandonReservation(objects, key, lease, false);
-    throw error;
+    console.error("fitness.photos.write_failed", {
+      name: error instanceof Error ? error.name : typeof error,
+    });
+    throw new PhotosUnavailable();
   }
   let saved: boolean;
   try {
@@ -191,9 +211,12 @@ export async function photoSave(owner: string, input: PhotoUpload) {
 async function removeQueued(
   objects: PhotoObjects,
   which: (sql: TransactionSql) => ReturnType<TransactionSql>,
+  pool?: Pool,
 ) {
   const keys = await transaction(
-    (sql) => sql<{ object_key: string }[]>`
+    async (sql) => {
+      await requireBucket(sql, objects);
+      return sql<{ object_key: string }[]>`
       WITH due AS (
         SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")} AS pending
         WHERE ${which(sql)}
@@ -207,7 +230,9 @@ async function removeQueued(
       UPDATE ${relation(sql, "fitness_pending_photo_deletions")} AS pending
         SET upload_id = NULL, retry_at = now() + interval '15 minutes'
         FROM due WHERE pending.object_key = due.object_key
-        RETURNING pending.object_key`,
+        RETURNING pending.object_key`;
+    },
+    { pool },
   );
   const results = await Promise.allSettled(
     keys.map(async ({ object_key }) => {
@@ -215,6 +240,7 @@ async function removeQueued(
       await transaction(
         (sql) =>
           sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${object_key} AND upload_id IS NULL`,
+        { pool },
       );
     }),
   );
@@ -227,10 +253,11 @@ async function removeQueued(
  * uploads still writing theirs. True once none remain; objects an upload
  * may still be writing stay queued until its window ends.
  */
-export async function removeOwnerPhotoObjects(owner: string) {
+export async function removeOwnerPhotoObjects(owner: string, pool?: Pool) {
   await transaction(
     (sql) =>
       sql`UPDATE ${relation(sql, "fitness_pending_photo_deletions")} SET upload_id = NULL WHERE owner_id=${owner} AND upload_id IS NOT NULL`,
+    { pool },
   );
   const objects = photoObjects();
   if (objects)
@@ -238,10 +265,12 @@ export async function removeOwnerPhotoObjects(owner: string) {
       objects,
       (sql) =>
         sql`owner_id = ${owner} AND upload_id IS NULL AND retry_at <= now()`,
+      pool,
     );
   const [left] = await transaction(
     (sql) =>
       sql`SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner} LIMIT 1`,
+    { pool },
   );
   return left === undefined;
 }
@@ -301,19 +330,25 @@ export async function movePhotoToBucket(
   owner: string,
   id: string,
 ) {
-  const [row] = await transaction(
-    (sql) =>
-      sql`SELECT content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id} AND bytes IS NOT NULL`,
-  );
-  if (!row) return false;
-  const source = z
-    .object({ content_type: z.string(), bytes: z.instanceof(Uint8Array) })
-    .parse(row);
   const key = photoObjectKey(owner, id);
   const lease = crypto.randomUUID();
-  await transaction((sql) => reserveObject(sql, owner, key, lease));
+  // The bytes are read and the object reserved together, with the row
+  // locked, so erasure either removes the row first or finds the
+  // reservation afterwards.
+  const reserved = await transaction(async (sql) => {
+    await requireBucket(sql, objects);
+    const [row] =
+      await sql`SELECT content_type,bytes FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${id} AND bytes IS NOT NULL FOR UPDATE`;
+    if (!row) return null;
+    const source = z
+      .object({ content_type: z.string(), bytes: z.instanceof(Uint8Array) })
+      .parse(row);
+    return { source, at: await reserveObject(sql, owner, key, lease) };
+  });
+  if (!reserved) return false;
+  const { source } = reserved;
   try {
-    await objects.put(key, source.bytes, source.content_type);
+    await objects.put(key, source.bytes, source.content_type, reserved.at);
   } catch (error) {
     await abandonReservation(objects, key, lease, false);
     throw error;

@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import postgres, { type TransactionSql } from "postgres";
 import { Pool, relation } from "../src/server/db";
+import { removeOwnerPhotoObjects } from "../src/server/photo-store";
 
 /**
  * The database comment that marks a database as one the provider checks
@@ -100,17 +101,31 @@ export async function withTestDatabase<T>(
 /**
  * Removes everything the provider checks store for these accounts: plan
  * proposals and illustration reports first, since they reference the
- * account, then photos, receipts, records and the account.
+ * account, then photos, receipts, records and the account, and then the
+ * photos' objects in the development bucket.
  */
 export async function removeAccounts(owners: readonly string[]) {
-  await withTestDatabase(async (sql, t) => {
-    for (const owner of owners) {
-      await sql`DELETE FROM ${t.proposals} WHERE owner_id=${owner}`;
-      await sql`DELETE FROM ${t.reports} WHERE owner_id=${owner}`;
-      await sql`DELETE FROM ${t.photos} WHERE owner_id=${owner}`;
-      await sql`DELETE FROM ${t.operations} WHERE owner_id=${owner}`;
-      await sql`DELETE FROM ${t.records} WHERE owner_id=${owner}`;
-      await sql`DELETE FROM ${t.accounts} WHERE owner_id=${owner}`;
-    }
-  });
+  const pool = await testDatabase();
+  try {
+    await pool.transaction(async (sql) => {
+      const t = testTables(sql);
+      // The photos' objects are removed below, once this commits.
+      await sql`SELECT set_config('fitness.photo_objects', 'removed', true)`;
+      for (const owner of owners) {
+        await sql`DELETE FROM ${t.proposals} WHERE owner_id=${owner}`;
+        await sql`DELETE FROM ${t.reports} WHERE owner_id=${owner}`;
+        await sql`DELETE FROM ${t.photos} WHERE owner_id=${owner}`;
+        await sql`DELETE FROM ${t.operations} WHERE owner_id=${owner}`;
+        await sql`DELETE FROM ${t.records} WHERE owner_id=${owner}`;
+        await sql`DELETE FROM ${t.accounts} WHERE owner_id=${owner}`;
+      }
+    });
+    for (const owner of owners)
+      if (!(await removeOwnerPhotoObjects(owner, pool)))
+        throw Error(
+          "Photos the provider checks uploaded are still in the development bucket. Set the FITNESS_R2_ variables and FITNESS_PHOTOS_BUCKET for the checks, then run them again.",
+        );
+  } finally {
+    await pool.end();
+  }
 }

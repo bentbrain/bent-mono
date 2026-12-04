@@ -5,8 +5,23 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
  * type and owner in Postgres and its bytes here, under an opaque key.
  */
 export interface PhotoObjects {
-  /** Stores `bytes` under `key`, replacing anything there. */
-  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  /**
+   * Names the bucket, so the database can refuse writes and cleanup in any
+   * bucket other than the one it holds photos in.
+   */
+  readonly location: string;
+  /**
+   * Stores `bytes` under `key`, replacing anything there. The write is
+   * authorized only until `putWindowMs` after `reservedAt`, so storage
+   * refuses one that starts later, for instance after a stalled process
+   * resumes.
+   */
+  put(
+    key: string,
+    bytes: Uint8Array,
+    contentType: string,
+    reservedAt: Date,
+  ): Promise<void>;
   /** The bytes under `key`, or null when nothing is stored there. */
   get(key: string): Promise<Uint8Array | null>;
   /** Removes `key`. Removing a key that holds nothing succeeds. */
@@ -23,6 +38,12 @@ export class PhotosUnavailable extends Error {
     super(photosUnavailableMessage);
   }
 }
+
+/**
+ * How long after its reservation a write may start: well inside the hour
+ * a reservation keeps its object from cleanup.
+ */
+export const putWindowMs = 10 * 60 * 1000;
 
 /**
  * A new object key for one upload of the owner's photo: a SHA-256 digest of
@@ -99,6 +120,75 @@ export function signatureV4({
   return `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 }
 
+/** RFC 3986 encoding, as Signature Version 4 canonical queries use. */
+const encodeQuery = (value: string) =>
+  encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+const amzDateOf = (date: Date) =>
+  date
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}/, "");
+
+type Presigning = Omit<Signing, "headers" | "payloadHash"> & {
+  /** Seconds the URL stays valid after `amzDate`. */
+  expires: number;
+};
+
+/**
+ * A Signature Version 4 presigned URL for a request that signs only
+ * `host`, valid for `expires` seconds after `amzDate`. Storage refuses it
+ * once that time has passed.
+ */
+export function presignV4({
+  method,
+  url,
+  region,
+  service,
+  accessKeyId,
+  secretAccessKey,
+  amzDate,
+  expires,
+}: Presigning) {
+  const day = amzDate.slice(0, 8);
+  const scope = `${day}/${region}/${service}/aws4_request`;
+  const query: [string, string][] = [
+    ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+    ["X-Amz-Credential", `${accessKeyId}/${scope}`],
+    ["X-Amz-Date", amzDate],
+    ["X-Amz-Expires", String(expires)],
+    ["X-Amz-SignedHeaders", "host"],
+  ];
+  const canonicalQuery = query
+    .map(([name, value]) => `${encodeQuery(name)}=${encodeQuery(value)}`)
+    .sort()
+    .join("&");
+  const canonical = [
+    method,
+    url.pathname,
+    canonicalQuery,
+    `host:${url.host}\n`,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+  const toSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    scope,
+    sha256Hex(canonical),
+  ].join("\n");
+  const key = hmac(
+    hmac(hmac(hmac(`AWS4${secretAccessKey}`, day), region), service),
+    "aws4_request",
+  );
+  const signature = createHmac("sha256", key).update(toSign).digest("hex");
+  const signed = new URL(url);
+  signed.search = `${canonicalQuery}&X-Amz-Signature=${signature}`;
+  return signed;
+}
+
 type R2Settings = {
   accountId: string;
   accessKeyId: string;
@@ -123,50 +213,61 @@ export function r2PhotoObjects({
   now = () => new Date(),
 }: R2Settings): PhotoObjects {
   const origin = `https://${accountId}.r2.cloudflarestorage.com`;
-  async function send(
-    method: "PUT" | "GET" | "DELETE",
-    key: string,
-    body?: Uint8Array,
-    contentType?: string,
-  ) {
+  const credentials = {
+    region: "auto",
+    service: "s3",
+    accessKeyId,
+    secretAccessKey,
+  };
+  const objectUrl = (key: string) => {
     if (!/^photos\/[0-9a-f]{64}$/.test(key))
       throw new Error("Photo object keys are opaque digests.");
-    const url = new URL(`${origin}/${bucket}/${key}`);
-    const amzDate = now()
-      .toISOString()
-      .replace(/[-:]/g, "")
-      .replace(/\.\d{3}/, "");
+    return new URL(`${origin}/${bucket}/${key}`);
+  };
+  const request = (url: URL, init: RequestInit) =>
+    fetcher(url, {
+      ...init,
+      redirect: "manual",
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+  async function send(method: "GET" | "DELETE", key: string) {
+    const url = objectUrl(key);
+    const amzDate = amzDateOf(now());
     const headers: Record<string, string> = {
-      "x-amz-content-sha256": sha256Hex(body ?? ""),
+      "x-amz-content-sha256": sha256Hex(""),
       "x-amz-date": amzDate,
     };
-    if (contentType) headers["content-type"] = contentType;
     const authorization = signatureV4({
       method,
       url,
       headers,
       payloadHash: headers["x-amz-content-sha256"] ?? "",
-      region: "auto",
-      service: "s3",
-      accessKeyId,
-      secretAccessKey,
+      ...credentials,
       amzDate,
     });
-    return fetcher(url, {
-      method,
-      headers: { ...headers, authorization },
-      body: body ? Buffer.from(body) : undefined,
-      redirect: "manual",
-      signal: AbortSignal.timeout(requestTimeoutMs),
-    });
+    return request(url, { method, headers: { ...headers, authorization } });
   }
   // Errors name only the operation and status: R2's reply bodies are never
   // passed on.
   const failed = (operation: string, status: number) =>
     new Error(`Photo storage ${operation} answered ${status}.`);
   return {
-    async put(key, bytes, contentType) {
-      const response = await send("PUT", key, bytes, contentType);
+    location: `r2:${accountId}/${bucket}`,
+    async put(key, bytes, contentType, reservedAt) {
+      // Signed as of the reservation, so R2 refuses the write once the
+      // window has passed, whenever the request is sent.
+      const url = presignV4({
+        method: "PUT",
+        url: objectUrl(key),
+        ...credentials,
+        amzDate: amzDateOf(reservedAt),
+        expires: putWindowMs / 1000,
+      });
+      const response = await request(url, {
+        method: "PUT",
+        headers: { "content-type": contentType },
+        body: Buffer.from(bytes),
+      });
       await response.body?.cancel();
       if (!response.ok) throw failed("PUT", response.status);
     },
