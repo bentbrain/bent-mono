@@ -83,7 +83,7 @@ const colourFunctions = [
   .map(anyCase)
   .join("|");
 const colourUtility =
-  "(?:bg|text|border(?:-(?:[trblxyse]|bs|be))?|ring|ring-offset|outline|fill|stroke|accent|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|decoration|from|via|to|divide|placeholder|caret)";
+  "(?:bg(?:-(?:linear|radial|conic))?|text|border(?:-(?:[trblxyse]|bs|be))?|ring|ring-offset|outline|fill|stroke|accent|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow|decoration|from|via|to|divide|placeholder|caret)";
 const tailwindPalette =
   "(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|taupe|mauve|mist|olive)(?:-\\d{2,3})?";
 /** A colour literal: hex, a colour function, a CSS colour name or the `color:` type hint. */

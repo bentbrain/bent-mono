@@ -30,6 +30,7 @@ describe("class rules", () => {
     "bg-[RED]",
     "bg-[RGB(255_0_0)]",
     "bg-[linear-gradient(red,blue)]",
+    "bg-linear-[45deg,red,blue]",
     "shadow-[0_0_4px_red]",
     "[--accent:#0f0]",
     "bg-[color:var(--color-card)]",
@@ -55,6 +56,7 @@ describe("class rules", () => {
     "[border-width:var(--rail_red,3px)]",
     "[color:var(--color-primary)]",
     "[font-family:Red_Hat_Display]",
+    "bg-linear-[45deg,var(--color-card),var(--color-screen)]",
   ])(
     "%s is allowed",
     async (className) => {
