@@ -245,6 +245,26 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "/api/contract requires the receipt indexes before release",
+  async () => {
+    for (const index of [
+      "fitness_operations_records",
+      "fitness_operations_results",
+      "fitness_operations_undo",
+      "fitness_operations_undo_markers",
+    ]) {
+      await database().unsafe(`DROP INDEX ${index}`);
+      try {
+        expect((await handleContractStatus()).status).toBe(503);
+      } finally {
+        await applySchema(database());
+      }
+      expect((await handleContractStatus()).status).toBe(200);
+    }
+  },
+);
+
+test.skipIf(!configured)(
   "/api/contract requires the proposal details migration before release",
   async () => {
     const sql = database();
