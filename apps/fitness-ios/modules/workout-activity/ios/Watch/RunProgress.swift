@@ -9,7 +9,7 @@ struct RunPlan: Codable {
   let run: Workout
   let planSessionId: String?
   let label: String?
-  /// False when the runner keeps Apple Watch silent and iPhone speaks every cue.
+  /// False when the runner keeps Apple Watch silent and iPhone speaks the cues.
   let watchSpeech: Bool?
 
   var speaksOnWatch: Bool { watchSpeech != false }

@@ -7,9 +7,11 @@ import UIKit
 /// once whether it can play it: through headphones or other Bluetooth audio, or
 /// through any output when the runner keeps the Watch silent. Only after the Watch
 /// hands the cue over does this iPhone speak it, so a late or lost answer can't make
-/// both devices speak. A handed-over cue goes back to the Watch only when this iPhone
-/// knows it didn't play. When the Watch asks about a cue this iPhone can't account
-/// for, the answer is unknown and the Watch stays quiet.
+/// both devices speak. A handed-over cue goes back to the Watch only when it never
+/// reached the speech synthesizer. Once submitted, it stays with this iPhone even if
+/// it fails to play, because the synthesizer can't confirm it stayed silent. When the
+/// Watch asks about a cue this iPhone can't account for, the answer is unknown and
+/// the Watch stays quiet.
 ///
 /// Announcements play in full and in order. Pace feedback gives way to them.
 @MainActor
@@ -22,7 +24,7 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     /// Plays through the speaker too, for a Watch that stays silent.
     let anyOutput: Bool
     let offeredAt: Date
-    /// True once the cue played here, false once it went back to the Watch.
+    /// True once the cue reached the synthesizer here, false once it went back to the Watch.
     private(set) var result: Bool?
     private(set) var answeredAt: Date?
     private var waiters: [(Bool) -> Void] = []
@@ -33,8 +35,6 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
       self.anyOutput = anyOutput
       self.offeredAt = offeredAt
     }
-
-    var answered: Bool { result != nil }
 
     /// Calls `waiter` with the result, now or once it is known.
     func wait(_ waiter: @escaping (Bool) -> Void) {
@@ -54,49 +54,8 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  /// Records which utterances began speaking. The synthesizer reports a start on its
-  /// own thread, so the record is made there, before the main actor hears about it.
-  private final class StartLedger: @unchecked Sendable {
-    private let lock = NSLock()
-    private var started: Set<ObjectIdentifier> = []
-    private var abandoned: Set<ObjectIdentifier> = []
-
-    /// Records that speech started, unless the cue already went back to the Watch.
-    func start(_ utterance: AVSpeechUtterance) -> Bool {
-      lock.withLock {
-        guard !abandoned.contains(ObjectIdentifier(utterance)) else { return false }
-        started.insert(ObjectIdentifier(utterance))
-        return true
-      }
-    }
-
-    /// Settles an utterance that is being stopped. Returns true when it began
-    /// speaking. Otherwise a later start report is ignored, and the cue can go back.
-    func settle(_ utterance: AVSpeechUtterance) -> Bool {
-      lock.withLock {
-        let id = ObjectIdentifier(utterance)
-        if started.contains(id) { return true }
-        abandoned.insert(id)
-        return false
-      }
-    }
-
-    func hasStarted(_ utterance: AVSpeechUtterance) -> Bool {
-      lock.withLock { started.contains(ObjectIdentifier(utterance)) }
-    }
-
-    func forget(_ utterance: AVSpeechUtterance) {
-      lock.withLock {
-        started.remove(ObjectIdentifier(utterance))
-        abandoned.remove(ObjectIdentifier(utterance))
-      }
-    }
-  }
-
-  /// Seconds the speech synthesizer has to start before the cue goes back to the Watch.
+  /// Seconds the speech synthesizer has to start before the next cue plays instead.
   private static let startTimeout = 1.5
-  /// Seconds a stopped utterance has to report a start already under way.
-  private static let stopGrace = 0.25
   /// Seconds an offered cue waits for the Watch to hand it over.
   private static let offerLifetime = 10.0
   /// Seconds a settled cue's result stays available to the Watch.
@@ -111,10 +70,10 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
 
   private let speech = AVSpeechSynthesizer()
   private let audio = AVAudioSession.sharedInstance()
-  private let ledger = StartLedger()
   private var offered: [String: Cue] = [:]
   private var handedOver: [String: Cue] = [:]
   private var current: (utterance: AVSpeechUtterance, cue: Cue)?
+  private var currentStarted = false
   private var queued: [Cue] = []
   private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
@@ -144,18 +103,21 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     return true
   }
 
-  /// Takes a cue the Watch has handed over. Answers true once it starts, or when it is
-  /// pace feedback that gives way to an announcement, and false when it can't play
-  /// here, so the Watch speaks it.
+  /// Takes a cue the Watch has handed over. Answers true once it reaches the
+  /// synthesizer, or when it is pace feedback that gives way to an announcement, and
+  /// false when it can't play here, so the Watch speaks it.
   func handOver(id: String, spoken: @escaping (Bool) -> Void) {
-    guard let cue = offered.removeValue(forKey: id),
-      Date().timeIntervalSince(cue.offeredAt) < Self.offerLifetime
-    else {
+    guard let cue = offered.removeValue(forKey: id) else {
       spoken(false)
       return
     }
+    // The result stays available, so a status request can recover a lost answer.
     handedOver[id] = cue
     cue.wait(spoken)
+    guard Date().timeIntervalSince(cue.offeredAt) < Self.offerLifetime else {
+      cue.answer(false)
+      return
+    }
     if let current {
       if current.cue.announcement {
         if cue.announcement {
@@ -165,10 +127,9 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
         }
         return
       }
-      // Pace feedback gives way. It counts as spoken: it began or is no longer current.
+      // Pace feedback gives way. It already reached the synthesizer.
       self.current = nil
       speech.stopSpeaking(at: .immediate)
-      current.cue.answer(true)
     }
     play(cue)
   }
@@ -199,15 +160,14 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     stop(returning: false)
   }
 
-  /// Stops every cue. With `returning`, those that didn't start go back to the Watch.
+  /// Stops every cue. With `returning`, queued cues go back to the Watch.
   private func stop(returning: Bool) {
     offered = [:]
     let waiting = queued
     queued = []
-    if let current {
-      self.current = nil
+    if current != nil {
+      current = nil
       speech.stopSpeaking(at: .immediate)
-      current.cue.answer(!returning || ledger.settle(current.utterance))
     }
     for cue in waiting { cue.answer(!returning) }
     releaseAudio()
@@ -232,31 +192,26 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     }
     if backgroundTask == .invalid {
       backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Run coaching") { [weak self] in
-        // iOS is ending background time: the Watch speaks what didn't start.
+        // iOS is ending background time: the Watch speaks what is still queued.
         Task { @MainActor in self?.stop(returning: true) }
       }
     }
     let utterance = AVSpeechUtterance(string: cue.text)
     current = (utterance, cue)
+    currentStarted = false
     speech.speak(utterance)
+    cue.answer(true)
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(Self.startTimeout))
-      await self?.startTimedOut(utterance)
+      self?.startTimedOut(utterance)
     }
   }
 
-  /// Stops an utterance that hasn't reported a start, then hands its cue back unless
-  /// speech began before it stopped.
-  private func startTimedOut(_ utterance: AVSpeechUtterance) async {
-    guard let current, current.utterance === utterance, !current.cue.answered, !ledger.hasStarted(utterance)
-    else { return }
-    speech.stopSpeaking(at: .immediate)
-    try? await Task.sleep(for: .seconds(Self.stopGrace))
-    guard let current = self.current, current.utterance === utterance else { return }
+  /// Moves on from an utterance that hasn't started, so it doesn't hold up the queue.
+  private func startTimedOut(_ utterance: AVSpeechUtterance) {
+    guard let current, current.utterance === utterance, !currentStarted else { return }
     self.current = nil
-    let spoke = ledger.settle(utterance)
-    if !spoke { ledger.forget(utterance) }
-    current.cue.answer(spoke)
+    speech.stopSpeaking(at: .immediate)
     playNext()
   }
 
@@ -276,31 +231,26 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  private func started(_ utterance: AVSpeechUtterance) {
+  private func didStart(_ utterance: AVSpeechUtterance) {
     guard let current, current.utterance === utterance else { return }
-    current.cue.answer(true)
+    currentStarted = true
   }
 
-  /// A finished utterance was heard. A cancelled one counts as heard only if it started.
-  private func ended(_ utterance: AVSpeechUtterance, finished: Bool) {
-    let spoke = finished || ledger.settle(utterance)
-    ledger.forget(utterance)
+  private func ended(_ utterance: AVSpeechUtterance) {
     guard let current, current.utterance === utterance else { return }
     self.current = nil
-    current.cue.answer(spoke)
     playNext()
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-    guard ledger.start(utterance) else { return }
-    Task { @MainActor in started(utterance) }
+    Task { @MainActor in didStart(utterance) }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    Task { @MainActor in ended(utterance, finished: true) }
+    Task { @MainActor in ended(utterance) }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    Task { @MainActor in ended(utterance, finished: false) }
+    Task { @MainActor in ended(utterance) }
   }
 }

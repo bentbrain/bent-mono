@@ -128,6 +128,8 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let cueOfferSeconds = 3.0
   /// Offers waiting for iPhone's answer, by cue ID.
   private var pendingCues: [String: (offer: CueReply, reply: CueReply)] = [:]
+  /// Counts cancels. A cue sent before the latest cancel is never spoken here.
+  private var cueGeneration = 0
 
   /// Offers a cue to iPhone, hands it over when iPhone accepts in time, and answers
   /// whether iPhone took it. Each cue has one owner: iPhone speaks only a cue this
@@ -143,7 +145,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
       handled(false)
       return
     }
-    let reply = CueReply(handled)
+    let generation = cueGeneration
+    // A cue returned after a pause or Voice off stays silent, even once the run resumes.
+    let reply = CueReply { [weak self] spoken in handled(spoken || self?.cueGeneration != generation) }
     // The first of iPhone's answer, an error, the time limit or a cancel decides the offer.
     let offer = CueReply { _ in }
     let id = UUID().uuidString
@@ -183,6 +187,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   /// Stops any cue iPhone is speaking or holding for this run. Offers still waiting
   /// for an answer are never handed over, and neither device speaks them.
   func cancelRunCues(scope: String) {
+    cueGeneration += 1
     for (offer, reply) in pendingCues.values where offer.claim() { reply.answer(true) }
     pendingCues = [:]
     let session = WCSession.default

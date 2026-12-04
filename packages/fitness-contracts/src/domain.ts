@@ -284,8 +284,9 @@ export const settingsSchema = z
     routines: z.array(routineSchema).min(1).max(8),
     /**
      * Whether Apple Watch speaks run cues when iPhone can't play them through
-     * headphones. Missing means it does. When false, iPhone speaks every cue
-     * through its current audio output and Apple Watch only taps.
+     * headphones or Bluetooth audio. Missing means it does. When false, Apple
+     * Watch only taps, and iPhone speaks each cue through its current audio
+     * output while it is in reach.
      */
     watchSpeech: z.boolean().optional(),
     /** Training experience, used when planning. */

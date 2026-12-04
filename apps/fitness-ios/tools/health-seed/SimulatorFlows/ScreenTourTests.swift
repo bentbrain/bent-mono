@@ -82,14 +82,6 @@ final class ScreenTourTests: XCTestCase {
     capture(name)
   }
 
-  /// Scrolls to a section that shows only for some accounts and captures it when it is there.
-  private func captureSection(_ id: String, _ name: String) {
-    let section = element(id)
-    guard section.waitForExistence(timeout: 5) else { return }
-    reveal(section)
-    capture(name)
-  }
-
   /// Scrolls in short steps until the element's top is in the upper part of
   /// the screen, below the navigation bar, so it and what follows it show,
   /// even with the largest text sizes.
@@ -530,7 +522,6 @@ final class ScreenTourTests: XCTestCase {
     }
     if tap("open-plan-settings") {
       capture("17-repeating-week")
-      captureSection("watch-speech", "17-repeating-week-run-cues")
       back()
     }
     if tap("open-equipment") {

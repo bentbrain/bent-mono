@@ -6,7 +6,7 @@ export const watchSpeechContract = 9;
 
 /**
  * Whether Apple Watch speaks a run cue that iPhone can't play through
- * headphones. Settings without the choice speak on Apple Watch.
+ * headphones or Bluetooth audio. Settings without the choice speak on Apple Watch.
  */
 export function speaksOnWatch(settings: { watchSpeech?: boolean }) {
   return settings.watchSpeech !== false;

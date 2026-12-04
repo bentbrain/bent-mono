@@ -159,9 +159,9 @@ private enum RunEffortStore {
 private extension RunEffort.Band {
   var color: Color {
     switch self {
-    case .easy: Color(red: 0.2, green: 0.84, blue: 0.47)
-    case .moderate: Color(red: 1, green: 0.76, blue: 0.04)
-    case .hard: Color(red: 1, green: 0.27, blue: 0.23)
+    case .easy: FitnessPalette.doneDark
+    case .moderate: FitnessPalette.pendingDark
+    case .hard: FitnessPalette.runFastDark
     }
   }
 }

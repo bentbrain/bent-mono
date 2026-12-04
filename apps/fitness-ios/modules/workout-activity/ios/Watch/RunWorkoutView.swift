@@ -1,8 +1,10 @@
 import SwiftUI
 
-private let watchPause = Color(red: 1, green: 0.84, blue: 0.04)
-private let watchFinish = Color(red: 1, green: 0.27, blue: 0.23)
-private let watchControl = Color(white: 0.22)
+private let watchPause = FitnessPalette.pendingDark
+private let watchFinish = FitnessPalette.dangerDark
+private let watchControl = FitnessPalette.borderStrongDark
+private let watchControlOff = FitnessPalette.cardAltDark
+private let watchControlInk = FitnessPalette.foregroundDark
 
 private enum RunPage {
   case controls, metrics
@@ -164,7 +166,7 @@ private struct RunMetrics: View {
       ) { run.pauseOrResume() }
         .accessibilityHint("Pauses or resumes the workout, steps and GPS recording.")
       if run.progress.index + 1 < stepCount {
-        RunButton(symbol: "forward.end.fill", label: "Next step", background: watchControl, ink: .white,
+        RunButton(symbol: "forward.end.fill", label: "Next step", background: watchControl, ink: watchControlInk,
           height: height) { run.nextStep() }
           .disabled(run.paused)
       }
@@ -175,7 +177,7 @@ private struct RunMetrics: View {
     guard !run.paused, let feedback = run.paceFeedback.flatMap(RunProgress.Cue.init(rawValue:)) else {
       return run.paused ? .secondary : .primary
     }
-    return feedback == .onPace ? .green : .orange
+    return feedback == .onPace ? FitnessPalette.doneDark : FitnessPalette.missedDark
   }
 
   private var status: (text: String, color: Color)? {
@@ -225,8 +227,8 @@ private struct RunControls: View {
           RunTile(
             symbol: run.voice ? "speaker.wave.2.fill" : "speaker.slash.fill",
             label: run.voice ? "Voice on" : "Voice off",
-            background: run.voice ? watchControl : Color(white: 0.12),
-            ink: .white,
+            background: run.voice ? watchControl : watchControlOff,
+            ink: watchControlInk,
             scale: scale
           ) { run.voice.toggle() }
             .accessibilityLabel("Voice cues")
@@ -236,8 +238,8 @@ private struct RunControls: View {
             RunTile(
               symbol: halfway.paused ? "arrow.triangle.merge" : "arrow.triangle.branch",
               label: halfway.paused ? "Resume halfway" : "Pause halfway",
-              background: halfway.paused ? .orange : watchControl,
-              ink: halfway.paused ? watchPrimaryInk : .white,
+              background: halfway.paused ? FitnessPalette.missedDark : watchControl,
+              ink: halfway.paused ? watchPrimaryInk : watchControlInk,
               scale: scale
             ) { run.toggleHalfwayTracking() }
               .disabled(run.paused || halfway.pendingLeg != nil)
