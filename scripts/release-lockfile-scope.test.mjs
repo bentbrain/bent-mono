@@ -4,7 +4,7 @@ import {
   keySegments,
   lockfileChangeAffects,
   parseBunLock,
-  reachablePackages,
+  reachable,
   resolveKey,
 } from "./release-lockfile-scope.mjs";
 
@@ -69,6 +69,34 @@ test("parses trailing commas without touching string contents", () => {
   assert.throws(() => parseBunLock("{"));
 });
 
+test("rejects malformed lockfiles instead of repairing them", () => {
+  const valid = bunLock(fixture());
+  assert.doesNotThrow(() => parseBunLock(valid));
+  const malformed = {
+    "empty object with a comma": valid.replace('"sha512-ts"', "{,}"),
+    "empty array with a comma": valid.replace('"sha512-ts"', "[,]"),
+    "double trailing comma": valid.replace('"sha512-ts"', '"sha512-ts",,'),
+    "comma after a key": valid.replace('"name": "repo"', '"name": ,'),
+    "packages as an array": JSON.stringify({ workspaces: {}, packages: [] }),
+    "package row without a spec": JSON.stringify({
+      workspaces: {},
+      packages: { a: [1] },
+    }),
+    "workspace that is not an object": JSON.stringify({
+      workspaces: { "": [] },
+      packages: {},
+    }),
+  };
+  for (const [name, text] of Object.entries(malformed)) {
+    assert.throws(() => parseBunLock(text), undefined, name);
+    assert.throws(
+      () => lockfileChangeAffects(valid, text, map),
+      undefined,
+      name,
+    );
+  }
+});
+
 test("resolves nested keys from the nearest dependent outward", () => {
   const { packages } = fixture();
   assert.deepEqual(keySegments("blog/@scope/kit/tiny"), [
@@ -85,8 +113,9 @@ test("resolves nested keys from the nearest dependent outward", () => {
 });
 
 test("reaches the root workspace, the app and its workspace packages", () => {
-  const reached = reachablePackages(fixture(), map);
-  assert.deepEqual([...reached].sort(), [
+  const reached = reachable(fixture(), map);
+  assert.deepEqual([...reached.dirs].sort(), ["", "apps/map", "packages/ui"]);
+  assert.deepEqual([...reached.keys].sort(), [
     "@shared/ui",
     "clsx",
     "rollup",
@@ -139,4 +168,129 @@ test("a dependency added to the application is reached through the new lockfile"
 test("an unchanged lockfile affects nothing", () => {
   const [before, after] = change(() => {});
   assert.equal(lockfileChangeAffects(before, after, map), false);
+});
+
+test("a sibling's package that competes for a root command releases every app", () => {
+  // Bun links the first provider of a command name into the root .bin.
+  const withAstroCommand = fixture();
+  withAstroCommand.packages.astro[2].bin = { astro: "astro.js" };
+  const competing = structuredClone(withAstroCommand);
+  competing.packages["aa-astro-tools"] = [
+    "aa-astro-tools@1.0.0",
+    "",
+    { bin: { astro: "cli.js" } },
+    "sha512-tools",
+  ];
+  competing.workspaces["apps/blog"].dependencies["aa-astro-tools"] = "1.0.0";
+  assert.equal(
+    lockfileChangeAffects(bunLock(withAstroCommand), bunLock(competing), map),
+    true,
+  );
+
+  // A command name only one provider links stays with the apps that reach it.
+  const [plainBefore, plainAfter] = change((lock) => {
+    lock.packages.extra = [
+      "extra@1.0.0",
+      "",
+      { bin: { extra: "cli.js" } },
+      "sha512-extra",
+    ];
+    lock.workspaces["apps/blog"].dependencies.extra = "1.0.0";
+  });
+  assert.equal(lockfileChangeAffects(plainBefore, plainAfter, map), false);
+  assert.equal(lockfileChangeAffects(plainBefore, plainAfter, blog), true);
+
+  // Moving a contested provider between workspaces changes link order.
+  const contested = (lock) => {
+    lock.packages.astro[2].bin = { astro: "astro.js" };
+    lock.packages.rival = [
+      "rival@1.0.0",
+      "",
+      { bin: { astro: "rival.js" } },
+      "sha512-rival",
+    ];
+    lock.workspaces["apps/blog"].dependencies.rival = "1.0.0";
+  };
+  const base = fixture();
+  contested(base);
+  const moved = structuredClone(base);
+  delete moved.workspaces["apps/blog"].dependencies.rival;
+  moved.workspaces["packages/ui"].dependencies.rival = "1.0.0";
+  // The root-only install reaches neither workspace nor the moved package.
+  assert.equal(lockfileChangeAffects(bunLock(base), bunLock(moved), []), true);
+  // A whole bin directory hides its command names, so every provider counts as
+  // contested.
+  const [dirBefore, dirAfter] = change((lock) => {
+    lock.packages.rollup[2] = { binDir: "bin" };
+    lock.packages.extra = [
+      "extra@1.0.0",
+      "",
+      { bin: { extra: "cli.js" } },
+      "sha512-extra",
+    ];
+  });
+  assert.equal(lockfileChangeAffects(dirBefore, dirAfter, blog), true);
+});
+
+test("follows workspace links, including aliases and root dependencies", () => {
+  const linked = (lock) => {
+    lock.workspaces["packages/kit"] = {
+      name: "@shared/kit",
+      dependencies: { tiny: "2.0.0" },
+    };
+    lock.packages["kit-alias"] = ["@shared/kit@workspace:packages/kit"];
+    lock.packages.tiny = ["tiny@2.0.0", "", {}, "sha512-tiny2"];
+  };
+  const viaApp = fixture();
+  linked(viaApp);
+  viaApp.workspaces["apps/map"].dependencies["kit-alias"] =
+    "workspace:packages/kit";
+  const viaRoot = fixture();
+  linked(viaRoot);
+  viaRoot.workspaces[""].dependencies = {
+    "kit-alias": "workspace:packages/kit",
+  };
+  for (const [name, start] of Object.entries({ viaApp, viaRoot })) {
+    const upgraded = structuredClone(start);
+    upgraded.packages.tiny[0] = "tiny@2.0.1";
+    assert.equal(
+      lockfileChangeAffects(bunLock(start), bunLock(upgraded), map),
+      true,
+      `${name}: linked workspace dependency`,
+    );
+    const declared = structuredClone(start);
+    declared.workspaces["packages/kit"].dependencies.tiny = "2.0.1";
+    assert.equal(
+      lockfileChangeAffects(bunLock(start), bunLock(declared), map),
+      true,
+      `${name}: linked workspace entry`,
+    );
+  }
+  assert.deepEqual([...reachable(viaApp, map).dirs].sort(), [
+    "",
+    "apps/map",
+    "packages/kit",
+    "packages/ui",
+  ]);
+});
+
+test("peers reach every copy of the package", () => {
+  const withPeer = (lock) => {
+    lock.packages.vite[2].peerDependencies = { astro: "*" };
+  };
+  const [before, after] = change((lock) => {
+    withPeer(lock);
+    lock.packages["blog/astro"][0] = "astro@5.2.0";
+  });
+  const start = fixture();
+  withPeer(start);
+  assert.equal(lockfileChangeAffects(bunLock(start), after, map), true);
+  assert.equal(lockfileChangeAffects(before, after, map), true);
+});
+
+test("unlinked workspace keys release every app", () => {
+  const [before, after] = change((lock) => {
+    lock.packages["./blog/astro"] = ["astro@5.3.0", "", {}, "sha512-astro53"];
+  });
+  assert.equal(lockfileChangeAffects(before, after, map), true);
 });
