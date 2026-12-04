@@ -522,6 +522,11 @@ final class ScreenTourTests: XCTestCase {
     }
     if tap("open-plan-settings") {
       capture("17-repeating-week")
+      let cues = element("watch-speech")
+      if cues.waitForExistence(timeout: 5) {
+        reveal(cues)
+        capture("17-repeating-week-run-cues")
+      }
       back()
     }
     if tap("open-equipment") {
