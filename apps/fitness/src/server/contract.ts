@@ -232,7 +232,8 @@ const statusRow = z.object({
  * need, checked without taking a lock: using Fitness's schema, reading the
  * stored contract `FOR SHARE`, which needs UPDATE on one of its columns,
  * locking the account `FOR UPDATE` after adding it, and reading and writing
- * the records, receipts, plan proposals and Apple Health samples. A grant of
+ * the records, receipts, plan proposals and Apple Health samples, and
+ * storing, reading and removing equipment photos. A grant of
  * UPDATE on the contract's `singleton` column alone is enough, so the role
  * needn't be able to change the stored contract.
  */
@@ -248,7 +249,12 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     ["fitness_plan_proposals", all],
     ["fitness_health_samples", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_illustration_reports", ["SELECT", "INSERT", "UPDATE"]],
-    ["fitness_photos", ["SELECT"]],
+    // Uploads add photo rows and removing a photo deletes its row.
+    ["fitness_photos", ["SELECT", "INSERT", "DELETE"]],
+    // Uploads reserve their objects, removing a photo or erasing an
+    // account queues the photo's object, and uploads record the bucket.
+    ["fitness_pending_photo_deletions", all],
+    ["fitness_photo_bucket", ["SELECT", "INSERT"]],
   ];
   const tables = needed.flatMap(([table, privileges]) =>
     privileges.map(() => relationName(sql, table)),
@@ -263,7 +269,8 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
 }
 /**
  * The schema can group demand, keep Health session tags, track MCP entry
- * ownership and find receipts to compact by index.
+ * ownership, find receipts to compact by index and keep photos in the
+ * photo bucket.
  */
 async function schemaReady(sql: TransactionSql) {
   const proposals = relationName(sql, "fitness_plan_proposals");
@@ -286,7 +293,7 @@ async function schemaReady(sql: TransactionSql) {
         AND tgname = 'fitness_custom_exercise_demand_movement'
         AND tgenabled = 'A' AND tgnargs = 1
     ) AND ${healthSessionTagColumn(sql)} AND ${proposalDetailsColumn(sql)}
-      AND ${receiptIndexes(sql)} AS ready`;
+      AND ${receiptIndexes(sql)} AND ${photoObjectColumns(sql)} AS ready`;
   return row?.ready === true;
 }
 
@@ -309,6 +316,46 @@ function receiptIndexes(sql: TransactionSql) {
           SELECT pg_catalog.to_regclass(name) FROM unnest(${names}::text[]) AS name)
         AND indisvalid AND indisready
     ) = ${names.length}`;
+}
+
+/**
+ * Photos can name an object in the photo bucket in place of their bytes,
+ * removing or changing a row queues its object with the bucket that holds
+ * it, erasure that doesn't remove objects is refused, and the bucket can
+ * be recorded.
+ */
+export function photoObjectColumns(sql: TransactionSql) {
+  const photos = relationName(sql, "fitness_photos");
+  const pending = relationName(sql, "fitness_pending_photo_deletions");
+  const bucket = relationName(sql, "fitness_photo_bucket");
+  const accounts = relationName(sql, "fitness_accounts");
+  const clerk = relationName(sql, "fitness_pending_clerk_deletions");
+  return sql`EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${photos})
+        AND attname = 'object_key'
+        AND atttypid = 'text'::regtype AND NOT attisdropped AND NOT attnotnull
+    ) AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${photos})
+        AND attname = 'bytes' AND NOT attisdropped AND NOT attnotnull
+    ) AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${pending})
+        AND attname = 'location'
+        AND atttypid = 'text'::regtype AND NOT attisdropped
+    ) AND pg_catalog.to_regclass(${bucket}) IS NOT NULL
+      AND (
+        SELECT count(*) FROM pg_catalog.pg_trigger
+        WHERE tgenabled = 'O' AND (
+          (tgrelid = pg_catalog.to_regclass(${photos})
+            AND tgname IN ('fitness_queue_photo_object_delete', 'fitness_queue_photo_object_update'))
+          OR (tgrelid IN (pg_catalog.to_regclass(${accounts}), pg_catalog.to_regclass(${clerk}))
+            AND tgname = 'fitness_require_photo_cleanup')
+          OR (tgrelid = pg_catalog.to_regclass(${clerk})
+            AND tgname = 'fitness_keep_clerk_deletion')
+        )
+      ) = 5`;
 }
 
 /** The Health ledger can read and write optional session IDs. */

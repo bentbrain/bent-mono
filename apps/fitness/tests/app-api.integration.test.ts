@@ -16,6 +16,7 @@ import {
   syntheticOwner,
 } from "./clerk-fake";
 import { isolatedSchema } from "./isolated-schema";
+import { memoryPhotoObjects } from "./memory-photo-objects";
 
 const fake = installClerkFake();
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -33,6 +34,7 @@ const { defaultSettings, settingsId } =
   await import("@bent/fitness-contracts/domain");
 const { saveRecord } = await import("../src/server/store");
 const { bearerOnlyPath } = await import("../src/start");
+const { setPhotoObjectsForTests } = await import("../src/server/photo-objects");
 const { setMinimumAppContractForTests } =
   await import("../src/server/contract");
 const { forgetContractForTests, storeContractForTests } =
@@ -85,16 +87,19 @@ const png = Buffer.from([
 async function clean() {
   const sql = database();
   await sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+  await sql`DELETE FROM fitness_pending_photo_deletions WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_operations WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_records WHERE owner_id=${owner}`;
   await sql`DELETE FROM fitness_accounts WHERE owner_id=${owner}`;
 }
 beforeAll(async () => {
+  setPhotoObjectsForTests(memoryPhotoObjects().store);
   if (!configured) return;
   await isolated.create();
   await applySchema(database());
 });
 afterAll(async () => {
+  setPhotoObjectsForTests();
   if (configured) await isolated.drop();
 });
 beforeEach(async () => {

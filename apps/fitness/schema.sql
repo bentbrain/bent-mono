@@ -165,10 +165,120 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photos (
   id uuid NOT NULL,
   name text NOT NULL,
   content_type text NOT NULL CHECK (content_type IN ('image/jpeg','image/png','image/webp')),
-  bytes bytea NOT NULL CHECK (octet_length(bytes) <= 5242880),
+  bytes bytea CHECK (octet_length(bytes) <= 5242880),
+  object_key text,
   created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (owner_id,id)
+  PRIMARY KEY (owner_id,id),
+  CONSTRAINT fitness_photos_one_source CHECK ((bytes IS NULL) <> (object_key IS NULL))
 );
+-- A photo's bytes live in the photo bucket under object_key, an opaque
+-- digest. Photos saved before the bucket keep their bytes here until
+-- scripts/photos-to-r2.ts moves them; each row holds exactly one of the two.
+-- Rows written by earlier deployments carry bytes and no key, so they
+-- satisfy the check and those deployments keep reading them.
+ALTER TABLE {{schema}}.fitness_photos ADD COLUMN IF NOT EXISTS object_key text;
+ALTER TABLE {{schema}}.fitness_photos ALTER COLUMN bytes DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '{{schema}}.fitness_photos'::regclass AND conname = 'fitness_photos_one_source') THEN
+    ALTER TABLE {{schema}}.fitness_photos ADD CONSTRAINT fitness_photos_one_source CHECK ((bytes IS NULL) <> (object_key IS NULL));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS fitness_photo_object_key ON {{schema}}.fitness_photos(object_key);
+-- Photo objects to remove from the bucket: those of removed photos and
+-- erased accounts, and those an upload or move writes before its row
+-- commits. upload_id is the lease of the upload still writing the object,
+-- and retry_at the end of its window; only that upload can name the object
+-- in a row, and only while it holds the lease. Revoking the lease keeps the
+-- window, so an object still being written is removed once the window
+-- ends. The daily account deletion job removes the objects whose retry_at
+-- has passed. location names the bucket that holds the object, and the
+-- object is removed only there, by Fitness configured with that bucket.
+-- Cleanup never removes an entry without one; set its location to the
+-- bucket that holds the object.
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
+  object_key text PRIMARY KEY,
+  owner_id text NOT NULL,
+  upload_id uuid,
+  retry_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE {{schema}}.fitness_pending_photo_deletions ADD COLUMN IF NOT EXISTS location text;
+CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_owner ON {{schema}}.fitness_pending_photo_deletions(owner_id);
+CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_retry ON {{schema}}.fitness_pending_photo_deletions(retry_at);
+-- Every row that stops naming an object, whichever statement removes or
+-- changes it, queues that object in the same transaction, in the bucket
+-- the database records: a row names an object only once the bucket that
+-- holds it is recorded. Rows that hold
+-- their bytes queue nothing. It runs as the table owner, so a role without
+-- grants on the queue, such as one releases before the photo bucket use,
+-- can still remove photos.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_queue_photo_object()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  INSERT INTO {{schema}}.fitness_pending_photo_deletions AS pending (object_key, owner_id, location)
+    VALUES (
+      OLD.object_key,
+      OLD.owner_id,
+      (SELECT location FROM {{schema}}.fitness_photo_bucket)
+    )
+    ON CONFLICT (object_key) DO UPDATE
+      SET upload_id = NULL,
+        location = coalesce(pending.location, EXCLUDED.location);
+  RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_queue_photo_object_delete
+  AFTER DELETE ON {{schema}}.fitness_photos
+  FOR EACH ROW WHEN (OLD.object_key IS NOT NULL)
+  EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
+CREATE OR REPLACE TRIGGER fitness_queue_photo_object_update
+  AFTER UPDATE OF object_key ON {{schema}}.fitness_photos
+  FOR EACH ROW WHEN (OLD.object_key IS NOT NULL AND OLD.object_key IS DISTINCT FROM NEW.object_key)
+  EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
+-- The bucket that holds Fitness's photo objects, recorded with the first
+-- photo an upload or move stores there. Fitness refuses uploads, moves,
+-- cleanup and reads with any other bucket, so a copy can't land where
+-- cleanup never looks.
+CREATE TABLE IF NOT EXISTS {{schema}}.fitness_photo_bucket (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  location text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Erasure that doesn't remove photo objects, as in releases before the
+-- photo bucket, can't finish while the account has objects queued: it
+-- would report the account deleted with its photos still stored. It
+-- removes the account row and always queues the Clerk deletion, even when
+-- a newer release already removed the row, so both are refused. Fitness
+-- declares fitness.photo_objects = 'removed' in erasure that removes them.
+-- It runs as the table owner, so roles without grants on the queue, as in
+-- those releases, meet this refusal rather than a permission error.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_require_photo_cleanup()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  owner text := CASE WHEN TG_OP = 'DELETE' THEN OLD.owner_id ELSE NEW.owner_id END;
+BEGIN
+  IF coalesce(current_setting('fitness.photo_objects', true), '') <> 'removed'
+    AND EXISTS (
+      SELECT 1 FROM {{schema}}.fitness_pending_photo_deletions
+      WHERE owner_id = owner
+    ) THEN
+    RAISE EXCEPTION 'Fitness has been updated. Reload this page, then delete your account again.' USING ERRCODE = '55000';
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
+  BEFORE DELETE ON {{schema}}.fitness_accounts
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_require_photo_cleanup();
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
 -- that record's date and revision, and a run sample's measurements and plan tag.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (
@@ -397,6 +507,39 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_clerk_deletions (
 );
 CREATE INDEX IF NOT EXISTS fitness_pending_clerk_deletions_retry
   ON {{schema}}.fitness_pending_clerk_deletions (retry_at, owner_id);
+CREATE OR REPLACE TRIGGER fitness_require_photo_cleanup
+  BEFORE INSERT ON {{schema}}.fitness_pending_clerk_deletions
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_require_photo_cleanup();
+-- A pending deletion stays until the account's photo objects are gone,
+-- whichever release's job finishes the Clerk request, so the deletion
+-- receipt reports it pending until then. It runs as the table owner, so
+-- roles without grants on the queue meet this refusal rather than a
+-- permission error.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_keep_clerk_deletion()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM {{schema}}.fitness_pending_photo_deletions
+    WHERE owner_id = OLD.owner_id
+  ) THEN
+    RAISE EXCEPTION 'Fitness is still removing this account''s photos.' USING ERRCODE = '55000';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_keep_clerk_deletion
+  BEFORE DELETE ON {{schema}}.fitness_pending_clerk_deletions
+  FOR EACH ROW EXECUTE FUNCTION {{schema}}.fitness_keep_clerk_deletion();
+-- The photo trigger functions run as the table owner, so only the owner
+-- may call them or attach them to a table. Their triggers fire for every
+-- role.
+REVOKE ALL ON FUNCTION {{schema}}.fitness_queue_photo_object() FROM PUBLIC;
+REVOKE ALL ON FUNCTION {{schema}}.fitness_require_photo_cleanup() FROM PUBLIC;
+REVOKE ALL ON FUNCTION {{schema}}.fitness_keep_clerk_deletion() FROM PUBLIC;
 
 -- A short-lived bearer receipt lets the browser recover a lost delete response
 -- after Clerk has removed the session. Keep only digests.
@@ -443,6 +586,9 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+-- It runs as the table owner, so only the owner may call it or attach it
+-- to a table. Its triggers fire for every role.
+REVOKE ALL ON FUNCTION {{schema}}.fitness_require_contract() FROM PUBLIC;
 DO $guard$
 DECLARE
   guarded text;
