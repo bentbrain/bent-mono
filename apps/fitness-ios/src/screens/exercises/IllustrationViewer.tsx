@@ -1,11 +1,11 @@
-import { Image } from "expo-image";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { IconButton } from "../../ui/Button";
+import { LoadingImage } from "../../ui/Image";
 import { AppText } from "../../ui/Text";
 
 /** The illustration's width to height ratio (1024 × 1536). */
-export const illustrationRatio = 1024 / 1536;
+const illustrationRatio = 1024 / 1536;
 
 /**
  * An exercise illustration over the whole screen. Pinch to zoom;
@@ -38,7 +38,7 @@ export function IllustrationViewer({
       statusBarTranslucent
     >
       <View className="flex-1 bg-screen" accessibilityViewIsModal testID="illustration-viewer">
-        <View className="flex-row items-center gap-3 px-4 pb-2" style={{ paddingTop: insets.top + 8 }}>
+        <View className="flex-row items-center gap-3 px-4 pt-safe-offset-2 pb-2">
           <AppText
             textRole="headline"
             weight="semibold"
@@ -58,12 +58,7 @@ export function IllustrationViewer({
         </View>
         <ScrollView
           className="flex-1"
-          contentContainerStyle={{
-            flexGrow: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            paddingBottom: insets.bottom,
-          }}
+          contentContainerClassName="grow items-center justify-center pb-safe"
           maximumZoomScale={4}
           minimumZoomScale={1}
           centerContent
@@ -71,16 +66,21 @@ export function IllustrationViewer({
           showsHorizontalScrollIndicator={false}
           showsVerticalScrollIndicator={false}
         >
-          <Image
-            source={{ uri }}
+          <View
+            // eslint-disable-next-line no-restricted-syntax -- the image fits the measured screen.
             style={{ width: imageWidth, height: imageHeight }}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            transition={150}
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel={alt}
-          />
+          >
+            <LoadingImage
+              source={{ uri }}
+              className="size-full"
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              transition={150}
+              accessible
+              accessibilityRole="image"
+              accessibilityLabel={alt}
+            />
+          </View>
         </ScrollView>
       </View>
     </Modal>

@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import { View } from "react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { formNutrients, nutrientInfo, trackedNutrients } from "@bent/fitness-contracts/domain";
@@ -29,9 +29,10 @@ export function FoodMealScreen({ route }: StaticScreenProps<FoodMealParams>): JS
   const [shown, setShown] = useState(() => trackedNutrients(settings));
   const tracked = formNutrients(shown, trackedNutrients(settings));
   const fieldKey = tracked.join();
-  useEffect(() => {
+  const showTracked = useEffectEvent(() => {
     if (tracked.length > shown.length) setShown(tracked);
-  }, [fieldKey]);
+  });
+  useEffect(() => showTracked(), [fieldKey]);
   const navigation = useFoodNavigation();
   const [editing, setEditing] = useState<Opened<Meal> | undefined>(() => {
     const record = mealId ? sync.records.find((item) => item.id === mealId) : undefined;

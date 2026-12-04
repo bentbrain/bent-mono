@@ -35,6 +35,7 @@ export function WorkoutScreen({ route }: StaticScreenProps<{ workoutId: string }
     } catch {
       return none;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each discard reads the drafts again.
   }, [finished, discards, owner, workoutId]);
   // An export or discard error belongs to the drafts it was shown for.
   const [draftError, setDraftError] = useState<{ drafts: typeof leftover; text: string } | null>(null);

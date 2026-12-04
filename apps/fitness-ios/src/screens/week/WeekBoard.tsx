@@ -103,7 +103,7 @@ export function WeekBoard({ monday }: { monday: string }) {
                 setDate(day);
               }}
               className={cn(
-                "min-h-28 min-w-0 flex-1 items-center gap-1 rounded-control border px-0.5 pb-2.5 pt-2 border-continuous active:opacity-70",
+                "min-h-28 min-w-0 flex-1 items-center gap-1 rounded-control border px-0.5 pt-2 pb-2.5 border-continuous active:opacity-70",
                 selected ? "border-volt bg-volt" : surfaces[info.state],
               )}
             >
@@ -111,7 +111,7 @@ export function WeekBoard({ monday }: { monday: string }) {
                 textRole="micro"
                 weight="bold"
                 tone={selected ? "onVolt" : isToday ? "primary" : "muted"}
-                className="uppercase tracking-wide"
+                className="tracking-wide uppercase"
               >
                 {weekday}
               </AppText>

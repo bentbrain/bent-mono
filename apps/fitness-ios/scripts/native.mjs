@@ -15,8 +15,8 @@
 //
 // Build output goes to NATIVE_BUILD_DIR, or ~/Library/Caches/fitness-ios-build,
 // never into the repository.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,19 +52,107 @@ function run(command, args, options = {}) {
 const output = (command, args, options = {}) =>
   execFileSync(command, args, { encoding: "utf8", cwd: app, maxBuffer: 256 * 1024 * 1024, ...options });
 
-/** Runs xcodebuild, printing its output and keeping a copy in `log`. */
-function xcodebuild(args, log, options = {}) {
+/** Raised once a failed build has been reported, so the command stops. */
+class BuildFailure extends Error {}
+
+/**
+ * Runs xcodebuild, streaming its output and keeping a copy of its standard
+ * output in `log` and of its standard error beside it. When it fails, the
+ * errors from both are printed again at the end, where a CI job's log
+ * finishes, and the command stops with xcodebuild's status.
+ */
+async function xcodebuild(args, log, options = {}) {
   console.log(`$ xcodebuild ${args.join(" ")}`);
-  const result = spawnSync("xcodebuild", args, {
-    cwd: app,
-    ...options,
-    stdio: ["ignore", "pipe", "inherit"],
-    maxBuffer: 1024 * 1024 * 1024,
-  });
-  if (result.error) throw result.error;
-  process.stdout.write(result.stdout);
-  writeFileSync(log, result.stdout);
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  const errorLog = `${log}.stderr`;
+  const files = { stdout: openSync(log, "w"), stderr: openSync(errorLog, "w") };
+  // A reader that goes away, such as `| head`, closes its pipe with EPIPE.
+  // The build carries on into its logs and still reports its own status.
+  const closed = { stdout: false, stderr: false };
+  const onClosed = {
+    stdout: () => (closed.stdout = true),
+    stderr: () => (closed.stderr = true),
+  };
+  process.stdout.on("error", onClosed.stdout);
+  process.stderr.on("error", onClosed.stderr);
+  let status;
+  try {
+    const child = spawn("xcodebuild", args, { cwd: app, ...options, stdio: ["ignore", "pipe", "pipe"] });
+    for (const stream of ["stdout", "stderr"]) {
+      const source = child[stream];
+      const target = process[stream];
+      source.on("data", (chunk) => {
+        writeSync(files[stream], chunk);
+        if (closed[stream]) return;
+        // Waits while the terminal or CI pipe is behind, rather than
+        // buffering the whole build in memory.
+        if (!target.write(chunk)) {
+          source.pause();
+          const resume = () => {
+            target.off("drain", resume);
+            target.off("error", resume);
+            source.resume();
+          };
+          target.on("drain", resume);
+          target.on("error", resume);
+        }
+      });
+    }
+    status = await new Promise((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (code) => done(code ?? 1));
+    });
+  } finally {
+    closeSync(files.stdout);
+    closeSync(files.stderr);
+  }
+  // Everything xcodebuild printed reaches the terminal before the summary.
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  if (status === 0) return;
+  process.exitCode = status;
+  const errors = buildErrors([log, errorLog].map(readIfPossible).join("\n"));
+  const summary = errors.length
+    ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
+    : `\nxcodebuild failed with status ${status}; see ${log} and ${errorLog}.\n`;
+  if (!closed.stderr) await new Promise((done) => process.stderr.write(summary, () => done()));
+  throw new BuildFailure(`xcodebuild failed with status ${status}.`);
+}
+
+/**
+ * Resolves once everything written to `stream` so far has been flushed, or
+ * at once when the stream has failed.
+ */
+function flushed(stream) {
+  if (stream.destroyed || stream.errored) return Promise.resolve();
+  return new Promise((done) => stream.write("", () => done()));
+}
+
+/** A file's text, or nothing when it is missing or can't be read. */
+function readIfPossible(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The compiler and build errors in an xcodebuild log, each with the source
+ * line and caret that follow it, without repeats.
+ */
+export function buildErrors(text) {
+  const lines = text.split("\n");
+  const errors = [];
+  for (const [i, line] of lines.entries()) {
+    if (!/(^|: )error: /.test(line)) continue;
+    const block = [line];
+    for (const next of lines.slice(i + 1, i + 3)) {
+      if (!next.trim() || /(^|: )(error|warning|note): /.test(next)) break;
+      block.push(next);
+    }
+    const entry = block.join("\n");
+    if (!errors.includes(entry)) errors.push(entry);
+  }
+  return errors;
 }
 
 /**
@@ -148,9 +236,9 @@ const commands = {
     console.log(appPath());
   },
 
-  build() {
+  async build() {
     mkdirSync(buildDir, { recursive: true });
-    xcodebuild(
+    await xcodebuild(
       [
         "-workspace",
         `ios/${project()}.xcworkspace`,
@@ -171,9 +259,9 @@ const commands = {
     );
   },
 
-  seeder() {
+  async seeder() {
     mkdirSync(buildDir, { recursive: true });
-    xcodebuild(
+    await xcodebuild(
       [
         "-project",
         "HealthSeed.xcodeproj",
@@ -320,5 +408,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(`Choose one of: ${Object.keys(commands).join(", ")}`);
     process.exit(2);
   }
-  command(rest);
+  try {
+    await command(rest);
+  } catch (error) {
+    if (!(error instanceof BuildFailure)) throw error;
+  }
 }

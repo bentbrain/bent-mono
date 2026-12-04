@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { NavigationContext } from "@react-navigation/native";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, View } from "react-native";
+import { AccessibilityInfo, AppState, Animated, Easing, View } from "react-native";
 import { withUniwind } from "uniwind";
 import { cn } from "./utils";
 
@@ -8,7 +9,9 @@ const AnimatedView = withUniwind(Animated.View);
 
 /*
  * Every skeleton pulses together from one shared value, so placeholders
- * across a screen fade in step. With Reduce Motion on, they stay still.
+ * across a screen fade in step. A skeleton on a screen out of view, or in
+ * an app in the background, holds still, and so does every skeleton with
+ * Reduce Motion on.
  */
 const pulse = new Animated.Value(1);
 let users = 0;
@@ -67,12 +70,43 @@ function useMotionAllowed() {
 }
 
 /**
+ * True for skeletons under a modal that covers their screen without
+ * moving focus away from it, such as a full-screen viewer.
+ */
+export const SkeletonsCovered = createContext(false);
+
+/**
+ * Whether the skeleton is in view: the app is in the foreground and the
+ * skeleton's screen, if it has one, is focused and not covered.
+ */
+function useInView() {
+  const navigation = useContext(NavigationContext);
+  const covered = useContext(SkeletonsCovered);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const update = () => setInView(AppState.currentState === "active" && (navigation?.isFocused() ?? true));
+    update();
+    const state = AppState.addEventListener("change", update);
+    const focus = navigation?.addListener("focus", update);
+    const blur = navigation?.addListener("blur", update);
+    return () => {
+      state.remove();
+      focus?.();
+      blur?.();
+    };
+  }, [navigation]);
+  return inView && !covered;
+}
+
+/**
  * A placeholder in the size and place of content that is loading, so
  * nothing moves when the content arrives. Size it with classes. Screen
  * readers skip it; name what is loading with `SkeletonGroup`.
  */
 export function Skeleton({ className }: { className?: string }) {
-  const motion = useMotionAllowed();
+  const motionAllowed = useMotionAllowed();
+  const inView = useInView();
+  const motion = motionAllowed && inView;
   useEffect(() => {
     if (!motion) return;
     startPulse();

@@ -11,8 +11,8 @@ struct WorkoutActivityBundle: WidgetBundle {
 }
 
 /// The app's primary colour in its light and dark themes (global.css).
-private let accent = Color(red: 0.078, green: 0.086, blue: 0.071)
-private let accentDark = Color(red: 0.784, green: 0.961, blue: 0.231)
+private let accent = FitnessPalette.primaryLight
+private let accentDark = FitnessPalette.primaryDark
 
 /// The workout Live Activity on the Lock Screen and in the Dynamic Island.
 struct WorkoutActivityWidget: Widget {

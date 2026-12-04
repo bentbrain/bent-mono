@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { Image } from "../../ui/Image";
+import { LoadingImage } from "../../ui/Image";
 import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
 import type { Exercise, Settings } from "@bent/fitness-contracts/domain";
@@ -86,7 +86,7 @@ export function ExerciseThumb({
       importantForAccessibility="no-hide-descendants"
     >
       {thumb ? (
-        <Image
+        <LoadingImage
           source={{ uri: thumb }}
           className="size-full"
           contentFit="cover"

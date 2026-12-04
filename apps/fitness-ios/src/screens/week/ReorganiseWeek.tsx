@@ -172,7 +172,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
         onRequestClose={close}
       >
         <View className="flex-1 bg-screen" testID="reorganise-sheet">
-          <View className="flex-row items-center justify-between gap-3 px-4 pb-2 pt-4">
+          <View className="flex-row items-center justify-between gap-3 px-4 pt-4 pb-2">
             <AppText textRole="headline" weight="bold" accessibilityRole="header" className="flex-1">
               Reorganise week
             </AppText>
@@ -195,7 +195,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
             <View className="flex-1" />
           )}
           {/* The actions take at most 45% of the sheet and scroll, so the list keeps room at large text sizes. */}
-          <ScrollView className="max-h-[45%] grow-0" contentContainerClassName="gap-3 px-4 pb-8 pt-3">
+          <ScrollView className="max-h-[45%] grow-0" contentContainerClassName="gap-3 px-4 pt-3 pb-8">
             {error ? (
               <Notice tone="danger" testID="reorganise-error">
                 {error}

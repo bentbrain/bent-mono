@@ -189,7 +189,7 @@ export function WorkoutEditor({
         </AppText>
       </View>
 
-      <View className="bg-screen pb-2 pt-3">
+      <View className="bg-screen pt-3 pb-2">
         <SessionTimer
           workout={workout}
           error={inputs.message?.place === "timer" ? inputs.message.text : undefined}

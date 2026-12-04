@@ -91,9 +91,9 @@ White icons on the orange `missed` fill reach 4.3:1. Use that fill for icons and
 
 The website follows the device's light or dark setting. Settings → Appearance → Theme offers System, Light and Dark. The choice is saved in the `fitness-theme` cookie for a year, and the server reads it to render `<html class="dark">` or `<html class="light">`, so the first paint already has the right colours. Without the cookie the page uses `prefers-color-scheme`. The browser bar colour comes from two `theme-color` meta tags, one for each scheme.
 
-Write dark styles with the `dark:` variant, which covers both the class and the system setting. Prefer tokens, which change on their own, over `dark:` overrides. Ket's artwork and animation follow the active appearance. The header always shows the dark artwork because it sits on ink.
+Write dark styles with the `dark:` variant, which covers both the class and the system setting. Prefer tokens, which change on their own, over `dark:` overrides. Ket's artwork and animation follow the active appearance.
 
-The iPhone app follows the system appearance.
+The iPhone app offers the same choice under Settings → Appearance → Theme, with the same wording from `@bent/fitness-contracts/appearance`. The iPhone keeps the choice for every account and applies it before the first screen renders, so native headers, tab bars, sheets, controls, the status bar and Ket's artwork match the screens. The launch image iOS shows before the app starts, widgets, the Live Activity and the Apple Watch app follow the device's setting.
 
 ## Type
 

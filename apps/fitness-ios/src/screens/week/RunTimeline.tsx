@@ -215,7 +215,7 @@ export function RunTimelineBar({
       </View>
 
       {interactive && activeSegment && (showReadout || current !== null) ? (
-        <View className="gap-1 bg-card-alt px-3 py-2 rounded-control border-continuous">
+        <View className="gap-1 rounded-control bg-card-alt px-3 py-2 border-continuous">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1 flex-row items-center gap-2">
               <View className={cn("h-2.5 w-2.5 rounded-sm", zoneBackground[activeSegment.zone])} />
@@ -274,7 +274,7 @@ export function RunTimelineBar({
                   if (first !== undefined) selectIndex(first, true);
                 }}
                 className={cn(
-                  "flex-row items-center justify-between gap-2 px-2.5 py-2 rounded-control border-continuous",
+                  "flex-row items-center justify-between gap-2 rounded-control px-2.5 py-2 border-continuous",
                   isGroupActive ? "bg-card-alt" : "bg-transparent",
                 )}
               >

@@ -50,7 +50,7 @@ export function SignInScreen({ message }: { message?: string }) {
   }
   return (
     <SafeAreaView className="flex-1 bg-screen" testID="screen-sign-in">
-      <ScrollView contentContainerClassName="grow gap-8 px-6 pb-6 pt-12">
+      <ScrollView contentContainerClassName="grow gap-8 px-6 pt-12 pb-6">
         <View className="gap-2">
           <Ket motion size={148} />
           <AppText textRole="headline" weight="heavy" tone="primary">

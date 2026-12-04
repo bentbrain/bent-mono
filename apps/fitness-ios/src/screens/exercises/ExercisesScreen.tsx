@@ -82,7 +82,7 @@ function ExerciseRow({ exercise }: { exercise: Exercise }) {
             ))}
           </View>
           {prescription ? (
-            <AppText textRole="footnote" tone="secondary" style={{ fontVariant: ["tabular-nums"] }}>
+            <AppText textRole="footnote" tone="secondary" numeric>
               {prescription}
             </AppText>
           ) : null}
