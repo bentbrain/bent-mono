@@ -69,9 +69,16 @@ async function xcodebuild(args, log, options = {}) {
   try {
     const child = spawn("xcodebuild", args, { cwd: app, ...options, stdio: ["ignore", "pipe", "pipe"] });
     for (const stream of ["stdout", "stderr"]) {
-      child[stream].on("data", (chunk) => {
+      const source = child[stream];
+      const target = process[stream];
+      source.on("data", (chunk) => {
         writeSync(files[stream], chunk);
-        process[stream].write(chunk);
+        // Waits while the terminal or CI pipe is behind, rather than
+        // buffering the whole build in memory.
+        if (!target.write(chunk)) {
+          source.pause();
+          target.once("drain", () => source.resume());
+        }
       });
     }
     status = await new Promise((done, fail) => {
@@ -82,17 +89,21 @@ async function xcodebuild(args, log, options = {}) {
     closeSync(files.stdout);
     closeSync(files.stderr);
   }
+  // Everything xcodebuild printed reaches the terminal before the summary.
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
   if (status === 0) return;
-  const errors = buildErrors([log, errorLog].map(readIfPossible).join("\n"));
-  // Written synchronously, so it follows everything xcodebuild printed.
-  writeSync(
-    2,
-    errors.length
-      ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
-      : `\nxcodebuild failed with status ${status}; see ${log} and ${errorLog}.\n`,
-  );
   process.exitCode = status;
+  const errors = buildErrors([log, errorLog].map(readIfPossible).join("\n"));
+  const summary = errors.length
+    ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
+    : `\nxcodebuild failed with status ${status}; see ${log} and ${errorLog}.\n`;
+  await new Promise((done) => process.stderr.write(summary, done));
   throw new BuildFailure(`xcodebuild failed with status ${status}.`);
+}
+
+/** Resolves once everything written to `stream` so far has been flushed. */
+function flushed(stream) {
+  return new Promise((done) => stream.write("", done));
 }
 
 /** A file's text, or nothing when it is missing or can't be read. */
