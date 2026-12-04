@@ -5,6 +5,7 @@ import {
   useAuth,
 } from "@clerk/tanstack-react-start";
 import { Button } from "@bent/ui/sdk/button";
+import { plainLinkClass } from "../components/ui/public-page";
 
 export const Route = createFileRoute("/account/$")({
   component: Account,
@@ -13,16 +14,21 @@ export const Route = createFileRoute("/account/$")({
 /** Manage account, with a URL for each page, such as /account/api-keys. */
 function Account() {
   const { userId, isLoaded } = useAuth();
-  if (!isLoaded) return <p className="loading">Loading account…</p>;
+  if (!isLoaded)
+    return <p className="mb-4 px-gutter py-10">Loading account…</p>;
   return (
-    <main className="auth-page account-page">
-      <Button className="text-link" render={<Link to="/" search={{}} />}>
+    // Clerk's account panel keeps to the page's width.
+    <main className="grid justify-items-start gap-4 px-gutter py-10 [&>.cl-rootBox]:max-w-full">
+      <Button className={plainLinkClass} render={<Link to="/" search={{}} />}>
         Back to Fitness
       </Button>
       {userId ? (
         <>
           <UserProfile routing="path" path="/account" />
-          <Button className="text-link" render={<Link to="/delete-account" />}>
+          <Button
+            className={plainLinkClass}
+            render={<Link to="/delete-account" />}
+          >
             Delete account
           </Button>
         </>

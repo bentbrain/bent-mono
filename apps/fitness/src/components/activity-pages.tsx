@@ -188,7 +188,7 @@ export function PlanScreen({
       <div
         data-slot="plan-actions"
         data-tone="ink"
-        className="sticky bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+0.5rem)] z-10 flex flex-wrap items-center gap-2 rounded-lg border border-ink-border bg-ink p-3 text-ink-foreground shadow-lift lg:bottom-4 [&>[data-slot=action-note]]:basis-full [&>a]:flex-auto [&>button]:flex-auto lg:[&>a]:flex-none lg:[&>button]:flex-none"
+        className="sticky bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+0.5rem)] z-10 flex flex-wrap items-center gap-2 rounded-lg border border-ink-border bg-ink p-3 text-ink-foreground shadow-lift lg:bottom-4 [&>[data-slot=action-note]]:basis-full [&>a]:flex-auto lg:[&>a]:flex-none [&>button]:flex-auto lg:[&>button]:flex-none"
       >
         {active ? (
           <>

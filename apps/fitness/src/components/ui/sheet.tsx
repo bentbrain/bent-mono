@@ -31,7 +31,7 @@ export function SheetContent({
   return (
     <DialogContent
       className={cn(
-        "fixed inset-x-0 top-auto bottom-0 m-0 mx-auto h-fit max-h-[92dvh] w-full max-w-[42.5rem] overflow-y-auto overscroll-contain rounded-t-xl border-0 bg-card p-0 text-card-foreground shadow-lift scroll-pt-16 wrap-anywhere sm:inset-0 sm:m-auto sm:max-h-[88dvh] sm:rounded-xl",
+        "fixed inset-x-0 top-auto bottom-0 m-0 mx-auto h-fit max-h-[92dvh] w-full max-w-[42.5rem] scroll-pt-16 overflow-y-auto overscroll-contain rounded-t-xl border-0 bg-card p-0 wrap-anywhere text-card-foreground shadow-lift sm:inset-0 sm:m-auto sm:max-h-[88dvh] sm:rounded-xl",
         className,
       )}
       {...props}

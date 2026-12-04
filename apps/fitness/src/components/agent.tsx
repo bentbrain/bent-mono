@@ -12,13 +12,16 @@ import {
 } from "./agent-hooks";
 import {
   AlertDialog,
-  AlertDialogBackdrop,
   AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
+import {
+  ConfirmActions,
+  ConfirmBackdrop,
+  ConfirmContent,
+  ConfirmDescription,
+  ConfirmTitle,
+} from "./ui/confirm-dialog";
 import { useRouterState } from "@tanstack/react-router";
 import { buttonVariants } from "@bent/ui/sdk/button";
 import { approvalWords, withoutTargets } from "./confirm";
@@ -431,21 +434,13 @@ export function AgentBridge({
   const { ask } = bridge;
   return (
     <AlertDialog controller={ask.controller}>
-      <AlertDialogBackdrop className="agent-confirm-backdrop" />
-      <AlertDialogContent<Request>
-        className="agent-confirm"
-        data-agent-hidden
-        data-feedback-private
-      >
+      <ConfirmBackdrop />
+      <ConfirmContent<Request> data-agent-hidden data-feedback-private>
         {(state) => (
           <>
-            <AlertDialogTitle>
-              Allow your assistant to do this?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {state.payload?.action}
-            </AlertDialogDescription>
-            <div className="agent-confirm-actions">
+            <ConfirmTitle>Allow your assistant to do this?</ConfirmTitle>
+            <ConfirmDescription>{state.payload?.action}</ConfirmDescription>
+            <ConfirmActions>
               <AlertDialogClose
                 className={buttonVariants({ appearance: "outline" })}
               >
@@ -457,10 +452,10 @@ export function AgentBridge({
               >
                 Allow
               </AlertDialogClose>
-            </div>
+            </ConfirmActions>
           </>
         )}
-      </AlertDialogContent>
+      </ConfirmContent>
     </AlertDialog>
   );
 }

@@ -115,10 +115,10 @@ test.beforeEach(async ({ page, context }) => {
   await page.goto("/");
   await clerk.signIn({ page, emailAddress: email });
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const setup = page.getByRole("button", { name: "Set up my plan" });
   if (await setup.isVisible()) await setup.click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 });
 test.afterEach(async ({ context }) => {
   await settleWrites(context);
@@ -161,7 +161,7 @@ test("an agent finds every control by name on each screen", async ({
   ];
   for (const [path, expected] of screens) {
     await page.goto(path);
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
     const entries = await snapshot(page);
     for (const entry of entries)
       expect(
@@ -181,7 +181,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   page,
 }) => {
   await page.goto("/body");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   for (const [date, kg] of [
     ["2026-01-05", "70.25"],
     ["2026-01-06", "71.2"],
@@ -189,7 +189,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
     await page.getByLabel("Date (weigh-in)", { exact: true }).fill(date);
     await page.getByLabel("Weight · kg", { exact: true }).fill(kg);
     await page.getByRole("button", { name: "Save weigh-in" }).click();
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   }
   const points = [
     "Mon 5 Jan 2026: Weigh-in 70.3 kg, Average of 1 70.3 kg.",
@@ -208,7 +208,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   });
 
   // Selecting one shows the person its card, as the arrow keys do.
-  const card = page.locator(".chart-frame .chart-card");
+  const card = page.locator("[data-slot=chart-frame] [data-slot=chart-card]");
   const slider = page.getByRole("slider", { name: "Weigh-in chart" });
   const shown = await act(page, [
     { ref: "Weigh-in chart", action: "select", args: ["Tue 6 Jan 2026"] },
@@ -238,7 +238,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
 
   // An agent's selection of the point under the mouse stays when the
   // mouse leaves the chart.
-  const plotted = page.locator(".weight-chart");
+  const plotted = page.locator("[data-slot=weight-chart]");
   const box = await plotted.boundingBox();
   await plotted.hover({ position: { x: (box?.width ?? 2) - 2, y: 100 } });
   await expect(card).toContainText("Tue 6 Jan 2026");
@@ -258,11 +258,11 @@ test("an agent reads a chart's points and shows one to the person", async ({
   const other = await page.context().newPage();
   await setupClerkTestingToken({ page: other });
   await other.goto("/body");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-04");
   await other.getByLabel("Weight · kg", { exact: true }).fill("70");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(slider).toHaveAttribute("aria-valuemax", "3");
   await expect(slider).toHaveAttribute("aria-valuenow", "3");
   await expect(card).toContainText("Tue 6 Jan 2026");
@@ -270,7 +270,7 @@ test("an agent reads a chart's points and shows one to the person", async ({
   await other.getByLabel("Date (weigh-in)", { exact: true }).fill("2026-01-06");
   await other.getByLabel("Weight · kg", { exact: true }).fill("72");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(card).toContainText("72.0 kg");
   await expect(slider).toHaveAttribute(
     "aria-valuetext",
@@ -284,18 +284,18 @@ test("an agent reads a chart's points and shows one to the person", async ({
     .getByRole("alertdialog")
     .getByRole("button", { name: "Remove", exact: true })
     .click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(slider).toHaveAttribute("aria-valuemax", "2");
   await expect(card).toHaveCount(0);
   await expect(slider).toHaveAttribute("aria-valuetext", "No point selected");
   // Both tabs finish saving before the other one closes.
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await settleWrites(page.context());
   await other.close();
 
   // The day's totals read as meters toward their targets.
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const meters = z
     .array(z.record(z.string(), z.unknown()))
     .parse(await tool(page, "snapshot"))
@@ -317,17 +317,17 @@ test("an agent reaches every control by its name, or its region and name", async
   test.setTimeout(300000);
   // Records on the account, so lists and rows have controls of their own.
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill("Oats");
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByLabel("Save as a regular meal").check();
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.goto("/body");
   await page.getByLabel("Weight · kg", { exact: true }).fill("70");
   await page.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 
   // A name's words as the agent bridge compares them: folded, with
   // punctuation as spaces.
@@ -429,7 +429,7 @@ test("an agent reaches every control by its name, or its region and name", async
   };
   const settled = async (path: string) => {
     await page.goto(path);
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   };
 
   // Each day of this week, so rest days show the next session's link.
@@ -465,7 +465,7 @@ test("an agent reaches every control by its name, or its region and name", async
   // week always has days to move.
   await settled("/");
   await page.getByRole("link", { name: "Next week" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByRole("button", { name: "Reorganise week" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await check("reorganise week sheet");
@@ -473,7 +473,7 @@ test("an agent reaches every control by its name, or its region and name", async
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await settled(plans[0] ?? "/plan");
   await expect(page).toHaveURL(/\/plan\?/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(
     page.getByRole("button", { name: /^How to do / }).first(),
   ).toBeVisible();
@@ -494,7 +494,7 @@ test("an agent reaches every control by its name, or its region and name", async
     .first()
     .click();
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(
     page.getByRole("button", { name: "Finish workout", exact: true }),
   ).toBeVisible();
@@ -539,7 +539,7 @@ test("an agent reaches every control by its name, or its region and name", async
   expect(settings.ok, settings.error?.message).toBe(true);
   await expect(page).toHaveURL(/\/settings/);
   // The person chooses photos; an agent is told so.
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const photo = await act(page, [
     {
       ref: "Upload equipment photo",
@@ -565,13 +565,13 @@ test("an agent moves between sections by pressing links", async ({ page }) => {
 
 async function addSavedMeal(page: Page, name: string) {
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill(name);
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByLabel("Save as a regular meal").check();
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 }
 
 test("an agent's remove asks the person once, and their own question stays hidden", async ({
@@ -617,7 +617,7 @@ test("an agent's remove asks the person once, and their own question stays hidde
   // Allowing it once is enough: no second question opens.
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(remove).toHaveCount(0);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 });
 
 test("an agent sees a queued removal and the server's stale revision conflict", async ({
@@ -692,7 +692,7 @@ test("an assistant's question ends when the page changes", async ({ page }) => {
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -707,7 +707,7 @@ test("an agent leaving unsaved settings waits for the person's answer", async ({
   page,
 }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Goal").fill("Synthetic changed goal");
   // The browser's own prompt holds the page until the person answers.
   page.once("dialog", (dialog) => void dialog.dismiss());
@@ -737,7 +737,7 @@ test("the person's own question ends when the page changes", async ({
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const remove = page.getByRole("button", { name: "Remove Oats", exact: true });
   await remove.click();
   const question = page.getByRole("alertdialog", { name: "Remove Oats?" });
@@ -751,7 +751,7 @@ test("the person's own question ends when the page changes", async ({
 });
 test("an agent's export waits for the person to allow it", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const exportLabel = "Export account data and photos";
   const marked = (await snapshot(page)).find(
     (entry) => entry.label === exportLabel,
@@ -790,7 +790,7 @@ test("signing out ends the agent's access to the page", async ({ page }) => {
     if (message.type() === "error") errors.push(message.text());
   });
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -850,7 +850,7 @@ test("signing out ends the agent's access to the page", async ({ page }) => {
   // Signing in again registers tools under new names, so a handle that looks
   // a tool up by its earlier name can't reach them.
   await clerk.signIn({ page, emailAddress: email });
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const later = await toolNames(page);
   expect(later.filter((name) => earlier.includes(name))).toEqual([]);
@@ -864,7 +864,7 @@ test("each page load registers tools under names of its own", async ({
   for (const name of first)
     expect(name).toMatch(/^(act|query|snapshot)_[0-9a-f]{32}$/);
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const second = await toolNames(page);
   expect(second.filter((name) => first.includes(name))).toEqual([]);
@@ -874,7 +874,7 @@ test("an agent's report from an illustration sheet waits for the person", async 
   page,
 }) => {
   await page.goto("/guides?exercise=squat");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("button", { name: "Report a problem with this illustration" })
     .click();
@@ -904,7 +904,7 @@ test("an agent's marked step is refused while a native modal is open", async ({
   page,
 }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.evaluate(() => {
     const modal = document.createElement("dialog");
     modal.textContent = "Another sheet";
@@ -920,7 +920,7 @@ test("an agent's marked step is refused while a native modal is open", async ({
 
 test("a cancelled agent call closes its question", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect
     .poll(() => page.evaluate(() => window.webmcpTools?.size))
     .toBe(3);
@@ -971,7 +971,7 @@ test("the account opens without WebMCP or AbortSignal.any", async ({
     Reflect.deleteProperty(AbortSignal, "any");
   });
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(
     page.getByRole("heading", { level: 1, name: "Your week" }),
   ).toBeVisible();
@@ -983,7 +983,7 @@ test("a cancelled agent call reports the steps it finished", async ({
   page,
 }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const equipment = page.getByRole("button", { name: /^Remove equipment/ });
   const before = await equipment.count();
@@ -1029,11 +1029,11 @@ test("tool names stay distinct when ids share a prefix", async ({ page }) => {
     });
   });
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const first = await toolNames(page);
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect.poll(async () => (await toolNames(page)).length).toBe(3);
   const second = await toolNames(page);
   expect(second.filter((name) => first.includes(name))).toEqual([]);
@@ -1043,14 +1043,14 @@ test("an agent tells saved meals with the same name apart", async ({
   page,
 }) => {
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   for (const protein of ["12.1", "12.4"]) {
     await page.getByLabel("Meal or snack").fill("Oats");
     await page.getByLabel("Calories · kcal").fill("350");
     await page.getByLabel("Protein · g", { exact: true }).fill(protein);
     await page.getByLabel("Save as a regular meal").check();
     await page.getByRole("button", { name: "Add food", exact: true }).click();
-    await expect(page.locator(".sync-state")).toHaveText("Saved");
+    await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   }
   const quickAdds = (await snapshot(page)).filter((entry) =>
     /^Add saved meal \d+: Oats to /.test(entry.label ?? ""),
@@ -1064,7 +1064,7 @@ test("an agent tells saved meals with the same name apart", async ({
   );
   const result = await act(page, [{ ref: richer?.ref ?? "", action: "press" }]);
   expect(result.ok, result.error?.message).toBe(true);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const meals = z
     .object({ records: z.array(z.object({ data: z.looseObject({}) })) })
     .parse(await (await page.request.get("/api/export")).json())
@@ -1076,7 +1076,7 @@ test("an agent tells saved meals with the same name apart", async ({
 
 test("an agent fills in and submits the food form", async ({ page }) => {
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const result = await act(page, [
     { ref: "Meal or snack", action: "setValue", args: ["Agent porridge"] },
     { ref: "Calories · kcal", action: "setValue", args: ["320"] },
@@ -1085,10 +1085,10 @@ test("an agent fills in and submits the food form", async ({ page }) => {
     { ref: "Add food", action: "press" },
   ]);
   expect(result.ok, result.error?.message).toBe(true);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".food-screen > .entries .list-row")).toContainText(
-    "Agent porridge",
-  );
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(
+    page.locator("[data-slot=page] > [data-slot=entries] [data-slot=list-row]"),
+  ).toContainText("Agent porridge");
   await expect(
     page.getByRole("button", { name: /^Add saved meal \d+: Agent porridge/ }),
   ).toHaveCount(1);
@@ -1096,14 +1096,14 @@ test("an agent fills in and submits the food form", async ({ page }) => {
 
 test("an agent changes settings and saves them", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const result = await act(page, [
     { ref: "Goal", action: "setValue", args: ["Agent-set goal"] },
     { ref: "Display units", action: "setValue", args: ["Pounds"] },
     { ref: "Save settings", action: "press" },
   ]);
   expect(result.ok, result.error?.message).toBe(true);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.reload();
   await expect(page.getByLabel("Goal", { exact: true })).toHaveValue(
     "Agent-set goal",
@@ -1119,9 +1119,11 @@ test("an agent edits a routine by its exercises' names and adds one", async ({
   page,
 }) => {
   await page.goto("/schedule");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   for (const summary of await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .all())
     await summary.click();
   const names = (await snapshot(page)).map((entry) => entry.label ?? "");
@@ -1144,8 +1146,8 @@ test("an agent edits a routine by its exercises' names and adds one", async ({
     { ref: "Save settings", action: "press" },
   ]);
   expect(result.ok, result.error?.message).toBe(true);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
-  const first = page.locator(".routine-editor").first();
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  const first = page.locator("[data-slot=routine-editor]").first();
   await expect(first.locator("legend").last()).toContainText("Hammer curl");
   await expect(first.getByLabel(/^Sets \(\d+\. Goblet squat/)).toHaveValue("4");
 });
@@ -1154,7 +1156,7 @@ test("an agent can't enter a date or number the field doesn't take", async ({
   page,
 }) => {
   await page.goto("/body");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   for (const [ref, value] of [
     ["Date", "06/01/2026"],
     ["Weight", "abc"],
@@ -1165,14 +1167,14 @@ test("an agent can't enter a date or number the field doesn't take", async ({
     expect(result.ok, `${ref} took ${value}`).toBe(false);
   }
   await page.goto("/food?date=2026-11-20");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const refused = await act(page, [
     { ref: "Choose date", action: "setValue", args: ["2026-02-30"] },
   ]);
   expect(refused.ok).toBe(false);
   await expect(page).toHaveURL(/date=2026-11-20/);
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const long = await act(page, [
     { ref: "Goal", action: "setValue", args: ["x".repeat(161)] },
   ]);
@@ -1198,9 +1200,11 @@ test("an agent can't enter a date or number the field doesn't take", async ({
 
 test("an agent sees why settings didn't save", async ({ page }) => {
   await page.goto("/schedule");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
   const minimum = (await snapshot(page)).find((entry) =>
@@ -1216,7 +1220,7 @@ test("an agent sees why settings didn't save", async ({ page }) => {
 
   // A reason with no field on the page still reaches the agent.
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const many = await act(page, [
     ...Array.from({ length: 7 }, () => ({
       ref: "Add routine",
@@ -1230,10 +1234,10 @@ test("an agent sees why settings didn't save", async ({ page }) => {
 
 test("people's saves still check the form's own rules", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const protein = page.getByLabel(/^Daily protein/);
   const saved = await protein.inputValue();
-  const status = page.locator(".save-settings [role=status]");
+  const status = page.locator("[data-slot=save-settings] [role=status]");
   await protein.fill("120.5");
   await expect(status).toHaveText("Unsaved settings");
   await page
@@ -1242,14 +1246,16 @@ test("people's saves still check the form's own rules", async ({ page }) => {
   await protein.press("Enter");
   await expect(status).toHaveText("Unsaved settings");
   await page.reload();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(protein).toHaveValue(saved);
 
   // An agent that saves over a person's invalid value hears which field and why.
   await page.goto("/schedule");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
-    .locator(".routine-editor > .bent-disclosure-trigger")
+    .locator(
+      "[data-slot=routine-editor] > .bent-disclosure > .bent-disclosure-trigger",
+    )
     .first()
     .click();
   await page
@@ -1263,7 +1269,7 @@ test("people's saves still check the form's own rules", async ({ page }) => {
 
 test("an agent learns the equipment limit", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const existing = await page
     .getByRole("button", { name: /^Remove equipment/ })
     .count();
@@ -1280,12 +1286,12 @@ test("an agent learns the equipment limit", async ({ page }) => {
 
 async function startPastWorkout(page: Page) {
   await page.goto("/schedule");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Plan start date").fill("2026-01-05");
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.goto("/?date=2026-01-05");
   await page
     .getByRole("link", { name: "View workout plan", exact: true })
@@ -1297,7 +1303,7 @@ async function startPastWorkout(page: Page) {
     })
     .click();
   await expect(page).toHaveURL(/\/workout\?workoutId=/);
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
 }
 
 test("an agent sees why an incomplete or stale correction cannot save", async ({
@@ -1309,7 +1315,7 @@ test("an agent sees why an incomplete or stale correction cannot save", async ({
   await page
     .getByRole("button", { name: "Finish workout", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page
     .getByRole("button", { name: "Correct Strength A on Mon 5 Jan 2026" })
     .click();
@@ -1338,13 +1344,13 @@ test("an agent sees why an incomplete or stale correction cannot save", async ({
   try {
     await setupClerkTestingToken({ page: other });
     await other.goto("/history?date=2026-01-05");
-    await expect(other.locator(".sync-state")).toHaveText("Saved");
+    await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
     await other
       .getByRole("button", { name: "Correct Strength A on Mon 5 Jan 2026" })
       .click();
     await other.getByLabel(reason).fill("Saved from the other tab");
     await other.getByRole("button", { name: "Save correction" }).click();
-    await expect(other.locator(".sync-state")).toHaveText("Saved");
+    await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
     await expect(page.locator("[data-slot=edit-conflict]")).toContainText(
       "Saved from the other tab",
     );
@@ -1378,7 +1384,7 @@ test("an agent records a set and notes on the workout screen", async ({
     (entry) => entry.label === "Goblet squat set 1 complete",
   );
   expect(done?.actions).toEqual(["setPressed"]);
-  const status = page.locator(".sync-state");
+  const status = page.locator("[data-slot=sync-state]");
   // An agent never leaves the set, so each value saves as it's entered.
   const numbers = await act(page, [
     {
@@ -1584,21 +1590,23 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   });
   // A change to what the person was asked about stops the step.
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill("Oats");
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Add food", exact: true }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await other.goto("/food");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const meal = act(page, [{ ref: "Remove Oats", action: "press" }]);
   await expect(ask).toContainText("Removes 350 kcal, 12g protein: Oats");
   await other.getByRole("button", { name: "Edit Oats", exact: true }).click();
   await other.getByLabel("Protein · g", { exact: true }).fill("14");
   await other.getByRole("button", { name: "Save food changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".entries")).toContainText("14g protein");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=entries]")).toContainText(
+    "14g protein",
+  );
   await ask.getByRole("button", { name: "Allow" }).click();
   const changed = await meal;
   expect(changed.ok).toBe(false);
@@ -1611,14 +1619,14 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   // A long name can't push the record's version out of what UI SDK
   // compares: a change the words don't show still refuses the step.
   await page.goto("/settings");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Track carbs").check();
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const long = `Oats ${"with berries ".repeat(13)}`.slice(0, 160).trim();
   await page.getByLabel("Meal or snack").fill(long);
   await page.getByLabel("Calories · kcal").fill("350");
@@ -1628,9 +1636,9 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await expect(
     page.getByRole("button", { name: `Remove ${long}`, exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await other.goto("/food");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const longMeal = act(page, [{ ref: `Remove ${long}`, action: "press" }]);
   await expect(ask).toBeVisible();
   await other
@@ -1638,8 +1646,8 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
     .click();
   await other.getByLabel("Carbs · g, optional").fill("30");
   await other.getByRole("button", { name: "Save food changes" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".entries")).toContainText("30g carbs");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=entries]")).toContainText("30g carbs");
   await ask.getByRole("button", { name: "Allow" }).click();
   const longResult = await longMeal;
   expect(longResult.ok).toBe(false);
@@ -1649,12 +1657,12 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   ).toBeVisible();
   // A change the question's words don't show refuses the step instead.
   await page.goto("/body");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel(/^Weight/).fill("72");
   await page.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await other.goto("/body");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByRole("button", { name: "All weigh-ins" }).click();
   const label = (await snapshot(page)).find((entry) =>
     (entry.label ?? "").startsWith("Remove weigh-in"),
@@ -1663,8 +1671,10 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
   await expect(ask).toContainText("Removes the weigh-in for");
   await other.getByLabel(/^Weight/).fill("73");
   await other.getByRole("button", { name: "Save weigh-in" }).click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".list-row").first()).toContainText("73");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=list-row]").first()).toContainText(
+    "73",
+  );
   await ask.getByRole("button", { name: "Allow" }).click();
   const result = await weighIn;
   expect(result.ok).toBe(false);
@@ -1673,8 +1683,8 @@ test("an assistant's approval doesn't carry over to a changed record", async ({
     page.getByRole("button", { name: label ?? "", exact: true }),
   ).toHaveCount(1);
   // Both tabs finish saving before the other one closes.
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await settleWrites(page.context());
   await other.close();
 });
@@ -1683,18 +1693,18 @@ test("an assistant's approval does nothing once its record is gone", async ({
   page,
 }) => {
   await page.goto("/food");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await page.getByLabel("Meal or snack").fill("Oats");
   await page.getByLabel("Calories · kcal").fill("350");
   await page.getByLabel("Protein · g", { exact: true }).fill("12");
   await page.getByRole("button", { name: "Add food", exact: true }).click();
   const remove = page.getByRole("button", { name: "Remove Oats", exact: true });
   await expect(remove).toBeVisible();
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const other = await page.context().newPage();
   await setupClerkTestingToken({ page: other });
   await other.goto("/food");
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   const ask = page.getByRole("alertdialog", {
     name: "Allow your assistant to do this?",
   });
@@ -1706,15 +1716,15 @@ test("an assistant's approval does nothing once its record is gone", async ({
     .getByRole("alertdialog", { name: "Remove Oats?" })
     .getByRole("button", { name: "Remove", exact: true })
     .click();
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await expect(remove).toHaveCount(0);
   await ask.getByRole("button", { name: "Allow" }).click();
   const result = await waiting;
   expect(result.ok).toBe(false);
   expect(result.error?.message).toContain("changed or left the page");
   // Both tabs finish saving before the other one closes.
-  await expect(other.locator(".sync-state")).toHaveText("Saved");
-  await expect(page.locator(".sync-state")).toHaveText("Saved");
+  await expect(other.locator("[data-slot=sync-state]")).toHaveText("Saved");
+  await expect(page.locator("[data-slot=sync-state]")).toHaveText("Saved");
   await settleWrites(page.context());
   await other.close();
 });

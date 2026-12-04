@@ -1,13 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type {
-  CSSProperties,
-  PointerEvent,
-  ReactNode,
-  Ref,
-  RefObject,
-} from "react";
+import type { PointerEvent, ReactNode, Ref, RefObject } from "react";
 import { bindLayer } from "@ui-sdk/core";
 import { createParts } from "@ui-sdk/react/primitive";
+import { cva } from "class-variance-authority";
+import { cn } from "@bent/ui/utils";
 import { chartScrubber } from "./chart-scrubber";
 
 const { Root: ChartSlider } = createParts(chartScrubber, { root: "div" });
@@ -62,6 +58,25 @@ export function placeCard({
   };
 }
 
+/** A popover row's key: a solid swatch, or a dashed line. */
+const markerVariants = cva("w-2.5 flex-none", {
+  variants: {
+    marker: {
+      line: "h-2.5 rounded-[3px] bg-emphasis",
+      bar: "h-2.5 rounded-[3px] bg-chart-1",
+      dash: "h-0 border-t-2 border-dashed border-secondary-foreground",
+      target: "h-0 border-t-2 border-dashed border-secondary-foreground",
+    },
+  },
+});
+
+/**
+ * The card's look. Over a chart it floats beside the point; with
+ * `data-flow` it sits below the chart in the page instead.
+ */
+const chartCardClass =
+  "absolute top-0 left-0 z-2 max-w-[min(16rem,100%)] min-w-[9.5rem] rounded-sm border border-border bg-card px-2.5 py-2 text-[0.75rem]/[1.35] text-foreground shadow-lift data-flow:static data-flow:mt-2 data-flow:max-w-none data-flow:transform-none data-flow:shadow-none";
+
 /** The popover's text as one sentence, for screen readers. */
 export function spokenDetail(detail: ChartDetail) {
   return `${detail.title}: ${detail.rows.map((row) => `${row.label} ${row.value}`).join(", ")}.`;
@@ -71,8 +86,8 @@ export function spokenDetail(detail: ChartDetail) {
 export function ChartCard({
   detail,
   cardRef,
-  style,
   className,
+  flow,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -80,8 +95,9 @@ export function ChartCard({
 }: {
   detail: ChartDetail;
   cardRef?: Ref<HTMLDivElement>;
-  style?: CSSProperties;
   className?: string;
+  /** Shows the card below its chart, in the page, rather than over it. */
+  flow?: boolean;
   /** Presses and drags on the card, passed on so they select the points beneath it. */
   onPointerDown?: (event: PointerEvent<Element>) => void;
   onPointerMove?: (event: PointerEvent<Element>) => void;
@@ -90,24 +106,32 @@ export function ChartCard({
 }) {
   return (
     <div
-      className={className ? `chart-card ${className}` : "chart-card"}
+      data-slot="chart-card"
+      data-flow={flow ? "" : undefined}
+      className={cn(chartCardClass, className)}
       ref={cardRef}
-      style={style}
       aria-hidden="true"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
     >
-      <p className="chart-card-title">{detail.title}</p>
-      <dl>
+      <p className="mt-0 mb-1 font-[650]">{detail.title}</p>
+      <dl className="m-0 grid gap-0.5">
         {detail.rows.map((row) => (
-          <div key={row.label}>
-            <dt>
-              {row.marker && <i className={`chart-marker is-${row.marker}`} />}
+          <div key={row.label} className="flex justify-between gap-3">
+            <dt className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+              {row.marker && (
+                <i
+                  data-slot="chart-marker"
+                  className={markerVariants({ marker: row.marker })}
+                />
+              )}
               {row.label}
             </dt>
-            <dd>{row.value}</dd>
+            <dd className="m-0 font-[650] whitespace-nowrap tabular-nums">
+              {row.value}
+            </dd>
           </div>
         ))}
       </dl>
@@ -154,11 +178,11 @@ function useCardPlacement(
     const box = frame.current.getBoundingClientRect();
     const plot = chart.current.getBoundingClientRect();
     // Measured over the chart, so the fit doesn't depend on where it showed last.
-    element.classList.remove("is-flow");
+    delete element.dataset.flow;
     element.style.transform = "";
     const size = { width: element.offsetWidth, height: element.offsetHeight };
     if (!cardFits(size, plot)) {
-      element.classList.add("is-flow");
+      element.dataset.flow = "";
       return;
     }
     const { left, top } = placeCard({
@@ -235,7 +259,9 @@ export function ChartPopover({
   detail,
   label,
   name,
+  slot,
   className,
+  frameClassName,
   plot = { top: 0, bottom: height },
   children,
 }: {
@@ -247,7 +273,12 @@ export function ChartPopover({
   label: string;
   /** What the points are, such as "Weigh-in chart", read as the slider's name. */
   name: string;
-  className: string;
+  /** The chart's `data-slot`, such as "weight-chart". */
+  slot: string;
+  /** Classes for the chart's SVG. */
+  className?: string;
+  /** Classes for the frame around the chart, its slider and its card. */
+  frameClassName?: string;
   /** The cursor's vertical extent, in viewBox units. */
   plot?: { top: number; bottom: number };
   children: ReactNode;
@@ -366,7 +397,8 @@ export function ChartPopover({
 
   return (
     <div
-      className="chart-frame"
+      data-slot="chart-frame"
+      className={cn("relative", frameClassName)}
       ref={frame}
       onPointerLeave={(event) => {
         if (event.pointerType === "mouse" && byMouse.current) setSelected(null);
@@ -374,7 +406,9 @@ export function ChartPopover({
     >
       <svg
         ref={svg}
-        className={className}
+        data-slot={slot}
+        // Sideways drags select points; vertical drags scroll the page.
+        className={cn("touch-pan-y", className)}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={label}
@@ -385,14 +419,28 @@ export function ChartPopover({
       >
         {children}
         {point && (
-          <g className="chart-cursor" aria-hidden="true">
-            <line x1={point.x} x2={point.x} y1={plot.top} y2={plot.bottom} />
-            <circle cx={point.x} cy={point.y} r="6.5" />
+          <g data-slot="chart-cursor" aria-hidden="true">
+            <line
+              className="stroke-border-strong stroke-1"
+              vectorEffect="non-scaling-stroke"
+              x1={point.x}
+              x2={point.x}
+              y1={plot.top}
+              y2={plot.bottom}
+            />
+            <circle
+              className="fill-emphasis stroke-card stroke-3"
+              vectorEffect="non-scaling-stroke"
+              cx={point.x}
+              cy={point.y}
+              r="6.5"
+            />
           </g>
         )}
       </svg>
       <ChartSlider
-        className="chart-slider"
+        // Over the chart, so its focus ring outlines the chart.
+        className="pointer-events-none absolute inset-0 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emphasis"
         aria-label={name}
         aria-describedby={hint}
         value={selected}
@@ -413,7 +461,7 @@ export function ChartPopover({
           if (!pressing.current) setSelected(null);
         }}
       />
-      <p id={hint} className="visually-hidden">
+      <p id={hint} className="sr-only">
         Use the left and right arrow keys to read each point.
       </p>
       {/* The card stays while the pointer is over it, and a press on it
@@ -422,6 +470,7 @@ export function ChartPopover({
         <ChartCard
           detail={shown}
           cardRef={card}
+          className="touch-pan-y"
           onPointerDown={onPointerDown}
           onPointerMove={(event) => {
             // Only a touch drag scrubs from the card; a mouse over it leaves

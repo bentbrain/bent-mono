@@ -556,7 +556,7 @@ function WeekOrder({
             </span>
             <span
               data-slot="week-order-session"
-              className="min-w-0 flex-1 text-foreground wrap-anywhere group-data-locked:text-muted-foreground"
+              className="min-w-0 flex-1 wrap-anywhere text-foreground group-data-locked:text-muted-foreground"
             >
               {slot.session}
               {slot.locked && <span className="sr-only">, fixed</span>}

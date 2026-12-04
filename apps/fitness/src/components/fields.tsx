@@ -4,7 +4,7 @@ import { useAgentCheck } from "./agent-hooks";
 
 /** Words that tell repeated controls apart for screen readers and agents, after the visible label. */
 export function Hidden({ children }: { children: ReactNode }) {
-  return <span className="visually-hidden"> ({children})</span>;
+  return <span className="sr-only"> ({children})</span>;
 }
 
 type Limits = {
@@ -149,19 +149,29 @@ export function SelectField({
   );
 }
 
-/** A labelled row of a few choices, all visible. */
+/**
+ * A labelled row of a few choices, all visible. `className` styles the
+ * field around the label and choices; `segmentsClassName` styles the row.
+ */
 export function ChoiceField({
   label,
   context,
+  className,
+  segmentsClassName,
   ...props
-}: ComponentProps<typeof Segments> & { label: string; context?: string }) {
+}: Omit<ComponentProps<typeof Segments>, "className"> & {
+  label: string;
+  context?: string;
+  className?: string;
+  segmentsClassName?: string;
+}) {
   return (
-    <Field>
+    <Field className={className}>
       <FieldLabel>
         {label}
         {context && <Hidden>{context}</Hidden>}
       </FieldLabel>
-      <Segments {...props} />
+      <Segments {...props} className={segmentsClassName} />
     </Field>
   );
 }

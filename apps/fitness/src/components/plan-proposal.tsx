@@ -248,7 +248,7 @@ function RunRowHead({
 
 const runRowClass =
   "grid min-w-0 gap-2 border-b border-border px-4 py-3.5 last:border-b-0";
-const runNoteClass = "m-0 text-meta text-muted-foreground wrap-anywhere";
+const runNoteClass = "m-0 text-meta wrap-anywhere text-muted-foreground";
 
 function ProposalRunRow({
   when,

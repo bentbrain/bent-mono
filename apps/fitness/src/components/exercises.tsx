@@ -646,7 +646,7 @@ export function ExercisesScreen({
           return (
             <li key={id} data-slot="exercise-tile" className="flex min-w-0">
               <Button
-                className="grid w-full grid-rows-[auto_1fr] overflow-hidden rounded-lg border border-border bg-card text-card-foreground no-underline shadow-card transition-[box-shadow,border-color] wrap-anywhere hover:border-ink hover:shadow-lift hover:ring-3 hover:ring-volt dark:hover:border-volt"
+                className="grid w-full grid-rows-[auto_1fr] overflow-hidden rounded-lg border border-border bg-card wrap-anywhere text-card-foreground no-underline shadow-card transition-[box-shadow,border-color] hover:border-ink hover:shadow-lift hover:ring-3 hover:ring-volt dark:hover:border-volt"
                 render={<Link to="/guides" search={{ exercise: id }} />}
               >
                 <ExerciseThumb

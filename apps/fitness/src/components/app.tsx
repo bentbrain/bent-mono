@@ -40,6 +40,14 @@ import { Disclosure } from "@bent/ui/sdk/disclosure";
 import { cn } from "@bent/ui/utils";
 import { Alert, AlertDescription } from "./ui/alert";
 import {
+  ActionRow,
+  deleteAccountClass,
+  PublicPage,
+  PublicText,
+  PublicTitle,
+  Wordmark,
+} from "./ui/public-page";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -62,7 +70,7 @@ export function AuthenticatedApp() {
       : "/";
   if (!isLoaded)
     return (
-      <p className="loading ket-row">
+      <p className="mb-4 inline-flex items-center gap-2.5 px-gutter py-10">
         <Ket />
         Loading account…
       </p>
@@ -80,13 +88,13 @@ function Welcome({ afterSignIn }: { afterSignIn: string }) {
     from: "__root__",
   });
   return (
-    <main className="landing">
+    <PublicPage>
       <Ket motion size={148} />
-      <div className="wordmark">
-        bent<span>/</span>fitness
-      </div>
-      <h1>Track strength sessions, runs, food and bodyweight.</h1>
-      <div className="setup-actions">
+      <Wordmark />
+      <PublicTitle>
+        Track strength sessions, runs, food and bodyweight.
+      </PublicTitle>
+      <ActionRow>
         {publicSignup && (
           <SignUpButton mode="modal" forceRedirectUrl={afterSignIn}>
             <Button appearance="primary">Create account</Button>
@@ -102,45 +110,49 @@ function Welcome({ afterSignIn }: { afterSignIn: string }) {
             Join the iPhone beta
           </Button>
         )}
-      </div>
-      <p className="muted">
+      </ActionRow>
+      <PublicText className="text-[0.875rem]">
         {publicSignup
           ? "Your training and nutrition stay private."
           : "Access is by invitation."}
-      </p>
-      <ul className="landing-jobs">
-        <li>
-          <strong>Week</strong>
+      </PublicText>
+      <ul className="my-2 grid list-none grid-cols-2 gap-2.5 p-0">
+        <li className={jobClass}>
+          <strong className={jobTitleClass}>Week</strong>
           See what is planned each day and start the next session.
         </li>
-        <li>
-          <strong>Exercises</strong>
+        <li className={jobClass}>
+          <strong className={jobTitleClass}>Exercises</strong>
           Setup, form cues, illustrations and a YouTube tutorial for each
           included dumbbell exercise.
         </li>
-        <li>
-          <strong>Food</strong>
+        <li className={jobClass}>
+          <strong className={jobTitleClass}>Food</strong>
           Daily calories and protein, optional carbs, fat and fibre, and saved
           meals you add in one tap.
         </li>
-        <li>
-          <strong>Progress</strong>
+        <li className={jobClass}>
+          <strong className={jobTitleClass}>Progress</strong>
           Sessions by week, strength by exercise and your bodyweight trend.
         </li>
         {assistantEndpoint && (
-          <li className="landing-assistant">
-            <strong>Your AI assistant</strong>
+          <li className={cn(jobClass, "col-span-full")}>
+            <strong className={jobTitleClass}>Your AI assistant</strong>
             Set up a training plan with Claude, ChatGPT or another assistant
             that supports MCP connectors.
           </li>
         )}
       </ul>
-      <p className="install-tip">
+      <PublicText className="text-[0.8125rem]">
         Add this website to your home screen from your browser's share menu.
-      </p>
-    </main>
+      </PublicText>
+    </PublicPage>
   );
 }
+/** A job on the landing page's list: what one part of the app does. */
+const jobClass =
+  "grid gap-1 rounded-lg border border-border bg-card p-4 text-[0.875rem] text-secondary-foreground shadow-card";
+const jobTitleClass = "text-base text-foreground";
 const navigation = [
   {
     to: "/",
@@ -202,8 +214,8 @@ function Account({ owner }: { owner: string }) {
       router.subscribe("onRendered", (event) => {
         if (!event.pathChanged || !event.fromLocation) return;
         const heading =
-          document.querySelector(".content [data-page-focus]") ??
-          document.querySelector(".content h1");
+          document.querySelector("[data-slot=content] [data-page-focus]") ??
+          document.querySelector("[data-slot=content] h1");
         if (heading instanceof HTMLElement) {
           heading.tabIndex = -1;
           heading.focus({ preventScroll: true });
@@ -222,8 +234,9 @@ function Account({ owner }: { owner: string }) {
           : "saved";
   return (
     <div
+      data-slot="app-shell"
       className={cn(
-        "app-shell min-h-dvh",
+        "min-h-dvh",
         settings &&
           "lg:grid lg:grid-cols-[var(--width-sidebar)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]",
       )}
@@ -233,11 +246,11 @@ function Account({ owner }: { owner: string }) {
       <PageRegion
         kind="banner"
         render={<header />}
-        className="app-header sticky top-0 z-30 col-span-full flex h-[calc(var(--header)+env(safe-area-inset-top))] items-center justify-between gap-3 border-b border-ink-border bg-ink pt-[env(safe-area-inset-top)] pr-[max(var(--gutter),env(safe-area-inset-right))] pl-[max(var(--gutter),env(safe-area-inset-left))] text-ink-foreground"
+        className="sticky top-0 z-30 col-span-full flex h-[calc(var(--header)+env(safe-area-inset-top))] items-center justify-between gap-3 border-b border-ink-border bg-ink pt-[env(safe-area-inset-top)] pr-[max(var(--gutter),env(safe-area-inset-right))] pl-[max(var(--gutter),env(safe-area-inset-left))] text-ink-foreground"
         aria-label="App header"
       >
         <Button
-          className="app-brand -mx-2 inline-flex min-h-11 flex-none items-center gap-2 rounded-md px-2 font-mono text-base font-semibold tracking-[-0.04em] text-ink-foreground no-underline lg:text-lg"
+          className="-mx-2 inline-flex min-h-11 flex-none items-center gap-2 rounded-md px-2 font-mono text-base font-semibold tracking-[-0.04em] text-ink-foreground no-underline lg:text-lg"
           render={
             <Link
               to="/"
@@ -247,17 +260,19 @@ function Account({ owner }: { owner: string }) {
           }
         >
           {/* Text only: each screen shows Ket once, in its page title. */}
-          <span>
+          <span data-slot="app-brand">
             bent<span className="px-0.5 text-volt">/</span>fitness
           </span>
         </Button>
         <div
-          className="account-tools flex min-w-0 items-center justify-end gap-1.5 sm:gap-2"
+          data-slot="account-tools"
+          className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-2"
           data-feedback-private
           data-feedback-redact
         >
           <span
-            className="sync-state inline-flex min-w-0 items-center gap-1.5 rounded-full bg-ink-foreground/10 px-2.5 py-1 text-xs leading-tight font-semibold text-ink-foreground before:size-1.5 before:flex-none before:rounded-full before:bg-done before:content-[''] data-[state=busy]:before:bg-pending data-[state=error]:bg-missed-soft data-[state=error]:text-missed-soft-foreground data-[state=error]:before:bg-missed data-[state=offline]:before:bg-pending"
+            data-slot="sync-state"
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-ink-foreground/10 px-2.5 py-1 text-xs leading-tight font-semibold text-ink-foreground before:size-1.5 before:flex-none before:rounded-full before:bg-done before:content-[''] data-[state=busy]:before:bg-pending data-[state=error]:bg-missed-soft data-[state=error]:text-missed-soft-foreground data-[state=error]:before:bg-missed data-[state=offline]:before:bg-pending"
             data-state={syncState}
             role="status"
           >
@@ -292,7 +307,7 @@ function Account({ owner }: { owner: string }) {
       </PageRegion>
       {settings && (
         <PageRegion
-          className="navigation fixed inset-x-0 bottom-0 z-30 grid h-[calc(var(--tabbar)+env(safe-area-inset-bottom))] grid-cols-4 border-t border-ink-border bg-ink px-[max(0.5rem,env(safe-area-inset-left))] pt-1.5 pb-[env(safe-area-inset-bottom)] lg:static lg:block lg:h-auto lg:border-t-0 lg:border-r lg:p-0"
+          className="fixed inset-x-0 bottom-0 z-30 grid h-[calc(var(--tabbar)+env(safe-area-inset-bottom))] grid-cols-4 border-t border-ink-border bg-ink px-[max(0.5rem,env(safe-area-inset-left))] pt-1.5 pb-[env(safe-area-inset-bottom)] lg:static lg:block lg:h-auto lg:border-t-0 lg:border-r lg:p-0"
           aria-label="Main navigation"
         >
           <div className="contents lg:sticky lg:top-[calc(var(--header)+env(safe-area-inset-top))] lg:flex lg:flex-col lg:gap-1 lg:px-5 lg:py-6">
@@ -321,8 +336,9 @@ function Account({ owner }: { owner: string }) {
         </PageRegion>
       )}
       <main
+        data-slot="content"
         className={cn(
-          "content mx-auto w-full min-w-0 pt-6 pr-[max(var(--gutter),env(safe-area-inset-right))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+2.5rem)] pl-[max(var(--gutter),env(safe-area-inset-left))] lg:pt-8 lg:pb-16",
+          "mx-auto w-full min-w-0 pt-6 pr-[max(var(--gutter),env(safe-area-inset-right))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+2.5rem)] pl-[max(var(--gutter),env(safe-area-inset-left))] lg:pt-8 lg:pb-16",
           settings ? "max-w-page" : "max-w-3xl",
         )}
       >
@@ -352,7 +368,7 @@ function Account({ owner }: { owner: string }) {
           </Alert>
         )}
         {sync.conflict && (
-          <Card className="conflict mb-4" data-feedback-private>
+          <Card className="mb-4" data-feedback-private>
             <CardHeader>
               <CardTitle level="h2">Review the conflict</CardTitle>
               <CardDescription>
@@ -361,15 +377,13 @@ function Account({ owner }: { owner: string }) {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Disclosure summary="Cloud version">
-                <pre className="overflow-auto text-meta">
+              <Disclosure className="mb-3" summary="Cloud version">
+                <pre className={conflictCodeClass}>
                   {JSON.stringify(sync.conflict.current?.data ?? null, null, 2)}
                 </pre>
               </Disclosure>
-              <Disclosure summary="Device changes">
-                <pre className="overflow-auto text-meta">
-                  {sync.draftExport()}
-                </pre>
+              <Disclosure className="mb-3" summary="Device changes">
+                <pre className={conflictCodeClass}>{sync.draftExport()}</pre>
               </Disclosure>
             </CardContent>
             <CardFooter>
@@ -416,6 +430,9 @@ function Account({ owner }: { owner: string }) {
     </div>
   );
 }
+/** A version of the conflicting record, as JSON. */
+const conflictCodeClass =
+  "my-3 max-h-60 overflow-auto rounded-sm bg-muted p-2.5 text-xs/[1.4] font-medium";
 export function HistoryScreen() {
   return <History />;
 }
@@ -442,7 +459,7 @@ export function SettingsScreen() {
         sync={sync}
       />
       <AppearanceSetting />
-      <div className="setup-actions">
+      <ActionRow className="my-4">
         {assistantEndpoint && (
           <Button
             appearance="outline"
@@ -457,13 +474,13 @@ export function SettingsScreen() {
           </Button>
         )}
         <Button
-          className="delete-account-button"
+          className={deleteAccountClass}
           appearance="outline"
           render={<Link to="/delete-account" />}
         >
           Delete account
         </Button>
-      </div>
+      </ActionRow>
     </>
   );
 }
