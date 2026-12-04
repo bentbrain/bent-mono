@@ -113,6 +113,30 @@ test("TestFlight needs the build a successful iOS release of a main commit that 
       )
     ).sha,
   ).toBe(sha("e"));
+  // Runs that build and submit in separate jobs count through their submit job.
+  const split = github([run(sha("f"), 5)], {
+    [sha("f")]: { contract: 5, build: "17", job: "submit" },
+  });
+  expect(await checkTestFlight(5, 17, split.gh)).toEqual({
+    sha: sha("f"),
+    url: "https://github.com/bentbrain/bent-mono/actions/runs/5",
+  });
+  expect(split.calls).toContain(
+    "repos/bentbrain/bent-mono/actions/jobs/50/logs",
+  );
+  expect(split.calls).not.toContain(
+    "repos/bentbrain/bent-mono/actions/jobs/51/logs",
+  );
+  // A job by any other name doesn't count, even with a submit step.
+  await expect(
+    checkTestFlight(
+      5,
+      17,
+      github([run(sha("f"), 5)], {
+        [sha("f")]: { contract: 5, build: "17", job: "deploy" },
+      }).gh,
+    ),
+  ).rejects.toThrow(RaiseRefused);
 });
 
 test("a DATABASE_URL the command can't use never shows in its output", async () => {

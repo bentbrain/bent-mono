@@ -49,6 +49,11 @@ import type { ContractRange } from "./records-contract";
 const production = fitnessProduction;
 const repository = "bentbrain/bent-mono";
 const workflow = "deploy-fitness-ios.yml";
+/**
+ * The Deploy Fitness iOS job that verifies the archive and submits it:
+ * `submit`, or `release` in runs from before the build moved to its own job.
+ */
+const submitJobs = new Set(["submit", "release"]);
 const contractSource = "packages/fitness-contracts/src/app.ts";
 
 /** A refusal, with the fact that caused it. The stored contract is unchanged. */
@@ -190,7 +195,7 @@ export async function checkTestFlight(
       )
       .jobs.find(
         (item) =>
-          item.name === "release" &&
+          submitJobs.has(item.name) &&
           item.conclusion === "success" &&
           item.steps.some(
             (step) =>

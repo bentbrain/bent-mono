@@ -28,6 +28,8 @@ type Commit = {
   build: string;
   compare?: string;
   submitted?: boolean;
+  /** The job that submits: `submit`, beside a `build` job, or `release` alone in earlier runs. */
+  job?: string;
 };
 
 /** `gh api` over the listed runs, by the commit each built. */
@@ -59,21 +61,27 @@ export function github(
     if (jobs?.[1]) {
       const id = Number(jobs[1]);
       const submitted = commitOf(id)?.submitted !== false;
+      const name = commitOf(id)?.job ?? "release";
+      const submitting = {
+        id: id * 10,
+        name,
+        conclusion: "success",
+        steps: [
+          {
+            name: "Submit the build to TestFlight",
+            conclusion: submitted ? "success" : "skipped",
+          },
+        ],
+      };
+      const building = {
+        id: id * 10 + 1,
+        name: "build",
+        conclusion: "success",
+        steps: [{ name: "Build on the runner", conclusion: "success" }],
+      };
       return Promise.resolve(
         JSON.stringify({
-          jobs: [
-            {
-              id: id * 10,
-              name: "release",
-              conclusion: "success",
-              steps: [
-                {
-                  name: "Submit the build to TestFlight",
-                  conclusion: submitted ? "success" : "skipped",
-                },
-              ],
-            },
-          ],
+          jobs: name === "release" ? [submitting] : [building, submitting],
         }),
       );
     }

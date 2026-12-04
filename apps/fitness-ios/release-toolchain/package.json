@@ -1,0 +1,15 @@
+{
+  "name": "fitness-ios-release-toolchain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The EAS CLI and local build plugin the Deploy Fitness iOS workflow installs with npm ci.",
+  "dependencies": {
+    "eas-cli": "27.11.0",
+    "eas-cli-local-build-plugin": "27.11.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.0",
+    "ws": "8.23.1"
+  }
+}
