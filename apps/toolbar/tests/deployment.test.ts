@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { releaseToolbar } from '../scripts/deploy-production.js';
+import { releaseToolbar, verifyToolbarHealth } from '../scripts/deploy-production.js';
 import { toolbarReleaseCheckArgs, toolbarReleaseSource } from '../scripts/release-guard.js';
 import { maintainRuntimeAuth } from '../scripts/runtime-auth.js';
 import { execFile } from 'node:child_process';
@@ -256,4 +256,39 @@ void test('a changed qualification prevents supplied authentication values from 
     /Main changed/,
   );
   assert.equal(writes, 0);
+});
+
+void test('Toolbar health waits for the new Worker version and fails after the retry budget', async () => {
+  const origin = 'https://toolbar.bent.build';
+  const body = (assetVersion: string) =>
+    new Response(JSON.stringify({ ok: true, assetVersion, serviceOrigin: origin }));
+  const pauses: number[] = [];
+  const pause = (ms: number) => {
+    pauses.push(ms);
+    return Promise.resolve();
+  };
+  const replies = [body('6'.repeat(40)), new Response('', { status: 503 }), body(sha)];
+  const urls: string[] = [];
+  const read = (url: string) => {
+    urls.push(url);
+    const reply = replies.shift();
+    return reply ? Promise.resolve(reply) : Promise.reject(new Error('unexpected read'));
+  };
+  assert.deepEqual(await verifyToolbarHealth(origin, sha, read, pause), {
+    ok: true,
+    assetVersion: sha,
+    serviceOrigin: origin,
+  });
+  assert.deepEqual(urls, Array(3).fill(`${origin}/health`));
+  assert.deepEqual(pauses, [5_000, 5_000]);
+
+  pauses.length = 0;
+  let reads = 0;
+  const stale = () => {
+    reads++;
+    return Promise.resolve(body('6'.repeat(40)));
+  };
+  await assert.rejects(verifyToolbarHealth(origin, sha, stale, pause), /assetVersion/);
+  assert.equal(reads, 12);
+  assert.equal(pauses.length, 11);
 });
