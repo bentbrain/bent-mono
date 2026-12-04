@@ -141,6 +141,7 @@ test.skipIf(!configured)(
     const first = await saveRecord(owner, create);
     if (first.status !== "saved" || !first.record)
       throw new Error("Expected a saved meal.");
+    const saved = first.record;
     expect(first.first).toBeTrue();
     // The receipt keeps no copy of the meal.
     expect((await receipt(owner, create.operationId)).result).toEqual({
@@ -149,13 +150,14 @@ test.skipIf(!configured)(
       revision: 1,
       deleted: false,
     });
+    // The record is sent once, in `replayed`.
     expect(await saveRecord(owner, create)).toEqual({
       status: "saved",
-      record: first.record,
-      replayed: { current: first.record },
+      record: null,
+      replayed: { current: saved },
       contract: 4,
     });
-    shippedKeep(create, await saveRecord(owner, create), first.record, []);
+    shippedKeep(create, await saveRecord(owner, create), saved, []);
 
     // The release in production keeps the saved record in the receipt.
     const edit = {
@@ -173,11 +175,11 @@ test.skipIf(!configured)(
         const reply = await saveRecord(owner, request);
         expect(reply).toEqual({
           status: "saved",
-          record: current,
+          record: null,
           replayed: { current },
           contract: 4,
         });
-        shippedKeep(request, reply, current, [first.record as RecordEntry]);
+        shippedKeep(request, reply, current, [saved]);
       }
     };
     await replays(edited.record);
@@ -316,6 +318,9 @@ test.skipIf(!configured)(
     expect(await reader.call("fitness_add_meals", read)).toEqual(readResult);
 
     await age(owner);
+    // Past the window, a retry fails before compaction reaches the receipt.
+    expect(await reader.failure("fitness_add_meals", read)).toBe(expired);
+    expect(await writer.failure("fitness_add_meals", written)).toBe(expired);
     await compactAll(owner);
     const marker = await receipt(
       owner,
@@ -402,6 +407,8 @@ test.skipIf(!configured)(
       compacted: true,
       undo: { undone: true },
     });
+    // The second batch's marker gave up its entries once replaced.
+    expect(await batchReceipt(secondBatch)).toBeUndefined();
     expect(
       await assistant.failure("fitness_undo_last_addition", {
         requestId: key(),
@@ -605,5 +612,28 @@ test.skipIf(!configured)(
       expect((await receipt(owner, id)).result.full).toEqual({
         day: "x".repeat(500),
       });
+  },
+);
+
+test.skipIf(!configured)(
+  "the backfill takes the owner's locks in the order account deletion does",
+  async () => {
+    const owner = await account();
+    await sql()`INSERT INTO fitness_operations(owner_id,id,fingerprint,result)
+      VALUES(${owner},${key()},'synthetic',${sql().json({ status: "saved", record: { id: key(), revision: 1, data: {}, updatedAt: "" } })})`;
+    let compacting: Promise<number> | undefined;
+    await sql().begin(async (deletion) => {
+      // Account deletion holds the owner's advisory lock, then deletes
+      // receipts and the account row.
+      await deletion`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
+      await deletion`SELECT 1 FROM fitness_operations WHERE owner_id=${owner} FOR UPDATE`;
+      compacting = compactAccountReceipts(owner, 10);
+      await Bun.sleep(200);
+      // The backfill waits on the advisory lock without holding the row.
+      const [row] =
+        await deletion`SELECT 1 AS held FROM fitness_accounts WHERE owner_id=${owner} FOR UPDATE NOWAIT`;
+      expect(row?.held).toBe(1);
+    });
+    expect(await compacting).toBe(1);
   },
 );

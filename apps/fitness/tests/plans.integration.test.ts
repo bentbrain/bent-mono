@@ -15,6 +15,8 @@ import {
   pendingProposal,
   proposalServed,
   saveRecord,
+  compactAccountReceipts,
+  receiptRetentionDays,
 } from "../src/server/store";
 import { setMinimumAppContractForTests } from "../src/server/contract";
 import { ReaderOutdated } from "../src/server/contract-errors";
@@ -383,6 +385,12 @@ test.skipIf(!configured)(
       proposed,
     );
     expect(retry).toEqual(first);
+    // Its receipt keeps the result past the window other requests have.
+    await database()`UPDATE fitness_operations SET created_at = created_at - make_interval(days => ${receiptRetentionDays + 1}) WHERE owner_id=${planner}`;
+    while ((await compactAccountReceipts(planner, 100)) > 0);
+    expect(
+      await call("fitness_propose_plan", { requestId, ...proposal }, proposed),
+    ).toEqual(first);
     const current = await call("fitness_get_training_plan", {}, trainingPlan);
     expect(current.pendingProposal?.id).toBe(first.proposal.id);
 

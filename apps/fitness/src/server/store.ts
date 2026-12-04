@@ -597,7 +597,7 @@ export async function changeOnce(
     await lockAccount(sql, owner);
     const t = await tablesIn(sql);
     const [previous] =
-      await sql`SELECT fingerprint, result FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
+      await sql`SELECT fingerprint, result, created_at < now() - make_interval(days => ${receiptRetentionDays}) AS expired FROM ${t.operations} WHERE owner_id=${owner} AND id=${receipt.id}`;
     if (previous) {
       const earlier = previous.fingerprint === receipt.earlier?.fingerprint;
       if (previous.fingerprint !== receipt.fingerprint && !earlier)
@@ -607,7 +607,12 @@ export async function changeOnce(
       if (earlier && !receipt.earlier?.replay)
         throw new StoreRuleError(savedEarlier);
       const kept = storedResult.parse(previous.result);
-      if (kept.compacted === true) throw new StoreRuleError(resultExpired);
+      // Past the window a result is gone, or about to be compacted.
+      if (
+        kept.compacted === true ||
+        (previous.expired === true && kept.keep !== true)
+      )
+        throw new StoreRuleError(resultExpired);
       return kept;
     }
     if (receipt.legacy) {
@@ -638,41 +643,54 @@ const savedEarlier =
  * later. After it, the receipt becomes a marker: its ID and fingerprint,
  * and the addition batch undo reads. A retry then fails and changes
  * nothing. Record saves keep no result, since a replay answers with the
- * record as Fitness has it now.
+ * record as Fitness has it now. A result marked `keep`, such as a plan
+ * proposal's, stays.
  */
 export const receiptRetentionDays = 30;
 const resultExpired = `Fitness saved this request more than ${receiptRetentionDays} days ago and no longer keeps its result. Check the entries in Fitness, and send a new request ID to make another change.`;
 /** The most receipts one save compacts, so each save's cost stays small. */
 const compactPerSave = 20;
 /**
- * Receipts to compact: a record save from a release that kept the saved
- * record, at any age, and an assistant request's result older than
- * `receiptRetentionDays`. The `fitness_operations_copies` index covers the
- * receipts that hold either copy.
+ * A newer receipt of the same connection carries an undo batch, for a
+ * query that names the receipt `receipt`. Undo reads only the newest.
+ */
+function supersededBatch(sql: TransactionSql) {
+  return sql`EXISTS (
+    SELECT 1 FROM ${relation(sql, "fitness_operations")} newer
+    WHERE newer.owner_id = receipt.owner_id
+      AND newer.result->'undo'->>'connectionId' = receipt.result->'undo'->>'connectionId'
+      AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id))`;
+}
+/**
+ * Receipts to compact, for a query that names the receipt `receipt`: a
+ * record save from a release that kept the saved record, at any age; an
+ * assistant request's result older than `receiptRetentionDays`, unless it
+ * is marked `keep`; and an undo batch a newer batch of its connection
+ * replaced. The first line matches the `fitness_operations_copies` index.
  */
 export function compactableReceipt(sql: TransactionSql) {
-  return sql`(jsonb_typeof(result->'record') = 'object' OR result ? 'full')
-    AND (jsonb_typeof(result->'record') = 'object'
-      OR created_at < now() - make_interval(days => ${receiptRetentionDays}))`;
+  return sql`(jsonb_typeof(receipt.result->'record') = 'object'
+      OR (receipt.result ? 'full' AND NOT (receipt.result ? 'keep'))
+      OR receipt.result ? 'undo')
+    AND (jsonb_typeof(receipt.result->'record') = 'object'
+      OR (receipt.result ? 'full' AND NOT (receipt.result ? 'keep')
+        AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays}))
+      OR (NOT (receipt.result ? 'full') AND receipt.result ? 'undo'
+        AND ${supersededBatch(sql)}))`;
 }
 /**
  * A receipt's compact form, for a query that names the receipt `receipt`.
  * A record save keeps its status, revision and whether it removed the
  * record. An assistant request keeps `compacted` beside the ID and
  * fingerprint in their own columns, and its undo batch while it is the
- * newest batch of its connection, the only one undo reads. Batches are
- * compacted oldest first, so that newest batch always keeps its entries.
+ * newest batch of its connection, the only one undo reads.
  */
 export function compactedReceipt(sql: TransactionSql) {
   return sql`CASE
     WHEN jsonb_typeof(receipt.result->'record') = 'object' THEN jsonb_build_object(
       'status', receipt.result->'status', 'record', NULL,
       'revision', receipt.result->'record'->'revision', 'deleted', false)
-    WHEN receipt.result ? 'undo' AND NOT EXISTS (
-      SELECT 1 FROM ${relation(sql, "fitness_operations")} newer
-      WHERE newer.owner_id = receipt.owner_id
-        AND newer.result->'undo'->>'connectionId' = receipt.result->'undo'->>'connectionId'
-        AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id))
+    WHEN receipt.result ? 'undo' AND NOT ${supersededBatch(sql)}
       THEN jsonb_build_object('compacted', true, 'undo', receipt.result->'undo')
     ELSE '{"compacted":true}'::jsonb
   END`;
@@ -693,17 +711,18 @@ async function compactReceipts(
   const rows = await sql`
     UPDATE ${operations} AS receipt SET result = ${compactedReceipt(sql)}
     WHERE receipt.owner_id=${owner} AND receipt.id IN (
-      SELECT id FROM ${operations}
-      WHERE owner_id=${owner} AND ${compactableReceipt(sql)}
-      ORDER BY created_at, id
+      SELECT receipt.id FROM ${operations} receipt
+      WHERE receipt.owner_id=${owner} AND ${compactableReceipt(sql)}
+      ORDER BY receipt.created_at, receipt.id
       LIMIT ${limit})
-    RETURNING id`;
+    RETURNING receipt.id`;
   return rows.length;
 }
 /**
  * Compacts up to `limit` of an account's receipts in a transaction of its
- * own, under the account lock, and returns how many. An account without a
- * row has no receipts, and gets none.
+ * own, under the account lock, and returns how many. It takes the locks in
+ * the order saves and account deletion take them: the owner's advisory
+ * lock, then the account row. A deleted account has no receipts left.
  */
 export async function compactAccountReceipts(
   owner: string,
@@ -713,6 +732,7 @@ export async function compactAccountReceipts(
   return transaction(
     async (sql) => {
       await sql`SET LOCAL lock_timeout = '5s'`;
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${owner}, 171141942))`;
       const [held] =
         await sql`SELECT 1 FROM ${relation(sql, "fitness_accounts")} WHERE owner_id=${owner} FOR UPDATE`;
       return held ? compactReceipts(sql, owner, limit) : 0;
@@ -1522,11 +1542,15 @@ async function saveWithin(
     const earlier = receiptStatus.parse(receipt.result);
     if (earlier.status !== "saved") return resultSchema.parse(receipt.result);
     // The record may have changed or gone since, so the reply says how
-    // Fitness has it now. Receipts keep no copy of the saved record.
+    // Fitness has it now, once, in `replayed`. Receipts keep no copy of the
+    // saved record.
     const [now] =
       await sql`SELECT id,revision,data,updated_at,deleted FROM ${t.records} WHERE owner_id=${owner} AND id=${request.id}`;
-    const current = now && !now.deleted ? entry(now) : null;
-    return { status: "saved", record: current, replayed: { current } };
+    return {
+      status: "saved",
+      record: null,
+      replayed: { current: now && !now.deleted ? entry(now) : null },
+    };
   }
   if (request.data && requiredContract(request.data) > minimum)
     throw new StoreRuleError(

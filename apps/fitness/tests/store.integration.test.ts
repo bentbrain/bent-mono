@@ -662,7 +662,7 @@ test.skipIf(!configured)(
       }),
     ).toEqual({
       status: "saved",
-      record: first.record,
+      record: null,
       replayed: { current: first.record },
       contract: 4,
     });

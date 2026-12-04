@@ -249,10 +249,10 @@ describe.skipIf(!configured)("app API", () => {
     // A first save says so.
     expect(first).toMatchObject({ status: "saved", first: true, contract: 4 });
     // The same operation replays its status, with the record as Fitness
-    // has it now.
+    // has it now in `replayed`.
     expect(await body(await send(0))).toEqual({
       status: "saved",
-      record: first.record,
+      record: null,
       replayed: { current: first.record },
       contract: 4,
     });

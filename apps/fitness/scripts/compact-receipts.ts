@@ -3,7 +3,7 @@
  * keeps its status, revision and whether it removed the record. An
  * assistant request's receipt keeps its result for 30 days, then its ID
  * and fingerprint, with the undo batch while it is its connection's
- * newest. Without `--apply` it prints counts and changes nothing.
+ * newest. A plan proposal keeps its result. Without `--apply` it prints counts and changes nothing.
  *
  *   bun run receipts:compact            print counts
  *   bun run receipts:compact --apply    compact every account's receipts
@@ -55,7 +55,7 @@ export async function compactAllReceipts(pool: Pool, size = batch) {
   const owners = z.array(z.object({ owner_id: z.string() })).parse(
     await pool.transaction(
       (sql) => sql`
-        SELECT DISTINCT owner_id FROM ${relation(sql, "fitness_operations")}
+        SELECT DISTINCT owner_id FROM ${relation(sql, "fitness_operations")} receipt
         WHERE ${compactableReceipt(sql)} ORDER BY owner_id`,
       "read only",
     ),

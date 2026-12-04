@@ -1015,8 +1015,8 @@ const outcome = z.object({
 });
 /**
  * Runs a write tool once per request ID and connection. A retry with the same input
- * returns the first result instead of saving again, for `receiptRetentionDays`;
- * later, it fails and saves nothing. The full result includes
+ * returns the first result instead of saving again, for `receiptRetentionDays`
+ * unless the result is marked `keep`; later, it fails and saves nothing. The full result includes
  * the day's other entries and previous values, so only connections with read
  * access see it. Others get a receipt of what they submitted.
  */
@@ -1029,6 +1029,8 @@ async function once(
     full: object;
     receipt: object;
     undoEntries?: { id: string; revision: number }[];
+    /** Keeps the result past `receiptRetentionDays`. */
+    keep?: true;
   }>,
 ) {
   const payload = { tool, input };
@@ -1073,13 +1075,16 @@ async function once(
           },
         },
         async (change) => {
-          const { undoEntries, ...produced } = await work(change);
+          const { undoEntries, keep, ...produced } = await work(change);
           // The fingerprint includes read access, so a retry reads the same
           // half. The other half stays an empty object, which releases
           // before this one also read.
-          const result = access.read
-            ? { full: produced.full, receipt: {} }
-            : { full: {}, receipt: produced.receipt };
+          const result = {
+            ...(access.read
+              ? { full: produced.full, receipt: {} }
+              : { full: {}, receipt: produced.receipt }),
+            ...(keep ? { keep } : {}),
+          };
           return undoEntries?.length
             ? {
                 ...result,
@@ -2096,7 +2101,8 @@ export async function proposePlan(
         reviewUrl: reviewUrl(),
       };
       // A plan connection can read the plan, so both replies are the same.
-      return { full: result, receipt: result };
+      // An exact retry gets the proposal's ID and review link at any time.
+      return { full: result, receipt: result, keep: true };
     },
   );
 }
