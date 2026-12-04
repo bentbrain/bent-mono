@@ -1132,9 +1132,9 @@ test("the signed companion matches the iPhone app and has HealthKit", () => {
   expect(() => checkWatchInfoPlist({ ...watch, UIBackgroundModes: ["audio"] }, companion, "production")).toThrow(
     "background location",
   );
-  expect(() =>
-    checkWatchInfoPlist({ ...watch, NSMotionUsageDescription: undefined }, companion, "production"),
-  ).toThrow("motion purpose string");
+  expect(() => checkWatchInfoPlist({ ...watch, NSMotionUsageDescription: undefined }, companion, "production")).toThrow(
+    "motion purpose string",
+  );
   expect(() => checkWatchInfoPlist({ ...watch, CFBundleVersion: "1" }, companion, "production")).toThrow(
     "same version",
   );

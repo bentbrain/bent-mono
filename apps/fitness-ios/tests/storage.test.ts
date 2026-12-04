@@ -238,7 +238,11 @@ describe("device storage", () => {
 
     const settings = records.find((record) => record.id === settingsId);
     if (settings?.data.kind !== "settings") throw new Error("Expected settings.");
-    const quiet: RecordEntry = { ...settings, revision: settings.revision + 1, data: { ...settings.data, watchSpeech: false } };
+    const quiet: RecordEntry = {
+      ...settings,
+      revision: settings.revision + 1,
+      data: { ...settings.data, watchSpeech: false },
+    };
     const updated = records.map((record) => (record.id === settingsId ? quiet : record));
     storage.writeSnapshot(owner, updated, 9);
     const mirror = JSON.parse(
