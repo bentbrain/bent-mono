@@ -170,6 +170,21 @@ final class RunSplitsTests: XCTestCase {
     XCTAssertNil(splits.plannedCueIn(step: nil, progress: progress, halfway: nil, seconds: 120, metres: 400))
   }
 
+  func testHalfwayEstimateAllowsForDetours() throws {
+    var splits = RunSplits()
+    _ = run(&splits, from: 0, to: 1_485, secondsPerKm: 300)
+    var halfway = HalfwayTracking(goalMetres: 10_000, start: Date(timeIntervalSince1970: 0))
+    XCTAssertTrue(halfway.confirmLeg(0))
+    // 4,850 m on the route and a 100 m detour: the turnaround comes at 5,050 m.
+    let legs: [HalfwayTracking.LegDistance] = [
+      .init(number: 0, metres: 4_850), .init(number: 1, metres: 100), .init(number: 2, metres: 0),
+    ]
+    XCTAssertEqual(halfway.turnaroundMetres(legs: legs), 5_050)
+    let estimate = splits.plannedCueIn(
+      step: nil, progress: RunProgress(), halfway: halfway, legs: legs, seconds: 1_485, metres: 4_950)
+    XCTAssertEqual(try XCTUnwrap(estimate), 30, accuracy: 0.5)
+  }
+
   func testPlanKeepsTheWatchSilentOnlyWhenAsked() throws {
     func plan(_ extra: String) throws -> RunPlan {
       let json = """

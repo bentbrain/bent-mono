@@ -96,7 +96,8 @@ private struct WorkoutView: View {
     Group {
       if let plan = run.plan {
         RunWorkoutView(run: run, plan: plan)
-      } else if let workout = run.finishedRun {
+      } else if let workout = run.finishedRun, !strength.recording {
+        // A strength workout started from iPhone comes first. The effort prompt waits for it.
         RunEffortView(run: run, workout: workout)
       } else {
         home

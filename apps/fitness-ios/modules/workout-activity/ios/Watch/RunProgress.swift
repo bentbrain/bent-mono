@@ -225,6 +225,13 @@ struct HalfwayTracking: Codable {
     return routeMetres >= max(0, (goalMetres - detourMetres) / 2)
   }
 
+  /// The workout distance at which the runner reaches the turnaround: half the
+  /// planned route, plus every detour so far.
+  func turnaroundMetres(legs: [LegDistance]) -> Double {
+    let detourMetres = legs.filter { !$0.number.isMultiple(of: 2) }.reduce(0) { $0 + $1.metres }
+    return (goalMetres + detourMetres) / 2
+  }
+
   mutating func markAnnounced() {
     announced = true
   }

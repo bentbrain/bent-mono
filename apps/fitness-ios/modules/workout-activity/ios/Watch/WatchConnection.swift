@@ -47,6 +47,57 @@ private final class CueReply {
   }
 }
 
+/// Delivers cue answers in the order the cues were sent. A cue still waiting for
+/// iPhone to accept it, for at most `WatchConnection.cueOfferSeconds`, holds back the
+/// answers of later cues, so a cue the Watch speaks can't jump ahead of an earlier one.
+@MainActor
+private final class CueOrder {
+  @MainActor
+  final class Slot {
+    fileprivate weak var order: CueOrder?
+    fileprivate var result: Bool?
+    fileprivate var handedOver = false
+    fileprivate let deliver: @MainActor (Bool) -> Void
+
+    fileprivate init(order: CueOrder, deliver: @escaping @MainActor (Bool) -> Void) {
+      self.order = order
+      self.deliver = deliver
+    }
+
+    /// iPhone accepted the cue, so later cues stop waiting for it.
+    func handOver() {
+      handedOver = true
+      order?.flush()
+    }
+
+    func answer(_ value: Bool) {
+      guard result == nil else { return }
+      result = value
+      if let order {
+        order.flush()
+      } else {
+        deliver(value)
+      }
+    }
+  }
+
+  private var slots: [Slot] = []
+
+  func slot(_ deliver: @escaping @MainActor (Bool) -> Void) -> Slot {
+    let slot = Slot(order: self, deliver: deliver)
+    slots.append(slot)
+    return slot
+  }
+
+  fileprivate func flush() {
+    while let first = slots.first, first.result != nil || first.handedOver {
+      slots.removeFirst()
+      first.order = nil
+      if let result = first.result { first.deliver(result) }
+    }
+  }
+}
+
 @MainActor
 final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = WatchConnection()
@@ -130,6 +181,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   private var pendingCues: [String: (offer: CueReply, reply: CueReply)] = [:]
   /// Counts cancels. A cue sent before the latest cancel is never spoken here.
   private var cueGeneration = 0
+  private let cueOrder = CueOrder()
 
   /// Offers a cue to iPhone, hands it over when iPhone accepts in time, and answers
   /// whether iPhone took it. Each cue has one owner: iPhone speaks only a cue this
@@ -141,13 +193,14 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     handled: @escaping @MainActor (Bool) -> Void = { _ in }
   ) {
     let session = WCSession.default
-    guard session.activationState == .activated, session.isReachable else {
-      handled(false)
-      return
-    }
     let generation = cueGeneration
     // A cue returned after a pause or Voice off stays silent, even once the run resumes.
-    let reply = CueReply { [weak self] spoken in handled(spoken || self?.cueGeneration != generation) }
+    let slot = cueOrder.slot { [weak self] spoken in handled(spoken || self?.cueGeneration != generation) }
+    guard session.activationState == .activated, session.isReachable else {
+      slot.answer(false)
+      return
+    }
+    let reply = CueReply { spoken in slot.answer(spoken) }
     // The first of iPhone's answer, an error, the time limit or a cancel decides the offer.
     let offer = CueReply { _ in }
     let id = UUID().uuidString
@@ -164,6 +217,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           WatchConnection.shared.pendingCues[id] = nil
           guard offer.claim() else { return }
           if accepted {
+            slot.handOver()
             Self.followUp(id, scope: scope, grant: true, reply: reply)
           } else {
             reply.answer(false)

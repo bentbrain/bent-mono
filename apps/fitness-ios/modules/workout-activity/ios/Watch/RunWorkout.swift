@@ -362,13 +362,8 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       }
       return
     }
-    guard workoutMetres >= tracking.goalMetres / 2, let current else { return }
-    let activities = builder.workoutActivities.filter { $0.endDate != nil && $0.uuid != current.uuid } + [current]
-    let legs = activities.compactMap { activity -> HalfwayTracking.LegDistance? in
-      guard let number = activity.metadata?[halfwayLegKey] as? Int else { return nil }
-      let metres = activity.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0
-      return .init(number: number, metres: metres)
-    }
+    guard workoutMetres >= tracking.goalMetres / 2, current != nil else { return }
+    let legs = halfwayLegs(builder)
     if tracking.hasReachedTurnaround(workoutMetres: workoutMetres, legs: legs), session.state == .running {
       halfway?.markAnnounced()
       saveCheckpoint()
@@ -397,8 +392,9 @@ final class RunWorkout: NSObject, ObservableObject, HKWorkoutSessionDelegate, HK
       say(cue.rawValue)
       saveCheckpoint()
     }
+    let legs = halfway.map { $0.announced ? [] : halfwayLegs(builder) } ?? []
     if let split = splits.update(seconds: seconds, metres: metres, plannedCueIn: splits.plannedCueIn(
-      step: step, progress: progress, halfway: halfway, seconds: seconds, metres: metres)) {
+      step: step, progress: progress, halfway: halfway, legs: legs, seconds: seconds, metres: metres)) {
       announce(split.announcement)
       saveCheckpoint()
     }
@@ -613,5 +609,18 @@ private extension RunWorkout {
     let run = pendingStart.plan
     clearPendingStart()
     Task { await start(run) }
+  }
+}
+
+extension RunWorkout {
+  /// The distance of each halfway leg so far, from the workout's activities.
+  fileprivate func halfwayLegs(_ builder: HKLiveWorkoutBuilder) -> [HalfwayTracking.LegDistance] {
+    let current = builder.currentWorkoutActivity
+    let ended = builder.workoutActivities.filter { $0.endDate != nil && $0.uuid != current?.uuid }
+    return (ended + [current].compactMap { $0 }).compactMap { activity in
+      guard let number = activity.metadata?[halfwayLegKey] as? Int else { return nil }
+      let metres = activity.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0
+      return .init(number: number, metres: metres)
+    }
   }
 }
