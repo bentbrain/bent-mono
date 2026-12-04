@@ -87,3 +87,56 @@ test.skipIf(!configured)(
     expect(row?.result).toMatchObject({ record: null, revision: 1 });
   },
 );
+
+test.skipIf(!configured)(
+  "the backfill finds replaced undo markers without reading the account's other receipts",
+  async () => {
+    const sql = isolated.pool();
+    const owner = "integration:" + crypto.randomUUID();
+    const timezone = "Australia/Brisbane";
+    await saveRecord(owner, {
+      operationId: crypto.randomUUID(),
+      id: settingsId,
+      revision: 0,
+      data: defaultSettings(localDate(timezone), timezone),
+    });
+    // Recent additions on one connection, markers that keep the newest
+    // batch of 500 others, and two older markers the busy connection
+    // replaced.
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      SELECT ${owner}, gen_random_uuid(), 'synthetic',
+        jsonb_build_object('full', '{}'::jsonb, 'receipt', '{}'::jsonb,
+          'undo', jsonb_build_object('connectionId', 'busy', 'ids', '[]'::jsonb)),
+        now() - make_interval(secs => n)
+      FROM generate_series(1, 8000) AS n`;
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      SELECT ${owner}, gen_random_uuid(), 'synthetic',
+        jsonb_build_object('compacted', true,
+          'undo', jsonb_build_object('connectionId', 'kept-' || n, 'ids', '[]'::jsonb)),
+        now() - make_interval(days => ${receiptRetentionDays + 3}, secs => n)
+      FROM generate_series(1, 500) AS n`;
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      SELECT ${owner}, gen_random_uuid(), 'synthetic',
+        jsonb_build_object('compacted', true,
+          'undo', jsonb_build_object('connectionId', 'busy', 'ids', '[]'::jsonb)),
+        now() - make_interval(days => ${receiptRetentionDays + 5}, secs => n)
+      FROM generate_series(1, 2) AS n`;
+    await sql`ANALYZE fitness_operations`;
+    const plan = await new Pool(sql, isolated.schema).transaction(
+      async (tx) => {
+        const [row] =
+          await tx`EXPLAIN (ANALYZE, FORMAT JSON) ${compactionUpdate(tx, owner, 20, true)}`;
+        return z
+          .array(z.object({ Plan: z.custom<Node>() }))
+          .parse(row?.["QUERY PLAN"])[0]?.Plan;
+      },
+    );
+    if (!plan) throw new Error("EXPLAIN returned no plan.");
+    // The 502 markers, one newer-batch lookup each, and the two updated
+    // receipts, but none of the 8,000 additions.
+    expect(read(plan)).toBeLessThan(1500);
+    const [left] =
+      await sql`SELECT count(*)::int AS markers FROM fitness_operations WHERE owner_id=${owner} AND result->'undo'->>'connectionId'='busy' AND NOT (result ? 'full')`;
+    expect(left?.markers).toBe(0);
+  },
+);

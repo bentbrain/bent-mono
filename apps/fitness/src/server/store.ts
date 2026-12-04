@@ -678,11 +678,14 @@ const compactPerSave = 20;
  * query that names the receipt `receipt`. Undo reads only the newest.
  */
 function supersededBatch(sql: TransactionSql) {
+  // OFFSET 0 keeps this a lookup per receipt on fitness_operations_undo.
+  // Without it, Postgres may join it against every receipt of the account.
   return sql`EXISTS (
     SELECT 1 FROM ${relation(sql, "fitness_operations")} newer
     WHERE newer.owner_id = receipt.owner_id AND newer.result ? 'undo'
       AND newer.result->'undo'->>'connectionId' = receipt.result->'undo'->>'connectionId'
-      AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id))`;
+      AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id)
+    OFFSET 0)`;
 }
 /**
  * The three kinds of receipt to compact, for a query that names the
