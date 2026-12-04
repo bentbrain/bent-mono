@@ -39,6 +39,10 @@ if (configured) {
 }
 const devices = await import("../src/server/devices");
 const app = await import("../src/server/app-api");
+// Photos the flows upload stay in memory for the harness's run.
+(await import("../src/server/photo-objects")).setPhotoObjectsForTests(
+  (await import("./memory-photo-objects")).memoryPhotoObjects().store,
+);
 const { handleHealthImport } = await import("../src/server/health");
 const { loadRecords, saveRecord } = await import("../src/server/store");
 const { setMinimumAppContractForTests } =

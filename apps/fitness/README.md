@@ -43,7 +43,33 @@ For a self-service beta, set the Clerk application to [Open access](https://cler
 
 In Settings, choose **Delete account**, then confirm on the Fitness website. Fitness deletes your sign-in and the account's stored data. When Fitness has been updated since the page loaded, it asks you to reload the page and deletes nothing until you confirm again. Export anything you want to keep first, and sign out of the iPhone app and clear Fitness site data in other browsers to remove their offline copies.
 
-Apply `schema.sql` and set the production Vercel `CRON_SECRET` before releasing account deletion. If Clerk is temporarily unavailable, Fitness keeps the deletion request and retries it daily. In Clerk's **User & authentication → User model**, turn off Clerk's built-in **Allow users to delete their accounts** option so deletion goes through Fitness. Qualify the flow with a fresh disposable account, including reverification for each enabled sign-in method. Check that the saved records and Clerk sign-in were removed.
+Apply `schema.sql` and set the production Vercel `CRON_SECRET` before releasing account deletion. If Clerk or the photo bucket is temporarily unavailable, Fitness keeps the deletion request and retries it daily. In Clerk's **User & authentication → User model**, turn off Clerk's built-in **Allow users to delete their accounts** option so deletion goes through Fitness. Qualify the flow with a fresh disposable account, including reverification for each enabled sign-in method. Check that the saved records and Clerk sign-in were removed.
+
+## Equipment photos
+
+Fitness keeps each photo's name, type and account in Postgres and its bytes in a private Cloudflare R2 bucket, reached through R2's S3-compatible API. Object keys are SHA-256 digests of the account, the photo ID and a random value, so they name neither. Set these in the Vercel `fitness` project and in `.env.local`:
+
+- `FITNESS_R2_ACCOUNT_ID`: the Cloudflare account ID, 32 hexadecimal characters.
+- `FITNESS_R2_ACCESS_KEY_ID` and `FITNESS_R2_SECRET_ACCESS_KEY`: an R2 API token with Object Read & Write on that bucket only.
+- `FITNESS_PHOTOS_BUCKET`: the bucket's name. Keep public access and custom domains off.
+
+While any of them is unset or malformed, uploads and reads of photos stored in the bucket answer `503` with "Equipment photos are unavailable right now. Try again later.", and so does an export of an account with photos there. Listing and removing photos, records, sync, exports of other accounts, account deletion and `/api/contract` work as usual. Photos saved before the bucket keep their bytes in `fitness_photos.bytes`, and Fitness reads them from there until they move.
+
+An upload reserves a new object in `fitness_pending_photo_deletions` for one hour, writes it, then names it in the photo's row and ends the reservation in one transaction. Only that upload can name the object, and only while its reservation stands. The write is presigned as of the reservation and valid for 10 minutes, so R2 refuses one that starts later. When any statement removes a row that names an object, or changes its key, a trigger queues the object in the same transaction. Each queued object names the bucket that holds it, and Fitness removes it only from that bucket, once the change commits; the daily account deletion job removes those left behind, waiting until a reservation's hour ends. An object queued in a bucket other than the configured one stays queued, and the job logs `fitness.photos.queued_elsewhere` with their count, until Fitness runs with that bucket's settings again. Cleanup never removes an entry in `fitness_pending_photo_deletions` whose `location` is empty; set it to the bucket that holds the object, in the form `fitness_photo_bucket` records. Account deletion revokes the account's reservations, removes its objects and reports the deletion pending until none remain, retrying daily as it does for the Clerk sign-in. Erasure from a release before the photo bucket can't finish while the account has objects queued, so it asks the person to try again, and the deletion request stays pending until the objects are gone. An export reads the account's photos from the bucket before it starts, so it answers `503` rather than stopping part way. If the bucket refuses or times out an upload, the upload answers `503` too.
+
+`fitness_photo_bucket` records the bucket that holds the first photo an upload or move stores, in the transaction that saves the photo's row. Uploads and moves with any other bucket are refused, so a photo row never names an object where reads can't find it, and reads and exports of photos in the bucket answer `503`. Photos saved in Postgres stay readable. Keep that bucket for as long as the database holds photos. The provider checks upload a photo, so give them a development bucket and a development database; their cleanup removes the photos' objects and stops when it can't.
+
+### Moving photos to the bucket
+
+Release in this order:
+
+1. Create the bucket and its API token, and set the four variables for the `fitness` project's production environment.
+2. Run **Deploy Fitness Database** with `operation` set to `migrate`. `schema.sql` adds `object_key`, lets `bytes` be null, checks that each row has one of the two, and adds the removal queue and its trigger. The live website keeps saving and reading photos with their bytes.
+3. If the runtime role doesn't own the tables, grant it `SELECT`, `INSERT` and `DELETE` on `fitness_photos`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_pending_photo_deletions`, and `SELECT` and `INSERT` on `fitness_photo_bucket`, as [the runtime grants](#checks-and-release) list. `/api/contract` answers `503` until it has them, so the next step's qualification waits for them.
+4. Run or resume **Deploy Vercel** for Fitness. New uploads go to the bucket.
+5. From `apps/fitness`, with `DATABASE_URL` set to the production database owner connection, `FITNESS_DATABASE_SCHEMA` if production uses one, and the four variables, run `bun run photos:move`. It prints how many photos are in Postgres and in the bucket and changes nothing; it doesn't check the bucket settings. Then run `bun run photos:move --apply`. Each photo is copied, read back and checked before its row names the object and clears `bytes`, one photo at a time. It prints counts only and exits 1 when a photo failed; run it again to carry on, until it reports no photos left in Postgres.
+
+Deployments from before step 4 read only `bytes`, so once photos are in the bucket, release forward rather than rolling back to one.
 
 ## Connect an assistant
 
@@ -83,13 +109,20 @@ Fitness keeps a receipt for each save, so a repeated request never applies twice
 
 Configure `fitness-database-production` with `main` as the allowed deployment branch and a required reviewer. Store the production database owner connection as the environment secret `FITNESS_DATABASE_OWNER_URL`. Set the environment variable `FITNESS_DATABASE_SCHEMA` to the schema production uses if it differs from `public`. The owner role needs ownership of Fitness's tables and contract objects, with `USAGE` and `CREATE` on the schema and the read, write, trigger and function execution privileges needed by the migration and raise.
 
-A runtime role that doesn't own the tables needs these grants for website qualification:
+A runtime role that doesn't own the tables needs `USAGE` on the Fitness schema and these grants for website qualification. Run them as the table owner with the Fitness schema on the search path. Replace `fitness_runtime` with the role in the runtime `DATABASE_URL`.
 
-- `USAGE` on the Fitness schema.
-- `SELECT` on `fitness_records_contract` and `UPDATE` on its `singleton` column, so reads can lock the row with `FOR SHARE`: `GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO fitness_runtime;`. Leave out other `UPDATE` grants on that table so the website can't change the stored contract.
-- `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`, `fitness_health_samples` and `fitness_illustration_reports`.
-- `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
-- `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`.
+```sql
+GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO fitness_runtime;
+GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_health_samples,
+  fitness_illustration_reports TO fitness_runtime;
+GRANT SELECT ON fitness_account_deletions, fitness_pending_clerk_deletions TO fitness_runtime;
+GRANT SELECT, INSERT, DELETE ON fitness_photos TO fitness_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations,
+  fitness_plan_proposals, fitness_pending_photo_deletions TO fitness_runtime;
+GRANT SELECT, INSERT ON fitness_photo_bucket TO fitness_runtime;
+```
+
+Reads lock the stored contract `FOR SHARE`, which needs `UPDATE` on its `singleton` column. Leave out other `UPDATE` grants on `fitness_records_contract` so the website can't change the stored contract. Uploads add photo rows and reserve their objects in `fitness_pending_photo_deletions`, removing a photo deletes its row, and uploads record the bucket in `fitness_photo_bucket`. `bun run photos:move` changes photo rows, so it runs with the table owner connection.
 
 `/api/contract` answers `503` until the runtime grants and schema are ready. During manual qualification, send an illustration report and download an export from the staged website. Release the website before a TestFlight build that uses its APIs.
 
@@ -105,6 +138,8 @@ GRANT DELETE ON fitness_accounts TO fitness_runtime;
 GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples,
   fitness_device_enrollments, fitness_device_sequences,
   fitness_device_issuance_leases, fitness_illustration_reports TO fitness_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_photo_deletions TO fitness_runtime;
+GRANT SELECT, INSERT ON fitness_photo_bucket TO fitness_runtime;
 ```
 
 Both record sync and deletion need `USAGE` on the Fitness schema. `/api/contract` checks record sync privileges. During account deletion qualification, verify erasure, receipt recovery and scheduled retry with a disposable account using the runtime role.

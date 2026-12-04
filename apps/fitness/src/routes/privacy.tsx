@@ -161,6 +161,12 @@ function Privacy() {
         import, Fitness deletes it the next time any iPhone connects.
       </p>
       <p className={text}>
+        Fitness keeps equipment photos in private Cloudflare R2 storage that
+        only Fitness can read, under names that don't identify you, and shows
+        each photo only to your account. Removing a photo or deleting your
+        account deletes it from that storage too.
+      </p>
+      <p className={text}>
         When you report a problem with an exercise illustration, Fitness keeps
         the exercise, the version of the illustration you were viewing, the
         reason you chose, your note and when you sent it, linked to your

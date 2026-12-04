@@ -370,6 +370,16 @@ test.skipIf(!configured)(
       await admin.unsafe(
         `GRANT INSERT, UPDATE ON fitness_health_samples TO ${role}`,
       );
+      // Removing photos and erasing accounts queue photo objects.
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(
+        `GRANT INSERT, UPDATE, DELETE ON fitness_pending_photo_deletions TO ${role}`,
+      );
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(`GRANT INSERT ON fitness_photo_bucket TO ${role}`);
+      // Uploads add photo rows, and removing a photo deletes its row.
+      expect(await reply()).toEqual(refused);
+      await admin.unsafe(`GRANT INSERT, DELETE ON fitness_photos TO ${role}`);
       expect(await reply()).toMatchObject({
         status: 200,
         body: { highest: appContract, minimum: 4 },
@@ -2204,7 +2214,7 @@ async function roleWith(grants: string) {
   };
 }
 const runtimeGrants =
-  "GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO ROLE; GRANT SELECT ON fitness_photos TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_health_samples TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_illustration_reports TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals TO ROLE";
+  "GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO ROLE; GRANT SELECT, INSERT, DELETE ON fitness_photos TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_health_samples TO ROLE; GRANT SELECT, INSERT, UPDATE ON fitness_accounts, fitness_illustration_reports TO ROLE; GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_records, fitness_operations, fitness_plan_proposals, fitness_pending_photo_deletions TO ROLE; GRANT SELECT, INSERT ON fitness_photo_bucket TO ROLE";
 
 /** A pool whose search_path puts `first` before this suite's schema. */
 function pathFirst(first: string) {

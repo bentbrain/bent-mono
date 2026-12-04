@@ -34,6 +34,7 @@ import {
   photoResponse,
   photoSave,
 } from "./photo-store";
+import { PhotosUnavailable } from "./photo-objects";
 import { StoreRuleError, loadServed, saveRecord } from "./store";
 
 /**
@@ -216,7 +217,10 @@ async function readJson<T>(
   return { ok: true, value: parsed.data };
 }
 
-/** Runs a handler, replying with a safe message for rule errors and 500 otherwise. */
+/**
+ * Runs a handler, replying with a safe message for rule errors, 503 while
+ * photo storage is unavailable and 500 otherwise.
+ */
 async function guarded(work: () => Promise<Response>) {
   try {
     return await work();
@@ -229,6 +233,8 @@ async function guarded(work: () => Promise<Response>) {
       error instanceof ReportRuleError
     )
       return failure(error.message, "invalid_request", 422);
+    if (error instanceof PhotosUnavailable)
+      return failure(error.message, "server_error", 503);
     return serverError(error);
   }
 }

@@ -16,6 +16,7 @@ import {
   resource,
 } from "./clerk-fake";
 import { isolatedSchema } from "./isolated-schema";
+import { memoryPhotoObjects } from "./memory-photo-objects";
 
 const fake = installClerkFake();
 const {
@@ -29,6 +30,8 @@ const { handleRecordsLoad, handleRecordSave } =
 const { joinBeta } = await import("../src/server/beta");
 const { saveRecord } = await import("../src/server/store");
 const { raiseStored } = await import("../scripts/contract-raise");
+const { setPhotoObjectsForTests } = await import("../src/server/photo-objects");
+const { photoSave } = await import("../src/server/photo-store");
 const { handleContractStatus } = await import("../src/server/contract");
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
 if (process.env.CI && !configured)
@@ -438,6 +441,83 @@ test.skipIf(!configured)(
 );
 
 test.skipIf(!configured)(
+  "removes the account's photos from the photo bucket, and reports deletion pending until they're gone",
+  async () => {
+    const owner = "user_deletion_bucket_fixture";
+    const other = "user_deletion_bucket_other";
+    const state = "5c".repeat(24);
+    const memory = memoryPhotoObjects();
+    setPhotoObjectsForTests(memory.store);
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString(
+      "base64",
+    );
+    const previousSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = "test-deletion-cron-secret";
+    const sql = isolated.pool();
+    try {
+      await seed(owner);
+      await seed(other);
+      for (const who of [owner, owner, other])
+        await photoSave(who, {
+          id: crypto.randomUUID(),
+          name: "Rack",
+          type: "image/png",
+          base64: png,
+        });
+      expect(memory.objects.size).toBe(3);
+      const [theirs] =
+        await sql`SELECT object_key FROM fitness_photos WHERE owner_id=${other} AND object_key IS NOT NULL`;
+      fake.browserUser = owner;
+      fake.browserRecentlyVerified = true;
+      memory.failing.remove = true;
+      expect(await deleteFitnessAccount(owner, state)).toEqual({
+        pending: true,
+      });
+      // The rows are erased and Clerk's sign-in removed; the objects wait.
+      await expectStoredRows(owner, 0);
+      expect(fake.deletedUsers.has(owner)).toBe(true);
+      // The request stays pending, as earlier releases read it, until the
+      // objects are gone.
+      expect(await hasPendingDeletion(owner)).toBe(true);
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: false });
+      expect(memory.objects.size).toBe(3);
+      const waiting =
+        await sql`SELECT object_key FROM fitness_pending_photo_deletions WHERE owner_id=${owner}`;
+      expect(waiting.length).toBe(2);
+      expect(waiting.map((row) => String(row.object_key))).not.toContain(
+        theirs?.object_key,
+      );
+
+      memory.failing.remove = false;
+      await sql`UPDATE fitness_pending_photo_deletions SET retry_at = now()`;
+      const retry = await handleDeletionCron(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer test-deletion-cron-secret" },
+        }),
+      );
+      expect(await retry.json()).toEqual({ completed: 1 });
+      expect([...memory.objects.keys()]).toEqual([String(theirs?.object_key)]);
+      expect(await hasPendingDeletion(owner)).toBe(false);
+      expect(await recoverDeletion(owner, state)).toEqual({ complete: true });
+
+      // When the bucket answers at once, deletion completes at once.
+      fake.browserUser = other;
+      expect(await deleteFitnessAccount(other)).toEqual({ deleted: true });
+      expect(memory.objects.size).toBe(0);
+      const left =
+        await sql`SELECT 1 FROM fitness_pending_photo_deletions LIMIT 1`;
+      expect(left.length).toBe(0);
+    } finally {
+      setPhotoObjectsForTests();
+      if (previousSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previousSecret;
+      fake.users.delete(owner);
+      fake.users.delete(other);
+    }
+  },
+);
+
+test.skipIf(!configured)(
   "a restricted runtime role can erase data, recover receipts and retry Clerk deletion",
   async () => {
     const owner = "user_restricted_deletion";
@@ -468,7 +548,9 @@ test.skipIf(!configured)(
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples, fitness_device_enrollments,
       fitness_device_sequences, fitness_device_issuance_leases TO ${admin(role)}`;
-      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports, fitness_pending_photo_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT ON fitness_photo_bucket TO ${admin(role)}`;
+      await admin`GRANT INSERT ON fitness_photos TO ${admin(role)}`;
       setDatabaseForTests(runtime);
       fake.browserUser = owner;
       fake.browserRecentlyVerified = true;
@@ -554,7 +636,9 @@ test.skipIf(!configured)(
       await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_pending_clerk_deletions TO ${admin(role)}`;
       await admin`GRANT SELECT, DELETE ON fitness_photos, fitness_health_samples, fitness_device_enrollments,
       fitness_device_sequences, fitness_device_issuance_leases TO ${admin(role)}`;
-      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_illustration_reports, fitness_pending_photo_deletions TO ${admin(role)}`;
+      await admin`GRANT SELECT, INSERT ON fitness_photo_bucket TO ${admin(role)}`;
+      await admin`GRANT INSERT ON fitness_photos TO ${admin(role)}`;
       setDatabaseForTests(runtime);
       // Before the raise: erased, with Clerk's deletion left to the retry.
       fake.browserUser = before;

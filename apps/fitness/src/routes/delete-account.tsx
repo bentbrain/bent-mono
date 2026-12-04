@@ -143,7 +143,7 @@ function DeleteAccount() {
           clearAccountDrafts(localStorage, owner);
         } catch {
           setError(
-            "Your account was deleted. Clear this website's data in your browser to remove local drafts.",
+            "Fitness couldn't clear local drafts. Clear this website's data in your browser to remove them.",
           );
         }
       } else {
@@ -180,7 +180,7 @@ function DeleteAccount() {
           <PublicText role="status">
             {outcome?.complete
               ? "Your Fitness account and stored data were deleted."
-              : "Your stored Fitness data was deleted. Fitness will retry deleting your sign-in each day."}
+              : "Your Fitness records were deleted. Fitness will retry deleting the rest of your account each day."}
           </PublicText>
           {showNativeReturn && nativeReturn && (
             <Button
