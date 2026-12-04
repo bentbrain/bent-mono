@@ -432,7 +432,7 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
 }
 
 const cleanupPrefix = "account-cleanup:";
-const cleanupRow = z.object({ key: z.string(), value: z.string() });
+const cleanupRow = z.object({ key: z.string(), value: z.unknown() });
 const cleanupValue = /^(sign-out|data):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /**
@@ -455,12 +455,19 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
         .map((row) => {
           const { key, value } = cleanupRow.parse(row);
           const owner = key.slice(cleanupPrefix.length);
-          const match = cleanupValue.exec(value);
+          const match = typeof value === "string" ? cleanupValue.exec(value) : null;
           if (match?.[1] && match[2]) return { owner, id: match[2], signOut: match[1] === "sign-out" };
-          // A value this build can't read asks to sign out, the safer reading,
-          // under a new ID that later changes can name.
+          // A value this build can't read, of any type, asks to sign out, the
+          // safer reading, under a new ID that later changes can name.
           const id = crypto.randomUUID();
-          db().runSync("UPDATE device SET value = ? WHERE key = ? AND value = ?", `sign-out:${id}`, key, value);
+          if (typeof value === "string")
+            db().runSync("UPDATE device SET value = ? WHERE key = ? AND value = ?", `sign-out:${id}`, key, value);
+          else
+            db().runSync(
+              "UPDATE device SET value = ? WHERE key = ? AND typeof(value) <> 'text'",
+              `sign-out:${id}`,
+              key,
+            );
           return { owner, id, signOut: true };
         }),
     add: (owner) => {

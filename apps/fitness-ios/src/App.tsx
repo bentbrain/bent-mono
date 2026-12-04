@@ -16,6 +16,7 @@ import {
 import { OfflineError } from "./data/sync-engine";
 import { Navigation } from "./navigation/Navigation";
 import { signOutMessage } from "./screens/settings/rules";
+import { clearPickerCopies } from "./screens/settings/pickerFiles";
 import { clearExports } from "./screens/settings/share";
 import { AssistantHandoff, Onboarding } from "./screens/settings/Onboarding";
 import { PendingDeletions, SignInScreen } from "./screens/SignInScreen";
@@ -46,13 +47,16 @@ export default function App() {
 function Root() {
   const state = useSession();
   useEffect(() => {
-    // No share sheet is open yet, so any export file is one iOS ended the
-    // app with; full exports hold the account's photos.
+    // No share sheet or photo picker is open yet, so any export file or
+    // picker copy is one a sign-out or iOS ending the app left; full exports
+    // hold the account's photos. Both are cleared at every launch, whichever
+    // account signs in next.
     try {
       clearExports();
     } catch {
       // Tried again at sign-out and at the next launch.
     }
+    clearPickerCopies();
     void openSavedAccount();
   }, []);
   // A sign-out record that can't be read yet keeps the app opening; it's
@@ -128,6 +132,10 @@ function OpenAccount({ owner }: { owner: string }) {
         </AppText>
         <Notice tone="danger">Fitness couldn't update this iPhone's storage. Try again.</Notice>
         <Button label="Try again" onPress={() => setKept(keepOpenedAccount(owner))} />
+        <Button label="Sign out" tone="plain" onPress={() => void signOutFromAccountError(session)} />
+        <AppText textRole="footnote" tone="muted">
+          {accountErrorSignOutNote}
+        </AppText>
       </View>
     );
   return (

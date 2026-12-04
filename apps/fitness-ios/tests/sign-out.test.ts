@@ -8,6 +8,7 @@ import {
   accountErrorSignOutNote,
   beforeSignIn,
   finishDeviceCleanup,
+  forgetDeviceAccount,
   keepAccountData,
   openSavedSignIn,
   SignOutNotStarted,
@@ -154,7 +155,8 @@ describe("signing out", () => {
     const { cleanup, steps } = cleanupOf(db);
     const requests = tableCleanupRequests(() => db);
     await signOutAndForget(session, "user_a", cleanup, requests, () => void steps.push("stop sync"));
-    expect(steps).toEqual(["stop sync", "forget user_a", "picker copies", "exports", "images", "widget"]);
+    // Exports stop before syncing does and before the sign-in is removed.
+    expect(steps).toEqual(["exports", "stop sync", "forget user_a", "picker copies", "exports", "images", "widget"]);
     expect(requests.list()).toEqual([]);
     expect(kept()).toMatchObject({
       snapshots: ["user_b"],
@@ -515,6 +517,44 @@ describe("a sign-out that iOS ends midway", () => {
     expect(kept().snapshots).toEqual(["user_b"]);
   });
 
+  test("a step that fails doesn't stop the steps after it, and the failures are reported together", async () => {
+    const { db, kept } = device();
+    const { cleanup, steps } = cleanupOf(db, "failed");
+    const failing: DeviceCleanup = {
+      ...cleanup,
+      clearPickerCopies: () => {
+        steps.push("picker copies");
+        throw new Error("The folder could not be deleted.");
+      },
+    };
+    const forgetting = forgetDeviceAccount("user_a", failing);
+    await expect(forgetting).rejects.toThrow(
+      "Some of this iPhone's data could not be removed. The folder could not be deleted. The widget still shows account data. Try again.",
+    );
+    expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget"]);
+    expect(kept().snapshots).toEqual(["user_b"]);
+  });
+
+  test("a malformed value of any type under a cleanup key is rewritten, so launch and sign-in go on", async () => {
+    const { db } = device();
+    db.execSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_a', x'00ff')");
+    const requests = tableCleanupRequests(() => db);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: true }]);
+    beforeSignIn(requests);
+    expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false }]);
+    const { secrets } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_b" });
+    const { session } = await relaunch(db, secrets);
+    expect(session.getState()).toEqual({ status: "signedIn", owner: "user_b" });
+    expect(requests.list()).toEqual([]);
+  });
+
+  test("an account with no request opens without writing, even when storage refuses writes", () => {
+    const { db } = device();
+    const requests = faulty(tableCleanupRequests(() => db));
+    requests.faults.add("opened");
+    expect(keepAccountData("user_a", requests)).toBe(true);
+  });
+
   test("photo picker copies that can't be deleted keep the request for a retry", async () => {
     const { db } = device();
     const { session } = await signedIn("user_a");
@@ -604,6 +644,15 @@ describe("a sign-out that iOS ends midway", () => {
     expect(app).toContain("void retryDeviceCleanup();");
     expect(app).toContain("<OpenAccount key={state.owner} owner={state.owner} />");
     expect(app).toContain("useState(() => keepOpenedAccount(owner))");
+    // The storage error screen offers the same sign-out as the account error screen.
+    const gate = app.slice(app.indexOf("function OpenAccount("), app.indexOf("function FindAccount()"));
+    expect(gate).toContain(
+      '<Button label="Sign out" tone="plain" onPress={() => void signOutFromAccountError(session)} />',
+    );
+    expect(gate).toContain("{accountErrorSignOutNote}");
+    // Picker copies and exports are cleared at every launch.
+    const launch = app.slice(app.indexOf("function Root()"), app.indexOf("void openSavedAccount();"));
+    expect(launch).toContain("clearPickerCopies();");
     const screen = await Bun.file(new URL("../src/screens/SignInScreen.tsx", import.meta.url)).text();
     expect(screen).toContain("await signInToFitness();");
     expect(screen).not.toContain("session.signIn()");

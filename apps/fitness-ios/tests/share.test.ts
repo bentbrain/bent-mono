@@ -7,6 +7,8 @@ const path = (parts: (string | { uri: string })[]) =>
   parts.map((part) => (typeof part === "string" ? part : part.uri)).join("/");
 const parent = (uri: string) => uri.slice(0, uri.lastIndexOf("/"));
 
+/** Holds file writes until it resolves. */
+let writeGate: Promise<void> = Promise.resolve();
 /** Folders whose deletion fails, as when iOS refuses it. */
 const stuck = new Set<string>();
 
@@ -42,6 +44,8 @@ class File {
     files.set(this.uri, "");
   }
   async write(text: string) {
+    await writeGate;
+    if (!folders.has(parent(this.uri))) throw new Error("No such folder.");
     files.set(this.uri, text);
   }
   delete() {
@@ -115,6 +119,25 @@ describe("export files", () => {
     expect([...files].filter(([key]) => key.endsWith(".json")).map(([, text]) => text)).toEqual(['{"newer":true}']);
     clearExports();
     expect([...files.keys()].filter((key) => key.endsWith(".json"))).toEqual([]);
+  });
+
+  test("an export stopped after creating its file deletes only its own folder", async () => {
+    let releaseWrite!: () => void;
+    writeGate = new Promise<void>((resolve) => (releaseWrite = resolve));
+    const created = new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const stopped = shareJson("fitness-export.json", exportText, "Export account data and photos");
+    await created;
+    // The older export's file exists, waiting on its write.
+    expect([...files.keys()].filter((key) => key.endsWith(".json"))).toHaveLength(1);
+    clearExports();
+    writeGate = Promise.resolve();
+    const opened = new Promise<void>((resolve) => (sheetOpened = resolve));
+    void shareJson("fitness-export.json", '{"newer":true}', "Export account data and photos");
+    await opened;
+    releaseWrite();
+    await expect(stopped).rejects.toThrow();
+    expect([...files].filter(([key]) => key.endsWith(".json")).map(([, text]) => text)).toEqual(['{"newer":true}']);
+    clearExports();
   });
 
   test("photo picker copies that can't be deleted fail sign-out's step, and only it", () => {

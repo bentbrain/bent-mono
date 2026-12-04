@@ -44,10 +44,12 @@ export async function shareJson(name: string, text: string, dialogTitle: string)
  */
 export function clearExports() {
   cleared++;
-  const folder = exportsFolder();
-  if (folder.exists) folder.delete();
-  for (const name of earlierExports) {
-    const file = new File(Paths.cache, name);
-    if (file.exists) file.delete();
-  }
+  let failed: unknown = null;
+  for (const entry of [exportsFolder(), ...earlierExports.map((name) => new File(Paths.cache, name))])
+    try {
+      if (entry.exists) entry.delete();
+    } catch (error) {
+      failed ??= error;
+    }
+  if (failed) throw failed;
 }

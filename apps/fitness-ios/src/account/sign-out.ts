@@ -42,11 +42,23 @@ export type CleanupRequests = {
 
 /** Removes the account's data, including the widget, from this iPhone. */
 export async function forgetDeviceAccount(owner: string, cleanup: DeviceCleanup) {
-  cleanup.forget(owner);
-  cleanup.clearPickerCopies();
-  cleanup.clearExports();
-  await cleanup.clearImages();
-  if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows account data. Try again.");
+  // Each step runs even when one before it failed; the failures are reported together.
+  const failures: string[] = [];
+  const step = async (work: () => unknown) => {
+    try {
+      await work();
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  };
+  await step(() => cleanup.forget(owner));
+  await step(() => cleanup.clearPickerCopies());
+  await step(() => cleanup.clearExports());
+  await step(() => cleanup.clearImages());
+  await step(async () => {
+    if ((await cleanup.clearWidget()) === "failed") throw new Error("The widget still shows account data. Try again.");
+  });
+  if (failures.length) throw new Error(`Some of this iPhone's data could not be removed. ${failures.join(" ")}`);
   return true;
 }
 
@@ -137,6 +149,13 @@ export async function signOutAndForget(
   } catch {
     throw new SignOutNotStarted();
   }
+  // Clearing the exports first also stops any export still starting, so it
+  // can't write a file once the sign-in is gone. A file left is cleared below.
+  try {
+    cleanup.clearExports();
+  } catch {
+    // Cleared again with the account's data, and at each launch.
+  }
   beforeSignOut();
   return signOutAndForgetAll(session, [request], cleanup, requests);
 }
@@ -206,12 +225,15 @@ export async function finishDeviceCleanup(
  * Keeps the account's data on this iPhone now that it's open again, by
  * dropping a request a failed sign-out left for it. Returns false when the
  * request can't be dropped, so the account stays closed: a later launch
- * would delete what it saves.
+ * would delete what it saves. With no request, it writes nothing.
  */
 export function keepAccountData(owner: string, requests: CleanupRequests) {
   try {
+    const own = () => requests.list().filter((request) => request.owner === owner);
+    // Most launches have no request, so nothing is written.
+    if (!own().length) return true;
     requests.opened(owner);
-    return !requests.list().some((request) => request.owner === owner);
+    return !own().length;
   } catch {
     return false;
   }
