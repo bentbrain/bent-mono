@@ -270,9 +270,9 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in reply.answer(spoken) }
       },
       errorHandler: { error in
-        let undelivered = (error as? WCError).map { undelivered.contains($0.code) } ?? false
+        let lost = (error as? WCError).map { Self.undelivered.contains($0.code) } ?? false
         Task { @MainActor in
-          if grant && undelivered {
+          if grant && lost {
             reply.answer(false)
           } else if grant {
             followUp(id, scope: scope, grant: false, reply: reply)
