@@ -1095,7 +1095,7 @@ test("the command takes exactly one --sha", () => {
   ]) {
     assert.throws(() => releaseArguments(args), {
       message:
-        "Usage: node scripts/require-release-checks.mjs --sha <full-sha>",
+        /^Usage: node scripts\/require-release-checks\.mjs --sha <full-sha> /,
     });
   }
 });

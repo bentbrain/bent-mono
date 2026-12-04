@@ -1091,8 +1091,13 @@ describe("the Deploy Fitness iOS workflow", () => {
 
   test("runs only when dispatched on main in this repository, one release at a time", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
-    expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual(["sha"]);
+    expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual(["sha", "previous_release"]);
     expect(workflow.on.workflow_dispatch.inputs.sha).toMatchObject({ required: true, type: "string" });
+    expect(workflow.on.workflow_dispatch.inputs.previous_release).toMatchObject({
+      required: false,
+      default: "",
+      type: "string",
+    });
     expect(workflow.concurrency).toEqual({ group: "fitness-ios-production", "cancel-in-progress": false });
     expect(Object.keys(workflow.jobs)).toEqual(["release"]);
     for (const guard of [
@@ -1288,6 +1293,14 @@ describe("the Deploy Fitness iOS workflow", () => {
     for (const step of steps) if (step.run) expect(step.run).not.toContain("${{");
     expect(steps[0].env).toEqual({ INPUT_SHA: "${{ inputs.sha }}" });
     expect(steps[0].run).toContain('"$INPUT_SHA" != "$RELEASE_SHA"');
+    // A named previous release is confirmed against the workflow's history.
+    const previous = steps.find((step) => step.name === "Find the previous release");
+    expect(previous.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      NAMED_RELEASE: "${{ inputs.previous_release }}",
+    });
+    expect(previous.run).toContain('--named-release "$NAMED_RELEASE"');
+    expect(source.match(/inputs\.previous_release/g)).toHaveLength(1);
   });
 
   test("uploads no GitHub Actions artifacts and removes build files whatever happens", () => {
@@ -1305,6 +1318,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       "eas-cli",
       "eas-plugin",
       "eas-static",
+      "previous-release.txt",
     ])
       expect(cleanup.run).toContain(`"$RUNNER_TEMP/${path}"`);
     // No step passes data to another through outputs or the job's environment.
@@ -1458,12 +1472,13 @@ describe("the Deploy Fitness iOS workflow", () => {
     expect(steps.at(-1).run).toContain('"$RUNNER_TEMP/eas-static"');
   });
 
-  test("every qualification requires Quality on the exact main commit and nothing else", () => {
+  test("every qualification requires Quality on the exact main commit, and the first and last every pull request since the previous TestFlight release", () => {
     const calls = steps.filter((step) => /require-release-checks\.mjs/.test(step.run ?? ""));
     expect(calls).toHaveLength(3);
+    const range = '--previous "$(cat "$RUNNER_TEMP/previous-release.txt")" ';
     for (const [position, output] of ["quality-initial", "quality-build", "quality-submit"].entries()) {
       expect(calls[position].run).toContain(
-        `node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" > "$RUNNER_TEMP/${output}.json"`,
+        `node scripts/require-release-checks.mjs --sha "$RELEASE_SHA" ${position === 1 ? "" : range}> "$RUNNER_TEMP/${output}.json"`,
       );
       expect(calls[position].env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     }

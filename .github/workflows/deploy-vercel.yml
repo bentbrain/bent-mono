@@ -29,6 +29,11 @@ on:
         required: false
         default: ""
         type: string
+      supersede_rollback:
+        description: Release current main over a Vercel instant rollback of the selected application
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
   actions: read
@@ -92,8 +97,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_APP: ${{ inputs.app }}
           INPUT_RECONCILED_RUN: ${{ inputs.reconciled_run }}
+          INPUT_SUPERSEDE_ROLLBACK: ${{ inputs.supersede_rollback }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_SUPERSEDE_ROLLBACK" = "true" ]; then
+            if [ -z "$INPUT_APP" ] || [ "$INPUT_APP" = "all" ]; then
+              echo "supersede_rollback requires selecting a single application." >&2
+              exit 1
+            fi
+          fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RECONCILED_RUN" ]; then
             if [ -z "$INPUT_APP" ] || [ "$INPUT_APP" = "all" ]; then
               echo "reconciled_run requires selecting a single application." >&2
@@ -130,6 +142,7 @@ jobs:
       DEPLOY_APP: ${{ matrix.app }}
       FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
       RECONCILED_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.reconciled_run || '' }}
+      SUPERSEDE_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && inputs.supersede_rollback }}
     steps:
       # A job can wait in the deploy queue while a newer commit merges. It then
       # skips its release instead of failing; current main's run releases it.
@@ -184,6 +197,9 @@ jobs:
           fi
           if [ -n "$RECONCILED_RUN" ]; then
             args+=(--reconciled-run "$RECONCILED_RUN")
+          fi
+          if [ "$SUPERSEDE_ROLLBACK" = "true" ]; then
+            args+=(--supersede-rollback)
           fi
           node scripts/release-vercel-ci.mjs "${args[@]}"
       - name: Confirm release can retry safely
