@@ -53,28 +53,45 @@ const output = (command, args, options = {}) =>
   execFileSync(command, args, { encoding: "utf8", cwd: app, maxBuffer: 256 * 1024 * 1024, ...options });
 
 /**
- * Runs xcodebuild, streaming its output and keeping a copy in `log`. When it
- * fails, the compiler's errors from `log` are printed again at the end, where
- * a CI job's log finishes.
+ * Runs xcodebuild, streaming its output and keeping a copy of its standard
+ * output in `log` and of its standard error beside it. When it fails, the
+ * errors from both are printed again at the end, where a CI job's log
+ * finishes.
  */
 function xcodebuild(args, log, options = {}) {
   console.log(`$ xcodebuild ${args.join(" ")}`);
-  const result = spawnSync(
-    "/bin/bash",
-    ["-o", "pipefail", "-c", 'xcodebuild "$@" | tee "$XCODEBUILD_LOG"', "xcodebuild", ...args],
-    {
-      cwd: app,
-      ...options,
-      env: { ...process.env, ...options.env, XCODEBUILD_LOG: log },
-      stdio: ["ignore", "inherit", "inherit"],
-    },
-  );
+  const errorLog = `${log}.stderr`;
+  // Standard output goes through fd 3 to one tee and standard error to
+  // another, which writes it back to standard error.
+  const script =
+    '{ xcodebuild "$@" 2>&1 1>&3 3>&- | tee "$XCODEBUILD_ERRORS" 1>&2 3>&-; } 3>&1 | tee "$XCODEBUILD_LOG"';
+  const result = spawnSync("/bin/bash", ["-o", "pipefail", "-c", script, "xcodebuild", ...args], {
+    cwd: app,
+    ...options,
+    env: { ...process.env, ...options.env, XCODEBUILD_LOG: log, XCODEBUILD_ERRORS: errorLog },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
   if (result.error) throw result.error;
   if (result.status === 0) return;
-  const errors = existsSync(log) ? buildErrors(readFileSync(log, "utf8")) : [];
+  const text = [log, errorLog].map(readIfPossible).join("\n");
+  const errors = buildErrors(text);
   // Written synchronously, so exiting doesn't cut it short.
-  writeSync(2, errors.length ? `\nxcodebuild errors:\n${errors.join("\n")}\n` : `\nxcodebuild failed; see ${log}.\n`);
+  writeSync(
+    2,
+    errors.length
+      ? `\nxcodebuild errors:\n${errors.join("\n")}\n`
+      : `\nxcodebuild failed with status ${result.status}; see ${log} and ${errorLog}.\n`,
+  );
   process.exit(result.status ?? 1);
+}
+
+/** A file's text, or nothing when it is missing or can't be read. */
+function readIfPossible(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 /**
