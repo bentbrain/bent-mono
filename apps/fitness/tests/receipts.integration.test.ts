@@ -451,13 +451,13 @@ test.skipIf(!configured)(
     const result = { date: today, added: [] };
     // An API key's receipt from before receipts named the connection
     // answers its exact retry inside the window.
-    const apiKey = "api_key:receipts_key";
-    const keyed = await connect(owner, full, apiKey);
+    const keyConnection = "api_key:receipts_key";
+    const keyed = await connect(owner, full, keyConnection);
     const keyedRequest = key();
     await changeOnce(
       owner,
       {
-        id: connectionReceipt(apiKey, keyedRequest),
+        id: connectionReceipt(keyConnection, keyedRequest),
         fingerprint: fingerprint({ tool: "add_meals", input, read: true }),
       },
       async () => ({ full: result, receipt: result }),
@@ -469,13 +469,19 @@ test.skipIf(!configured)(
       }),
     ).toEqual(result);
     // An OAuth application's receipt from then never answers.
-    const oauth = { ...full, ...grantConnection("receipts_client", full) };
-    const application = await connect(owner, oauth);
-    const oauthRequest = key();
+    const applicationAccess = {
+      ...full,
+      ...grantConnection("receipts_client", full),
+    };
+    const application = await connect(owner, applicationAccess);
+    const applicationRequest = key();
     await changeOnce(
       owner,
       {
-        id: connectionReceipt("oauth_token:receipts_client", oauthRequest),
+        id: connectionReceipt(
+          "oauth_token:receipts_client",
+          applicationRequest,
+        ),
         fingerprint: fingerprint({ tool: "add_meals", input, read: true }),
       },
       async () => ({ full: result, receipt: result }),
@@ -502,7 +508,7 @@ test.skipIf(!configured)(
     expect(
       await application.failure("fitness_add_meals", {
         ...input,
-        requestId: oauthRequest,
+        requestId: applicationRequest,
       }),
     ).toBe(savedEarlier);
     expect(

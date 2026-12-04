@@ -92,9 +92,16 @@ test.skipIf(!configured)(
   "the backfill finds replaced undo markers without reading the account's other receipts",
   async () => {
     const sql = isolated.pool();
+    const other = "integration:" + crypto.randomUUID();
     const owner = "integration:" + crypto.randomUUID();
     const timezone = "Australia/Brisbane";
     await saveRecord(owner, {
+      operationId: crypto.randomUUID(),
+      id: settingsId,
+      revision: 0,
+      data: defaultSettings(localDate(timezone), timezone),
+    });
+    await saveRecord(other, {
       operationId: crypto.randomUUID(),
       id: settingsId,
       revision: 0,
@@ -121,6 +128,12 @@ test.skipIf(!configured)(
           'undo', jsonb_build_object('connectionId', 'busy', 'ids', '[]'::jsonb)),
         now() - make_interval(days => ${receiptRetentionDays + 5}, secs => n)
       FROM generate_series(1, 2) AS n`;
+    // Another account's compacted receipts, so the table holds more than
+    // this account, as it does in production.
+    await sql`INSERT INTO fitness_operations(owner_id,id,fingerprint,result,created_at)
+      SELECT ${other}, gen_random_uuid(), 'synthetic', '{"compacted":true}'::jsonb,
+        now() - make_interval(days => ${receiptRetentionDays + 1}, secs => n)
+      FROM generate_series(1, 4000) AS n`;
     await sql`ANALYZE fitness_operations`;
     const plan = await new Pool(sql, isolated.schema).transaction(
       async (tx) => {
