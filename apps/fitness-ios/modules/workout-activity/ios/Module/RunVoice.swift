@@ -164,8 +164,9 @@ final class RunVoice: NSObject, AVSpeechSynthesizerDelegate {
   /// in full, followed by the latest cue sent while it played.
   func speakForEarlierWatch(text: String, at: Double, halfway: Bool) {
     guard Date().timeIntervalSince1970 - at < 8 else { return }
-    if let current, current.cue.announcement, !halfway {
-      legacyFollowUp = (text, at)
+    if let current, current.cue.announcement {
+      // Another halfway cue repeats the one playing.
+      if !halfway { legacyFollowUp = (text, at) }
       return
     }
     let id = UUID().uuidString
