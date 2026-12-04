@@ -1,4 +1,3 @@
-import { PageTitle } from "./page-title";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@bent/ui/sdk/button";
@@ -34,13 +33,21 @@ import { routineAddition, storedExercises } from "@bent/fitness-contracts";
 import { catalogue } from "@bent/fitness-contracts/catalogue";
 import { useAccount } from "./account-context";
 import { Icon } from "./icons";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogTitle,
-} from "@ui-sdk/react/dialog";
+import { Dialog } from "@ui-sdk/react/dialog";
+import { cn } from "@bent/ui/utils";
 import { IllustrationReport } from "./illustration-report";
+import { Badge } from "./ui/badge";
+import { Card } from "./ui/card";
+import { Page, PageHeader, PageTitle, backLinkClass } from "./ui/page";
+import {
+  SheetBackdrop,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  sheetCloseClass,
+} from "./ui/sheet";
+import { textLinkVariants } from "./ui/text-link";
 
 const guideFor = (id: string) => guides.find((guide) => guide.id === id);
 const nameFor = (settings: Settings, id: string) =>
@@ -76,11 +83,26 @@ function recordingNotes(exercise: Exercise) {
 }
 
 /** The middle frames of an exercise illustration, as a small picture. */
-export function ExerciseThumb({ id }: { id: string }) {
+export function ExerciseThumb({
+  id,
+  className,
+}: {
+  id: string;
+  /** Overrides the 56px width or the frame, such as for a full-width tile. */
+  className?: string;
+}) {
   const thumb = guideThumbPath(id);
+  // The illustrations are drawn on white, so their frame stays white in
+  // dark mode too.
+  const frame =
+    "relative block aspect-5/4 w-14 flex-none overflow-hidden rounded-md border border-border";
   return thumb ? (
-    <span className="exercise-thumb">
+    <span
+      data-slot="exercise-thumb"
+      className={cn(frame, "bg-white", className)}
+    >
       <img
+        className="block size-full object-cover object-left"
         src={thumb}
         alt=""
         width={512}
@@ -90,9 +112,68 @@ export function ExerciseThumb({ id }: { id: string }) {
       />
     </span>
   ) : (
-    <span className="exercise-thumb is-empty" aria-hidden="true">
+    <span
+      data-slot="exercise-thumb"
+      data-empty=""
+      className={cn(
+        frame,
+        "grid place-items-center bg-muted text-muted-foreground",
+        className,
+      )}
+      aria-hidden="true"
+    >
       <Icon name="exercises" size={28} />
     </span>
+  );
+}
+
+/** A guide's subheadings, such as Set up and Move. */
+const guideHeading = "m-0 text-card-title";
+const guideText = "m-0 text-secondary-foreground";
+const noteClass = "m-0 text-sm text-muted-foreground";
+/**
+ * The guide's text column: 12px between paragraphs, 24px before each
+ * heading, 8px after one and after the video link, 20px before the facts.
+ */
+const copyClass =
+  "grid min-w-0 content-start gap-3 [&>:is(h2,h3)]:mt-3 [&>:is(h2,h3)+*]:-mt-1 [&>[data-slot=fact-list]]:mt-2 [&>a+p]:-mt-1";
+
+/**
+ * The picture beside the text from 1024px on the Exercises page, or from
+ * 640px in a sheet. A guide without a picture keeps to a readable width.
+ */
+function detailClass(pictured: boolean, headingLevel: 2 | 3) {
+  return cn(
+    "grid min-w-0 gap-5",
+    !pictured
+      ? "max-w-prose"
+      : headingLevel === 2
+        ? "lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start lg:gap-8"
+        : "sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-6",
+  );
+}
+
+/** A tutorial or demonstration link: an ink card with a volt play mark. */
+const videoLinkClass =
+  "relative flex min-h-12 w-fit max-w-full items-center gap-3 rounded-md bg-ink py-2 pr-4.5 pl-2.5 text-ink-foreground no-underline transition-colors hover:bg-ink-hover";
+
+function VideoLinkLabel({ title, credit }: { title: string; credit: string }) {
+  return (
+    <>
+      <span className="grid size-8 flex-none place-items-center rounded-full bg-volt text-volt-foreground">
+        <Icon name="play" size={14} />
+      </span>
+      <span className="grid min-w-0 gap-0.5">
+        <span className="text-[0.9375rem] leading-snug font-semibold wrap-anywhere">
+          {title}
+          <span className="sr-only"> · </span>
+          <span aria-hidden>{"\u00a0↗"}</span>
+        </span>
+        <span className="text-meta leading-snug text-balance wrap-anywhere text-ink-muted">
+          {credit}
+        </span>
+      </span>
+    </>
   );
 }
 
@@ -125,11 +206,14 @@ function RecordingFacts({
   );
   if (!measured) return null;
   return (
-    <div className="fact-list">
-      <Heading>How to record it</Heading>
-      <p>{recordingNotes(measured)}</p>
+    <div
+      data-slot="fact-list"
+      className="grid gap-3 rounded-md border border-accent-border bg-accent p-4 text-accent-foreground [&>:is(h2,h3)+*]:-mt-1"
+    >
+      <Heading className={guideHeading}>How to record it</Heading>
+      <p className="m-0">{recordingNotes(measured)}</p>
       {inPlan.length ? (
-        <ul>
+        <ul className="m-0 grid list-disc gap-1 pl-4.5">
           {inPlan.map(({ routine, exercise }) => (
             <li key={routine}>
               <strong>{routine}</strong> · {prescriptionText(exercise)}
@@ -137,12 +221,12 @@ function RecordingFacts({
           ))}
         </ul>
       ) : (
-        <p className="muted">
+        <p className="m-0 text-sm text-muted-foreground">
           Not in your routines.{" "}
           {routineAddition(measured.id, sync.storedContract).text}
         </p>
       )}
-      <p className="previous">
+      <p className="m-0 text-sm font-medium">
         Last time:{" "}
         {previous
           ? previous.sets
@@ -171,16 +255,16 @@ function GuideText({
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <>
-      <Heading>Set up</Heading>
-      <p>{setup}</p>
-      <Heading>Move</Heading>
-      <ol className="steps">
+      <Heading className={guideHeading}>Set up</Heading>
+      <p className={guideText}>{setup}</p>
+      <Heading className={guideHeading}>Move</Heading>
+      <ol className="m-0 grid list-decimal gap-2 pl-5.5 text-secondary-foreground marker:font-bold marker:text-emphasis">
         {steps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
-      <Heading>Watch for</Heading>
-      <p>{avoid}</p>
+      <Heading className={guideHeading}>Watch for</Heading>
+      <p className={guideText}>{avoid}</p>
     </>
   );
 }
@@ -212,13 +296,17 @@ function CatalogueLinkOffer({ id }: { id: string }) {
       void navigate({ to: "/guides", search: { exercise: current.entry.id } });
   }
   return (
-    <div className="catalogue-link card">
-      <h2>
+    <Card
+      tone="accent"
+      data-slot="catalogue-link"
+      className="max-w-prose items-start gap-2"
+    >
+      <h2 className="m-0 text-card-title">
         {pictured
           ? "A guide with pictures is available"
           : "A catalogue guide is available"}
       </h2>
-      <p>
+      <p className="m-0">
         {link.entry.name} has {pictured ? "an illustrated" : "a written"} guide
         and a tutorial video. Use it in your routines and planned sessions in
         place of this one. Workouts you recorded keep their results.
@@ -230,7 +318,7 @@ function CatalogueLinkOffer({ id }: { id: string }) {
       >
         {pictured ? "Use the illustrated guide" : "Use the catalogue guide"}
       </Button>
-    </div>
+    </Card>
   );
 }
 
@@ -247,21 +335,23 @@ function WrittenDetail({
   const { settings } = useAccount();
   return (
     <div
-      className="exercise-detail is-text"
+      data-slot="exercise-detail"
+      data-text=""
+      className={detailClass(false, headingLevel)}
       data-feedback-id="guide-written"
       data-feedback-private
       data-feedback-redact
     >
-      <div className="exercise-copy">
+      <div data-slot="exercise-copy" className={copyClass}>
         {/* The Exercises page names it in the eyebrow; the sheet has none. */}
         {headingLevel === 3 && (
-          <p className="written-by">
+          <p className="m-0 flex items-center gap-1.5 text-meta font-semibold text-emphasis">
             <Icon name="info" size={16} />
             {writtenLabel}
           </p>
         )}
         <Button
-          className="video-link"
+          className={videoLinkClass}
           render={
             <a
               href={demonstrationSearchUrl(custom.name)}
@@ -270,16 +360,12 @@ function WrittenDetail({
             />
           }
         >
-          <Icon name="play" size={16} />
-          <span className="video-link-label">
-            <span className="video-link-title">
-              Find a demonstration<span className="visually-hidden"> · </span>
-              <span aria-hidden>{"\u00a0↗"}</span>
-            </span>
-            <span className="video-link-credit">YouTube search</span>
-          </span>
+          <VideoLinkLabel
+            title="Find a demonstration"
+            credit="YouTube search"
+          />
         </Button>
-        <p className="muted">
+        <p className={noteClass}>
           Search results open on YouTube. Start light and stop if a movement
           hurts.
         </p>
@@ -325,11 +411,13 @@ function ExerciseDetail({
       <>
         {prescription && (
           <>
-            <p className="prescription">{prescriptionText(prescription)}</p>
-            <p>{recordingNotes(prescription)}</p>
+            <p className="m-0 font-semibold">
+              {prescriptionText(prescription)}
+            </p>
+            <p className={guideText}>{recordingNotes(prescription)}</p>
           </>
         )}
-        <p>
+        <p className={guideText}>
           Use a familiar movement and a light practice set. Ask a qualified
           trainer for setup and form guidance.
         </p>
@@ -338,15 +426,24 @@ function ExerciseDetail({
   const image = guideImagePath(guide.id);
   return (
     <div
-      className={image ? "exercise-detail" : "exercise-detail is-text"}
+      data-slot="exercise-detail"
+      data-text={image ? undefined : ""}
+      className={detailClass(Boolean(image), headingLevel)}
       data-feedback-id={`guide-${id}`}
       data-feedback-private
       data-feedback-redact
     >
       {image && (
-        <figure className="exercise-illustration">
-          <Button render={<a href={image} target="_blank" rel="noreferrer" />}>
+        <figure
+          data-slot="exercise-illustration"
+          className="m-0 grid min-w-0 content-start justify-items-start gap-2"
+        >
+          <Button
+            className="group grid max-w-130 gap-2 rounded-lg text-sm font-semibold text-emphasis no-underline"
+            render={<a href={image} target="_blank" rel="noreferrer" />}
+          >
             <img
+              className="h-auto w-full rounded-lg border border-border bg-white transition-shadow group-hover:shadow-lift"
               src={image}
               alt={guide.illustrationAlt}
               width={1024}
@@ -354,9 +451,11 @@ function ExerciseDetail({
               loading="lazy"
               decoding="async"
             />
-            <span>Open illustration at full size ↗</span>
+            <span className="group-hover:underline">
+              Open illustration at full size ↗
+            </span>
           </Button>
-          <figcaption>
+          <figcaption className="text-xs text-muted-foreground">
             AI-generated reference. Compare both views with the written cues and
             video demonstration.
           </figcaption>
@@ -367,9 +466,9 @@ function ExerciseDetail({
           />
         </figure>
       )}
-      <div className="exercise-copy">
+      <div data-slot="exercise-copy" className={copyClass}>
         <Button
-          className="video-link"
+          className={videoLinkClass}
           render={
             <a
               href={`https://www.youtube.com/watch?v=${guide.video}`}
@@ -378,16 +477,9 @@ function ExerciseDetail({
             />
           }
         >
-          <Icon name="play" size={16} />
-          <span className="video-link-label">
-            <span className="video-link-title">
-              Watch tutorial<span className="visually-hidden"> · </span>
-              <span aria-hidden>{"\u00a0↗"}</span>
-            </span>
-            <span className="video-link-credit">{guide.credit}</span>
-          </span>
+          <VideoLinkLabel title="Watch tutorial" credit={guide.credit} />
         </Button>
-        <p className="muted">
+        <p className={noteClass}>
           Tutorial opens on YouTube. Start light and stop if a movement hurts.
         </p>
         <RecordingFacts
@@ -427,7 +519,7 @@ export function ExerciseHelp({
     <>
       <Button
         ref={opener}
-        className="help-button"
+        className="inline-flex min-h-9 flex-none items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-meta font-semibold whitespace-nowrap text-accent-foreground transition-colors hover:bg-accent-border"
         aria-label={`How to do ${name}`}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
@@ -436,9 +528,8 @@ export function ExerciseHelp({
         How to
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogBackdrop className="sheet-backdrop" />
-        <DialogContent
-          className="sheet"
+        <SheetBackdrop />
+        <SheetContent
           // The sheet renders outside the screen, so a guide to your own
           // exercise carries its own privacy marks.
           {...(guideFor(id)
@@ -446,17 +537,17 @@ export function ExerciseHelp({
             : { "data-feedback-private": true, "data-feedback-redact": true })}
           finalFocus={() => opener.current}
         >
-          <div className="sheet-body">
-            <div className="sheet-head">
-              <DialogTitle>{name}</DialogTitle>
-              <Button
-                className="icon-button"
-                aria-label="Close guide"
-                onClick={() => setOpen(false)}
-              >
-                <Icon name="close" />
-              </Button>
-            </div>
+          <SheetHeader>
+            <SheetTitle>{name}</SheetTitle>
+            <Button
+              className={sheetCloseClass}
+              aria-label="Close guide"
+              onClick={() => setOpen(false)}
+            >
+              <Icon name="close" />
+            </Button>
+          </SheetHeader>
+          <SheetBody>
             <ExerciseDetail
               id={id}
               prescription={prescription}
@@ -465,7 +556,7 @@ export function ExerciseHelp({
             {/* Catalogue and written exercises have a page in Exercises. */}
             {listed && (
               <Button
-                className="text-link"
+                className={textLinkVariants({ kind: "standalone" })}
                 render={
                   <Link
                     to="/guides"
@@ -477,8 +568,8 @@ export function ExerciseHelp({
                 Open in Exercises
               </Button>
             )}
-          </div>
-        </DialogContent>
+          </SheetBody>
+        </SheetContent>
       </Dialog>
     </>
   );
@@ -508,18 +599,23 @@ export function ExercisesScreen({
         }
       : {};
     return (
-      <section className="exercise-page" {...own}>
-        <Button
-          className="back-link"
-          render={<Link to="/guides" search={{}} />}
-        >
-          <Icon name="back" size={16} /> All exercises
-        </Button>
-        {custom && <p className="eyebrow">{writtenLabel}</p>}
-        <h1>{nameFor(settings, id)}</h1>
+      <Page className="gap-6" {...own}>
+        <div className="grid gap-2">
+          <Button
+            className={backLinkClass}
+            render={<Link to="/guides" search={{}} />}
+          >
+            <Icon name="back" size={16} /> All exercises
+          </Button>
+          <PageHeader>
+            <PageTitle eyebrow={custom ? writtenLabel : undefined}>
+              {nameFor(settings, id)}
+            </PageTitle>
+          </PageHeader>
+        </div>
         {custom && <CatalogueLinkOffer id={id} />}
         <ExerciseDetail id={id} />
-      </section>
+      </Page>
     );
   }
   const library = libraryExercises(settings);
@@ -532,11 +628,14 @@ export function ExercisesScreen({
     ]),
   ];
   return (
-    <section data-feedback-private data-feedback-redact>
-      <header className="page-head">
-        <PageTitle>Exercises</PageTitle>
-      </header>
-      <ul className="exercise-grid">
+    <Page data-feedback-private data-feedback-redact>
+      <PageHeader>
+        <PageTitle ket="default">Exercises</PageTitle>
+      </PageHeader>
+      <ul
+        data-slot="exercise-grid"
+        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3 p-0 lg:grid-cols-[repeat(auto-fill,minmax(13.75rem,1fr))] lg:gap-4"
+      >
         {order.map((id) => {
           const base = library.find((item) => item.id === id);
           if (!base) return null;
@@ -545,29 +644,36 @@ export function ExercisesScreen({
             .filter((routine) => routine.exercises.some((e) => e.id === id))
             .map((routine) => routine.name);
           return (
-            <li key={id}>
+            <li key={id} data-slot="exercise-tile" className="flex min-w-0">
               <Button
-                className="exercise-tile"
+                className="grid w-full grid-rows-[auto_1fr] overflow-hidden rounded-lg border border-border bg-card text-card-foreground no-underline shadow-card transition-[box-shadow,border-color] wrap-anywhere hover:border-ink hover:shadow-lift hover:ring-3 hover:ring-volt dark:hover:border-volt"
                 render={<Link to="/guides" search={{ exercise: id }} />}
               >
-                <ExerciseThumb id={id} />
-                <span className="tile-text">
-                  <strong>{base.name}</strong>
-                  <span className="chips">
+                <ExerciseThumb
+                  id={id}
+                  className="aspect-512/206 w-full rounded-none border-0 border-b [&_img]:object-center"
+                />
+                <span className="grid content-start gap-2 px-3.5 pt-3 pb-3.5">
+                  <strong className="leading-snug font-semibold">
+                    {base.name}
+                  </strong>
+                  <span className="flex flex-wrap gap-1.5">
                     {written && (
-                      <span className="chip is-written">{writtenLabel}</span>
+                      <Badge variant="accent" className="whitespace-normal">
+                        {writtenLabel}
+                      </Badge>
                     )}
-                    <span className="chip">
+                    <Badge variant="secondary">
                       {base.mode === "seconds" ? "Timed hold" : "Reps"}
-                    </span>
-                    {base.side && <span className="chip">Each side</span>}
+                    </Badge>
+                    {base.side && <Badge variant="secondary">Each side</Badge>}
                     {base.mode === "reps" && (
-                      <span className="chip">
+                      <Badge variant="secondary">
                         {loadWording(base, "kg").tag}
-                      </span>
+                      </Badge>
                     )}
                   </span>
-                  <small>
+                  <small className="text-meta text-muted-foreground">
                     {routines.length
                       ? `In ${routines.join(", ")}`
                       : "Not in your routines"}
@@ -578,6 +684,6 @@ export function ExercisesScreen({
           );
         })}
       </ul>
-    </section>
+    </Page>
   );
 }

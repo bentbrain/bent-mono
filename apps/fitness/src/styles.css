@@ -263,11 +263,15 @@
   --container-page: 68rem;
   --width-sidebar: 15rem;
 
-  /* Type hierarchy: page title, section title, card title, body, meta, eyebrow. */
+  /* Type hierarchy: page title, hero, section title, card title, body, meta, eyebrow. */
   --text-page-title: clamp(1.75rem, 1.4rem + 1.6vw, 2.25rem);
   --text-page-title--line-height: 1.1;
   --text-page-title--letter-spacing: -0.03em;
   --text-page-title--font-weight: 800;
+  --text-hero: clamp(1.625rem, 1.35rem + 1.2vw, 2rem);
+  --text-hero--line-height: 1.1;
+  --text-hero--letter-spacing: -0.025em;
+  --text-hero--font-weight: 800;
   --text-section-title: 1.25rem;
   --text-section-title--line-height: 1.3;
   --text-section-title--letter-spacing: -0.015em;

@@ -1,6 +1,7 @@
 import { Button } from "@bent/ui/sdk/button";
 import { sameData } from "@bent/fitness-contracts/domain";
 import type { Entity } from "@bent/fitness-contracts/domain";
+import { Alert } from "./ui/alert";
 
 /** The version of a record an editor opened. Saving checks it is still current. */
 export type Opened<T extends Entity> = {
@@ -88,31 +89,40 @@ export function EditConflict({
   onSaveAsNew: () => void;
 }) {
   return (
-    <div className="edit-conflict" role="alert">
+    <Alert
+      variant="missed"
+      data-slot="edit-conflict"
+      className="col-span-full gap-3"
+      role="alert"
+    >
       {status === "changed" ? (
         <>
-          <p>
+          <p className="m-0">
             This {noun} changed on another device after you opened it. Saved
             version: {current}. Your changes are still in the form.
           </p>
-          <Button appearance="primary" onClick={onKeepMine}>
-            Save my changes instead
-          </Button>
-          <Button appearance="outline" onClick={onUseCurrent}>
-            Load saved version
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button appearance="primary" onClick={onKeepMine}>
+              Save my changes instead
+            </Button>
+            <Button appearance="outline" onClick={onUseCurrent}>
+              Load saved version
+            </Button>
+          </div>
         </>
       ) : (
         <>
-          <p>
+          <p className="m-0">
             This {noun} was removed on another device. Your changes are still in
             the form.
           </p>
-          <Button appearance="primary" onClick={onSaveAsNew}>
-            Save my changes as a new {noun}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button appearance="primary" onClick={onSaveAsNew}>
+              Save my changes as a new {noun}
+            </Button>
+          </div>
         </>
       )}
-    </div>
+    </Alert>
   );
 }

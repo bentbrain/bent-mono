@@ -23,10 +23,15 @@ export const cardVariants = cva(
 export function Card({
   className,
   tone,
+  as: Element = "div",
   ...props
-}: ComponentProps<"div"> & VariantProps<typeof cardVariants>) {
+}: Omit<ComponentProps<"div">, "ref"> &
+  VariantProps<typeof cardVariants> & {
+    /** The element the card renders as, such as `section` for a titled region. */
+    as?: "div" | "section" | "article" | "aside";
+  }) {
   return (
-    <div
+    <Element
       data-slot="card"
       data-tone={tone ?? "default"}
       className={cn(cardVariants({ tone }), className)}

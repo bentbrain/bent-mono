@@ -19,14 +19,104 @@ import {
   runZoneLabels,
 } from "@bent/fitness-contracts/running";
 import type {
+  RunEffortZone,
   RunStepDraft,
   RunTimeline as RunTimelineModel,
   RunTimelineSegment,
   StructuredRun,
 } from "@bent/fitness-contracts/running";
+import { cva } from "class-variance-authority";
+import { cn } from "@bent/ui/utils";
 import { saveExtraSession, saveRunPlan } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ChoiceField, TextField } from "./fields";
+import { cardVariants } from "./ui/card";
+import { onInk } from "./ui/tone";
+
+/** Each run effort zone's fill, for timeline segments, dots and bars. */
+export const runZoneFill: Record<RunEffortZone, string> = {
+  warmup: "bg-run-warmup",
+  recovery: "bg-run-recovery",
+  easy: "bg-run-easy",
+  tempo: "bg-run-tempo",
+  fast: "bg-run-fast",
+  other: "bg-run-other",
+};
+
+/** A small square in a zone's colour, beside the zone's name. */
+function RunZoneDot({
+  zone,
+  className,
+}: {
+  zone: RunEffortZone;
+  className?: string;
+}) {
+  return (
+    <i
+      data-slot="run-zone-dot"
+      aria-hidden="true"
+      className={cn(
+        "inline-block size-2.5 flex-none rounded-[3px]",
+        runZoneFill[zone],
+        className,
+      )}
+    />
+  );
+}
+
+/** The effort zones a run uses, with their names. */
+export function RunZoneLegend({
+  zones,
+  className,
+}: {
+  zones: readonly RunEffortZone[];
+  className?: string;
+}) {
+  return (
+    <ul
+      data-slot="run-zone-legend"
+      className={cn(
+        "m-0 flex list-none flex-wrap gap-x-3.5 gap-y-1.5 p-0 text-xs text-muted-foreground",
+        onInk.muted,
+        className,
+      )}
+      aria-label="Effort key"
+    >
+      {zones.map((zone) => (
+        <li key={zone} className="inline-flex items-center gap-1.5">
+          <RunZoneDot zone={zone} />
+          <span>{runZoneLabels[zone]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const timelineBarVariants = cva(
+  "flex w-full max-w-full items-stretch overflow-hidden bg-muted in-data-[tone=ink]:bg-ink-foreground/10",
+  {
+    variants: {
+      size: {
+        default: "h-5.5 gap-px rounded-[7px] sm:gap-0.5",
+        compact: "h-4 gap-px rounded-[5px] sm:gap-0.5",
+        micro: "h-1.75 gap-0 rounded-[3px]",
+      },
+    },
+  },
+);
+
+const segmentVariants = cva(
+  "block h-full shrink p-0 transition-[opacity,filter]",
+  {
+    variants: {
+      size: {
+        default: "min-w-0.5 rounded-xs sm:min-w-0.75",
+        compact: "min-w-0.5 rounded-xs sm:min-w-0.75",
+        micro: "min-w-0 rounded-none",
+      },
+    },
+  },
+);
 
 function segmentWindow(segment: RunTimelineSegment) {
   if (segment.startSeconds === undefined || segment.endSeconds === undefined)
@@ -134,29 +224,41 @@ export function RunTimelineBar({
 
   return (
     <div
-      className={`run-timeline is-${size}${activeSegment ? " has-active" : ""}`}
+      data-slot="run-timeline"
+      data-active={activeSegment ? "" : undefined}
+      className={cn(
+        "group/timeline grid max-w-full min-w-0 gap-2",
+        size === "micro" && "mt-1 w-full gap-0",
+      )}
       onPointerLeave={(event) => {
         if (event.pointerType === "mouse" && !pinned) setActive(null);
       }}
     >
-      <div className="run-timeline-track-wrap" ref={trackWrapRef}>
+      <div className="relative max-w-full min-w-0" ref={trackWrapRef}>
         <div
-          className="run-timeline-bar"
+          data-slot="run-timeline-bar"
+          className={timelineBarVariants({ size })}
           role="group"
           aria-label="Run workout timeline"
         >
           {timeline.segments.map((segment, index) => {
             const isActive = active === index;
-            const style = {
-              flexGrow: segment.fraction,
-              flexBasis: 0,
-            };
+            const segmentClass = cn(
+              segmentVariants({ size }),
+              runZoneFill[segment.zone],
+              "group-data-active/timeline:opacity-40",
+              isActive &&
+                "brightness-106 ring-2 ring-card/85 ring-inset group-data-active/timeline:opacity-100",
+            );
+            const grow = { flexGrow: segment.fraction, flexBasis: 0 };
             if (!interactive) {
               return (
                 <span
                   key={index}
-                  className={`run-timeline-seg is-${segment.zone}`}
-                  style={style}
+                  data-slot="run-timeline-seg"
+                  className={segmentClass}
+                  // eslint-disable-next-line no-restricted-syntax -- Each step's share of the run is known only at runtime.
+                  style={grow}
                   aria-hidden="true"
                 />
               );
@@ -168,8 +270,9 @@ export function RunTimelineBar({
                   segRefs.current[index] = node;
                 }}
                 type="button"
-                className={`run-timeline-seg is-${segment.zone}${isActive ? " is-active" : ""}`}
-                style={style}
+                className={segmentClass}
+                // eslint-disable-next-line no-restricted-syntax -- Each step's share of the run is known only at runtime.
+                style={grow}
                 aria-label={segmentSpoken(segment, timeline.segments.length)}
                 aria-pressed={isActive && pinned ? true : undefined}
                 onPointerEnter={(event) => {
@@ -224,37 +327,49 @@ export function RunTimelineBar({
         {showFloatingPopover && activeSegment && (
           <div
             ref={popoverRef}
-            className="run-timeline-popover"
+            data-slot="run-timeline-popover"
+            className="pointer-events-none absolute bottom-[calc(100%+0.5rem)] z-30 grid max-w-[min(16.25rem,100%)] min-w-45 gap-1.5 rounded-md bg-ink px-3 py-2.5 text-ink-foreground shadow-lift wrap-anywhere dark:border dark:border-ink-border"
+            // eslint-disable-next-line no-restricted-syntax -- The popover follows the hovered step, measured at runtime.
             style={{ left: popoverLeft === null ? 0 : `${popoverLeft}px` }}
             role="tooltip"
           >
-            <p className="run-timeline-popover-head">
-              <i className={`run-zone-dot is-${activeSegment.zone}`} />
-              <strong>{activeSegment.step.name}</strong>
+            <p className="m-0 flex flex-wrap items-center gap-1.5 text-meta">
+              <RunZoneDot zone={activeSegment.zone} />
+              <strong className="min-w-0 wrap-anywhere">
+                {activeSegment.step.name}
+              </strong>
               {activeSegment.repeatLabel && (
-                <span>{activeSegment.repeatLabel}</span>
+                <span className="text-xs text-ink-muted">
+                  {activeSegment.repeatLabel}
+                </span>
               )}
             </p>
-            <dl className="run-timeline-popover-meta">
-              <div>
-                <dt>Target</dt>
-                <dd>{activeSegment.targetText}</dd>
+            <dl className="m-0 grid gap-0.75 text-xs">
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Target</dt>
+                <dd className="m-0 font-mono font-semibold">
+                  {activeSegment.targetText}
+                </dd>
               </div>
               {activeSegment.paceText && (
-                <div>
-                  <dt>Pace</dt>
-                  <dd>{activeSegment.paceText}</dd>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-muted">Pace</dt>
+                  <dd className="m-0 font-mono font-semibold">
+                    {activeSegment.paceText}
+                  </dd>
                 </div>
               )}
               {segmentWindow(activeSegment) && (
-                <div>
-                  <dt>Time</dt>
-                  <dd>{segmentWindow(activeSegment)}</dd>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-muted">Time</dt>
+                  <dd className="m-0 font-mono font-semibold">
+                    {segmentWindow(activeSegment)}
+                  </dd>
                 </div>
               )}
-              <div>
-                <dt>Step</dt>
-                <dd>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Step</dt>
+                <dd className="m-0 font-mono font-semibold">
                   {activeSegment.index + 1} of {timeline.segments.length}
                 </dd>
               </div>
@@ -264,17 +379,28 @@ export function RunTimelineBar({
       </div>
 
       {interactive && (showInlineReadout || pinned) && activeSegment && (
-        <div className="run-timeline-readout" aria-live="polite">
-          <span className="run-timeline-readout-title">
-            <i className={`run-zone-dot is-${activeSegment.zone}`} />
+        <div
+          data-slot="run-timeline-readout"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-sm border border-border bg-muted px-2.5 py-2 text-meta in-data-[tone=ink]:border-ink-foreground/15 in-data-[tone=ink]:bg-ink-foreground/10"
+          aria-live="polite"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5 wrap-anywhere">
+            <RunZoneDot zone={activeSegment.zone} />
             <strong>{activeSegment.step.name}</strong>
             {activeSegment.repeatLabel && (
-              <span className="run-timeline-readout-rep">
+              <span
+                className={cn("text-xs text-muted-foreground", onInk.muted)}
+              >
                 {activeSegment.repeatLabel}
               </span>
             )}
           </span>
-          <span className="run-timeline-readout-meta">
+          <span
+            className={cn(
+              "font-mono text-meta text-secondary-foreground",
+              onInk.muted,
+            )}
+          >
             {activeSegment.detail}
             {segmentWindow(activeSegment)
               ? ` · ${segmentWindow(activeSegment)}`
@@ -284,33 +410,38 @@ export function RunTimelineBar({
       )}
 
       {showFormula && (
-        <p className="run-timeline-formula">{timeline.formula}</p>
+        <p
+          data-slot="run-timeline-formula"
+          className={cn(
+            "m-0 text-meta leading-normal text-muted-foreground wrap-anywhere",
+            onInk.muted,
+          )}
+        >
+          {timeline.formula}
+        </p>
       )}
 
       {showLegend && timeline.zones.length > 1 && (
-        <ul className="run-zone-legend" aria-label="Effort key">
-          {timeline.zones.map((zone) => (
-            <li key={zone}>
-              <i className={`run-zone-dot is-${zone}`} aria-hidden="true" />
-              <span>{runZoneLabels[zone]}</span>
-            </li>
-          ))}
-        </ul>
+        <RunZoneLegend zones={timeline.zones} />
       )}
 
       {showBreakdown && (
-        <div className="run-timeline-breakdown">
-          <ul className="run-group-list">
+        <div className="grid min-w-0 gap-2">
+          <ul
+            data-slot="run-group-list"
+            className="m-0 grid min-w-0 list-none gap-1 p-0"
+          >
             {timeline.groups.map((group) => {
               const isGroupActive =
                 active !== null && group.stepIndices.includes(active);
               const primary = group.steps[0];
               if (!primary) return null;
               return (
-                <li key={group.index}>
+                <li key={group.index} className="min-w-0">
                   <Button
                     type="button"
-                    className={`run-group-row${isGroupActive ? " is-active" : ""}`}
+                    data-active={isGroupActive ? "" : undefined}
+                    className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-sm border border-transparent px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:border-border hover:bg-muted data-active:border-border data-active:bg-muted"
                     onPointerEnter={(event) => {
                       if (event.pointerType === "mouse") {
                         setPinned(false);
@@ -322,14 +453,13 @@ export function RunTimelineBar({
                       setActive(group.stepIndices[0] ?? null);
                     }}
                   >
-                    <span className="run-group-title">
-                      <i
-                        className={`run-zone-dot is-${primary.zone}`}
-                        aria-hidden="true"
-                      />
-                      <strong>{group.summary}</strong>
+                    <span className="inline-flex max-w-full min-w-0 items-center gap-2">
+                      <RunZoneDot zone={primary.zone} />
+                      <strong className="min-w-0 wrap-anywhere">
+                        {group.summary}
+                      </strong>
                     </span>
-                    <span className="run-group-detail">
+                    <span className="font-mono text-meta text-muted-foreground wrap-anywhere">
                       {group.steps
                         .map((item) => item.paceText ?? item.targetText)
                         .filter(Boolean)
@@ -342,14 +472,19 @@ export function RunTimelineBar({
           </ul>
           {hasRepeats && (
             <Disclosure
-              className="run-all-steps"
+              className="min-w-0 border-t border-border pt-2"
               summary={`Show all ${timeline.segments.length} steps`}
             >
-              <ol className="steps">
+              <ol className="m-0 mt-2 grid gap-2 pl-5.5 marker:font-bold marker:text-emphasis">
                 {timeline.segments.map((segment) => (
-                  <li key={segment.index}>
-                    <strong>{segment.step.name}</strong> ·{" "}
-                    {runStepDetail(segment.step)}
+                  <li
+                    key={segment.index}
+                    className="leading-normal text-secondary-foreground wrap-anywhere"
+                  >
+                    <strong className="text-foreground">
+                      {segment.step.name}
+                    </strong>{" "}
+                    · {runStepDetail(segment.step)}
                   </li>
                 ))}
               </ol>
@@ -365,8 +500,10 @@ export function RunSteps({ run }: { run: StructuredRun }) {
   const timeline = useMemo(() => runTimeline(run), [run]);
   const stats = formatRunSummaryStats(timeline);
   return (
-    <div className="run-steps-block">
-      {stats && <p className="subtitle">{stats}</p>}
+    <div data-slot="run-steps-block" className="grid min-w-0 gap-3">
+      {stats && (
+        <p className="m-0 font-mono text-meta text-muted-foreground">{stats}</p>
+      )}
       <RunTimelineBar
         timeline={timeline}
         showInlineReadout
@@ -452,7 +589,11 @@ export function RunPlanEditor({
   }
   return (
     <form
-      className="card form-grid run-plan-editor"
+      data-slot="run-plan-editor"
+      className={cn(
+        cardVariants(),
+        "grid grid-cols-1 gap-3.5 sm:grid-cols-2 [&>*]:min-w-0",
+      )}
       onSubmit={(event) => {
         event.preventDefault();
         const result = parseRunPlan(draft.name, draft.steps, draft.distance);
@@ -460,15 +601,24 @@ export function RunPlanEditor({
         else setError(result.error);
       }}
     >
-      <h2 ref={heading} tabIndex={-1} data-page-focus>
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        data-page-focus
+        className="col-span-full m-0 text-section-title"
+      >
         {run ? runCopy.edit : runCopy.schedule}
       </h2>
       {preview && (
-        <div className="run-editor-preview">
-          <div className="run-editor-preview-head">
-            <span className="eyebrow">Live preview</span>
+        <div className="col-span-full grid gap-2 rounded-md border border-border bg-muted px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-eyebrow text-muted-foreground uppercase">
+              Live preview
+            </span>
             {previewStats && (
-              <span className="run-meta-stats">{previewStats}</span>
+              <span className="font-mono text-meta text-muted-foreground">
+                {previewStats}
+              </span>
             )}
           </div>
           <RunTimelineBar
@@ -517,20 +667,25 @@ export function RunPlanEditor({
           setDraft((current) => ({ ...current, distance }))
         }
       />
-      <p className="subtitle" id="run-distance-help">
+      <p
+        className="col-span-full m-0 text-meta text-muted-foreground"
+        id="run-distance-help"
+      >
         {runCopy.distanceHelp}
       </p>
-      <p className="subtitle">{runCopy.optionalPace}</p>
+      <p className="col-span-full m-0 text-meta text-muted-foreground">
+        {runCopy.optionalPace}
+      </p>
       {draft.steps.map((step, index) => {
         const label = `Step ${index + 1}`;
         return (
           <fieldset
-            className="form-grid run-step-editor"
+            className="col-span-full m-0 grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,13.75rem),1fr))] gap-3 rounded-md border border-border bg-card p-3.5 focus-visible:outline-2"
             key={step.id}
             id={step.id}
             tabIndex={-1}
           >
-            <legend>{label}</legend>
+            <legend className="px-1.5 font-semibold">{label}</legend>
             <TextField
               label={runCopy.stepName}
               context={label}
@@ -576,10 +731,11 @@ export function RunPlanEditor({
               placeholder="5:00"
               onValueChange={(slow) => update(index, { slow })}
             />
-            <div className="now-actions">
+            <div className="col-span-full flex flex-wrap gap-2">
               <Button
                 type="button"
                 appearance="outline"
+                size="sm"
                 aria-label={`${runCopy.up} (${label})`}
                 disabled={index === 0}
                 onClick={() =>
@@ -591,6 +747,7 @@ export function RunPlanEditor({
               <Button
                 type="button"
                 appearance="outline"
+                size="sm"
                 aria-label={`${runCopy.down} (${label})`}
                 disabled={index + 1 === draft.steps.length}
                 onClick={() =>
@@ -602,6 +759,7 @@ export function RunPlanEditor({
               <Button
                 type="button"
                 appearance="outline"
+                size="sm"
                 aria-label={`${runCopy.duplicate} (${label})`}
                 disabled={draft.steps.length >= maximumRunSteps}
                 onClick={() => {
@@ -614,6 +772,7 @@ export function RunPlanEditor({
               <Button
                 type="button"
                 appearance="outline"
+                size="sm"
                 aria-label={`${runCopy.remove} (${label})`}
                 disabled={draft.steps.length <= 1}
                 onClick={() => {
@@ -627,7 +786,7 @@ export function RunPlanEditor({
           </fieldset>
         );
       })}
-      <div className="now-actions">
+      <div className="col-span-full flex flex-wrap gap-2">
         <Button
           type="button"
           appearance="outline"
@@ -640,8 +799,15 @@ export function RunPlanEditor({
           {runCopy.add}
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
-      <div className="now-actions">
+      {error && (
+        <p
+          role="alert"
+          className="col-span-full m-0 text-meta font-semibold text-missed-soft-foreground"
+        >
+          {error}
+        </p>
+      )}
+      <div className="col-span-full flex flex-wrap gap-2 border-t border-border pt-4 [&>*]:flex-auto sm:[&>*]:flex-none">
         <Button type="submit" appearance="primary">
           {runCopy.save}
         </Button>

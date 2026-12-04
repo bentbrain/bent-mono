@@ -7,6 +7,7 @@ import {
 import { sessionName } from "@bent/fitness-contracts/week";
 import { dayKet } from "@bent/fitness-contracts/ket";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import {
@@ -33,12 +34,12 @@ import {
   daySessionLimitReached,
   planProgress,
   recordedText,
+  unmatchedRecordedText,
+  unmatchedResults,
   removableDaySessions,
   removeDaySession,
   saveExtraSession,
   sessionCopy,
-  unmatchedRecordedText,
-  unmatchedResults,
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
@@ -46,10 +47,29 @@ import { RunTimelineBar } from "./run-plan";
 import { DateBar } from "./date-bar";
 import { ExerciseHelp, ExerciseThumb, prescriptionText } from "./exercises";
 import { Icon } from "./icons";
-import { PageTitle } from "./page-title";
 import { useStartWorkout } from "./start-workout";
 
 import { ReorganiseWeek } from "./reorganise-week";
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@bent/ui/utils";
+import type { DayState } from "@bent/fitness-contracts/week";
+import { Badge } from "./ui/badge";
+import { Card, CardHeader, CardTitle } from "./ui/card";
+import {
+  ItemGroup,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "./ui/item";
+import { Page, PageHeader, PageTitle } from "./ui/page";
+import { ProgressBar } from "./ui/progress-bar";
+import { Section, SectionHeader, SectionTitle } from "./ui/section";
+import { StatFigure, StatLabel, StatValue } from "./ui/stat";
+import { textLinkVariants } from "./ui/text-link";
+import { onInk } from "./ui/tone";
 
 /** Splits "Strength A" into "Strength" and "A" for the narrow week board. */
 function boardLabel(type: string, name: string) {
@@ -66,44 +86,44 @@ export function WeekScreen() {
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
   const unmatched = unmatchedRecordedText(info, date, today);
-  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   return (
-    <section className="week-screen" data-feedback-private data-feedback-redact>
-      <header className="page-head">
+    <Page
+      className="lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start lg:gap-x-8"
+      data-feedback-private
+      data-feedback-redact
+    >
+      <PageHeader className="lg:col-span-full">
         <PageTitle
-          expression={dayKet(workout.active ? "inProgress" : info.state)}
+          ket={dayKet(workout.active ? "inProgress" : info.state)}
+          description={settings.goal}
         >
           Your week
         </PageTitle>
-        <p className="subtitle">{settings.goal}</p>
-      </header>
-      <ProposalNotice />
-      <DateBar path="/" />
-      <div className="week-card">
-        <WeekBoard monday={monday} />
-        <div className="week-card-foot">
-          <p className="board-legend" aria-hidden="true">
-            <span>
-              <i className="mark state-done" />
-              Done
-            </span>
-            <span>
-              <i className="mark state-planned" />
-              Planned
-            </span>
-            <span>
-              <i className="mark state-missed" />
-              Not recorded
-            </span>
-            <span>
-              <i className="mark state-rest" />
-              Rest
-            </span>
-          </p>
-          <ReorganiseWeek monday={monday} />
-        </div>
+      </PageHeader>
+      <div className="empty:hidden lg:col-span-full">
+        <ProposalNotice />
       </div>
-      <div className="week-main">
+      <div className="grid gap-4 lg:col-span-full">
+        <DateBar path="/" />
+        <Card className="gap-3 p-3 sm:p-4">
+          <WeekBoard monday={monday} />
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border pt-3">
+            <p
+              className="m-0 flex flex-wrap gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground"
+              aria-hidden="true"
+            >
+              {legend.map(([state, name]) => (
+                <span key={state} className="inline-flex items-center gap-1.5">
+                  <StateMark state={state} size="legend" />
+                  {name}
+                </span>
+              ))}
+            </p>
+            <ReorganiseWeek monday={monday} />
+          </div>
+        </Card>
+      </div>
+      <div data-slot="week-main" className="grid min-w-0 content-start gap-4">
         {date >= today && sync.storedContract >= multipleSessionsContract && (
           <SessionActions key={date} day={date} />
         )}
@@ -118,23 +138,105 @@ export function WeekScreen() {
             workout={workout}
           />
         ))}
-        {unmatched && unmatchedId && (
-          <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} />
+        {unmatched && (
+          <RecordedPanel
+            day={date}
+            text={unmatched}
+            resultIds={unmatchedResults(info).map(({ recordId }) => recordId)}
+          />
         )}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
-    </section>
+    </Page>
   );
 }
+
+const legend = [
+  ["done", "Done"],
+  ["planned", "Planned"],
+  ["missed", "Not recorded"],
+  ["rest", "Rest"],
+] as const;
+
+/** A day's status as a small coloured mark: a check, a dash, a ring or a dot. */
+const markVariants = cva(
+  "inline-grid flex-none place-items-center rounded-full [&_svg]:stroke-3",
+  {
+    variants: {
+      state: {
+        done: "bg-done text-done-foreground",
+        missed: "bg-missed text-missed-foreground",
+        planned:
+          "border-2 border-emphasis bg-card group-aria-[current=page]:border-volt-foreground group-aria-[current=page]:bg-transparent",
+        rest: "bg-input group-aria-[current=page]:bg-volt-foreground",
+      },
+      size: { board: "size-4.5", legend: "size-3" },
+    },
+    compoundVariants: [
+      { state: "rest", class: "size-1.5" },
+      { state: "planned", size: "legend", class: "border-[1.5px]" },
+    ],
+    defaultVariants: { size: "board" },
+  },
+);
+
+function StateMark({
+  state,
+  size,
+  className,
+}: VariantProps<typeof markVariants> & {
+  state: DayState;
+  className?: string;
+}) {
+  return (
+    <i
+      data-slot="state-mark"
+      className={cn(markVariants({ state, size }), className)}
+    >
+      {size !== "legend" && state === "done" ? (
+        <Icon name="check" size={12} />
+      ) : size !== "legend" && state === "missed" ? (
+        <Icon name="minus" size={12} />
+      ) : null}
+    </i>
+  );
+}
+
+const weekStepClass = cn(
+  buttonVariants({ appearance: "ghost", size: "icon" }),
+  "size-9 bg-muted hover:bg-secondary",
+);
+
+/**
+ * A day on the week board. The day shown below is volt with ink text; today's
+ * date sits in an ink circle (volt in dark mode).
+ */
+const dayTileVariants = cva(
+  "group relative flex min-h-27 min-w-0 flex-1 flex-col items-center gap-1 rounded-md border px-px pt-2 pb-2.5 text-center text-foreground no-underline transition-colors hover:border-border-strong aria-[current=page]:z-1 aria-[current=page]:border-volt aria-[current=page]:bg-volt aria-[current=page]:text-volt-foreground aria-[current=page]:shadow-lift sm:min-h-29 sm:pt-2.5 lg:min-h-32 lg:px-1 lg:py-3",
+  {
+    variants: {
+      state: {
+        done: "border-done-border bg-done-soft",
+        missed: "border-missed-border bg-missed-soft",
+        planned: "border-border bg-muted",
+        rest: "border-transparent bg-transparent text-muted-foreground",
+      },
+    },
+  },
+);
 
 function WeekBoard({ monday }: { monday: string }) {
   const { settings, sync, today, date } = useAccount();
   const activity = completedActivity(sync.records);
   return (
-    <nav className="week-board" aria-label="Training week">
-      <div className="board-head">
+    <nav
+      data-slot="week-board"
+      className="grid gap-3"
+      aria-label="Training week"
+    >
+      <div className="flex items-center gap-2">
         <Button
-          className="icon-button"
+          className={weekStepClass}
           render={
             <Link
               to="/"
@@ -144,13 +246,13 @@ function WeekBoard({ monday }: { monday: string }) {
           }
         >
           <Icon name="back" />
-          <span className="visually-hidden">Previous week</span>
+          <span className="sr-only">Previous week</span>
         </Button>
-        <p className="board-range">
+        <p className="m-0 flex-1 text-center text-card-title font-bold tabular-nums">
           {formatShortDate(monday)} – {formatShortDate(addDays(monday, 6))}
         </p>
         <Button
-          className="icon-button"
+          className={weekStepClass}
           render={
             <Link
               to="/"
@@ -159,11 +261,11 @@ function WeekBoard({ monday }: { monday: string }) {
             />
           }
         >
-          <span className="visually-hidden">Next week</span>
+          <span className="sr-only">Next week</span>
           <Icon name="forward" />
         </Button>
       </div>
-      <ol className="board-days">
+      <ol className="m-0 grid list-none grid-cols-7 gap-0.5 p-0 min-[360px]:gap-1 sm:gap-1.5">
         {Array.from({ length: 7 }, (_, index) => {
           const day = addDays(monday, index);
           const info = dayInfo(settings, activity, day, today);
@@ -172,10 +274,12 @@ function WeekBoard({ monday }: { monday: string }) {
             ? [info.name, ""]
             : boardLabel(info.plan.type, info.name);
           const weekday = formatShortDate(day).split(" ")[0];
+          const hasIcon =
+            !multiple && (info.plan.type === "run" || Boolean(detail));
           return (
-            <li key={day}>
+            <li key={day} className="flex min-w-0">
               <Button
-                className={`board-day type-${info.plan.type} state-${info.state}${day === today ? " is-today" : ""}`}
+                className={dayTileVariants({ state: info.state })}
                 render={
                   <Link
                     to="/"
@@ -186,36 +290,55 @@ function WeekBoard({ monday }: { monday: string }) {
                   />
                 }
               >
-                <span className="day-name">{weekday}</span>
-                <span className="day-number">{Number(day.slice(8))}</span>
                 <span
-                  className={`day-kind${!multiple && (info.plan.type === "run" || detail) ? " has-icon" : ""}`}
+                  className={cn(
+                    "text-[0.6875rem] font-bold tracking-wider text-muted-foreground uppercase group-aria-[current=page]:text-volt-foreground lg:text-xs",
+                    day === today && "text-emphasis",
+                  )}
                 >
+                  {weekday}
+                </span>
+                <span
+                  className={cn(
+                    "grid size-7.5 place-items-center rounded-full text-[1.0625rem] leading-none font-extrabold tabular-nums lg:size-9 lg:text-xl",
+                    day === today &&
+                      "bg-emphasis text-emphasis-foreground group-aria-[current=page]:bg-volt-foreground group-aria-[current=page]:text-volt",
+                  )}
+                >
+                  {Number(day.slice(8))}
+                </span>
+                <span className="grid max-w-full justify-items-center text-[0.6875rem] leading-tight font-medium text-secondary-foreground wrap-anywhere group-aria-[current=page]:text-volt-foreground sm:text-xs lg:block lg:text-meta">
                   {!multiple && info.plan.type !== "rest" && (
                     <Icon
                       name={info.plan.type === "run" ? "run" : "exercises"}
                       size={16}
+                      className={cn("hidden", hasIcon && "max-[479px]:block")}
                     />
                   )}
                   <span
-                    className={multiple ? "day-session-label" : "kind-word"}
+                    className={
+                      multiple
+                        ? "hidden lg:inline"
+                        : hasIcon
+                          ? "max-[479px]:sr-only"
+                          : undefined
+                    }
                   >
                     {kind}
                   </span>
                   {multiple && (
-                    <span className="day-session-count">
-                      {info.sessions.length}×
-                    </span>
+                    <span className="lg:hidden">{info.sessions.length}×</span>
                   )}
-                  {detail && <b>{detail}</b>}
+                  {detail && (
+                    <b className="text-meta font-bold text-foreground group-aria-[current=page]:text-volt-foreground sm:text-sm lg:ml-0.75">
+                      {detail}
+                    </b>
+                  )}
                 </span>
-                <i className={`mark state-${info.state}`}>
-                  {info.state === "done" ? (
-                    <Icon name="check" size={12} />
-                  ) : info.state === "missed" ? (
-                    <Icon name="minus" size={12} />
-                  ) : null}
-                </i>
+                <StateMark
+                  state={info.state}
+                  className={cn("mt-auto", info.state === "rest" && "mb-1.5")}
+                />
               </Button>
             </li>
           );
@@ -224,6 +347,51 @@ function WeekBoard({ monday }: { monday: string }) {
     </nav>
   );
 }
+
+/** The day's status as a badge with a dot, in its state's colour. */
+function StatusBadge({
+  state,
+  children,
+}: {
+  state: DayState;
+  children: string;
+}) {
+  return (
+    <Badge
+      variant={
+        state === "done"
+          ? "done"
+          : state === "missed"
+            ? "missed"
+            : state === "rest"
+              ? "secondary"
+              : "accent"
+      }
+      className="gap-1.5 before:size-1.5 before:rounded-full before:bg-current in-data-[tone=ink]:border-transparent in-data-[tone=ink]:data-[state=planned]:bg-volt in-data-[tone=ink]:data-[state=planned]:text-volt-foreground in-data-[tone=ink]:data-[state=rest]:bg-ink-foreground/10 in-data-[tone=ink]:data-[state=rest]:text-ink-foreground"
+      data-state={state}
+    >
+      {children}
+    </Badge>
+  );
+}
+
+/** Facts about a session, such as its length, as quiet chips. */
+function MetaChips({ children }: { children: ReactNode }) {
+  return (
+    <p
+      data-slot="session-meta"
+      className={cn(
+        "m-0 flex flex-wrap gap-1.5 text-meta font-semibold tabular-nums [&>span]:rounded-full [&>span]:bg-muted [&>span]:px-2.5 [&>span]:py-1 [&>span]:text-secondary-foreground",
+        "in-data-[tone=ink]:[&>span]:bg-ink-foreground/10 in-data-[tone=ink]:[&>span]:text-ink-foreground",
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
+const actionsClass = "flex flex-wrap gap-2 [&>*]:flex-auto sm:[&>*]:flex-none";
+const noteClass = cn("m-0 text-meta text-muted-foreground", onInk.muted);
 
 function ResumePanel({ record }: { record: RecordEntry }) {
   const [now, setNow] = useState(() => Date.now());
@@ -235,24 +403,36 @@ function ResumePanel({ record }: { record: RecordEntry }) {
   const sets = record.data.exercises.flatMap((exercise) => exercise.sets);
   const handled = sets.filter((set) => set.done || set.skipped).length;
   return (
-    <aside className="now-panel is-active active-workout">
-      <p className="now-label">
-        <span className="status-pill">Workout in progress</span>{" "}
+    <Card
+      tone="ink"
+      as="aside"
+      data-slot="now-panel"
+      className="gap-4 p-5 sm:p-6"
+    >
+      <p className="m-0 flex flex-wrap items-center gap-2 text-meta font-semibold text-ink-muted">
+        <Badge
+          variant="volt"
+          className="gap-1.5 before:size-1.5 before:rounded-full before:bg-current"
+        >
+          Workout in progress
+        </Badge>
         {formatDate(record.data.date)}
       </p>
-      <h2>{record.data.name}</h2>
-      <p className="now-meta">
-        <span role="timer" aria-label="Elapsed time">
+      <h2 className="m-0 text-hero">{record.data.name}</h2>
+      <p className="m-0 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span
+          role="timer"
+          aria-label="Elapsed time"
+          className="text-section-title font-extrabold text-volt tabular-nums"
+        >
           {formatDuration(elapsedSeconds(record.data.startedAt, now))}
         </span>
-        <span>
+        <span className="text-meta text-ink-muted tabular-nums">
           {handled}/{sets.length} sets handled
         </span>
       </p>
-      <div className="meter" aria-hidden="true">
-        <span style={{ width: `${(handled / sets.length) * 100}%` }} />
-      </div>
-      <div className="now-actions">
+      <ProgressBar value={handled / sets.length} />
+      <div className={actionsClass}>
         <Button
           className={buttonVariants({ appearance: "primary" })}
           render={<Link to="/workout" search={{ workoutId: record.id }} />}
@@ -260,43 +440,43 @@ function ResumePanel({ record }: { record: RecordEntry }) {
           Resume workout
         </Button>
       </div>
-    </aside>
+    </Card>
   );
 }
 
 /**
  * Results recorded on the day that no session card shows, such as an Apple
- * Health run on a strength day. View results opens History at the first of
- * them, beside the day's other results.
+ * Health run on a strength day. View results opens the first of them.
  */
 function RecordedPanel({
   day,
   text,
-  resultId,
+  resultIds,
 }: {
   day: string;
   text: string;
-  resultId: string;
+  resultIds: string[];
 }) {
   const { today } = useAccount();
   return (
-    <article className="now-panel" data-testid="recorded-panel">
-      <p>{text}</p>
-      <div className="now-actions">
+    <Card as="article" data-slot="recorded-panel" className="gap-3">
+      <p className="m-0 text-secondary-foreground">{text}</p>
+      <div className={actionsClass}>
         <Button
           className={buttonVariants({ appearance: "outline" })}
           render={
             <Link
               to="/history"
               search={dateSearch(day, today)}
-              hash={`result-${resultId}`}
+              hash={resultIds[0] ? `result-${resultIds[0]}` : undefined}
+              aria-label={`View results: ${text}`}
             />
           }
         >
           View results
         </Button>
       </div>
-    </article>
+    </Card>
   );
 }
 
@@ -330,14 +510,22 @@ function DayPanel({
       : undefined);
   const routine = plan.type === "strength" ? plan.routine : undefined;
   const done = info.state === "done";
+  const outline = cn(buttonVariants({ appearance: "outline" }), onInk.outline);
   const results = (
     <Button
-      className={buttonVariants({ appearance: "outline" })}
+      className={outline}
       render={
         <Link
           to="/history"
           search={dateSearch(day, today)}
           hash={info.resultId ? `result-${info.resultId}` : undefined}
+          // Apart from the day's other results link, which names its results.
+          // Without a matched result it opens the day in History.
+          aria-label={
+            info.resultId
+              ? `View results for ${info.name}`
+              : `View results for ${formatDate(day)}`
+          }
         />
       }
     >
@@ -345,10 +533,11 @@ function DayPanel({
     </Button>
   );
   const next = following && (
-    <p className="now-next">
+    <p data-slot="now-next" className={noteClass}>
       Next: {formatDate(following.date)} ·{" "}
       {following.plan.type === "strength" && following.plan.routine ? (
         <Button
+          className={textLinkVariants()}
           // Apart from that day's own link, which also names the routine.
           aria-label={`${following.plan.routine.name}, next on ${formatDate(following.date)}`}
           render={
@@ -366,6 +555,7 @@ function DayPanel({
         </Button>
       ) : (
         <Button
+          className={textLinkVariants()}
           aria-label={`${sessionName(following.plan)}, next on ${formatDate(following.date)}`}
           render={
             <Link
@@ -384,21 +574,28 @@ function DayPanel({
   );
   return (
     <>
-      <article className={`now-panel state-${info.state}`}>
-        <p className="now-label">
-          {label} <span className="status-pill">{info.status}</span>
+      <Card
+        tone="ink"
+        as="article"
+        data-slot="now-panel"
+        data-state={info.state}
+        className="gap-4 p-5 sm:p-6"
+      >
+        <p className="m-0 flex flex-wrap items-center gap-2">
+          <span className="text-eyebrow text-volt uppercase">{label}</span>{" "}
+          <StatusBadge state={info.state}>{info.status}</StatusBadge>
         </p>
-        <h2>{info.name}</h2>
+        <h2 className="m-0 text-hero">{info.name}</h2>
         {done ? null : routine ? (
           <>
-            <p className="now-meta">
+            <MetaChips>
               <span>About {sessionMinutes(routine, plan.intro)} min</span>
               <span>{routine.exercises.length} exercises</span>
               <span>
                 {plan.intro ? "Introduction · up to 2 sets" : "Full sets"}
               </span>
-            </p>
-            <div className="now-actions">
+            </MetaChips>
+            <div className={actionsClass}>
               {day === today && (
                 <Button
                   className={buttonVariants({ appearance: "primary" })}
@@ -409,9 +606,11 @@ function DayPanel({
                 </Button>
               )}
               <Button
-                className={buttonVariants({
-                  appearance: day === today ? "outline" : "primary",
-                })}
+                className={
+                  day === today
+                    ? outline
+                    : buttonVariants({ appearance: "primary" })
+                }
                 render={
                   <Link
                     to="/plan"
@@ -427,7 +626,7 @@ function DayPanel({
               </Button>
             </div>
             {day < today && (
-              <p className="now-note">
+              <p className={noteClass}>
                 Not recorded. Open the plan to log it for this date or do it
                 today.
               </p>
@@ -440,8 +639,12 @@ function DayPanel({
             return (
               <>
                 {timeline ? (
-                  <div className="day-run-preview">
-                    {stats && <p className="now-meta">{stats}</p>}
+                  <div data-slot="day-run-preview" className="grid gap-3">
+                    {stats && (
+                      <MetaChips>
+                        <span>{stats}</span>
+                      </MetaChips>
+                    )}
                     <RunTimelineBar
                       timeline={timeline}
                       size="compact"
@@ -449,9 +652,13 @@ function DayPanel({
                     />
                   </div>
                 ) : (
-                  <p>{runCopy.easy}</p>
+                  <p
+                    className={cn("m-0 text-secondary-foreground", onInk.muted)}
+                  >
+                    {runCopy.easy}
+                  </p>
                 )}
-                <div className="now-actions">
+                <div className={actionsClass}>
                   <Button
                     className={buttonVariants({ appearance: "primary" })}
                     render={
@@ -476,15 +683,15 @@ function DayPanel({
           })()
         ) : (
           <>
-            <p>
+            <p className={cn("m-0 text-secondary-foreground", onInk.muted)}>
               {upcoming
                 ? "A recovery day. Light walking is fine."
                 : "No training days are scheduled. Choose days in Repeating week."}
             </p>
             {day >= today && sync.storedContract >= runningContract && (
-              <div className="now-actions">
+              <div className={actionsClass}>
                 <Button
-                  appearance="outline"
+                  className={outline}
                   render={
                     <Link
                       to="/run"
@@ -498,9 +705,9 @@ function DayPanel({
             )}
             {next}
             {day <= today && (
-              <div className="now-actions">
+              <div className={actionsClass}>
                 <Button
-                  className={buttonVariants({ appearance: "outline" })}
+                  className={outline}
                   render={<Link to="/run" search={dateSearch(day, today)} />}
                 >
                   Record an unscheduled run
@@ -511,35 +718,45 @@ function DayPanel({
         )}
         {(recorded || done) && (
           <>
-            {recorded && <p>{recorded}</p>}
-            <div className="now-actions">{results}</div>
+            {recorded && (
+              <p className={cn("m-0 text-secondary-foreground", onInk.muted)}>
+                {recorded}
+              </p>
+            )}
+            <div className={actionsClass}>{results}</div>
             {done && next}
           </>
         )}
-      </article>
+      </Card>
       {showExercises && routine && !done && (
-        <section className="agenda" aria-label={`${routine.name} exercises`}>
-          <h2 className="section-label">{routine.name} exercises</h2>
-          <ol className="agenda-list">
+        <Section aria-label={`${routine.name} exercises`}>
+          <SectionHeader>
+            <SectionTitle size="eyebrow">{routine.name} exercises</SectionTitle>
+          </SectionHeader>
+          <ItemGroup ordered>
             {routine.exercises.map((exercise, index) => (
-              <li className="agenda-item" key={`${exercise.id}:${index}`}>
-                <ExerciseThumb id={exercise.id} />
-                <span>
-                  <strong>{exercise.name}</strong>
-                  <small>
+              <Item key={`${exercise.id}:${index}`}>
+                <ItemMedia>
+                  <ExerciseThumb id={exercise.id} />
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{exercise.name}</ItemTitle>
+                  <ItemDescription>
                     {prescriptionText(
                       effectivePrescription(exercise, plan.intro),
                     )}
-                  </small>
-                </span>
-                <ExerciseHelp
-                  id={exercise.id}
-                  prescription={effectivePrescription(exercise, plan.intro)}
-                />
-              </li>
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <ExerciseHelp
+                    id={exercise.id}
+                    prescription={effectivePrescription(exercise, plan.intro)}
+                  />
+                </ItemActions>
+              </Item>
             ))}
-          </ol>
-        </section>
+          </ItemGroup>
+        </Section>
       )}
     </>
   );
@@ -590,19 +807,30 @@ function SessionActions({ day }: { day: string }) {
       setError("");
     }
   }
+  const errorText = error && (
+    <p
+      role="alert"
+      className="m-0 text-meta font-semibold text-missed-soft-foreground"
+    >
+      {error}
+    </p>
+  );
   return (
-    <div className="day-session-actions">
-      <div className="now-actions">
+    <div data-slot="day-session-actions" className="grid gap-3">
+      <div className="flex flex-wrap gap-2">
         <Button
           appearance="outline"
+          size="sm"
           aria-expanded={mode === "add"}
           onClick={() => toggle("add")}
         >
+          <Icon name="plus" size={16} />
           {sessionCopy.add}
         </Button>
         {removable.length > 0 && (
           <Button
             appearance="outline"
+            size="sm"
             aria-expanded={mode === "edit"}
             onClick={() => toggle("edit")}
           >
@@ -611,8 +839,8 @@ function SessionActions({ day }: { day: string }) {
         )}
       </div>
       {mode === "edit" && removable.length > 0 && (
-        <section className="card form-grid" aria-label={sessionCopy.edit}>
-          <div className="now-actions">
+        <Card as="section" aria-label={sessionCopy.edit} className="gap-3">
+          <div className="flex flex-wrap gap-2">
             {removable.map((choice) => (
               <Button
                 key={choice.id}
@@ -624,17 +852,19 @@ function SessionActions({ day }: { day: string }) {
               </Button>
             ))}
           </div>
-          {error && <p role="alert">{error}</p>}
-        </section>
+          {errorText}
+        </Card>
       )}
       {mode === "add" && (
-        <section className="card form-grid" aria-label={sessionCopy.add}>
+        <Card as="section" aria-label={sessionCopy.add} className="gap-3">
           {full ? (
-            <p>{sessionCopy.limit}</p>
+            <p className="m-0">{sessionCopy.limit}</p>
           ) : (
             <>
-              <h2>{sessionCopy.addStrength}</h2>
-              <div className="now-actions">
+              <CardHeader>
+                <CardTitle level="h2">{sessionCopy.addStrength}</CardTitle>
+              </CardHeader>
+              <div className="flex flex-wrap gap-2">
                 {settings.routines.map((routine) => (
                   <Button
                     key={routine.id}
@@ -645,7 +875,7 @@ function SessionActions({ day }: { day: string }) {
                   </Button>
                 ))}
               </div>
-              <div className="now-actions">
+              <div className="flex flex-wrap gap-2">
                 <Button appearance="outline" onClick={() => add()}>
                   {sessionCopy.addRun}
                 </Button>
@@ -663,8 +893,8 @@ function SessionActions({ day }: { day: string }) {
               </div>
             </>
           )}
-          {error && <p role="alert">{error}</p>}
-        </section>
+          {errorText}
+        </Card>
       )}
     </div>
   );
@@ -679,13 +909,15 @@ function PlanProgress({
   const progress = planProgress(value);
   if (!progress) return null;
   return progress.met ? (
-    <span className="plan-met" aria-hidden="true">
+    <span
+      data-slot="plan-met"
+      className="grid size-6 place-items-center rounded-full bg-done text-done-foreground [&_svg]:stroke-[2.6]"
+      aria-hidden="true"
+    >
       <Icon name="check" size={14} />
     </span>
   ) : (
-    <span className="plan-meter" aria-hidden="true">
-      <span style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
-    </span>
+    <ProgressBar value={progress.fraction} className="h-1.5" />
   );
 }
 
@@ -702,43 +934,55 @@ function WeekTotals({
   const runs = summary?.runs ?? { done: 0, planned: 0 };
   const food = totals(records, date);
   return (
-    <section className="week-totals" aria-label="Week totals">
-      <h2 className="section-label">This week</h2>
-      <dl className="tally">
+    <Section data-slot="week-totals" aria-label="Week totals">
+      <SectionHeader>
+        <SectionTitle size="eyebrow">This week</SectionTitle>
+      </SectionHeader>
+      <dl className="m-0 grid grid-cols-2 gap-3 lg:grid-cols-1">
         {[
           { name: "Strength", value: strength },
           { name: "Runs", value: runs },
         ].map(({ name, value }) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>
-              <strong>{value.plannedDone ?? value.done}</strong> of{" "}
-              {value.planned} planned
+          <Card key={name} className="gap-2 p-4">
+            <StatLabel>{name}</StatLabel>
+            <StatValue>
+              <StatFigure>
+                <strong>{value.plannedDone ?? value.done}</strong> of{" "}
+                {value.planned} planned
+              </StatFigure>
               <PlanProgress value={value} />
-            </dd>
-          </div>
+            </StatValue>
+          </Card>
         ))}
-        <div>
-          <dt>Food · {date === today ? "today" : formatShortDate(date)}</dt>
-          <dd>
+        <Card className="relative col-span-full gap-2 p-4 transition-colors has-[a:hover]:border-accent-border has-[a:hover]:bg-accent">
+          <StatLabel>
+            Food · {date === today ? "today" : formatShortDate(date)}
+          </StatLabel>
+          <StatValue>
             <Button
+              className="text-inherit no-underline after:absolute after:inset-0 after:rounded-lg"
               render={<Link to="/food" search={dateSearch(date, today)} />}
             >
-              <strong>{Math.round(food.calories)}</strong> of{" "}
-              {settings.calories} kcal · {Math.round(food.protein)} of{" "}
-              {settings.protein} g protein
+              <StatFigure>
+                <strong>{Math.round(food.calories)}</strong> of{" "}
+                {settings.calories} kcal · {Math.round(food.protein)} of{" "}
+                {settings.protein} g protein
+              </StatFigure>
             </Button>
-          </dd>
-        </div>
+          </StatValue>
+        </Card>
       </dl>
-      <p className="rotation-note">
+      <p className="m-0 text-meta text-muted-foreground">
         Repeating strength days take turns through{" "}
         {settings.routines.map((routine) => routine.name).join(", ")} in
         calendar order. Reorganised sessions keep their chosen routine.{" "}
-        <Button render={<Link to="/schedule" search={{}} />}>
+        <Button
+          className={textLinkVariants()}
+          render={<Link to="/schedule" search={{}} />}
+        >
           Edit repeating week
         </Button>
       </p>
-    </section>
+    </Section>
   );
 }

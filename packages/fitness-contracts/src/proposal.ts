@@ -872,11 +872,36 @@ export type ProposalWeekRun = {
   date: string;
   weekday: ProposalWeekday;
   run: StructuredRun;
-  source: "dated" | "weekly";
+  /**
+   * `dated` and `weekly` runs come from the proposal. An `existing` run is
+   * one the current plan keeps on that date, which still counts in the week.
+   */
+  source: "dated" | "weekly" | "existing";
   timeline: RunTimeline;
+  /** The run's size in the schedule's `barMeasure`, when it has one. */
+  barValue?: number;
+  /** An `existing` run saved for this date only, not a repeating one. */
+  oneOff?: boolean;
+  /** A session beside the day's regular one, not in its place. */
+  additional?: boolean;
   /** What the repeating week normally schedules on this weekday (for dated overrides). */
   replacesLabel?: string;
   alongsideLabels?: string[];
+};
+
+/**
+ * A run day in the resulting plan with no set steps, such as an Easy run. It
+ * counts in the week, but its length is unknown, so the week has no total.
+ */
+export type ProposalOpenRun = {
+  key: string;
+  date: string;
+  weekday: ProposalWeekday;
+  title: string;
+  /** Saved for this date only, not repeating. */
+  oneOff: boolean;
+  /** A session beside the day's regular one, not in its place. */
+  additional: boolean;
 };
 
 export type ProposalWeekBlock = {
@@ -886,6 +911,7 @@ export type ProposalWeekBlock = {
   gapWeeksBefore: number;
   days: ProposalWeekDay[];
   runs: ProposalWeekRun[];
+  openRuns: ProposalOpenRun[];
   totalDistanceMetres?: number;
   distanceEstimated?: boolean;
   totalSeconds?: number;
@@ -915,6 +941,13 @@ export type ProposalRunSchedule = {
     | "weekly-with-overrides";
   datedRange?: { start: string; end: string; count: number; weekSpan: number };
   weeks: ProposalWeekBlock[];
+  /**
+   * The one measure every week's bars use: time when every run has a time,
+   * otherwise distance when every run has one, otherwise time.
+   */
+  barMeasure: "seconds" | "metres";
+  /** The largest `barValue` in any week, at least 1. */
+  barMax: number;
   weekly: ProposalWeeklyRunItem[];
   allWeeklyAfterBlock: boolean;
   handoffDate?: string;
@@ -1035,10 +1068,12 @@ export function proposalRunSchedule(
   );
   const datedEntries = Object.entries(plan.datedRuns ?? {});
   const addedRuns = new Map<string, ProposalWeekRun[]>();
+  const proposedIds = new Set<string>();
   for (const { date, session, alongsideLabels } of proposalAdditions(
     preview,
     plan,
   )) {
+    proposedIds.add(session.id);
     const weekday = runWeekday(date);
     if (!weekday || session.type !== "run") continue;
     const runs = addedRuns.get(date) ?? [];
@@ -1049,6 +1084,7 @@ export function proposalRunSchedule(
       run: session.run,
       source: "dated",
       timeline: runTimeline(session.run),
+      additional: true,
       alongsideLabels,
     });
     addedRuns.set(date, runs);
@@ -1171,9 +1207,40 @@ export function proposalRunSchedule(
       };
     });
 
+    // Additional runs the current plan already has on a date stay in it.
+    const savedExtras = (date: string) =>
+      date < today
+        ? []
+        : (preview.extraSessions?.[date] ?? []).flatMap((session) =>
+            session.type === "run" && !proposedIds.has(session.id)
+              ? [session]
+              : [],
+          );
     const runs: ProposalWeekRun[] = days.flatMap((day, index) => {
-      const additions = addedRuns.get(day.date) ?? [];
-      if (!day.run || (day.runSource !== "dated" && day.runSource !== "weekly"))
+      const additions = [
+        ...(addedRuns.get(day.date) ?? []),
+        ...savedExtras(day.date).flatMap((session) =>
+          session.run
+            ? [
+                {
+                  key: `e:${day.date}:${session.id}`,
+                  date: day.date,
+                  weekday: day.weekday,
+                  run: session.run,
+                  source: "existing" as const,
+                  timeline: runTimeline(session.run),
+                  oneOff: true,
+                  additional: true,
+                },
+              ]
+            : [],
+        ),
+      ];
+      if (
+        !day.run ||
+        !day.runSource ||
+        (day.runSource === "existing" && day.date < today)
+      )
         return additions;
       let replacesLabel: string | undefined;
       if (day.runSource === "dated") {
@@ -1201,14 +1268,47 @@ export function proposalRunSchedule(
           run: day.run,
           source: day.runSource,
           timeline: runTimeline(day.run),
+          ...(day.runSource === "existing" && preview.dayPlans?.[day.date]
+            ? { oneOff: true }
+            : {}),
           ...(replacesLabel ? { replacesLabel } : {}),
         },
         ...additions,
       ];
     });
 
+    const openRuns: ProposalOpenRun[] = days.flatMap((day) => [
+      ...(day.type === "run" && !day.run && day.date >= today
+        ? [
+            {
+              key: `o:${day.date}`,
+              date: day.date,
+              weekday: day.weekday,
+              title: day.title,
+              oneOff: Boolean(preview.dayPlans?.[day.date]),
+              additional: false,
+            },
+          ]
+        : []),
+      ...savedExtras(day.date).flatMap((session) =>
+        session.run
+          ? []
+          : [
+              {
+                key: `o:${day.date}:${session.id}`,
+                date: day.date,
+                weekday: day.weekday,
+                title: "Easy run",
+                oneOff: true,
+                additional: true,
+              },
+            ],
+      ),
+    ]);
+    // A run without a set length leaves the week's total unknown.
     const allHaveDistance =
       runs.length > 0 &&
+      !openRuns.length &&
       runs.every(
         (item) =>
           item.timeline.distanceMetres !== undefined ||
@@ -1233,6 +1333,7 @@ export function proposalRunSchedule(
       : undefined;
     const allHaveTime =
       runs.length > 0 &&
+      !openRuns.length &&
       runs.every(
         (item) =>
           item.timeline.exactSeconds !== undefined ||
@@ -1266,12 +1367,33 @@ export function proposalRunSchedule(
       gapWeeksBefore,
       days,
       runs,
+      openRuns,
       ...(totalDistanceMetres !== undefined
         ? { totalDistanceMetres, distanceEstimated }
         : {}),
       ...(totalSeconds !== undefined ? { totalSeconds, secondsEstimated } : {}),
     });
   }
+
+  const allRuns = weeks.flatMap((week) => week.runs);
+  const runSeconds = ({ timeline }: ProposalWeekRun) =>
+    timeline.exactSeconds ??
+    timeline.rawEstimatedSeconds ??
+    timeline.estimatedSeconds;
+  const runMetres = ({ timeline }: ProposalWeekRun) =>
+    timeline.distanceMetres ??
+    timeline.rawEstimatedDistanceMetres ??
+    timeline.estimatedDistanceMetres;
+  const barMeasure =
+    allRuns.every((item) => runSeconds(item) !== undefined) ||
+    !allRuns.every((item) => runMetres(item) !== undefined)
+      ? "seconds"
+      : "metres";
+  for (const item of allRuns) {
+    const value = barMeasure === "seconds" ? runSeconds(item) : runMetres(item);
+    if (value !== undefined) item.barValue = value;
+  }
+  const barMax = Math.max(1, ...allRuns.map((item) => item.barValue ?? 0));
 
   const datedRange =
     datedDates[0] && lastDated && firstMonday && lastMonday
@@ -1327,6 +1449,8 @@ export function proposalRunSchedule(
     mode,
     ...(datedRange ? { datedRange } : {}),
     weeks,
+    barMeasure,
+    barMax,
     weekly,
     allWeeklyAfterBlock,
     ...(handoffDate ? { handoffDate } : {}),

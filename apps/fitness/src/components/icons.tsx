@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "@bent/ui/utils";
 
 const paths = {
   week: (
@@ -63,10 +64,19 @@ const paths = {
 export type IconName = keyof typeof paths;
 
 /** A decorative line icon. Pair it with visible text or an accessible name. */
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+export function Icon({
+  name,
+  size = 20,
+  className,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+}) {
   return (
     <svg
-      className="icon"
+      data-slot="icon"
+      className={cn("icon flex-none", className)}
       width={size}
       height={size}
       viewBox="0 0 24 24"
