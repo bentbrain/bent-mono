@@ -12,6 +12,12 @@ import { Button } from "@bent/ui/sdk/button";
 import { readiness } from "../server/functions";
 import { FeedbackToolbar } from "../components/feedback-toolbar";
 import { isPublicPage } from "../public-pages";
+import {
+  PublicPage,
+  PublicText,
+  PublicTitle,
+  Wordmark,
+} from "../components/ui/public-page";
 import css from "../styles.css?url";
 import {
   readThemePreference,
@@ -74,15 +80,15 @@ export const Route = createRootRoute({
   }),
   component: Root,
   errorComponent: ({ reset }) => (
-    <main className="landing">
+    <PublicPage>
       <Ket size={40} />
-      <h1>We could not open your plan.</h1>
-      <p>
+      <PublicTitle>We could not open your plan.</PublicTitle>
+      <PublicText>
         Check your connection, then try again. Pending changes remain on this
         device.
-      </p>
+      </PublicText>
       <Button onClick={() => reset()}>Try again</Button>
-    </main>
+    </PublicPage>
   ),
 });
 function Root() {
@@ -151,15 +157,15 @@ function Root() {
               <Outlet />
             </ClerkProvider>
           ) : (
-            <main className="landing">
+            <PublicPage>
               <Ket motion size={148} />
-              <div className="wordmark">bent/fitness</div>
-              <h1>Account services need setup.</h1>
-              <p>
+              <Wordmark slash={false} />
+              <PublicTitle>Account services need setup.</PublicTitle>
+              <PublicText>
                 The app owner needs to configure authentication, the fitness
                 database and account access.
-              </p>
-            </main>
+              </PublicText>
+            </PublicPage>
           )}
           <FeedbackToolbar />
         </ThemePreferenceContext.Provider>

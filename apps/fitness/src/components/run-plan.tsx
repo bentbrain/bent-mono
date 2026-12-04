@@ -248,7 +248,7 @@ export function RunTimelineBar({
               runZoneFill[segment.zone],
               "group-data-active/timeline:opacity-40",
               isActive &&
-                "brightness-106 ring-2 ring-card/85 ring-inset group-data-active/timeline:opacity-100",
+                "ring-2 ring-card/85 brightness-106 ring-inset group-data-active/timeline:opacity-100",
             );
             const grow = { flexGrow: segment.fraction, flexBasis: 0 };
             if (!interactive) {
@@ -257,7 +257,7 @@ export function RunTimelineBar({
                   key={index}
                   data-slot="run-timeline-seg"
                   className={segmentClass}
-                  // eslint-disable-next-line no-restricted-syntax -- Each step's share of the run is known only at runtime.
+                  // eslint-disable-next-line fitness/no-inline-style -- Each step's share of the run is known only at runtime.
                   style={grow}
                   aria-hidden="true"
                 />
@@ -271,7 +271,7 @@ export function RunTimelineBar({
                 }}
                 type="button"
                 className={segmentClass}
-                // eslint-disable-next-line no-restricted-syntax -- Each step's share of the run is known only at runtime.
+                // eslint-disable-next-line fitness/no-inline-style -- Each step's share of the run is known only at runtime.
                 style={grow}
                 aria-label={segmentSpoken(segment, timeline.segments.length)}
                 aria-pressed={isActive && pinned ? true : undefined}
@@ -328,8 +328,8 @@ export function RunTimelineBar({
           <div
             ref={popoverRef}
             data-slot="run-timeline-popover"
-            className="pointer-events-none absolute bottom-[calc(100%+0.5rem)] z-30 grid max-w-[min(16.25rem,100%)] min-w-45 gap-1.5 rounded-md bg-ink px-3 py-2.5 text-ink-foreground shadow-lift wrap-anywhere dark:border dark:border-ink-border"
-            // eslint-disable-next-line no-restricted-syntax -- The popover follows the hovered step, measured at runtime.
+            className="pointer-events-none absolute bottom-[calc(100%+0.5rem)] z-30 grid max-w-[min(16.25rem,100%)] min-w-45 gap-1.5 rounded-md bg-ink px-3 py-2.5 wrap-anywhere text-ink-foreground shadow-lift dark:border dark:border-ink-border"
+            // eslint-disable-next-line fitness/no-inline-style -- The popover follows the hovered step, measured at runtime.
             style={{ left: popoverLeft === null ? 0 : `${popoverLeft}px` }}
             role="tooltip"
           >
@@ -413,7 +413,7 @@ export function RunTimelineBar({
         <p
           data-slot="run-timeline-formula"
           className={cn(
-            "m-0 text-meta leading-normal text-muted-foreground wrap-anywhere",
+            "m-0 text-meta leading-normal wrap-anywhere text-muted-foreground",
             onInk.muted,
           )}
         >
@@ -459,7 +459,7 @@ export function RunTimelineBar({
                         {group.summary}
                       </strong>
                     </span>
-                    <span className="font-mono text-meta text-muted-foreground wrap-anywhere">
+                    <span className="font-mono text-meta wrap-anywhere text-muted-foreground">
                       {group.steps
                         .map((item) => item.paceText ?? item.targetText)
                         .filter(Boolean)
@@ -479,7 +479,7 @@ export function RunTimelineBar({
                 {timeline.segments.map((segment) => (
                   <li
                     key={segment.index}
-                    className="leading-normal text-secondary-foreground wrap-anywhere"
+                    className="leading-normal wrap-anywhere text-secondary-foreground"
                   >
                     <strong className="text-foreground">
                       {segment.step.name}

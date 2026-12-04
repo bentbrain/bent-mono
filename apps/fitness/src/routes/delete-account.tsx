@@ -17,6 +17,14 @@ import {
   deletionReceipt,
 } from "../server/account-functions";
 import { clearAccountDrafts } from "../storage-keys";
+import {
+  ActionRow,
+  deleteAccountClass,
+  plainLinkClass,
+  PublicPage,
+  PublicText,
+  PublicTitle,
+} from "../components/ui/public-page";
 
 const handoff = z.object({
   owner: z.string().startsWith("user_").max(255).optional().catch(undefined),
@@ -165,43 +173,47 @@ function DeleteAccount() {
     return <AccountHandoffMismatch returnPath={returnPath} />;
 
   return (
-    <main className="landing" data-feedback-private>
-      <h1>Delete account</h1>
+    <PublicPage data-feedback-private>
+      <PublicTitle>Delete account</PublicTitle>
       {accepted ? (
         <>
-          <p role="status">
+          <PublicText role="status">
             {outcome?.complete
               ? "Your Fitness account and stored data were deleted."
               : "Your stored Fitness data was deleted. Fitness will retry deleting your sign-in each day."}
-          </p>
+          </PublicText>
           {showNativeReturn && nativeReturn && (
-            <Button appearance="primary" render={<a href={nativeReturn} />}>
+            <Button
+              className="justify-self-start"
+              appearance="primary"
+              render={<a href={nativeReturn} />}
+            >
               Return to bent Fitness and clear this iPhone
             </Button>
           )}
         </>
       ) : !isLoaded ? (
-        <p role="status">Loading account…</p>
+        <PublicText role="status">Loading account…</PublicText>
       ) : userId && user?.id !== userId ? (
-        <p role="status">Checking your account…</p>
+        <PublicText role="status">Checking your account…</PublicText>
       ) : userId ? (
         <>
-          <p>
+          <PublicText>
             Signed in as{" "}
             <strong>{user?.primaryEmailAddress?.emailAddress ?? userId}</strong>
             .
-          </p>
-          <p>
+          </PublicText>
+          <PublicText>
             This permanently deletes your sign-in, training, food, photos and
             other data stored in Fitness. Fitness stops accepting sync from this
             account. Health records in Apple Health stay in Apple Health.
-          </p>
-          <p>
+          </PublicText>
+          <PublicText>
             Export anything you want to keep. To remove offline copies, sign out
             of the iPhone app and clear Fitness site data in other browsers.
-          </p>
+          </PublicText>
           <form
-            className="account-delete-form"
+            className="max-w-[420px]"
             onSubmit={(event) => {
               event.preventDefault();
               void confirm(userId);
@@ -216,29 +228,38 @@ function DeleteAccount() {
               maxLength={6}
               disabled={busy}
             />
-            <div className="setup-actions">
+            <ActionRow className="my-4">
               <Button
-                className="delete-account-button"
+                className={deleteAccountClass}
                 appearance="outline"
                 type="submit"
                 disabled={busy || input !== "DELETE"}
               >
                 {busy ? "Deleting account…" : "Permanently delete account"}
               </Button>
-            </div>
+            </ActionRow>
           </form>
         </>
       ) : (
         <>
-          <p>Sign in with the Fitness account you want to delete.</p>
+          <PublicText>
+            Sign in with the Fitness account you want to delete.
+          </PublicText>
           <SignInButton mode="modal" forceRedirectUrl={returnPath}>
-            <Button appearance="primary">Sign in</Button>
+            <Button className="justify-self-start" appearance="primary">
+              Sign in
+            </Button>
           </SignInButton>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <PublicText role="alert" className="text-missed-soft-foreground">
+          {error}
+        </PublicText>
+      )}
       {outcome?.complete && userId === outcome.owner ? (
         <Button
+          className="justify-self-start"
           appearance="outline"
           onClick={() =>
             void signOut({ redirectUrl: "/" }).catch(() =>
@@ -249,10 +270,10 @@ function DeleteAccount() {
           Back to Fitness
         </Button>
       ) : (
-        <Button className="text-link" render={<Link to="/" search={{}} />}>
+        <Button className={plainLinkClass} render={<Link to="/" search={{}} />}>
           Back to Fitness
         </Button>
       )}
-    </main>
+    </PublicPage>
   );
 }

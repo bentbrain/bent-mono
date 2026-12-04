@@ -143,8 +143,15 @@ Every component follows the same rules:
 
 - **Components live in the project, in shadcn style.** Website components are source files in `src/components/ui`. Shared UI SDK controls for every bent.build app are in `packages/ui/src/sdk`, imported as `@bent/ui/sdk/*`.
 - **Build from UI SDK parts.** When UI SDK has a part, such as a button, field, select, segmented control, checkbox, radio, separator, dialog or meter, the component wraps it, so browser agents can find and use it. `bun run lint` refuses raw controls and Base UI or Radix imports. UI SDK parts carry `data-*` state attributes, so style states with variants such as `data-checked:` and `data-open:`.
-- **Style with Tailwind classes only.** Give variants with `cva`, merge classes with `cn()` from `@bent/ui/utils` (clsx and tailwind-merge), accept a `className` prop for overrides and put a `data-slot` attribute on each part. Use no inline `style` objects, CSS modules or new CSS rules.
-- **Read tokens from the theme.** Colours, radii, shadows, spacing and type sizes are CSS variables that `src/styles.css` maps into Tailwind's theme. `src/styles.css` is the only stylesheet: the Tailwind import, the tokens and the base layer. `src/screens.css` holds older screen styles that read the same tokens. Move a screen's rules to Tailwind classes when you change that screen, and delete the file once it's empty.
+- **Style with Tailwind classes only.** Give variants with `cva`, merge classes with `cn()` from `@bent/ui/utils` (clsx and tailwind-merge), accept a `className` prop for overrides and put a `data-slot` attribute on each part. A component whose root is a UI SDK part takes that part's own slot. Tests and code find the app's own elements by role, label or `data-slot`, not by class name.
+- **Read tokens from the theme.** Colours, radii, shadows, spacing and type sizes are CSS variables that `src/styles.css` maps into Tailwind's theme. `src/styles.css` is the only stylesheet: the Tailwind import, the tokens and the base layer.
+- **Lint enforces these rules.** `bun run lint` rejects:
+  - a `style` prop, written directly, spread into props or passed to `createElement`, unless it sets a value only known at runtime, such as a bar's measured height, and sits behind an `eslint-disable-next-line fitness/no-inline-style` comment that says why
+  - stylesheet imports, static or dynamic, other than the root route's `styles.css`, and any stylesheet file besides `src/styles.css`
+  - classes Tailwind doesn't know, conflicting or duplicate classes, and classes out of Tailwind's order (`bun run lint --fix` sorts them)
+  - arbitrary colour values such as `bg-[#fff]` or `bg-[red]`; use a theme token
+
+  `tests/ui-slots.test.ts` checks that every component in `src/components/ui` sets a `data-slot` on its root element.
 
 The parts available now:
 

@@ -2,8 +2,6 @@
 @layer ui-sdk;
 @import "tailwindcss";
 @import "@bent/design-tokens/tokens.css";
-/* Screen styles that predate Tailwind. They read the tokens below. */
-@import "./screens.css";
 
 @source "../../../packages/ui/src/sdk";
 
@@ -226,6 +224,7 @@
   --color-done-soft: var(--done-soft);
   --color-done-soft-foreground: var(--done-soft-foreground);
   --color-done-border: var(--done-border);
+  --color-done-hover: var(--done-hover);
   --color-missed: var(--missed);
   --color-missed-foreground: var(--missed-foreground);
   --color-missed-soft: var(--missed-soft);

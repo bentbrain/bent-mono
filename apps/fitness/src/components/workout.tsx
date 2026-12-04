@@ -778,11 +778,11 @@ export function ExerciseList({
                 }}
               >
                 <div className="col-span-full flex items-center gap-2 min-[1200px]:contents">
-                  <span className="grid size-7 flex-none place-items-center rounded-full min-[1200px]:col-1 min-[1200px]:row-1 min-[1200px]:mb-2.5 min-[1200px]:self-end bg-muted text-meta font-bold tabular-nums group-data-[state=done]/set:bg-done group-data-[state=done]/set:text-done-foreground">
+                  <span className="grid size-7 flex-none place-items-center rounded-full bg-muted text-meta font-bold tabular-nums group-data-[state=done]/set:bg-done group-data-[state=done]/set:text-done-foreground min-[1200px]:col-1 min-[1200px]:row-1 min-[1200px]:mb-2.5 min-[1200px]:self-end">
                     {si + 1}
                   </span>
                   <Checkbox
-                    className="ml-auto items-stretch min-[1200px]:col-6 min-[1200px]:row-1 min-[1200px]:self-center min-[1200px]:justify-self-end gap-1.5 text-meta font-semibold text-secondary-foreground [&>label]:flex [&>label]:cursor-pointer [&>label]:items-center [&_[role=checkbox]]:relative [&_[role=checkbox]]:self-center [&_[role=checkbox]]:before:absolute [&_[role=checkbox]]:before:-inset-x-1.5 [&_[role=checkbox]]:before:-inset-y-3 [&_[role=checkbox]]:before:content-[''] group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:border-done group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:bg-done group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:text-done-foreground"
+                    className="ml-auto items-stretch gap-1.5 text-meta font-semibold text-secondary-foreground min-[1200px]:col-6 min-[1200px]:row-1 min-[1200px]:self-center min-[1200px]:justify-self-end [&_[role=checkbox]]:relative [&_[role=checkbox]]:self-center [&_[role=checkbox]]:before:absolute [&_[role=checkbox]]:before:-inset-x-1.5 [&_[role=checkbox]]:before:-inset-y-3 [&_[role=checkbox]]:before:content-[''] group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:border-done group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:bg-done group-data-[state=done]/set:[&_[role=checkbox]]:data-checked:text-done-foreground [&>label]:flex [&>label]:cursor-pointer [&>label]:items-center"
                     label={
                       <>
                         Controlled<Hidden>{name}</Hidden>

@@ -39,7 +39,7 @@ export function ProgressBar({
     >
       <span
         className={fillVariants({ tone })}
-        // eslint-disable-next-line no-restricted-syntax -- The fill's width is the fraction, known only at runtime.
+        // eslint-disable-next-line fitness/no-inline-style -- The fill's width is the fraction, known only at runtime.
         style={{ width: `${percent}%` }}
       />
     </span>

@@ -6,6 +6,14 @@ import {
 import { Button } from "@bent/ui/sdk/button";
 import { createFileRoute, Link, useLoaderData } from "@tanstack/react-router";
 import { Ket } from "../components/ket";
+import {
+  ActionRow,
+  plainLinkClass,
+  PublicPage,
+  PublicText,
+  PublicTitle,
+} from "../components/ui/public-page";
+import { textLinkVariants } from "../components/ui/text-link";
 
 export const Route = createFileRoute("/beta")({
   head: () => ({ meta: [{ title: "iPhone beta · bent Fitness" }] }),
@@ -16,18 +24,18 @@ function Beta() {
   const { isLoaded, userId } = useAuth();
   const { betaOpen, publicSignup } = useLoaderData({ from: "__root__" });
   return (
-    <main className="landing">
+    <PublicPage>
       <Ket size={112} motion />
-      <h1>Join the iPhone beta</h1>
+      <PublicTitle>Join the iPhone beta</PublicTitle>
       {betaOpen ? (
         <>
-          <p>
+          <PublicText>
             Use your Fitness account to join in Apple TestFlight. Open the
             invitation on your iPhone to install bent Fitness, then sign in with
             the same account.
-          </p>
+          </PublicText>
           {isLoaded ? (
-            <div className="setup-actions">
+            <ActionRow>
               {userId ? (
                 <Button
                   appearance="primary"
@@ -49,20 +57,22 @@ function Beta() {
                   </SignInButton>
                 </>
               )}
-            </div>
+            </ActionRow>
           ) : (
-            <p role="status">Loading account…</p>
+            <PublicText role="status">Loading account…</PublicText>
           )}
         </>
       ) : (
-        <p>TestFlight enrollment is closed.</p>
+        <PublicText>TestFlight enrollment is closed.</PublicText>
       )}
-      <p>
-        <Link to="/privacy">Privacy policy</Link>
-      </p>
-      <Button className="text-link" render={<Link to="/" search={{}} />}>
+      <PublicText>
+        <Link to="/privacy" className={textLinkVariants()}>
+          Privacy policy
+        </Link>
+      </PublicText>
+      <Button className={plainLinkClass} render={<Link to="/" search={{}} />}>
         {userId ? "Open Fitness" : "Back to Fitness"}
       </Button>
-    </main>
+    </PublicPage>
   );
 }

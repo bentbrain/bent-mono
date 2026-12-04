@@ -76,7 +76,7 @@ export function Icon({
   return (
     <svg
       data-slot="icon"
-      className={cn("icon flex-none", className)}
+      className={cn("flex-none", className)}
       width={size}
       height={size}
       viewBox="0 0 24 24"

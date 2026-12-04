@@ -366,7 +366,9 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   await page.getByText("All weigh-ins", { exact: true }).click();
   await expect(
-    page.locator(".list-row").getByText("154.35 lb", { exact: true }),
+    page
+      .locator("[data-slot=list-row]")
+      .getByText("154.35 lb", { exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: /Repeating week and routines/ }).click();
@@ -427,7 +429,7 @@ test("real accounts sync workout drafts, food and weight and isolate photos and 
   await expect(panel.locator("#context")).toBeAttached();
   for (const selector of [
     "[data-slot=page-description]",
-    ".content > section",
+    "[data-slot=content] > section",
   ]) {
     await panel.evaluate(() =>
       window.parent.postMessage(

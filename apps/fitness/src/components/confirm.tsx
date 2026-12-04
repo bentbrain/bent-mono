@@ -1,12 +1,15 @@
 import {
   AlertDialog,
-  AlertDialogBackdrop,
   AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
   createConfirm,
 } from "@ui-sdk/react/alert-dialog";
+import {
+  ConfirmActions,
+  ConfirmBackdrop,
+  ConfirmContent,
+  ConfirmDescription,
+  ConfirmTitle,
+} from "./ui/confirm-dialog";
 import { Button, buttonVariants } from "@bent/ui/sdk/button";
 import type { ComponentProps } from "react";
 import { noteStayed, startPersonQuestion } from "./agent-hooks";
@@ -182,22 +185,21 @@ export function ConfirmDialog() {
   useEffect(() => dismissPerson(), [href]);
   return (
     <AlertDialog controller={ask.controller}>
-      <AlertDialogBackdrop className="agent-confirm-backdrop" />
-      <AlertDialogContent<Question>
-        className="agent-confirm"
+      <ConfirmBackdrop />
+      <ConfirmContent<Question>
         data-agent-hidden
         data-feedback-private
         data-feedback-redact
       >
         {(state) => (
           <>
-            <AlertDialogTitle>{state.payload?.title}</AlertDialogTitle>
+            <ConfirmTitle>{state.payload?.title}</ConfirmTitle>
             {state.payload?.description && (
-              <AlertDialogDescription>
+              <ConfirmDescription>
                 {state.payload.description}
-              </AlertDialogDescription>
+              </ConfirmDescription>
             )}
-            <div className="agent-confirm-actions">
+            <ConfirmActions>
               <AlertDialogClose
                 className={buttonVariants({ appearance: "outline" })}
               >
@@ -209,10 +211,10 @@ export function ConfirmDialog() {
               >
                 {state.payload?.confirm}
               </AlertDialogClose>
-            </div>
+            </ConfirmActions>
           </>
         )}
-      </AlertDialogContent>
+      </ConfirmContent>
     </AlertDialog>
   );
 }

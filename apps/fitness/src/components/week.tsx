@@ -307,7 +307,7 @@ function WeekBoard({ monday }: { monday: string }) {
                 >
                   {Number(day.slice(8))}
                 </span>
-                <span className="grid max-w-full justify-items-center text-[0.6875rem] leading-tight font-medium text-secondary-foreground wrap-anywhere group-aria-[current=page]:text-volt-foreground sm:text-xs lg:block lg:text-meta">
+                <span className="grid max-w-full justify-items-center text-[0.6875rem] leading-tight font-medium wrap-anywhere text-secondary-foreground group-aria-[current=page]:text-volt-foreground sm:text-xs lg:block lg:text-meta">
                   {!multiple && info.plan.type !== "rest" && (
                     <Icon
                       name={info.plan.type === "run" ? "run" : "exercises"}

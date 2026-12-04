@@ -17,6 +17,23 @@ import { ProgressTabs } from "./progress-screen";
 import { ConfirmButton } from "./confirm";
 import { Disclosure } from "@bent/ui/sdk/disclosure";
 import { removeSeen, seenTarget } from "./record-edit";
+import { cn } from "@bent/ui/utils";
+import { Page } from "./ui/page";
+import {
+  ScreenHead,
+  mutedTextClass,
+  recordButtonClass,
+  recordRowClass,
+  recordTextClass,
+  surfaceClass,
+} from "./ui/screen-parts";
+
+/** The card these weigh-in parts sit on. */
+const cardClass = cn(surfaceClass, "mb-4 p-4.5");
+
+/** The chart's date, high and low labels. */
+const chartText = "fill-muted-foreground font-sans text-[13px] font-semibold";
+
 export function Bodyweight({
   sync,
   date,
@@ -67,21 +84,31 @@ export function Bodyweight({
     ? recent.reduce((n, w) => n + w.kg, 0) / recent.length
     : null;
   return (
-    <section data-feedback-redact data-feedback-private>
-      <header className="page-head">
-        <h1>Bodyweight</h1>
-      </header>
+    <Page
+      className="block gap-0 wrap-normal"
+      data-feedback-redact
+      data-feedback-private
+    >
+      <ScreenHead>Bodyweight</ScreenHead>
       <ProgressTabs />
       <DateBar path="/body" step />
-      <div className="card">
-        <p className="eyebrow">Latest 7 weigh-ins · average</p>
-        <strong className="big-number">
+      <div className={cardClass}>
+        <p className="mt-0 mb-1 text-[0.8125rem] font-semibold text-muted-foreground">
+          Latest 7 weigh-ins · average
+        </p>
+        <strong
+          data-slot="big-number"
+          className="text-[2.25rem] leading-[1.1] font-[750] tracking-[-0.03em] text-foreground tabular-nums"
+        >
           {average !== null ? rounded(average) : "—"}{" "}
-          <small>{settings.units}</small>
+          <small className="text-[1rem] font-semibold text-muted-foreground">
+            {settings.units}
+          </small>
         </strong>
         {points.length ? (
           <ChartPopover
-            className="weight-chart"
+            slot="weight-chart"
+            className="mt-3 block h-auto max-h-80 w-full text-secondary-foreground"
             name="Weigh-in chart"
             width={600}
             height={250}
@@ -116,6 +143,7 @@ export function Bodyweight({
                     strokeDasharray="2 6"
                   />
                   <text
+                    className={chartText}
                     x="570"
                     y={line.name === "High" ? y(line.kg) - 10 : y(line.kg) + 28}
                     textAnchor="end"
@@ -148,21 +176,23 @@ export function Bodyweight({
               strokeWidth="3"
               strokeDasharray="8 5"
             />
-            <text x="30" y="240">
+            <text className={chartText} x="30" y="240">
               {first ? formatShortDate(first.date) : ""}
             </text>
-            <text x="570" y="240" textAnchor="end">
+            <text className={chartText} x="570" y="240" textAnchor="end">
               {last && last.date !== first?.date
                 ? formatShortDate(last.date)
                 : ""}
             </text>
           </ChartPopover>
         ) : (
-          <p>Add your first weigh-in to start the chart.</p>
+          <p className="mt-0 mb-4">
+            Add your first weigh-in to start the chart.
+          </p>
         )}
       </div>
       {points.length > 0 && (
-        <p className="chart-legend">
+        <p className="mt-0 mb-[1em] text-[0.8125rem] text-muted-foreground">
           Solid line: each weigh-in. Dashed line: average of up to 7 weigh-ins
           ending on that date. Dotted lines mark your highest and lowest
           weigh-ins in this view. Hover over or tap the chart, or use the arrow
@@ -170,7 +200,10 @@ export function Bodyweight({
         </p>
       )}
       <form
-        className="card form-grid"
+        className={cn(
+          cardClass,
+          "grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5",
+        )}
         onSubmit={(e) => {
           e.preventDefault();
           const f = e.currentTarget;
@@ -215,17 +248,25 @@ export function Bodyweight({
         <Button type="submit" appearance="primary">
           Save weigh-in
         </Button>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p
+            role="alert"
+            className="col-span-full mt-0 mb-4 text-missed-soft-foreground"
+          >
+            {error}
+          </p>
+        )}
       </form>
-      <Disclosure summary="All weigh-ins">
+      <Disclosure className="mb-3" summary="All weigh-ins">
         {[...daily].reverse().map((w) => (
-          <div className="list-row" key={w.id}>
-            <span>{formatDate(w.date)}</span>
-            <strong>
+          <div data-slot="list-row" className={recordRowClass} key={w.id}>
+            <span className={recordTextClass}>{formatDate(w.date)}</span>
+            <strong className="font-[650]">
               {displayLoad(w.kg, settings.units)} {settings.units}
             </strong>
             <ConfirmButton
               appearance="ghost"
+              className={recordButtonClass}
               aria-label={`Remove weigh-in ${formatDate(w.date)}`}
               question={{
                 title: "Remove weigh-in?",
@@ -247,11 +288,11 @@ export function Bodyweight({
           </div>
         ))}
       </Disclosure>
-      <p className="muted">
+      <p className={mutedTextClass}>
         Compare trends over 2–3 weeks under similar weighing conditions.
         Carbohydrate changes and starting creatine shift water weight; let them
         settle before adjusting calories.
       </p>
-    </section>
+    </Page>
   );
 }
