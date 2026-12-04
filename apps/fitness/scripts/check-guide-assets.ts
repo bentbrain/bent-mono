@@ -11,7 +11,8 @@
  * protection bypass token for a deployment that isn't public. The token
  * never appears on the command line and is sent only in requests to that
  * deployment, and redirects are refused so the client never sends it on.
- * Each request, body included, fails after 30 seconds with its URL.
+ * Each request, body included, fails after 30 seconds with its URL, and
+ * the check stops after three minutes. Each problem is printed as it's found.
  */
 import { allPictures, checkGuideAssets, readManifest } from "./guide-assets.ts";
 
@@ -33,12 +34,19 @@ if (flag !== -1) {
 }
 
 const manifest = readManifest();
-const failures = await checkGuideAssets({ origin, manifest, headers });
-if (failures.length) {
-  console.error("These guide pictures aren't served as they should be:");
-  for (const failure of failures) console.error(`- ${failure}`);
-  process.exit(1);
-}
+let heading = false;
+const failures = await checkGuideAssets({
+  origin,
+  manifest,
+  headers,
+  onFailure: (failure) => {
+    if (!heading)
+      console.error("These guide pictures aren't served as they should be:");
+    heading = true;
+    console.error(`- ${failure}`);
+  },
+});
+if (failures.length) process.exit(1);
 console.log(
   `${origin} and the asset bucket serve all ${Object.keys(allPictures(manifest)).length} guide pictures.`,
 );

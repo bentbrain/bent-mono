@@ -277,3 +277,62 @@ test("a response that stalls fails with its URL after the deadline", async () =>
   expect(failures).toHaveLength(1);
   expect(failures[0]).toStartWith(`${stalled}: TimeoutError`);
 });
+
+test("Fitness must serve each picture's media type and cache lifetime", async () => {
+  const site = folder(pictures);
+  const failures = await check(
+    (path) => {
+      const response = site(path);
+      if (path === "row.png")
+        return new Response(response.body, {
+          headers: {
+            "content-type": "text/html",
+            "cache-control": cacheControl("row.png"),
+          },
+        });
+      if (path === "row-aaaaaaaaaa.png" || path === "manifest.json")
+        return new Response(response.body, {
+          headers: {
+            "content-type": contentType(path),
+            "cache-control": "private, no-store",
+          },
+        });
+      return response;
+    },
+    folder({ ...pictures, ...encoded }),
+  );
+  expect(failures).toEqual([
+    "manifest.json: cached as private, no-store",
+    "row.png: served as text/html",
+    "row-aaaaaaaaaa.png: cached as private, no-store",
+  ]);
+});
+
+test("a stalled bucket ends the check at its deadline, reporting as it goes", async () => {
+  const site = folder(pictures);
+  const heard: string[] = [];
+  const started = Date.now();
+  const failures = await checkGuideAssets({
+    origin: production,
+    assets,
+    manifest,
+    timeout: 60_000,
+    deadline: 200,
+    onFailure: (failure) => heard.push(failure),
+    fetcher: async (url, init) => {
+      if (url.origin === production) return fetcher(site, site)(url);
+      // The bucket never answers.
+      return new Promise((_, reject) =>
+        init.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason),
+        ),
+      );
+    },
+  });
+  expect(Date.now() - started).toBeLessThan(2_000);
+  expect(failures[0]).toStartWith(`${assets}manifest.json: TimeoutError`);
+  expect(failures.at(-1)).toBe(
+    "5 files weren't checked within the 0.2-second limit",
+  );
+  expect(heard).toEqual(failures);
+});

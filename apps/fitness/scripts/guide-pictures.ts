@@ -155,7 +155,8 @@ export function manifestText(manifest: Manifest) {
   )}\n`;
 }
 
-const local = (path: string) => new URL(path, picturesDirectory);
+const local = (path: string, folder: URL = picturesDirectory) =>
+  new URL(path, folder);
 
 /** A file from the local folder, which must match `hash`. */
 function localPicture(path: string, hash: string) {
@@ -171,21 +172,16 @@ function localPicture(path: string, hash: string) {
   return bytes;
 }
 
-/** Writes a file into the local folder through a temporary name. */
-export function writePicture(path: string, bytes: Buffer) {
-  const target = fileURLToPath(local(path));
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.new`;
-  writeFileSync(temporary, bytes);
-  renameSync(temporary, target);
-}
-
 /**
  * Writes a file into the local folder only if nothing is there yet, through a
  * temporary name. A file already there must hold the same bytes.
  */
-function createPicture(path: string, bytes: Buffer) {
-  const target = fileURLToPath(local(path));
+function createPicture(
+  path: string,
+  bytes: Buffer,
+  folder: URL = picturesDirectory,
+) {
+  const target = fileURLToPath(local(path, folder));
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.new`;
   writeFileSync(temporary, bytes);
@@ -202,7 +198,7 @@ function createPicture(path: string, bytes: Buffer) {
   }
 }
 
-function fromGit(revision: string, path: string) {
+function gitPicture(revision: string, path: string) {
   const result = spawnSync(
     "git",
     ["show", `${revision}:apps/fitness/public/exercise-guides/${path}`],
@@ -211,7 +207,7 @@ function fromGit(revision: string, path: string) {
   return result.status === 0 ? result.stdout : undefined;
 }
 
-async function fromBucket(path: string) {
+async function bucketPicture(path: string) {
   const response = await fetch(new URL(path, picturesUrl), {
     redirect: "error",
   });
@@ -219,17 +215,37 @@ async function fromBucket(path: string) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function restore(revision: string | undefined) {
+/** Where `restore` reads pictures from, and the folder it fills. */
+export type RestoreSources = {
+  manifest?: Manifest;
+  folder?: URL;
+  fromGit?: (revision: string, path: string) => Buffer | undefined;
+  fromBucket?: (path: string) => Promise<Buffer | undefined>;
+};
+
+/**
+ * Copies every listed file the local folder lacks from Git `revision` or the
+ * bucket. A file is only ever created: one that appears during a download
+ * must hold the same bytes, or the restore stops.
+ */
+export async function restore(
+  revision: string | undefined,
+  {
+    manifest = readManifest(),
+    folder = picturesDirectory,
+    fromGit = gitPicture,
+    fromBucket = bucketPicture,
+  }: RestoreSources = {},
+) {
   if (revision !== undefined && !/^[A-Za-z0-9][\w./-]*$/.test(revision))
     throw new Error(`${revision} is not a Git revision.`);
-  const manifest = readManifest();
   let copied = 0;
   for (const [path, hash] of Object.entries(allPictures(manifest))) {
-    const present = readIfPresent(local(path));
+    const present = readIfPresent(local(path, folder));
     if (present && sha256(present) === hash) continue;
     if (present)
       throw new Error(
-        `${fileURLToPath(local(path))} doesn't match the manifest. Move it aside first.`,
+        `${fileURLToPath(local(path, folder))} doesn't match the manifest. Move it aside first.`,
       );
     const fromRevision =
       revision === undefined ? undefined : fromGit(revision, path);
@@ -241,11 +257,11 @@ async function restore(revision: string | undefined) {
       throw new Error(
         `Neither ${revision ? `Git revision ${revision} nor ` : ""}the bucket has ${path} as the manifest lists it.`,
       );
-    writePicture(path, bytes);
+    createPicture(path, bytes, folder);
     copied++;
   }
   console.log(
-    `${fileURLToPath(picturesDirectory)} has all ${Object.keys(allPictures(manifest)).length} listed files; ${copied} were copied now.`,
+    `${fileURLToPath(folder)} has all ${Object.keys(allPictures(manifest)).length} listed files; ${copied} were copied now.`,
   );
 }
 

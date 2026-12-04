@@ -128,6 +128,7 @@
         "happy-dom": "21.0.4",
         "knip": "6.44.1",
         "nitro": "3.0.261103-rc",
+        "path-to-regexp": "6.3.0",
         "sharp": "0.35.5",
         "tailwindcss": "4.3.4",
         "typescript": "6.0.3",

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { cacheControl, contentType, sha256 } from "../scripts/guide-assets";
 import type { Manifest } from "../scripts/guide-assets";
 import sharp from "sharp";
@@ -10,6 +14,7 @@ import {
   keyFor,
   manifestText,
   planUpload,
+  restore,
 } from "../scripts/guide-pictures";
 import type { Bucket, Stored } from "../scripts/guide-pictures";
 
@@ -256,4 +261,42 @@ test("an AVIF copy must match the original it was made from", async () => {
   expect(await encodedProblem(blue, bytes("text"), "sheet")).toBe(
     "isn't an image",
   );
+});
+
+test("restore never replaces a file that appears during a download", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "guide-restore-"));
+  const url = pathToFileURL(`${folder}/`);
+  const sheet = bytes("row sheet");
+  const listed: Manifest = {
+    pictures: { "row-aaaaaaaaaa.png": sha256(sheet) },
+    encoded: {},
+  };
+  const target = join(folder, "row-aaaaaaaaaa.png");
+  try {
+    // Another restore writes the same bytes meanwhile: they're kept.
+    await restore(undefined, {
+      manifest: listed,
+      folder: url,
+      fromBucket: async () => {
+        await writeFile(target, sheet);
+        return sheet;
+      },
+    });
+    expect(await readFile(target, "utf8")).toBe("row sheet");
+    await rm(target);
+    // Something else appears meanwhile: the restore stops and keeps it.
+    await expect(
+      restore(undefined, {
+        manifest: listed,
+        folder: url,
+        fromBucket: async () => {
+          await writeFile(target, "someone else's file");
+          return sheet;
+        },
+      }),
+    ).rejects.toThrow("appeared with other bytes meanwhile");
+    expect(await readFile(target, "utf8")).toBe("someone else's file");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

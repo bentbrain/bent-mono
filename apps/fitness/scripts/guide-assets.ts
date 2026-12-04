@@ -173,13 +173,18 @@ const mediaType = (type: string) => type.split(";")[0]?.trim().toLowerCase();
  * fails with its URL rather than using up the release step's time.
  */
 const requestTimeout = 30_000;
+/**
+ * How long the whole check may take, within the five minutes the iPhone
+ * release gives its step. Files not checked by then are reported.
+ */
+const checkDeadline = 180_000;
 /** How many pictures are fetched at once. */
 const concurrency = 8;
 
-const request = (headers: Headers, timeout: number): RequestInit => ({
+const request = (headers: Headers, signal: AbortSignal): RequestInit => ({
   headers,
   redirect: "error",
-  signal: AbortSignal.timeout(timeout),
+  signal,
 });
 
 /** `work` applied to each item, at most `limit` at a time, in item order. */
@@ -204,10 +209,10 @@ async function served(
   fetcher: Fetch,
   url: URL,
   headers: Headers,
-  timeout: number,
+  signal: AbortSignal,
 ) {
   try {
-    const response = await fetcher(url, request(headers, timeout));
+    const response = await fetcher(url, request(headers, signal));
     const bytes = new Uint8Array(await response.arrayBuffer());
     return response.ok
       ? { hash: sha256(bytes), bytes, headers: response.headers }
@@ -224,10 +229,10 @@ async function manifestAt(
   fetcher: Fetch,
   url: URL,
   headers: Headers,
-  timeout: number,
+  signal: AbortSignal,
 ): Promise<Served> {
   try {
-    const response = await fetcher(url, request(headers, timeout));
+    const response = await fetcher(url, request(headers, signal));
     if (!response.ok) return { error: `HTTP ${response.status}` };
     const parsed = parseManifest(await response.json());
     return typeof parsed === "string"
@@ -251,6 +256,18 @@ function manifestFailures(label: string, served: Served, expected: Manifest) {
     .map(([path]) => `${label}: ${path} isn't listed as it is here`);
 }
 
+/** The ways `headers` differ from the media type and cache lifetime of `path`. */
+function headerProblems(label: string, path: string, headers: Headers) {
+  const problems: string[] = [];
+  const type = headers.get("content-type") ?? "none";
+  if (mediaType(type) !== contentType(path))
+    problems.push(`${label}: served as ${type}`);
+  const cache = headers.get("cache-control") ?? "none";
+  if (cache !== cacheControl(path))
+    problems.push(`${label}: cached as ${cache}`);
+  return problems;
+}
+
 /**
  * The problems with how guide pictures are served:
  *
@@ -258,12 +275,14 @@ function manifestFailures(label: string, served: Served, expected: Manifest) {
  *   with the same hash, and every picture byte for byte at
  *   /exercise-guides/<path>, the URLs released builds load.
  * - The bucket at `assets` serves the manifest and every file it lists byte
- *   for byte, with its media type and cache lifetime, and each picture
- *   starts as its type does.
+ *   for byte.
+ * - Both serve each file with its media type and cache lifetime, and each
+ *   picture starts as its type does.
  *
  * `headers` go only to Fitness, and redirects are refused, so a deployment
  * protection token never reaches another host. Each request, body included,
- * fails after `timeout` milliseconds.
+ * fails after `timeout` milliseconds, and the whole check stops after
+ * `deadline`. `onFailure` hears of each problem as it's found.
  */
 export async function checkGuideAssets({
   origin,
@@ -272,6 +291,8 @@ export async function checkGuideAssets({
   headers = new Headers(),
   fetcher = fetch,
   timeout = requestTimeout,
+  deadline = checkDeadline,
+  onFailure = () => {},
 }: {
   origin: string;
   manifest: Manifest;
@@ -279,59 +300,80 @@ export async function checkGuideAssets({
   headers?: Headers;
   fetcher?: Fetch;
   timeout?: number;
+  deadline?: number;
+  onFailure?: (failure: string) => void;
 }) {
+  const overall = AbortSignal.timeout(deadline);
+  const signal = () => AbortSignal.any([AbortSignal.timeout(timeout), overall]);
   const failures: string[] = [];
+  const report = (problems: string[]) => {
+    for (const problem of problems) onFailure(problem);
+    return problems;
+  };
+  let unchecked = 0;
+  /** The problems with one served file, labelled `label`. */
+  async function file(
+    label: string,
+    url: URL,
+    path: string,
+    hash: string,
+    sent: Headers,
+  ) {
+    if (overall.aborted) {
+      unchecked++;
+      return [];
+    }
+    const result = await served(fetcher, url, sent, signal());
+    if ("error" in result) return report([`${label}: ${result.error}`]);
+    if (result.hash !== hash) return report([`${label}: different bytes`]);
+    if (!hasSignature(path, result.bytes))
+      return report([`${label}: isn't a ${contentType(path)} file`]);
+    return report(headerProblems(label, path, result.headers));
+  }
+  /** The problems with a served manifest, labelled `label`. */
+  async function manifestProblems(label: string, url: URL, sent: Headers) {
+    const result = await manifestAt(fetcher, url, sent, signal());
+    return report([
+      ...manifestFailures(label, result, manifest),
+      ...("headers" in result
+        ? headerProblems(label, "manifest.json", result.headers)
+        : []),
+    ]);
+  }
+
   const site = (path: string) => new URL(`/exercise-guides/${path}`, origin);
   failures.push(
-    ...manifestFailures(
+    ...(await manifestProblems(
       "manifest.json",
-      await manifestAt(fetcher, site("manifest.json"), headers, timeout),
-      manifest,
-    ),
+      site("manifest.json"),
+      headers,
+    )),
   );
   const fromSite = await mapLimited(
     Object.entries(manifest.pictures),
     concurrency,
-    async ([path, hash]) => {
-      const result = await served(fetcher, site(path), headers, timeout);
-      if ("error" in result) return [`${path}: ${result.error}`];
-      return result.hash === hash ? [] : [`${path}: different bytes`];
-    },
+    ([path, hash]) => file(path, site(path), path, hash, headers),
   );
   failures.push(...fromSite.flat());
   const bucket = (path: string) => new URL(path, assets);
   const none = new Headers();
   const assetsManifest = bucket("manifest.json");
-  const stored = await manifestAt(fetcher, assetsManifest, none, timeout);
-  failures.push(...manifestFailures(assetsManifest.href, stored, manifest));
-  if ("headers" in stored) {
-    const type = stored.headers.get("content-type") ?? "none";
-    if (mediaType(type) !== contentType("manifest.json"))
-      failures.push(`${assetsManifest.href}: served as ${type}`);
-    const cache = stored.headers.get("cache-control") ?? "none";
-    if (cache !== cacheControl("manifest.json"))
-      failures.push(`${assetsManifest.href}: cached as ${cache}`);
-  }
+  if (overall.aborted) unchecked++;
+  else
+    failures.push(
+      ...(await manifestProblems(assetsManifest.href, assetsManifest, none)),
+    );
   const fromBucket = await mapLimited(
     Object.entries(allPictures(manifest)),
     concurrency,
-    async ([path, hash]) => {
-      const url = bucket(path);
-      const result = await served(fetcher, url, none, timeout);
-      if ("error" in result) return [`${url.href}: ${result.error}`];
-      if (result.hash !== hash) return [`${url.href}: different bytes`];
-      if (!hasSignature(path, result.bytes))
-        return [`${url.href}: isn't a ${contentType(path)} file`];
-      const problems: string[] = [];
-      const type = result.headers.get("content-type") ?? "none";
-      if (mediaType(type) !== contentType(path))
-        problems.push(`${url.href}: served as ${type}`);
-      const cache = result.headers.get("cache-control") ?? "none";
-      if (cache !== cacheControl(path))
-        problems.push(`${url.href}: cached as ${cache}`);
-      return problems;
-    },
+    ([path, hash]) => file(bucket(path).href, bucket(path), path, hash, none),
   );
   failures.push(...fromBucket.flat());
+  if (unchecked)
+    failures.push(
+      ...report([
+        `${unchecked} files weren't checked within the ${deadline / 1000}-second limit`,
+      ]),
+    );
   return failures;
 }

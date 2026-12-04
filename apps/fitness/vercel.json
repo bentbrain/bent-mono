@@ -21,7 +21,6 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "private, no-store" },
         { "key": "Referrer-Policy", "value": "no-referrer" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
@@ -30,6 +29,14 @@
           "value": "geolocation=(), camera=(), microphone=()"
         }
       ]
+    },
+    {
+      "source": "/((?!exercise-guides/(?:manifest\\.json|thumbs/[a-z0-9-]+\\.jpg|[a-z0-9-]+\\.(?:png|jpg))$).*)",
+      "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
+    },
+    {
+      "source": "/exercise-guides/manifest.json",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=300" }]
     }
   ]
 }
