@@ -320,8 +320,9 @@ function receiptIndexes(sql: TransactionSql) {
 
 /**
  * Photos can name an object in the photo bucket in place of their bytes,
- * removing or changing a row queues its object, erasure that doesn't
- * remove objects is refused, and the bucket can be recorded.
+ * removing or changing a row queues its object with the bucket that holds
+ * it, erasure that doesn't remove objects is refused, and the bucket can
+ * be recorded.
  */
 export function photoObjectColumns(sql: TransactionSql) {
   const photos = relationName(sql, "fitness_photos");
@@ -338,8 +339,12 @@ export function photoObjectColumns(sql: TransactionSql) {
       SELECT 1 FROM pg_catalog.pg_attribute
       WHERE attrelid = pg_catalog.to_regclass(${photos})
         AND attname = 'bytes' AND NOT attisdropped AND NOT attnotnull
-    ) AND pg_catalog.to_regclass(${pending}) IS NOT NULL
-      AND pg_catalog.to_regclass(${bucket}) IS NOT NULL
+    ) AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid = pg_catalog.to_regclass(${pending})
+        AND attname = 'location'
+        AND atttypid = 'text'::regtype AND NOT attisdropped
+    ) AND pg_catalog.to_regclass(${bucket}) IS NOT NULL
       AND (
         SELECT count(*) FROM pg_catalog.pg_trigger
         WHERE tgenabled = 'O' AND (

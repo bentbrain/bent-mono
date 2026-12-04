@@ -61,20 +61,21 @@ async function alreadySaved(sql: TransactionSql, owner: string, id: string) {
 }
 
 /**
- * Queues `key` for removal under a lease for one upload or move, until
- * its window ends. Only the holder of the lease can name the object in a
- * row, and cleanup leaves it alone until the window ends, by which time
- * any request writing the object has finished.
+ * Queues `key` in `objects`' bucket for removal under a lease for one
+ * upload or move, until its window ends. Only the holder of the lease can
+ * name the object in a row, and cleanup leaves it alone until the window
+ * ends, by which time any request writing the object has finished.
  */
 async function reserveObject(
   sql: TransactionSql,
+  objects: PhotoObjects,
   owner: string,
   key: string,
   lease: string,
 ) {
   const [row] =
-    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
-    VALUES(${key}, ${owner}, ${lease}, now() + interval '1 hour') RETURNING created_at`;
+    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at, location)
+    VALUES(${key}, ${owner}, ${lease}, now() + interval '1 hour', ${objects.location}) RETURNING created_at`;
   // The write is authorized from this time; see `PhotoObjects.put`.
   return z.date().parse(row?.created_at);
 }
@@ -189,7 +190,7 @@ export async function photoSave(owner: string, input: PhotoUpload) {
     await checkBucket(sql, objects);
     await lockAccount(sql, owner);
     if (await alreadySaved(sql, owner, data.id)) return null;
-    return reserveObject(sql, owner, key, lease);
+    return reserveObject(sql, objects, owner, key, lease);
   });
   if (!reservedAt) return { saved: true as const };
   try {
@@ -222,11 +223,12 @@ export async function photoSave(owner: string, input: PhotoUpload) {
 }
 
 /**
- * Claims the queued objects `which` selects and whose rows are gone,
- * removes each from the bucket, and returns how many it removed and how
- * many failed. A claimed entry waits 15 minutes before cleanup claims it
- * again, and its lease is revoked. It never records the bucket, and with
- * nothing to claim it leaves storage alone.
+ * Claims the queued objects `which` selects in `objects`' bucket and whose
+ * rows are gone, removes each from that bucket, and returns how many it
+ * removed and how many failed. Objects queued in another bucket stay
+ * queued. A claimed entry waits 15 minutes before cleanup claims it again,
+ * and its lease is revoked. It never records the bucket, and with nothing
+ * to claim it leaves storage alone.
  */
 async function removeQueued(
   objects: PhotoObjects,
@@ -234,11 +236,11 @@ async function removeQueued(
   pool?: Pool,
 ) {
   const keys = await transaction(
-    async (sql) => {
-      const claimed = await sql<{ object_key: string }[]>`
+    (sql) => sql<{ object_key: string }[]>`
       WITH due AS (
         SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")} AS pending
         WHERE ${which(sql)}
+          AND pending.location = ${objects.location}
           AND NOT EXISTS (
             SELECT 1 FROM ${relation(sql, "fitness_photos")} AS photo
             WHERE photo.object_key = pending.object_key
@@ -249,10 +251,7 @@ async function removeQueued(
       UPDATE ${relation(sql, "fitness_pending_photo_deletions")} AS pending
         SET upload_id = NULL, retry_at = now() + interval '15 minutes'
         FROM due WHERE pending.object_key = due.object_key
-        RETURNING pending.object_key`;
-      if (claimed.length) await checkBucket(sql, objects);
-      return claimed;
-    },
+        RETURNING pending.object_key`,
     { pool },
   );
   const results = await Promise.allSettled(
@@ -260,7 +259,8 @@ async function removeQueued(
       await objects.remove(object_key);
       await transaction(
         (sql) =>
-          sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${object_key} AND upload_id IS NULL`,
+          sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")}
+            WHERE object_key=${object_key} AND upload_id IS NULL AND location=${objects.location}`,
         { pool },
       );
     }),
@@ -297,8 +297,9 @@ export async function removeOwnerPhotoObjects(owner: string, pool?: Pool) {
 }
 
 /**
- * Removes a bounded batch of queued photo objects whose window or retry
- * time has passed. Returns how many it removed.
+ * Removes a bounded batch of queued photo objects in the configured bucket
+ * whose window or retry time has passed, and reports those due in any
+ * other bucket. Returns how many it removed.
  */
 export async function removeDuePhotoObjects() {
   const objects = photoObjects();
@@ -308,6 +309,13 @@ export async function removeDuePhotoObjects() {
     (sql) => sql`retry_at <= now()`,
   );
   if (failed) console.error("fitness.photos.remove_failed", { count: failed });
+  const [elsewhere] = await transaction(
+    (sql) =>
+      sql`SELECT count(*)::integer AS count FROM ${relation(sql, "fitness_pending_photo_deletions")}
+        WHERE retry_at <= now() AND location IS DISTINCT FROM ${objects.location}`,
+  );
+  const count = z.number().parse(elsewhere?.count);
+  if (count) console.error("fitness.photos.queued_elsewhere", { count });
   return removed;
 }
 
@@ -364,7 +372,10 @@ export async function movePhotoToBucket(
     const source = z
       .object({ content_type: z.string(), bytes: z.instanceof(Uint8Array) })
       .parse(row);
-    return { source, at: await reserveObject(sql, owner, key, lease) };
+    return {
+      source,
+      at: await reserveObject(sql, objects, owner, key, lease),
+    };
   });
   if (!reserved) return false;
   const { source } = reserved;

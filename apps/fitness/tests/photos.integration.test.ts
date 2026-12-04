@@ -19,6 +19,7 @@ import {
 import postgres from "postgres";
 import { isolatedSchema } from "./isolated-schema";
 import { memoryPhotoObjects } from "./memory-photo-objects";
+import type { PhotoObjects } from "../src/server/photo-objects";
 
 const fake = installClerkFake();
 const configured = Boolean(process.env.FITNESS_TEST_DATABASE_URL);
@@ -545,6 +546,48 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect(await recorded()).toEqual(["memory:test"]);
   });
 
+  test("an object written before the bucket settings change stays queued until Fitness can remove it from that bucket", async () => {
+    const a = memoryPhotoObjects("memory:a");
+    // The write lands, then times out before Fitness hears back.
+    const timedOut: PhotoObjects = {
+      ...a.store,
+      async put(...write) {
+        await a.store.put(...write);
+        throw new Error("Photo storage PUT timed out.");
+      },
+    };
+    setPhotoObjectsForTests(timedOut);
+    expect((await upload(crypto.randomUUID())).status).toBe(503);
+    expect(a.objects.size).toBe(1);
+    expect(await recorded()).toEqual([]);
+    // Bucket B can't remove what bucket A holds, so the entry stays and
+    // account deletion stays pending.
+    const b = memoryPhotoObjects("memory:b");
+    setPhotoObjectsForTests(b.store);
+    await endWindows();
+    expect(await removeDuePhotoObjects()).toBe(0);
+    expect(await removeOwnerPhotoObjects(owner)).toBe(false);
+    expect((await queued()).length).toBe(1);
+    expect(a.objects.size).toBe(1);
+    setPhotoObjectsForTests(a.store);
+    expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+    expect(a.objects.size).toBe(0);
+  });
+
+  test("an upload that loses the first bucket recording to another bucket removes its object from its own", async () => {
+    const a = memoryPhotoObjects("memory:a");
+    a.hooks.beforePut = async () => {
+      a.hooks.beforePut = undefined;
+      // Another deployment saves the first photo, in bucket B.
+      await database()`INSERT INTO fitness_photo_bucket(location) VALUES('memory:b')`;
+    };
+    setPhotoObjectsForTests(a.store);
+    expect((await upload(crypto.randomUUID())).status).toBe(503);
+    expect(await recorded()).toEqual(["memory:b"]);
+    expect(a.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
+  });
+
   test("a move records the bucket with the first photo it stores", async () => {
     await legacyPhoto(owner);
     expect(await movePhotos()).toEqual({ moved: 1, failed: 0 });
@@ -613,7 +656,7 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect((await rows()).map((row) => row.id)).toHaveLength(1);
   });
 
-  test("a runtime role can't call the photo trigger functions or attach them to a table of its own, and they still fire for it", async () => {
+  test("a runtime role can't call Fitness's trigger functions or attach them to a table of its own, and they still fire for it", async () => {
     const admin = database();
     const runtime = await runtimeRole();
     const own = "fitness_own_" + crypto.randomUUID().replaceAll("-", "");
@@ -628,6 +671,7 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
         "fitness_queue_photo_object",
         "fitness_require_photo_cleanup",
         "fitness_keep_clerk_deletion",
+        "fitness_require_contract",
       ]) {
         const fn = `${isolated.schema}.${name}()`;
         const denied = new RegExp(
@@ -642,6 +686,14 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
           ),
         ).rejects.toThrow(denied);
       }
+      // The records write guard still checks its writes.
+      await runtime.sql`DELETE FROM fitness_records WHERE false`;
+      await expect(
+        runtime.sql.begin(async (tx) => {
+          await tx`SELECT set_config('fitness.contract', '1', true)`;
+          await tx`DELETE FROM fitness_records WHERE false`;
+        }),
+      ).rejects.toMatchObject({ code: "FC001" });
       await upload(crypto.randomUUID());
       await admin`INSERT INTO fitness_pending_clerk_deletions(owner_id) VALUES(${owner})`;
       await runtime.sql`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
@@ -722,12 +774,9 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
       (await rows()).find((row) => row.id === legacy)?.bytes,
     ).not.toBeNull();
     expect(await (await remove(id)).json()).toEqual({ deleted: true });
-    await expect(removeDuePhotoObjects()).rejects.toThrow(
-      photosUnavailableMessage,
-    );
-    await expect(removeOwnerPhotoObjects(owner)).rejects.toThrow(
-      photosUnavailableMessage,
-    );
+    // Cleanup leaves the object queued for the bucket that holds it.
+    expect(await removeDuePhotoObjects()).toBe(0);
+    expect(await removeOwnerPhotoObjects(owner)).toBe(false);
     expect(memory.objects.size).toBe(1);
     expect(elsewhere.objects.size).toBe(0);
     setPhotoObjectsForTests(memory.store);
@@ -747,7 +796,7 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect(cleaned).toBe(0);
     const [row] = await rows();
     // An entry naming a saved photo's object never removes it.
-    await database()`INSERT INTO fitness_pending_photo_deletions(object_key, owner_id) VALUES(${row?.object_key ?? ""}, ${owner})`;
+    await database()`INSERT INTO fitness_pending_photo_deletions(object_key, owner_id, location) VALUES(${row?.object_key ?? ""}, ${owner}, 'memory:test')`;
     expect(await removeDuePhotoObjects()).toBe(0);
     expect(memory.objects.size).toBe(1);
   });

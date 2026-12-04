@@ -192,7 +192,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS fitness_photo_object_key ON {{schema}}.fitness
 -- in a row, and only while it holds the lease. Revoking the lease keeps the
 -- window, so an object still being written is removed once the window
 -- ends. The daily account deletion job removes the objects whose retry_at
--- has passed.
+-- has passed. location names the bucket that holds the object, and the
+-- object is removed only there, by Fitness configured with that bucket.
+-- Cleanup never removes an entry without one; set its location to the
+-- bucket that holds the object.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
   object_key text PRIMARY KEY,
   owner_id text NOT NULL,
@@ -200,10 +203,13 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
   retry_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE {{schema}}.fitness_pending_photo_deletions ADD COLUMN IF NOT EXISTS location text;
 CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_owner ON {{schema}}.fitness_pending_photo_deletions(owner_id);
 CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_retry ON {{schema}}.fitness_pending_photo_deletions(retry_at);
 -- Every row that stops naming an object, whichever statement removes or
--- changes it, queues that object in the same transaction. Rows that hold
+-- changes it, queues that object in the same transaction, in the bucket
+-- the database records: a row names an object only once the bucket that
+-- holds it is recorded. Rows that hold
 -- their bytes queue nothing. It runs as the table owner, so a role without
 -- grants on the queue, such as one releases before the photo bucket use,
 -- can still remove photos.
@@ -214,9 +220,15 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-  INSERT INTO {{schema}}.fitness_pending_photo_deletions(object_key, owner_id)
-    VALUES (OLD.object_key, OLD.owner_id)
-    ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL;
+  INSERT INTO {{schema}}.fitness_pending_photo_deletions AS pending (object_key, owner_id, location)
+    VALUES (
+      OLD.object_key,
+      OLD.owner_id,
+      (SELECT location FROM {{schema}}.fitness_photo_bucket)
+    )
+    ON CONFLICT (object_key) DO UPDATE
+      SET upload_id = NULL,
+        location = coalesce(pending.location, EXCLUDED.location);
   RETURN NULL;
 END;
 $$;
@@ -574,6 +586,9 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+-- It runs as the table owner, so only the owner may call it or attach it
+-- to a table. Its triggers fire for every role.
+REVOKE ALL ON FUNCTION {{schema}}.fitness_require_contract() FROM PUBLIC;
 DO $guard$
 DECLARE
   guarded text;
