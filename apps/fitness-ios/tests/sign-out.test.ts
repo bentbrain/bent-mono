@@ -31,7 +31,11 @@ import type { Database } from "../src/data/tables";
 import { SyncEngine } from "../src/data/sync-engine";
 import type { Pending } from "../src/data/sync-engine";
 
-const keys = { refresh: "fitness.account.refresh.v1", owner: "fitness.account.owner.v1" };
+const keys = {
+  refresh: "fitness.account.refresh.v1",
+  owner: "fitness.account.owner.v1",
+  voice: "fitness.account.watch-voice.v1",
+};
 const records: RecordEntry[] = [
   {
     id: settingsId,
@@ -286,8 +290,10 @@ function faulty(requests: CleanupRequests) {
   };
   const wrapped: CleanupRequests = {
     list: () => (check("list"), requests.list()),
-    add: (owner) => (check("add"), requests.add(owner)),
+    add: (owner, tag) => (check("add"), requests.add(owner, tag)),
     signedOut: (request) => (check("signedOut"), requests.signedOut(request)),
+    rowsDeleted: (request) => (check("rowsDeleted"), requests.rowsDeleted(request)),
+    reopenedBy: (request, tag) => (check("reopenedBy"), requests.reopenedBy(request, tag)),
     remove: (request) => (check("remove"), requests.remove(request)),
   };
   return Object.assign(wrapped, { faults });
@@ -334,6 +340,7 @@ describe("a sign-out that iOS ends midway", () => {
     void signOutAndForget(
       {
         getState: session.getState,
+        watchVoiceScope: session.watchVoiceScope,
         signOut: () => session.signOut(() => (interrupted(), new Promise<void>(() => undefined))),
       },
       "user_a",
@@ -418,11 +425,11 @@ describe("a sign-out that iOS ends midway", () => {
     expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false }]);
 
     // Another account signs in before the next launch.
-    beforeSignIn(requests);
-    await session.signIn();
+    await session.signIn(beforeSignIn(requests));
     await session.setOwner("user_b", session.generation());
     const { session: relaunched, steps } = await relaunch(db, secrets);
-    expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget"]);
+    // The account's rows are already gone, so only the rest is cleared again.
+    expect(steps).toEqual(["picker copies", "exports", "images", "widget"]);
     expect(relaunched.getState()).toEqual({ status: "signedIn", owner: "user_b" });
     expect(requests.list()).toEqual([]);
     expect(kept().snapshots).toEqual(["user_b"]);
@@ -495,8 +502,10 @@ describe("a sign-out that iOS ends midway", () => {
     if (!request) throw new Error("The request should be listed.");
     expect(request).toMatchObject({ owner: "user_a", signOut: true });
     expect(request.id).toMatch(/^[0-9a-f-]{36}$/);
-    beforeSignIn(requests);
-    expect(requests.list()).toEqual([{ owner: "user_a", id: request.id, signOut: false }]);
+    const tag = beforeSignIn(requests);
+    expect(requests.list()).toEqual([
+      { owner: "user_a", id: request.id, signOut: false, rows: true, tag: null, reopen: tag },
+    ]);
     // While a mark doesn't take, the sign-in waits.
     db.runSync("INSERT INTO device (key, value) VALUES ('account-cleanup:user_b', '')");
     expect(() => beforeSignIn(faultyMarks(requests))).toThrow("Sign-in didn't finish. Try again.");
@@ -766,5 +775,124 @@ describe("a sign-out that iOS ends midway", () => {
     const screen = await Bun.file(new URL("../src/screens/SignInScreen.tsx", import.meta.url)).text();
     expect(screen).toContain("await signInToFitness();");
     expect(screen).not.toContain("session.signIn()");
+  });
+});
+
+/**
+ * An older build, installed over this one, signing in to `owner`: it saves
+ * its own token and a new tag, and finishes this build's sign-out record.
+ */
+function olderBuildSignsIn(db: Database, values: Map<string, string>, owner: string) {
+  values.set(keys.refresh, "older");
+  values.set(keys.owner, owner);
+  values.set(keys.voice, "older-tag");
+  db.runSync("DELETE FROM device WHERE key = 'sign-out-unfinished'");
+}
+
+describe("an older build installed over this one", () => {
+  for (const failure of ["widget", "rows"] as const)
+    test(`signing in there keeps its data from a leftover request when this build returns (${failure} left)`, async () => {
+      const { db } = device();
+      const { secrets, values } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+      const requests = tableCleanupRequests(() => db);
+      const session = new Session(
+        oauth,
+        secrets,
+        () => 1_000_000,
+        tableSignOutRecord(() => db),
+      );
+      await session.restore();
+      const { cleanup } = cleanupOf(db, failure === "widget" ? "failed" : "cleared");
+      const busy = () => {
+        throw new Error("The database is busy.");
+      };
+      expect(
+        await signOutAndForget(
+          session,
+          "user_a",
+          failure === "rows" ? { ...cleanup, forget: busy } : cleanup,
+          requests,
+        ),
+      ).toBe(false);
+      expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: false, rows: failure === "rows" }]);
+
+      // The older build signs in to the same account and saves a typed value.
+      olderBuildSignsIn(db, values, "user_a");
+      tableDrafts(() => db).set("user_a", "typed", "34");
+      const { session: relaunched, steps } = await relaunch(db, secrets);
+      expect(steps).toEqual([]);
+      expect(relaunched.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+      expect(values.get(keys.refresh)).toBe("older");
+      expect(requests.list()).toEqual([]);
+      expect(tableDrafts(() => db).get("user_a", "typed")).toBe("34");
+    });
+
+  for (const owner of ["user_a", "user_b"])
+    test(`a sign-out left unfinished never ends the sign-in made there (${owner === "user_a" ? "same" : "another"} account)`, async () => {
+      const { db, kept } = device();
+      const { secrets, values, faults } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+      const requests = tableCleanupRequests(() => db);
+      const session = new Session(
+        oauth,
+        secrets,
+        () => 1_000_000,
+        tableSignOutRecord(() => db),
+      );
+      await session.restore();
+      faults.remove = true;
+      expect(await signOutAndForget(session, "user_a", cleanupOf(db).cleanup, requests)).toBe(true);
+      expect(session.getState()).toEqual({ status: "signOutUnfinished" });
+      expect(requests.list()).toMatchObject([{ owner: "user_a", signOut: true, rows: false }]);
+      faults.remove = false;
+
+      olderBuildSignsIn(db, values, owner);
+      tableDrafts(() => db).set(owner, "typed", "34");
+      const { session: relaunched, steps } = await relaunch(db, secrets);
+      expect(relaunched.getState()).toEqual({ status: "signedIn", owner });
+      expect(values.get(keys.refresh)).toBe("older");
+      expect(tableDrafts(() => db).get(owner, "typed")).toBe("34");
+      expect(requests.list()).toEqual([]);
+      // For another account, the rest of user_a's data is cleared; its rows are already gone.
+      expect(steps).toEqual(owner === "user_a" ? [] : ["picker copies", "exports", "images", "widget"]);
+      expect(kept().snapshots).toEqual(["user_b"]);
+    });
+
+  test("a sign-in of this build that iOS ends before its sync starts still has the data deleted first", async () => {
+    const { db, kept } = device();
+    const { secrets } = keychain({ [keys.refresh]: "saved", [keys.owner]: "user_a" });
+    const requests = tableCleanupRequests(() => db);
+    const session = new Session(
+      oauth,
+      secrets,
+      () => 1_000_000,
+      tableSignOutRecord(() => db),
+    );
+    await session.restore();
+    const { cleanup } = cleanupOf(db);
+    const busy = () => {
+      throw new Error("The database is busy.");
+    };
+    expect(await signOutAndForget(session, "user_a", { ...cleanup, forget: busy }, requests)).toBe(false);
+
+    // The account signs in again here, and iOS ends the app before the account opens.
+    await session.signIn(beforeSignIn(requests));
+    await session.setOwner("user_a", session.generation());
+    const { session: relaunched, steps } = await relaunch(db, secrets);
+    expect(steps).toEqual(["forget user_a", "picker copies", "exports", "images", "widget"]);
+    expect(relaunched.getState()).toEqual({ status: "signedIn", owner: "user_a" });
+    expect(requests.list()).toEqual([]);
+    expect(kept().snapshots).toEqual(["user_b"]);
+  });
+
+  test("a request whose key holds a NUL is removed by its stored key, and the others stay", () => {
+    const { db } = device();
+    const requests = tableCleanupRequests(() => db);
+    const other = requests.add("user_b");
+    const value = JSON.stringify({ id: crypto.randomUUID(), signOut: true, rows: true, tag: null, reopen: null });
+    db.runSync("INSERT INTO device (key, value) VALUES (?, ?)", "account-cleanup:user_a\0x", value);
+    const nul = "SELECT key FROM device WHERE instr(CAST(key AS BLOB), x'00') > 0";
+    expect(db.getAllSync(nul)).toHaveLength(1);
+    expect(requests.list()).toEqual([other]);
+    expect(db.getAllSync(nul)).toEqual([]);
   });
 });

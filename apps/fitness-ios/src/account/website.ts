@@ -58,8 +58,7 @@ export function openSavedAccount() {
 
 /** Signs in, once no earlier sign-out's request could end the new sign-in at the next launch. */
 export async function signIn() {
-  beforeSignIn(cleanupRequests);
-  await session.signIn();
+  await session.signIn(beforeSignIn(cleanupRequests));
 }
 
 /** Whether no sign-out left a request for `owner`, so the account opens at once. */

@@ -10,7 +10,7 @@ import type { Entity, RecordEntry } from "@bent/fitness-contracts/domain";
 import { pendingSchema } from "./sync-engine";
 import type { Pending, SyncStorage } from "./sync-engine";
 import type { SignOutRecord } from "../account/session";
-import type { CleanupRequests } from "../account/sign-out";
+import type { CleanupRequest, CleanupRequests } from "../account/sign-out";
 
 type Value = string | number | null;
 const rowSchema = z.object({ item: z.string() });
@@ -434,20 +434,45 @@ export function tableSignOutRecord(db: () => Database): SignOutRecord {
 const cleanupPrefix = "account-cleanup:";
 const cleanupRow = z.object({ key: z.string(), value: z.unknown(), clean: z.union([z.number(), z.boolean()]) });
 const changedRows = z.object({ changes: z.number() });
-const cleanupValue = /^(sign-out|data):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const cleanupValue = z.object({
+  id: z.uuid(),
+  signOut: z.boolean(),
+  rows: z.boolean(),
+  tag: z.string().nullable(),
+  reopen: z.string().nullable(),
+});
+type CleanupValue = z.infer<typeof cleanupValue>;
+const encode = ({ id, signOut, rows, tag, reopen }: CleanupValue) => JSON.stringify({ id, signOut, rows, tag, reopen });
 
 /**
  * The accounts whose data signing out still has to delete from this iPhone,
  * kept as device values, so deleting an account's rows keeps them. Each
- * value is "sign-out:<id>" until the sign-out that saved it has removed the
- * sign-in, then "data:<id>". Changes name the request's ID, so a retry that
- * finishes late never removes a newer request for the same account.
+ * value is JSON with the request's fields. Each change sets one field and
+ * names the request's ID, so a retry that finishes late never changes a
+ * newer request for the account or undoes another change.
  */
 export function tableCleanupRequests(db: () => Database): CleanupRequests {
   const key = (owner: string) => `${cleanupPrefix}${owner}`;
+  /** Matches the account's row while it holds the request's ID. */
+  const current = "key = ? AND CASE WHEN json_valid(value) THEN json_extract(value, '$.id') END = ?";
+  /** Sets one field of the request while its ID is the one stored for the account. */
+  const set = (request: CleanupRequest, field: string, value: string) =>
+    void db().runSync(
+      `UPDATE device SET value = json_set(value, '$.${field}', json(?)) WHERE ${current}`,
+      value,
+      key(request.owner),
+      request.id,
+    );
   return {
-    list: () =>
-      db()
+    list: () => {
+      // A key with a NUL reads back cut short on iOS, naming another account,
+      // so such a row can't be acted on; it's removed by its stored bytes.
+      db().runSync(
+        "DELETE FROM device WHERE substr(key, 1, ?) = ? AND instr(CAST(key AS BLOB), x'00') > 0",
+        cleanupPrefix.length,
+        cleanupPrefix,
+      );
+      return db()
         .getAllSync(
           // `clean` is checked in SQL, on the stored bytes: text with no NUL,
           // which reads back exactly as stored.
@@ -459,43 +484,42 @@ export function tableCleanupRequests(db: () => Database): CleanupRequests {
         .map((row) => {
           const { key, value, clean } = cleanupRow.parse(row);
           const owner = key.slice(cleanupPrefix.length);
-          const match = clean && typeof value === "string" ? cleanupValue.exec(value) : null;
-          if (match?.[1] && match[2]) return { owner, id: match[2], signOut: match[1] === "sign-out" };
-          // A value this build can't read, of any type, asks to sign out, the
-          // safer reading, under a new ID that later changes can name. The
+          if (clean && typeof value === "string") {
+            let parsed: unknown = null;
+            try {
+              parsed = JSON.parse(value);
+            } catch {
+              parsed = null;
+            }
+            const result = cleanupValue.safeParse(parsed);
+            if (result.success) return { owner, ...result.data };
+          }
+          // A value this build can't read, of any type, asks to sign out and
+          // delete the account's rows, the safer reading, under a new ID. The
           // row is rewritten by its key, since a value read back may not
           // match the stored one (iOS stops reading text at a NUL), and the
           // rewrite must change that one row before the request is listed.
-          const id = crypto.randomUUID();
+          const repaired = { id: crypto.randomUUID(), signOut: true, rows: true, tag: null, reopen: null };
           const { changes } = changedRows.parse(
-            db().runSync("UPDATE device SET value = ? WHERE key = ?", `sign-out:${id}`, key),
+            db().runSync("UPDATE device SET value = ? WHERE key = ?", encode(repaired), key),
           );
           if (changes !== 1) throw new Error("A cleanup request couldn't be repaired.");
-          return { owner, id, signOut: true };
-        }),
-    add: (owner) => {
-      const id = crypto.randomUUID();
+          return { owner, ...repaired };
+        });
+    },
+    add: (owner, tag = null) => {
+      const request = { owner, id: crypto.randomUUID(), signOut: true, rows: true, tag, reopen: null };
       db().runSync(
         "INSERT INTO device (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         key(owner),
-        `sign-out:${id}`,
+        encode(request),
       );
-      return { owner, id, signOut: true };
+      return request;
     },
-    signedOut: ({ owner, id }) =>
-      void db().runSync(
-        "UPDATE device SET value = ? WHERE key = ? AND value = ?",
-        `data:${id}`,
-        key(owner),
-        `sign-out:${id}`,
-      ),
-    remove: ({ owner, id }) =>
-      void db().runSync(
-        "DELETE FROM device WHERE key = ? AND value IN (?, ?)",
-        key(owner),
-        `sign-out:${id}`,
-        `data:${id}`,
-      ),
+    signedOut: (request) => set(request, "signOut", "false"),
+    rowsDeleted: (request) => set(request, "rows", "false"),
+    reopenedBy: (request, tag) => set(request, "reopen", JSON.stringify(tag)),
+    remove: (request) => void db().runSync(`DELETE FROM device WHERE ${current}`, key(request.owner), request.id),
   };
 }
 

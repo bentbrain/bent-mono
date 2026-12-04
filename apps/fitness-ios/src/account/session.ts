@@ -73,6 +73,9 @@ export type AccountState =
   | { status: "signedOut"; message?: string }
   | { status: "signedIn"; owner: string | null };
 
+/** A sign-in saved in the Keychain; `tag` is the watch voice scope, new at each sign-in. */
+type SavedSignIn = { owner: string | null; tag: string | null };
+
 /** What `restore()` found, read in the credential queue. */
 type Restored =
   | { status: "loading" | "signedOut" | "signOutUnfinished" }
@@ -200,14 +203,36 @@ export class Session {
     );
   }
 
-  private async newVoiceScope() {
-    const value = crypto.randomUUID();
+  /**
+   * The sign-in saved in the Keychain, read without opening it: its account,
+   * when recorded, and its tag, which is new at each sign-in. Null when none
+   * is saved; undefined while the saved token can't be read. Runs in the
+   * credential queue.
+   */
+  savedSignIn() {
+    return this.exclusive(async (): Promise<SavedSignIn | null | undefined> => {
+      const refresh = await this.secrets.get(keys.refresh).then(
+        (value) => value,
+        () => undefined,
+      );
+      if (refresh === undefined) return undefined;
+      if (!refresh || isMarker(refresh)) return null;
+      const owner = await this.secrets.get(keys.owner).catch(() => null);
+      const tag = await this.secrets.get(keys.watchVoice).catch(() => null);
+      return { owner, tag };
+    });
+  }
+
+  private async newVoiceScope(value: string = crypto.randomUUID()) {
     await this.secrets.set(keys.watchVoice, value).catch(() => undefined);
     return value;
   }
 
-  /** Runs the sign-in and keeps its tokens. Throws when sign-in fails or is cancelled. */
-  async signIn() {
+  /**
+   * Runs the sign-in and keeps its tokens, with `tag` as its tag. Throws
+   * when sign-in fails or is cancelled.
+   */
+  async signIn(tag?: string) {
     const generation = ++this.current;
     const tokens = await this.oauth.authorize();
     if (!tokens.refreshToken)
@@ -231,7 +256,7 @@ export class Session {
         throw error;
       }
       this.stored = generation;
-      return this.newVoiceScope();
+      return this.newVoiceScope(tag);
     });
     // A sign-out during the Keychain write closed this sign-in; its own
     // cleanup, queued after the write, removes the token again.
