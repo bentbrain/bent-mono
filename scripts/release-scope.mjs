@@ -16,6 +16,7 @@ const WORKFLOW_FILE = /^[a-z0-9][a-z0-9-]*\.yml$/;
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const IGNORED_ROOT_FILES = new Set([
+  ".gitleaksignore",
   "README.md",
   "AGENTS.md",
   "LICENSE",
