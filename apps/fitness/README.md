@@ -55,18 +55,19 @@ Fitness keeps each photo's name, type and account in Postgres and its bytes in a
 
 While any of them is unset or malformed, uploads and reads of photos stored in the bucket answer `503` with "Equipment photos are unavailable right now. Try again later.", and so does an export of an account with photos there. Listing and removing photos, records, sync, exports of other accounts, account deletion and `/api/contract` work as usual. Photos saved before the bucket keep their bytes in `fitness_photos.bytes`, and Fitness reads them from there until they move.
 
-An upload writes its object before the row that names it commits, and a removed photo's row goes before its object. Each object waits in `fitness_pending_photo_deletions` until it's removed or its row commits, so the daily account deletion job removes objects a stopped upload or a failed removal left behind. Account deletion removes the account's objects and reports the deletion pending until they're gone, retrying daily as it does for the Clerk sign-in. The provider checks upload a photo, so give them a development bucket.
+An upload reserves a new object in `fitness_pending_photo_deletions` for one hour, writes it, then names it in the photo's row and ends the reservation in one transaction. Only that upload can name the object, and only while its reservation stands. When any statement removes a row that names an object, or changes its key, a trigger queues the object in the same transaction. Fitness removes queued objects once the change commits, and the daily account deletion job removes those left behind, waiting until a reservation's hour ends so an object still being written is never missed. Account deletion revokes the account's reservations, removes its objects and reports the deletion pending until none remain, retrying daily as it does for the Clerk sign-in. An export reads the account's photos from the bucket before it starts, so it answers `503` rather than stopping part way. The provider checks upload a photo, so give them a development bucket.
 
 ### Moving photos to the bucket
 
 Release in this order:
 
 1. Create the bucket and its API token, and set the four variables for the `fitness` project's production environment.
-2. Run **Deploy Fitness Database** with `operation` set to `migrate`. `schema.sql` adds `object_key`, lets `bytes` be null, checks that each row has one of the two, and adds the removal queue. The live website keeps saving and reading photos with their bytes.
-3. Run or resume **Deploy Vercel** for Fitness. New uploads go to the bucket.
-4. From `apps/fitness`, with `DATABASE_URL` set to the production database owner connection, `FITNESS_DATABASE_SCHEMA` if production uses one, and the four variables, run `bun run photos:move`. It prints how many photos are in Postgres and in the bucket and changes nothing. Then run `bun run photos:move --apply`. Each photo is copied, read back and checked before its row names the object and clears `bytes`, one photo at a time. It prints counts only and exits 1 when a photo failed; run it again to carry on, until it reports no photos left in Postgres.
+2. Run **Deploy Fitness Database** with `operation` set to `migrate`. `schema.sql` adds `object_key`, lets `bytes` be null, checks that each row has one of the two, and adds the removal queue and its trigger. The live website keeps saving and reading photos with their bytes.
+3. If the runtime role doesn't own the tables, grant it `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_pending_photo_deletions`. `/api/contract` answers `503` until it has them, so the next step's qualification waits for them.
+4. Run or resume **Deploy Vercel** for Fitness. New uploads go to the bucket.
+5. From `apps/fitness`, with `DATABASE_URL` set to the production database owner connection, `FITNESS_DATABASE_SCHEMA` if production uses one, and the four variables, run `bun run photos:move`. It prints how many photos are in Postgres and in the bucket and changes nothing; it doesn't check the bucket settings. Then run `bun run photos:move --apply`. Each photo is copied, read back and checked before its row names the object and clears `bytes`, one photo at a time. It prints counts only and exits 1 when a photo failed; run it again to carry on, until it reports no photos left in Postgres.
 
-Deployments from before step 3 read only `bytes`, so once photos are in the bucket, release forward rather than rolling back to one.
+Deployments from before step 4 read only `bytes`, so once photos are in the bucket, release forward rather than rolling back to one.
 
 ## Connect an assistant
 
@@ -112,7 +113,7 @@ A runtime role that doesn't own the tables needs these grants for website qualif
 - `SELECT` on `fitness_records_contract` and `UPDATE` on its `singleton` column, so reads can lock the row with `FOR SHARE`: `GRANT SELECT, UPDATE (singleton) ON fitness_records_contract TO fitness_runtime;`. Leave out other `UPDATE` grants on that table so the website can't change the stored contract.
 - `SELECT`, `INSERT` and `UPDATE` on `fitness_accounts`, `fitness_health_samples` and `fitness_illustration_reports`.
 - `SELECT` on `fitness_account_deletions`, `fitness_pending_clerk_deletions` and `fitness_photos`.
-- `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations` and `fitness_plan_proposals`.
+- `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `fitness_records`, `fitness_operations`, `fitness_plan_proposals` and `fitness_pending_photo_deletions`.
 
 `/api/contract` answers `503` until the runtime grants and schema are ready. During manual qualification, send an illustration report and download an export from the staged website. Release the website before a TestFlight build that uses its APIs.
 

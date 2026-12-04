@@ -186,10 +186,13 @@ BEGIN
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS fitness_photo_object_key ON {{schema}}.fitness_photos(object_key);
 -- Photo objects to remove from the bucket: those of removed photos and
--- erased accounts, and those an upload writes before its row commits.
--- upload_id belongs to the upload still writing the object; cleanup clears
--- it, so that upload can no longer save a row naming the object. The daily
--- account deletion job removes the objects whose retry_at has passed.
+-- erased accounts, and those an upload or move writes before its row
+-- commits. upload_id is the lease of the upload still writing the object,
+-- and retry_at the end of its window; only that upload can name the object
+-- in a row, and only while it holds the lease. Revoking the lease keeps the
+-- window, so an object still being written is removed once the window
+-- ends. The daily account deletion job removes the objects whose retry_at
+-- has passed.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
   object_key text PRIMARY KEY,
   owner_id text NOT NULL,
@@ -199,6 +202,29 @@ CREATE TABLE IF NOT EXISTS {{schema}}.fitness_pending_photo_deletions (
 );
 CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_owner ON {{schema}}.fitness_pending_photo_deletions(owner_id);
 CREATE INDEX IF NOT EXISTS fitness_pending_photo_deletion_retry ON {{schema}}.fitness_pending_photo_deletions(retry_at);
+-- Every row that stops naming an object, whichever statement removes or
+-- changes it, queues that object in the same transaction. Rows that hold
+-- their bytes queue nothing.
+CREATE OR REPLACE FUNCTION {{schema}}.fitness_queue_photo_object()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  INSERT INTO {{schema}}.fitness_pending_photo_deletions(object_key, owner_id)
+    VALUES (OLD.object_key, OLD.owner_id)
+    ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL;
+  RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE TRIGGER fitness_queue_photo_object_delete
+  AFTER DELETE ON {{schema}}.fitness_photos
+  FOR EACH ROW WHEN (OLD.object_key IS NOT NULL)
+  EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
+CREATE OR REPLACE TRIGGER fitness_queue_photo_object_update
+  AFTER UPDATE OF object_key ON {{schema}}.fitness_photos
+  FOR EACH ROW WHEN (OLD.object_key IS NOT NULL AND OLD.object_key IS DISTINCT FROM NEW.object_key)
+  EXECUTE FUNCTION {{schema}}.fitness_queue_photo_object();
 -- Each Apple Health sample Fitness has synced, the record it became or matched,
 -- that record's date and revision, and a run sample's measurements and plan tag.
 CREATE TABLE IF NOT EXISTS {{schema}}.fitness_health_samples (

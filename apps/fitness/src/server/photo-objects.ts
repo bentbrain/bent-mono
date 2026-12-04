@@ -172,9 +172,12 @@ export function r2PhotoObjects({
     },
     async get(key) {
       const response = await send("GET", key);
+      // Only a missing key means the photo is gone; a missing bucket is a
+      // configuration failure.
       if (response.status === 404) {
-        await response.body?.cancel();
-        return null;
+        if ((await response.text()).includes("<Code>NoSuchKey</Code>"))
+          return null;
+        throw failed("GET", response.status);
       }
       if (!response.ok) {
         await response.body?.cancel();
@@ -185,8 +188,9 @@ export function r2PhotoObjects({
     async remove(key) {
       const response = await send("DELETE", key);
       await response.body?.cancel();
-      if (!response.ok && response.status !== 404)
-        throw failed("DELETE", response.status);
+      // R2 answers 204 whether or not the key held an object, so any
+      // other reply, a missing bucket's 404 included, is a failure.
+      if (!response.ok) throw failed("DELETE", response.status);
     },
   };
 }

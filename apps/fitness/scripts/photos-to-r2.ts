@@ -3,7 +3,7 @@
  * time: each photo's bytes are copied to the bucket and checked, then the
  * row names the object and its bytes are cleared. Without `--apply` it
  * only counts. Running it again carries on with the photos still in
- * Postgres. It prints counts only.
+ * Postgres. It prints counts only, and exits 1 when a photo failed to move.
  *
  *   bun run photos:move           # counts what would move
  *   bun run photos:move --apply   # moves them
@@ -72,10 +72,7 @@ if (import.meta.main) {
     const before = await count();
     console.log(`Photos in Postgres: ${before.in_postgres}`);
     console.log(`Photos in the bucket: ${before.in_bucket}`);
-    if (!apply) {
-      console.log(`Photo storage configured: ${photoObjects() ? "yes" : "no"}`);
-      console.log("Dry run. Run again with --apply to move them.");
-    } else {
+    if (apply) {
       const result = await movePhotos();
       const after = await count();
       console.log(`Moved: ${result.moved}`);

@@ -77,15 +77,15 @@ test("the R2 store signs path-style requests to the account's endpoint", async (
   const { requests, store } = recorder([
     new Response(null, { status: 200 }),
     new Response(bytes, { status: 200 }),
-    new Response(null, { status: 404 }),
+    new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 }),
     new Response(null, { status: 204 }),
-    new Response(null, { status: 404 }),
+    new Response(null, { status: 204 }),
   ]);
   await store.put(key, bytes, "image/png");
   expect(await store.get(key)).toEqual(bytes);
   expect(await store.get(key)).toBeNull();
   await store.remove(key);
-  // Removing an object that's already gone succeeds.
+  // R2 answers 204 for a key that holds nothing.
   await store.remove(key);
   expect(requests.map((r) => r.init.method)).toEqual([
     "PUT",
@@ -121,6 +121,8 @@ test("the R2 store reports failures without R2's reply", async () => {
     }),
     new Response("synthetic-detail", { status: 500 }),
     new Response("synthetic-detail", { status: 500 }),
+    new Response("<Error><Code>NoSuchBucket</Code></Error>", { status: 404 }),
+    new Response("<Error><Code>NoSuchBucket</Code></Error>", { status: 404 }),
   ]);
   const put = store.put(key, new Uint8Array([1]), "image/png");
   await expect(put).rejects.toThrow("Photo storage PUT answered 403.");
@@ -129,6 +131,13 @@ test("the R2 store reports failures without R2's reply", async () => {
   );
   await expect(store.remove(key)).rejects.toThrow(
     "Photo storage DELETE answered 500.",
+  );
+  // A missing bucket is a failure, never a missing or removed photo.
+  await expect(store.get(key)).rejects.toThrow(
+    "Photo storage GET answered 404.",
+  );
+  await expect(store.remove(key)).rejects.toThrow(
+    "Photo storage DELETE answered 404.",
   );
   await expect(store.get("user_synthetic/photo.png")).rejects.toThrow(
     "Photo object keys are opaque digests.",

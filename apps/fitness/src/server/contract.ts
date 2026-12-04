@@ -232,7 +232,8 @@ const statusRow = z.object({
  * need, checked without taking a lock: using Fitness's schema, reading the
  * stored contract `FOR SHARE`, which needs UPDATE on one of its columns,
  * locking the account `FOR UPDATE` after adding it, and reading and writing
- * the records, receipts, plan proposals and Apple Health samples. A grant of
+ * the records, receipts, plan proposals and Apple Health samples, and
+ * queueing removed photos' objects. A grant of
  * UPDATE on the contract's `singleton` column alone is enough, so the role
  * needn't be able to change the stored contract.
  */
@@ -249,6 +250,8 @@ async function loadsAndSavesGranted(sql: TransactionSql) {
     ["fitness_health_samples", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_illustration_reports", ["SELECT", "INSERT", "UPDATE"]],
     ["fitness_photos", ["SELECT"]],
+    // Removing a photo or erasing an account queues the photo's object.
+    ["fitness_pending_photo_deletions", all],
   ];
   const tables = needed.flatMap(([table, privileges]) =>
     privileges.map(() => relationName(sql, table)),

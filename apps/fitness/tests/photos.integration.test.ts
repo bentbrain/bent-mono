@@ -31,7 +31,7 @@ const api = await import("../src/server/app-api");
 const { PhotoList, appContract } = await import("@bent/fitness-contracts");
 const { setPhotoObjectsForTests, photosUnavailableMessage } =
   await import("../src/server/photo-objects");
-const { photoSave, removeDuePhotoObjects } =
+const { photoSave, removeDuePhotoObjects, removeOwnerPhotoObjects } =
   await import("../src/server/photo-store");
 const { movePhotos } = await import("../scripts/photos-to-r2");
 
@@ -89,6 +89,10 @@ async function queued() {
       { object_key: string; owner_id: string; upload_id: string | null }[]
     >`SELECT object_key, owner_id, upload_id::text AS upload_id FROM fitness_pending_photo_deletions ORDER BY created_at`),
   ];
+}
+/** Ends every reservation's window, as an hour passing would. */
+async function endWindows() {
+  await database()`UPDATE fitness_pending_photo_deletions SET retry_at = now()`;
 }
 /** A photo saved before the photo bucket, as earlier deployments write it. */
 async function legacyPhoto(who: string, name = "Bench", bytes = png) {
@@ -216,9 +220,8 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     expect(await queued()).toEqual([]);
   });
 
-  test("an upload the bucket refuses saves nothing and leaves its object queued for cleanup", async () => {
+  test("an upload the bucket refuses saves nothing, and its object stays queued until its window ends", async () => {
     memory.failing.put = true;
-    memory.failing.remove = true;
     const response = await upload(crypto.randomUUID());
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({
@@ -228,37 +231,74 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     const [entry] = await queued();
     expect(entry?.owner_id).toBe(owner);
     expect(entry?.upload_id).toBeNull();
+    // The write may still land, so cleanup waits for the window to end.
     memory.failing.put = false;
-    memory.failing.remove = false;
+    expect(await removeDuePhotoObjects()).toBe(0);
+    await endWindows();
     expect(await removeDuePhotoObjects()).toBe(1);
     expect(await queued()).toEqual([]);
   });
 
-  test("an upload whose object cleanup reclaimed saves nothing", async () => {
+  test("an upload whose reservation was revoked saves nothing and leaves its object for cleanup", async () => {
     memory.hooks.beforePut = async () => {
       await database()`UPDATE fitness_pending_photo_deletions SET upload_id = NULL`;
     };
     const response = await upload(crypto.randomUUID());
     expect(response.status).toBe(500);
     expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(1);
+    expect((await queued()).length).toBe(1);
+    await endWindows();
+    expect(await removeDuePhotoObjects()).toBe(1);
     expect(memory.objects.size).toBe(0);
     expect(await queued()).toEqual([]);
+  });
+
+  test("account cleanup during an upload waits for the upload's window and reports the object as remaining", async () => {
+    let remaining: boolean | undefined;
+    memory.hooks.beforePut = async () => {
+      memory.hooks.beforePut = undefined;
+      remaining = !(await removeOwnerPhotoObjects(owner));
+    };
+    const response = await upload(crypto.randomUUID());
+    // Revoking the reservation stops the upload naming its object.
+    expect(response.status).toBe(500);
+    expect(remaining).toBe(true);
+    expect(await rows()).toEqual([]);
+    expect(memory.objects.size).toBe(1);
+    expect(await removeOwnerPhotoObjects(owner)).toBe(false);
+    await endWindows();
+    expect(await removeOwnerPhotoObjects(owner)).toBe(true);
+    expect(memory.objects.size).toBe(0);
   });
 
   test("cleanup leaves an upload still writing its object alone, and never removes a saved photo's object", async () => {
     let cleaned = -1;
     memory.hooks.beforePut = async () => {
       memory.hooks.beforePut = undefined;
+      await endWindows();
+      await database()`UPDATE fitness_pending_photo_deletions SET retry_at = now() + interval '1 minute'`;
       cleaned = await removeDuePhotoObjects();
     };
     expect((await upload(crypto.randomUUID())).status).toBe(200);
     expect(cleaned).toBe(0);
     const [row] = await rows();
-    // An entry naming a saved photo's object is dropped without removing it.
+    // An entry naming a saved photo's object never removes it.
     await database()`INSERT INTO fitness_pending_photo_deletions(object_key, owner_id) VALUES(${row?.object_key ?? ""}, ${owner})`;
     expect(await removeDuePhotoObjects()).toBe(0);
-    expect(await queued()).toEqual([]);
     expect(memory.objects.size).toBe(1);
+  });
+
+  test("any statement that removes a photo's row queues its object", async () => {
+    await upload(crypto.randomUUID());
+    await upload(crypto.randomUUID());
+    await legacyPhoto(owner);
+    // As the provider checks' cleanup does.
+    await database()`DELETE FROM fitness_photos WHERE owner_id=${owner}`;
+    expect((await queued()).length).toBe(2);
+    expect(await removeDuePhotoObjects()).toBe(2);
+    expect(memory.objects.size).toBe(0);
+    expect(await queued()).toEqual([]);
   });
 
   test("a removed photo's object is queued when the bucket can't remove it, and the daily cleanup removes it", async () => {
@@ -372,10 +412,31 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     await upload(id);
     memory.objects.clear();
     expect((await read(id)).status).toBe(404);
+    // The export refuses before it starts rather than stopping part way.
+    const exported = await api.handleExport(request("/api/app/export"));
+    expect(exported.status).toBe(503);
+    expect(await exported.json()).toMatchObject({
+      error: photosUnavailableMessage,
+    });
     memory.failing.get = true;
     const failed = await read(id);
     expect(failed.status).toBe(503);
     expect(await failed.text()).toBe(photosUnavailableMessage);
+  });
+
+  test("an export holds photos removed while it downloads", async () => {
+    const id = crypto.randomUUID();
+    await upload(id, "Rack");
+    const response = await api.handleExport(request("/api/app/export"));
+    expect(response.status).toBe(200);
+    expect(await (await remove(id)).json()).toEqual({ deleted: true });
+    expect(memory.objects.size).toBe(0);
+    const exported = (await response.json()) as {
+      photos: { id: string; base64: string }[];
+    };
+    expect(exported.photos).toEqual([
+      expect.objectContaining({ id, base64: pngBase64 }),
+    ]);
   });
 
   test("earlier deployments keep saving and reading photos after the migration", async () => {
@@ -407,8 +468,11 @@ describe.skipIf(!configured)("equipment photos in the photo bucket", () => {
     memory.failing.put = true;
     expect(await movePhotos()).toEqual({ moved: 0, failed: 2 });
     expect((await rows()).filter((row) => row.bytes).length).toBe(1);
-    expect(await queued()).toEqual([]);
+    // The failed writes stay queued until their windows end.
+    expect((await queued()).length).toBe(2);
     memory.failing.put = false;
+    await endWindows();
+    expect(await removeDuePhotoObjects()).toBe(2);
 
     expect(await movePhotos()).toEqual({ moved: 2, failed: 0 });
     for (const who of [owner, other])

@@ -1,3 +1,4 @@
+import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { recordSchema } from "@bent/fitness-contracts/domain";
 import { relation, transaction } from "./db";
@@ -6,7 +7,6 @@ import { requireReader, storedContractReadOnly } from "./contract";
 import { ContractUnavailable, ReaderOutdated } from "./contract-errors";
 import { pageOutdatedMessage } from "../page-outdated";
 import { PhotosUnavailable, photoObjects } from "./photo-objects";
-import { photoBytes } from "./photo-store";
 
 /** Thrown inside an export's snapshot once the client stops the download. */
 class ExportCancelled extends Error {}
@@ -21,6 +21,36 @@ const reportRow = z.object({
   updated_at: z.coerce.date(),
   resolved_at: z.coerce.date().nullable(),
 });
+
+/**
+ * The bytes of the owner's photos stored in the photo bucket, by photo ID.
+ * Throws `PhotosUnavailable` when storage isn't configured, can't be
+ * reached or lacks one of them.
+ */
+async function bucketPhotos(sql: TransactionSql, owner: string) {
+  const photos = new Map<string, Uint8Array>();
+  const rows = z
+    .array(z.object({ id: z.string(), object_key: z.string() }))
+    .parse(
+      await sql`SELECT id::text AS id, object_key FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND object_key IS NOT NULL`,
+    );
+  if (!rows.length) return photos;
+  const objects = photoObjects();
+  if (!objects) throw new PhotosUnavailable();
+  try {
+    for (const row of rows) {
+      const bytes = await objects.get(row.object_key);
+      if (!bytes) throw new Error("A stored photo's object is missing.");
+      photos.set(row.id, bytes);
+    }
+  } catch (error) {
+    console.error("fitness.photos.export_failed", {
+      name: error instanceof Error ? error.name : typeof error,
+    });
+    throw new PhotosUnavailable();
+  }
+  return photos;
+}
 
 /**
  * The owner's records, plan proposals, illustration reports and photos as
@@ -57,13 +87,10 @@ export async function exportResponse(owner: string, reader?: number) {
     async (sql) => {
       const { minimum } = await storedContractReadOnly(sql);
       requireReader(reader, minimum);
-      // Without photo storage, an export that would miss photos stored
-      // there is refused before it starts.
-      if (!photoObjects()) {
-        const [stored] =
-          await sql`SELECT 1 FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND object_key IS NOT NULL LIMIT 1`;
-        if (stored) throw new PhotosUnavailable();
-      }
+      // Photos in the bucket are read before the reply starts, so a photo
+      // removed during the download is still in it, and storage that
+      // can't serve them refuses the export instead of cutting it short.
+      const fromBucket = await bucketPhotos(sql, owner);
       ready();
       push(
         encoder.encode(
@@ -136,8 +163,9 @@ export async function exportResponse(owner: string, reader?: number) {
               content_type: z.string(),
             })
             .parse(row);
-          const bytes = await photoBytes(row);
-          if (!bytes) throw new Error("A stored photo's object is missing.");
+          const bytes =
+            fromBucket.get(photo.id) ??
+            z.instanceof(Uint8Array).parse(row.bytes);
           push(
             encoder.encode(
               separator +

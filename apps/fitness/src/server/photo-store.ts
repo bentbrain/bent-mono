@@ -56,14 +56,76 @@ async function alreadySaved(sql: TransactionSql, owner: string, id: string) {
 }
 
 /**
+ * Queues `key` for removal under a lease for one upload or move, until
+ * its window ends. Only the holder of the lease can name the object in a
+ * row, and cleanup leaves it alone until the window ends, by which time
+ * any request writing the object has finished.
+ */
+async function reserveObject(
+  sql: TransactionSql,
+  owner: string,
+  key: string,
+  lease: string,
+) {
+  await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
+    VALUES(${key}, ${owner}, ${lease}, now() + interval '1 hour')`;
+}
+/**
+ * Locks the reservation of `key` until the transaction ends, so cleanup
+ * and revocation wait for it. Throws when the lease was revoked.
+ */
+async function lockReservation(
+  sql: TransactionSql,
+  key: string,
+  lease: string,
+) {
+  const [own] =
+    await sql`SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${key} AND upload_id=${lease} FOR UPDATE`;
+  if (!own) throw new Error("The photo's object reservation was revoked.");
+}
+/** Ends the locked reservation, in the transaction whose row names the object. */
+async function endReservation(sql: TransactionSql, key: string) {
+  await sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${key}`;
+}
+/**
+ * Gives up a reservation this request still holds, leaving the object
+ * queued. With `written`, the request to write the object has finished, so
+ * the object is removed now; otherwise it might still land, and cleanup
+ * waits for the window to end. A reservation the request no longer holds,
+ * because its row committed or its lease was revoked, is left as it is.
+ * Never throws: whatever stays queued, the daily cleanup removes.
+ */
+async function abandonReservation(
+  objects: PhotoObjects,
+  key: string,
+  lease: string,
+  written: boolean,
+) {
+  try {
+    const [held] = await transaction(
+      (sql) =>
+        sql`UPDATE ${relation(sql, "fitness_pending_photo_deletions")}
+          SET upload_id = NULL, retry_at = CASE WHEN ${written} THEN now() ELSE retry_at END
+          WHERE object_key=${key} AND upload_id=${lease} RETURNING object_key`,
+    );
+    if (held && written)
+      await removeQueued(
+        objects,
+        (sql) =>
+          sql`object_key = ${key} AND upload_id IS NULL AND retry_at <= now()`,
+      );
+  } catch {
+    // The reservation stays queued until the daily cleanup.
+  }
+}
+
+/**
  * Saves a photo whose bytes match its declared type and fit in 2 MB. An ID
  * already saved is left as it is, so a retried upload saves once.
  *
- * The bytes go to the photo bucket before the row that names them commits.
- * The object's key is queued for removal first, with this upload's ID; the
- * row and the removal of that queue entry commit together, and only while
- * the entry still carries this upload's ID. An upload that stops part way
- * leaves the entry, and cleanup removes the object.
+ * The bytes go to a new object in the photo bucket, reserved first, before
+ * the row that names them commits; see `reserveObject`. Whatever stops the
+ * upload part way leaves the object queued for removal.
  */
 export async function photoSave(owner: string, input: PhotoUpload) {
   const data = PhotoUpload.parse(input);
@@ -87,83 +149,66 @@ export async function photoSave(owner: string, input: PhotoUpload) {
   const objects = photoObjects();
   if (!objects) throw new PhotosUnavailable();
   const key = photoObjectKey(owner, data.id);
-  const upload = crypto.randomUUID();
-  const claimed = await transaction(async (sql) => {
+  const lease = crypto.randomUUID();
+  const reserved = await transaction(async (sql) => {
     await lockAccount(sql, owner);
     if (await alreadySaved(sql, owner, data.id)) return false;
-    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
-      VALUES(${key}, ${owner}, ${upload}, now() + interval '1 hour')`;
+    await reserveObject(sql, owner, key, lease);
     return true;
   });
-  if (!claimed) return { saved: true as const };
-  let stored = false;
+  if (!reserved) return { saved: true as const };
   try {
     await objects.put(key, bytes, data.type);
-    stored = await transaction(async (sql) => {
+  } catch (error) {
+    await abandonReservation(objects, key, lease, false);
+    throw error;
+  }
+  let saved: boolean;
+  try {
+    saved = await transaction(async (sql) => {
+      await lockReservation(sql, key, lease);
       await lockAccount(sql, owner);
       if (await alreadySaved(sql, owner, data.id)) return false;
-      const [own] =
-        await sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${key} AND upload_id=${upload} RETURNING object_key`;
-      // Cleanup took the object while this upload wrote it.
-      if (!own) throw new Error("The photo upload's object was reclaimed.");
+      await endReservation(sql, key);
       await sql`INSERT INTO ${relation(sql, "fitness_photos")}(owner_id,id,name,content_type,object_key) VALUES(${owner},${data.id},${data.name},${data.type},${key})`;
       return true;
     });
-  } finally {
-    if (!stored) await discardObject(objects, owner, key);
+  } catch (error) {
+    await abandonReservation(objects, key, lease, true);
+    throw error;
   }
+  // Another request saved this photo while this one wrote its copy.
+  if (!saved) await abandonReservation(objects, key, lease, true);
   return { saved: true as const };
 }
 
 /**
- * Removes an upload's object unless a row names it, as one does when the
- * row's commit succeeded but its reply was lost, then its queue entry.
- * When removal fails, the entry stays, or is queued again, for the daily
- * cleanup.
- */
-async function discardObject(
-  objects: PhotoObjects,
-  owner: string,
-  key: string,
-) {
-  try {
-    const [named] = await transaction(
-      (sql) =>
-        sql`SELECT 1 FROM ${relation(sql, "fitness_photos")} WHERE object_key=${key}`,
-    );
-    if (!named) await objects.remove(key);
-    await transaction(
-      (sql) =>
-        sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${key}`,
-    );
-  } catch (error) {
-    console.error("fitness.photos.discard_failed", {
-      name: error instanceof Error ? error.name : typeof error,
-    });
-    await transaction(
-      (sql) =>
-        sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id) VALUES(${key}, ${owner})
-          ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL, retry_at = now()`,
-    ).catch(() => undefined);
-  }
-}
-
-/**
- * Removes queued objects, each claimed first so a concurrent upload can no
- * longer save a row naming it, and returns how many it removed. An object
- * a photo row names is never removed; its entry is dropped. Failures stay
- * queued for 15 minutes before the next attempt.
+ * Claims the queued objects `which` selects and whose rows are gone,
+ * removes each from the bucket, and returns how many it removed and how
+ * many failed. A claimed entry waits 15 minutes before cleanup claims it
+ * again, and its lease is revoked.
  */
 async function removeQueued(
-  claim: (sql: TransactionSql) => Promise<readonly { object_key: string }[]>,
+  objects: PhotoObjects,
+  which: (sql: TransactionSql) => ReturnType<TransactionSql>,
 ) {
-  const objects = photoObjects();
-  if (!objects) return 0;
-  const keys = await transaction(async (sql) => {
-    await sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} AS pending
-      USING ${relation(sql, "fitness_photos")} AS photo WHERE photo.object_key = pending.object_key`;
-    return claim(sql);
-  });
+  const keys = await transaction(
+    (sql) => sql<{ object_key: string }[]>`
+      WITH due AS (
+        SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")} AS pending
+        WHERE ${which(sql)}
+          AND NOT EXISTS (
+            SELECT 1 FROM ${relation(sql, "fitness_photos")} AS photo
+            WHERE photo.object_key = pending.object_key
+          )
+        ORDER BY retry_at, object_key
+        LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${relation(sql, "fitness_pending_photo_deletions")} AS pending
+        SET upload_id = NULL, retry_at = now() + interval '15 minutes'
+        FROM due WHERE pending.object_key = due.object_key
+        RETURNING pending.object_key`,
+  );
   const results = await Promise.allSettled(
     keys.map(async ({ object_key }) => {
       await objects.remove(object_key);
@@ -174,82 +219,70 @@ async function removeQueued(
     }),
   );
   const failed = results.filter((result) => result.status === "rejected");
-  if (failed[0]?.status === "rejected")
-    console.error("fitness.photos.remove_failed", {
-      count: failed.length,
-      name:
-        failed[0].reason instanceof Error
-          ? failed[0].reason.name
-          : typeof failed[0].reason,
-    });
-  return results.length - failed.length;
-}
-
-/** Removes the owner's queued photo objects. True once none remain. */
-export async function removeOwnerPhotoObjects(owner: string) {
-  await removeQueued(
-    (sql) => sql<{ object_key: string }[]>`
-      UPDATE ${relation(sql, "fitness_pending_photo_deletions")}
-        SET upload_id = NULL, retry_at = now() + interval '15 minutes'
-        WHERE owner_id = ${owner}
-        RETURNING object_key`,
-  );
-  return !(await ownerHasQueuedPhotoObjects(owner));
-}
-
-/** Whether objects of the owner's photos still wait for removal. */
-async function ownerHasQueuedPhotoObjects(owner: string) {
-  const [row] = await transaction(
-    (sql) =>
-      sql`SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner} LIMIT 1`,
-  );
-  return row !== undefined;
-}
-
-/** Removes a bounded batch of queued photo objects whose retry time passed. */
-export function removeDuePhotoObjects() {
-  return removeQueued(
-    (sql) => sql<{ object_key: string }[]>`
-      WITH due AS (
-        SELECT object_key FROM ${relation(sql, "fitness_pending_photo_deletions")}
-        WHERE retry_at <= now()
-        ORDER BY retry_at, object_key
-        LIMIT 100 FOR UPDATE SKIP LOCKED
-      )
-      UPDATE ${relation(sql, "fitness_pending_photo_deletions")} AS pending
-        SET upload_id = NULL, retry_at = now() + interval '15 minutes'
-        FROM due WHERE pending.object_key = due.object_key
-        RETURNING pending.object_key`,
-  );
+  return { removed: results.length - failed.length, failed: failed.length };
 }
 
 /**
- * Removes the photo. Its object is queued for removal in the same
- * transaction and removed once that commits; if removal fails, the daily
+ * Removes the owner's queued photo objects, after revoking the leases of
+ * uploads still writing theirs. True once none remain; objects an upload
+ * may still be writing stay queued until its window ends.
+ */
+export async function removeOwnerPhotoObjects(owner: string) {
+  await transaction(
+    (sql) =>
+      sql`UPDATE ${relation(sql, "fitness_pending_photo_deletions")} SET upload_id = NULL WHERE owner_id=${owner} AND upload_id IS NOT NULL`,
+  );
+  const objects = photoObjects();
+  if (objects)
+    await removeQueued(
+      objects,
+      (sql) =>
+        sql`owner_id = ${owner} AND upload_id IS NULL AND retry_at <= now()`,
+    );
+  const [left] = await transaction(
+    (sql) =>
+      sql`SELECT 1 FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE owner_id=${owner} LIMIT 1`,
+  );
+  return left === undefined;
+}
+
+/**
+ * Removes a bounded batch of queued photo objects whose window or retry
+ * time has passed. Returns how many it removed.
+ */
+export async function removeDuePhotoObjects() {
+  const objects = photoObjects();
+  if (!objects) return 0;
+  const { removed, failed } = await removeQueued(
+    objects,
+    (sql) => sql`retry_at <= now()`,
+  );
+  if (failed) console.error("fitness.photos.remove_failed", { count: failed });
+  return removed;
+}
+
+/**
+ * Removes the photo. A trigger queues its object in the same transaction,
+ * and the object is removed once that commits; if removal fails, the daily
  * cleanup retries it.
  */
 export async function photoRemove(owner: string, id: string) {
   const photo = z.uuid().parse(id);
-  const key = await transaction(async (sql) => {
-    const [row] =
-      await sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${photo} RETURNING object_key`;
-    const objectKey = z
-      .string()
-      .nullable()
-      .parse(row?.object_key ?? null);
-    if (objectKey)
-      await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id) VALUES(${objectKey}, ${owner})
-        ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL, retry_at = now()`;
-    return objectKey;
-  });
-  if (key)
+  const [row] = await transaction(
+    (sql) =>
+      sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND id=${photo} RETURNING object_key`,
+  );
+  const key = z
+    .string()
+    .nullable()
+    .parse(row?.object_key ?? null);
+  const objects = photoObjects();
+  if (key && objects)
     await removeQueued(
-      (sql) => sql<{ object_key: string }[]>`
-        UPDATE ${relation(sql, "fitness_pending_photo_deletions")}
-          SET upload_id = NULL, retry_at = now() + interval '15 minutes'
-          WHERE object_key = ${key}
-          RETURNING object_key`,
-    );
+      objects,
+      (sql) =>
+        sql`object_key = ${key} AND upload_id IS NULL AND retry_at <= now()`,
+    ).catch(() => undefined);
   return { deleted: true as const };
 }
 
@@ -258,10 +291,10 @@ class PhotoMoved extends Error {}
 
 /**
  * Moves a photo saved before the photo bucket into it: copies its bytes to
- * a new object, reads the copy back to check it, then names the object in
- * the row and clears the row's bytes in one transaction. The object is
- * queued for removal until then, as an upload's is. Returns false, leaving
- * nothing behind, when the photo is gone or already in the bucket.
+ * a new reserved object, reads the copy back to check it, then names the
+ * object in the row and clears the row's bytes in one transaction. Returns
+ * false, leaving nothing behind, when the photo is gone or already in the
+ * bucket, and throws when the move failed; the photo then keeps its bytes.
  */
 export async function movePhotoToBucket(
   objects: PhotoObjects,
@@ -277,33 +310,31 @@ export async function movePhotoToBucket(
     .object({ content_type: z.string(), bytes: z.instanceof(Uint8Array) })
     .parse(row);
   const key = photoObjectKey(owner, id);
-  const upload = crypto.randomUUID();
-  await transaction(
-    (sql) =>
-      sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id, upload_id, retry_at)
-        VALUES(${key}, ${owner}, ${upload}, now() + interval '1 hour')`,
-  );
-  let moved = false;
+  const lease = crypto.randomUUID();
+  await transaction((sql) => reserveObject(sql, owner, key, lease));
   try {
     await objects.put(key, source.bytes, source.content_type);
+  } catch (error) {
+    await abandonReservation(objects, key, lease, false);
+    throw error;
+  }
+  try {
     const copy = await objects.get(key);
     if (!copy || !Buffer.from(copy).equals(Buffer.from(source.bytes)))
       throw new Error("The photo's copy in the bucket doesn't match.");
     await transaction(async (sql) => {
-      const [own] =
-        await sql`DELETE FROM ${relation(sql, "fitness_pending_photo_deletions")} WHERE object_key=${key} AND upload_id=${upload} RETURNING object_key`;
-      if (!own) throw new Error("The photo's object was reclaimed.");
+      await lockReservation(sql, key, lease);
       const [updated] =
         await sql`UPDATE ${relation(sql, "fitness_photos")} SET object_key=${key}, bytes=NULL WHERE owner_id=${owner} AND id=${id} AND bytes IS NOT NULL RETURNING id`;
       if (!updated) throw new PhotoMoved();
+      await endReservation(sql, key);
     });
-    moved = true;
   } catch (error) {
-    if (!(error instanceof PhotoMoved)) throw error;
-  } finally {
-    if (!moved) await discardObject(objects, owner, key);
+    await abandonReservation(objects, key, lease, true);
+    if (error instanceof PhotoMoved) return false;
+    throw error;
   }
-  return moved;
+  return true;
 }
 
 /**
@@ -311,7 +342,7 @@ export async function movePhotoToBucket(
  * otherwise from the bucket. Null when the bucket holds nothing for it.
  * Throws `PhotosUnavailable` while the bucket isn't configured.
  */
-export async function photoBytes(source: unknown) {
+async function photoBytes(source: unknown) {
   const row = photoSource.parse(source);
   if (row.bytes) return row.bytes;
   const objects = photoObjects();

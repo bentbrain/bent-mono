@@ -24,11 +24,8 @@ async function eraseFitnessData(owner: string, state?: string) {
     await sql`DELETE FROM ${relation(sql, "fitness_device_enrollments")} WHERE owner_id=${owner}`;
     await sql`DELETE FROM ${relation(sql, "fitness_device_issuance_leases")} WHERE owner_id=${owner}`;
     await sql`DELETE FROM ${relation(sql, "fitness_health_samples")} WHERE owner_id=${owner}`;
-    // Objects in the photo bucket are queued with the rows' removal and
-    // removed once erasure commits; the daily retry removes any left.
-    await sql`INSERT INTO ${relation(sql, "fitness_pending_photo_deletions")}(object_key, owner_id)
-      SELECT object_key, owner_id FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner} AND object_key IS NOT NULL
-      ON CONFLICT (object_key) DO UPDATE SET upload_id = NULL, retry_at = now()`;
+    // A trigger queues each removed row's object in the photo bucket; they
+    // are removed once erasure commits, and the daily retry removes any left.
     await sql`DELETE FROM ${relation(sql, "fitness_photos")} WHERE owner_id=${owner}`;
     // Read under a shared lock, so a raise waits for erasure to finish, and
     // erasure refuses a stored contract newer than this code understands.
