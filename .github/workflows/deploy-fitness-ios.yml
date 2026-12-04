@@ -331,6 +331,17 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test -z "$(git status --porcelain --untracked-files=normal)"
+      # The submit job finds the previous release itself, from the release runs and this
+      # run's input, and opens the archive only if the build qualified against the same one.
+      - name: Find the previous release again
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMED_RELEASE: ${{ inputs.previous_release }}
+        run: >-
+          node scripts/release-scope.mjs --previous-release-from deploy-fitness-ios.yml
+          --deploy-step "Submit the build to TestFlight" --out "$RUNNER_TEMP/previous-release.txt"
+          --named-release "$NAMED_RELEASE"
       - name: Check the release config and install the locked EAS CLI and local build plugin
         timeout-minutes: 10
         run: |
@@ -376,7 +387,8 @@ jobs:
           node apps/fitness-ios/scripts/release-ios.mjs oauth-env --env-file "$RUNNER_TEMP/eas-env-submit.txt"
           --out "$RUNNER_TEMP/oauth.json"
       # The archive opens only with this run's token, the build job's release record and the
-      # OAuth issuer and client the build was admitted with, which production must still name.
+      # OAuth issuer and client the build was admitted with, which production must still name,
+      # and only if the build qualified against the previous release this job found.
       - name: Open the sealed archive
         timeout-minutes: 10
         env:
@@ -386,7 +398,7 @@ jobs:
           node apps/fitness-ios/scripts/release-ios.mjs open-archive --sealed "$RUNNER_TEMP/sealed/app.ipa.sealed"
           --sha "$RELEASE_SHA" --oauth-file "$RUNNER_TEMP/oauth.json" --archive-out "$RUNNER_TEMP/ipa/app.ipa"
           --expected-out "$RUNNER_TEMP/build-job.json" --quality-out "$RUNNER_TEMP/quality-initial.json"
-          --previous-out "$RUNNER_TEMP/previous-release.txt"
+          --previous "$RUNNER_TEMP/previous-release.txt"
       - name: Verify the build and its signed archive
         timeout-minutes: 30
         run: >-
@@ -464,6 +476,34 @@ jobs:
       - name: Require production to still serve the build's records contract
         timeout-minutes: 5
         run: node apps/fitness/scripts/check-records-contract.ts https://fitness.bent.build
+      # Production must still name the OAuth issuer and client the archive was opened and
+      # verified with. The job reads them again after every other check, just before the last
+      # qualification and the submission.
+      - name: Read the production EAS environment again
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/eas-static
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_NO_VCS: "1"
+          EAS_PROJECT_ROOT: ${{ runner.temp }}/eas-static
+          EXPO_NO_DOTENV: "1"
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          status=0
+          node "$RUNNER_TEMP/eas-toolchain/node_modules/eas-cli/bin/run" env:list --environment production --format short \
+            > "$RUNNER_TEMP/eas-env-final.txt" 2> "$RUNNER_TEMP/eas-env-final.err" || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            echo "eas env:list failed (exit $status)." >&2
+            exit 1
+          fi
+      - name: Require production to still name the archive's OAuth issuer and client
+        run: |
+          set -euo pipefail
+          checks=apps/fitness-ios/scripts/release-ios.mjs
+          node "$checks" oauth-env --env-file "$RUNNER_TEMP/eas-env-final.txt" --out "$RUNNER_TEMP/oauth-final.json"
+          node "$checks" same-oauth --expected "$RUNNER_TEMP/oauth.json" --current "$RUNNER_TEMP/oauth-final.json"
       - name: Qualify again immediately before submitting
         timeout-minutes: 5
         env:
@@ -525,7 +565,8 @@ jobs:
         if: always()
         run: >-
           rm -rf "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/build-job.json"
-          "$RUNNER_TEMP/eas-env-submit.txt" "$RUNNER_TEMP/eas-env-submit.err" "$RUNNER_TEMP/eas-existing.json"
+          "$RUNNER_TEMP/eas-env-submit.txt" "$RUNNER_TEMP/eas-env-submit.err" "$RUNNER_TEMP/eas-env-final.txt"
+          "$RUNNER_TEMP/eas-env-final.err" "$RUNNER_TEMP/oauth-final.json" "$RUNNER_TEMP/eas-existing.json"
           "$RUNNER_TEMP/eas-existing.err" "$RUNNER_TEMP/eas-existing-query.json"
           "$RUNNER_TEMP/eas-existing-submissions.json" "$RUNNER_TEMP/eas-submit.out" "$RUNNER_TEMP/eas-submit.err"
           "$RUNNER_TEMP/eas-submission-query.json" "$RUNNER_TEMP/eas-submitted.json" "$RUNNER_TEMP/oauth.json"

@@ -2,9 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -16,6 +19,16 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
+
+/** A file's permission bits and bytes, read through one descriptor so both describe the same file. */
+function openedFile(path) {
+  const fd = openSync(path, "r");
+  try {
+    return { mode: fstatSync(fd).mode & 0o777, bytes: readFileSync(fd) };
+  } finally {
+    closeSync(fd);
+  }
+}
 import {
   appGroup,
   checkAppContents,
@@ -61,6 +74,7 @@ import {
   appScope,
   checkAuthorizationServer,
   checkNoEasIgnore,
+  checkSameOAuth,
   checkSameQuality,
   configSummary,
   options,
@@ -1209,6 +1223,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       ["submit", "Open the sealed archive"],
       ["submit", "List EAS builds of the commit again"],
       ["submit", "List submissions of the commit's builds again"],
+      ["submit", "Read the production EAS environment again"],
       ["submit", "Submit the build to TestFlight"],
       ["submit", "Read the submission's status"],
     ]);
@@ -1257,6 +1272,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       [/verify-archive/, "submit"],
       [/oauth-env/, "build"],
       [/oauth-env/, "submit"],
+      [/same-oauth/, "submit"],
       [/node "\$checks" admit$/m, "build"],
       [/node "\$checks" admit --check-privacy$/m, "submit"],
       [/submission-query --submit-output/, "submit"],
@@ -1274,6 +1290,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       ["build", "Prepare the build with the EAS CLI"],
       ["submit", "Read the production EAS environment"],
       ["submit", "List EAS builds of the commit again"],
+      ["submit", "Read the production EAS environment again"],
       ["submit", "Submit the build to TestFlight"],
     ]);
     for (const step of eas) {
@@ -1426,16 +1443,25 @@ describe("the Deploy Fitness iOS workflow", () => {
     });
     expect(source).not.toContain("GITHUB_ENV");
     expect(source).not.toContain("GITHUB_PATH");
-    // A named previous release is confirmed against the workflow's history.
-    const previous = steps.find((step) => step.name === "Find the previous release");
-    expect(jobOf(previous)).toBe("build");
-    expect(previous.env).toEqual({
-      GH_TOKEN: "${{ github.token }}",
-      NAMED_RELEASE: "${{ inputs.previous_release }}",
-    });
-    expect(previous.run).toContain('--named-release "$NAMED_RELEASE"');
-    expect(previous.run).toContain('--out "$RUNNER_TEMP/previous-release.txt"');
-    expect(source.match(/inputs\.previous_release/g)).toHaveLength(1);
+    // A named previous release is confirmed against the workflow's history. Each job finds the
+    // previous release itself, with the same command, so the submit job never takes the build's word for it.
+    const previous = steps.filter((step) => /release-scope\.mjs --previous-release-from/.test(step.run ?? ""));
+    expect(previous.map((step) => [jobOf(step), step.name])).toEqual([
+      ["build", "Find the previous release"],
+      ["submit", "Find the previous release again"],
+    ]);
+    for (const step of previous) {
+      expect(step.env).toEqual({
+        GH_TOKEN: "${{ github.token }}",
+        NAMED_RELEASE: "${{ inputs.previous_release }}",
+      });
+      expect(step.run).toBe(previous[0].run);
+      expect(step.run).toContain('--named-release "$NAMED_RELEASE"');
+      expect(step.run).toContain('--out "$RUNNER_TEMP/previous-release.txt"');
+    }
+    expect(source.match(/inputs\.previous_release/g)).toHaveLength(2);
+    // The submit job finds it before it opens the archive, which requires the build's record to agree.
+    expect(index(/release-scope\.mjs/, "submit")).toBeLessThan(index(/open-archive/, "submit"));
   });
 
   test("hands the build to the submit job only as a sealed one-day artifact, and removes build files whatever happens", () => {
@@ -1467,7 +1493,7 @@ describe("the Deploy Fitness iOS workflow", () => {
     const open = index(/open-archive/, "submit");
     expect(open).toBeGreaterThan(index(/download-artifact/, "submit"));
     expect(steps[open].run).toContain('--oauth-file "$RUNNER_TEMP/oauth.json"');
-    expect(steps[open].run).toContain('--previous-out "$RUNNER_TEMP/previous-release.txt"');
+    expect(steps[open].run).toContain('--previous "$RUNNER_TEMP/previous-release.txt"');
     expect(steps[open].run).toContain('--sealed "$RUNNER_TEMP/sealed/app.ipa.sealed"');
     expect(steps[open].run).toContain('--archive-out "$RUNNER_TEMP/ipa/app.ipa"');
     expect(steps[open].run).toContain('--expected-out "$RUNNER_TEMP/build-job.json"');
@@ -1715,14 +1741,15 @@ describe("the Deploy Fitness iOS workflow", () => {
       expect(result.stdout.trim()).toBe("The local build job builds 1.0.0 (14) of the qualified commit.");
       // The wrapper starts no plugin.
       expect(existsSync(join(root, "plugin-ran.json"))).toBe(false);
-      const record = join(root, "build-job.json");
-      const recordText = readFileSync(record, "utf8");
+      const record = openedFile(join(root, "build-job.json"));
+      const recordText = record.bytes.toString("utf8");
       expect(JSON.parse(recordText)).toEqual({ sha, version: "1.0.0", buildNumber: "14" });
       expect(recordText).not.toContain("synthetic");
-      expect(statSync(record).mode & 0o777).toBe(0o600);
+      expect(record.mode).toBe(0o600);
       const handoff = join(root, "build-handoff.json");
-      expect(statSync(handoff).mode & 0o777).toBe(0o600);
-      const saved = readFileSync(handoff, "utf8");
+      const handoffFile = openedFile(handoff);
+      expect(handoffFile.mode).toBe(0o600);
+      const saved = handoffFile.bytes.toString("utf8");
       expect(saved).not.toContain("expo_synthetic_token");
       expect(JSON.parse(saved).env.EAS_LOCAL_BUILD_PLUGIN_INPUT).toBe(encoded(input));
 
@@ -1748,7 +1775,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       });
       // A second handoff never replaces the first record.
       expect(runWrapper(input).status).not.toBe(0);
-      rmSync(record);
+      rmSync(join(root, "build-job.json"));
       expect(runWrapper(input).status).toBe(0);
       // A failed plugin fails the step with its exit code.
       const failed = step({ PLUGIN_EXIT: "3" });
@@ -1758,7 +1785,7 @@ describe("the Deploy Fitness iOS workflow", () => {
       const missing = step({});
       expect(missing.status).not.toBe(0);
       // A job for another commit stops before anything is handed off.
-      rmSync(record);
+      rmSync(join(root, "build-job.json"));
       const other = runWrapper({ ...input, metadata: { ...input.metadata, gitCommitHash: "b".repeat(40) } });
       expect(other.status).not.toBe(0);
       expect(other.stdout).toBe("");
@@ -1791,7 +1818,7 @@ describe("the Deploy Fitness iOS workflow", () => {
   test("runs every EAS step that holds the token, except the build, from the static directory", () => {
     const easBuild = steps[index(/ build --local --profile production/)];
     const others = steps.filter((step) => runsEas(step) && step !== easBuild);
-    expect(others).toHaveLength(5);
+    expect(others).toHaveLength(6);
     for (const step of others) {
       expect(step["working-directory"]).toBe("${{ runner.temp }}/eas-static");
       expect(step.env).toMatchObject({
@@ -1864,6 +1891,8 @@ describe("the Deploy Fitness iOS workflow", () => {
     const noEarlierRunSubmit = index(/check-no-earlier-submit/, "submit");
     const guidePicturesSubmit = index(/Require production to still serve the build's guide pictures/);
     const recordsContractSubmit = index(/Require production to still serve the build's records contract/);
+    const finalEnvironment = index(/eas-env-final\.err/);
+    const sameOAuth = index(/same-oauth/);
     const requalifySubmit = index(/quality-submit\.json/);
     const submit = index(/ submit --profile production/);
     const order = [
@@ -1891,6 +1920,8 @@ describe("the Deploy Fitness iOS workflow", () => {
       noEarlierRunSubmit,
       guidePicturesSubmit,
       recordsContractSubmit,
+      finalEnvironment,
+      sameOAuth,
       requalifySubmit,
       submit,
     ];
@@ -1898,6 +1929,17 @@ describe("the Deploy Fitness iOS workflow", () => {
     // The qualification steps sit right before the EAS change they guard.
     expect(easBuild).toBe(requalifyBuild + 1);
     expect(submit).toBe(requalifySubmit + 1);
+    // Production's OAuth issuer and client are read again after verification, and must be the
+    // pair the archive was opened and verified with, just before the last qualification.
+    expect(sameOAuth).toBe(finalEnvironment + 1);
+    expect(requalifySubmit).toBe(sameOAuth + 1);
+    expect(steps[sameOAuth].run).toContain(
+      'oauth-env --env-file "$RUNNER_TEMP/eas-env-final.txt" --out "$RUNNER_TEMP/oauth-final.json"',
+    );
+    expect(steps[sameOAuth].run).toContain(
+      'same-oauth --expected "$RUNNER_TEMP/oauth.json" --current "$RUNNER_TEMP/oauth-final.json"',
+    );
+    expect(cleanupOf("submit").run).toContain('"$RUNNER_TEMP/oauth-final.json"');
     for (const position of [requalifyBuild, requalifySubmit]) expect(steps[position].run).toContain("same-quality");
     // Production serves the build's guide pictures before it's built and again before it's submitted.
     for (const position of [guidePictures, guidePicturesSubmit])
@@ -1940,7 +1982,7 @@ describe("the release subcommands", () => {
     const unknown = run("credentials");
     expect(unknown.status).not.toBe(0);
     expect(unknown.stderr).toContain(
-      "Run one of: check-config, check-profile, oauth-env, oauth-value, admit, same-quality, submissions-query, check-no-submissions, check-no-earlier-submit, build-phase, check-build-log, archive-key, run-build-plugin, seal-archive, open-archive, record-build-job, verify-archive, submission-query, submission-status, summary.",
+      "Run one of: check-config, check-profile, oauth-env, oauth-value, admit, same-oauth, same-quality, submissions-query, check-no-submissions, check-no-earlier-submit, build-phase, check-build-log, archive-key, run-build-plugin, seal-archive, open-archive, record-build-job, verify-archive, submission-query, submission-status, summary.",
     );
   });
 
@@ -1965,6 +2007,11 @@ describe("the release subcommands", () => {
     const lock = read("package-lock.json");
     expect(toolchainPackages).toEqual(["eas-cli", "eas-cli-local-build-plugin"]);
     expect(manifest.dependencies).toEqual({ "eas-cli": "27.11.0", "eas-cli-local-build-plugin": "27.11.0" });
+    // The overrides take the patched cross-spawn, tar and ws that eas-cli 27.11.0 pins below.
+    expect(manifest.overrides).toEqual({ "cross-spawn": "7.1.2", tar: "7.5.24", ws: "8.23.1" });
+    for (const [name, pinned] of Object.entries(manifest.overrides))
+      for (const [path, entry] of Object.entries(lock.packages))
+        if (path.endsWith(`node_modules/${name}`)) expect(entry.version).toBe(pinned);
     expect(() => checkReleaseToolchain(manifest, lock, "27.11.0")).not.toThrow();
     // The committed lockfile resolves every package from the npm registry.
     const entries = Object.entries(lock.packages).filter(([path]) => path !== "");
@@ -2007,6 +2054,25 @@ describe("the release subcommands", () => {
       [manifest, withEntry((entry) => delete entry.integrity), "27.11.0", "sha512 hash"],
       [manifest, withEntry((entry) => (entry.integrity = "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=")), "27.11.0", "sha512"],
       [manifest, withEntry((entry) => (entry.link = true)), "27.11.0", "linked package"],
+      [{ ...manifest, overrides: { ...manifest.overrides, ws: "^8.23.1" } }, lock, "27.11.0", "exact versions"],
+      [{ ...manifest, overrides: { "eas-cli": "27.12.0" } }, lock, "27.11.0", "exact versions"],
+      [{ ...manifest, overrides: ["ws"] }, lock, "27.11.0", "exact versions"],
+      [{ ...manifest, overrides: { ws: { ".": "8.23.1" } } }, lock, "27.11.0", "exact versions"],
+      [{ ...manifest, overrides: { ...manifest.overrides, ws: "8.23.2" } }, lock, "27.11.0", "every copy of ws"],
+      [{ ...manifest, overrides: { "not-in-the-lock": "1.0.0" } }, lock, "27.11.0", "every copy of not-in-the-lock"],
+      [
+        manifest,
+        (() => {
+          const changed = clone(lock);
+          changed.packages["node_modules/eas-cli/node_modules/tar"] = {
+            ...changed.packages["node_modules/tar"],
+            version: "7.5.22",
+          };
+          return changed;
+        })(),
+        "27.11.0",
+        "every copy of tar",
+      ],
     ])
       expect(() => checkReleaseToolchain(found, foundLock, version)).toThrow(message);
     // A package bundled in another package's tarball is covered by that tarball's hash.
@@ -2066,6 +2132,10 @@ describe("the release subcommands", () => {
       { ...release, extra: "x" },
     ])
       expect(() => builtRelease(value)).toThrow("not a commit, hash, app version or Quality run");
+    // The previous release is an earlier commit, so the range of pull requests it bounds is never empty.
+    expect(() => builtRelease({ ...release, previousRelease: sha })).toThrow(
+      "The previous release must be an earlier commit than the release.",
+    );
     expect(runIdFrom({ GITHUB_RUN_ID: "123456" })).toBe("123456");
     for (const runId of [undefined, "", "0", "12a", "-1"])
       expect(() => runIdFrom({ GITHUB_RUN_ID: runId })).toThrow("GITHUB_RUN_ID");
@@ -2201,8 +2271,9 @@ describe("the release subcommands", () => {
       const derived = command(["archive-key", "--sha", sha, "--out", keyFile], { EXPO_TOKEN: token });
       expect(derived.status).toBe(0);
       expect(derived.stdout).toBe("Derived this run's archive key.\n");
-      expect(statSync(keyFile).mode & 0o777).toBe(0o600);
-      expect(readFileSync(keyFile).equals(archiveKey(token, "123", sha))).toBe(true);
+      const key = openedFile(keyFile);
+      expect(key.mode).toBe(0o600);
+      expect(key.bytes.equals(archiveKey(token, "123", sha))).toBe(true);
       expect(command(["archive-key", "--sha", sha, "--out", join(build, "no-key")], {}).stderr.trim()).toBe(
         "Pass EXPO_TOKEN to derive the archive key.",
       );
@@ -2249,21 +2320,27 @@ describe("the release subcommands", () => {
       // The public record never names the OAuth issuer or client.
       expect(release).not.toContain("clerk.example.com");
       expect(release).not.toContain("client_a");
-      const sealedFile = join(build, "sealed/app.ipa.sealed");
-      expect(statSync(sealedFile).mode & 0o777).toBe(0o600);
+      const sealedFile = openedFile(join(build, "sealed/app.ipa.sealed"));
+      expect(sealedFile.mode).toBe(0o600);
       expect(statSync(join(build, "sealed")).mode & 0o777).toBe(0o700);
-      expect(readFileSync(sealedFile).includes(Buffer.from("synthetic signed archive"))).toBe(false);
+      expect(sealedFile.bytes.includes(Buffer.from("synthetic signed archive"))).toBe(false);
       // A second seal of the same run never overwrites the first.
       expect(command(sealArgs, {}).status).not.toBe(0);
       // The submit job, on its own runner, opens it with the OAuth pair production names now.
       mkdirSync(join(submit, "sealed"));
-      writeFileSync(join(submit, "sealed/app.ipa.sealed"), readFileSync(sealedFile));
+      writeFileSync(join(submit, "sealed/app.ipa.sealed"), sealedFile.bytes);
       const current = (pair) => {
         const path = join(submit, `oauth-${pair.clientId}-${new URL(pair.issuer).host}.json`);
         writeFileSync(path, JSON.stringify(pair));
         return path;
       };
-      const openArgs = (out, oauth = current(admitted)) => [
+      // The submit job finds the previous release itself.
+      const found = (commit) => {
+        const path = join(submit, `previous-${commit.slice(0, 8)}.txt`);
+        writeFileSync(path, `${commit}\n`);
+        return path;
+      };
+      const openArgs = (out, oauth = current(admitted), previousFile = found(previous)) => [
         "open-archive",
         "--sealed",
         join(submit, "sealed/app.ipa.sealed"),
@@ -2277,15 +2354,16 @@ describe("the release subcommands", () => {
         join(submit, out, "build-job.json"),
         "--quality-out",
         join(submit, out, "quality-initial.json"),
-        "--previous-out",
-        join(submit, out, "previous-release.txt"),
+        "--previous",
+        previousFile,
       ];
       const opened = command(openArgs("ipa"), { EXPO_TOKEN: token, BUILT_RELEASE: release });
       expect(opened.stderr).toBe("");
       expect(opened.status).toBe(0);
       expect(opened.stdout).toBe(`Opened 1.0.0 (14), SHA-256 ${digest}.\n`);
-      expect(readFileSync(join(submit, "ipa/app.ipa")).equals(archive)).toBe(true);
-      expect(statSync(join(submit, "ipa/app.ipa")).mode & 0o777).toBe(0o600);
+      const openedArchive = openedFile(join(submit, "ipa/app.ipa"));
+      expect(openedArchive.bytes.equals(archive)).toBe(true);
+      expect(openedArchive.mode).toBe(0o600);
       expect(statSync(join(submit, "ipa")).mode & 0o777).toBe(0o700);
       expect(JSON.parse(readFileSync(join(submit, "ipa/build-job.json"), "utf8"))).toEqual({
         sha,
@@ -2297,7 +2375,6 @@ describe("the release subcommands", () => {
         qualityRunId: 101,
         qualityAttempt: 1,
       });
-      expect(readFileSync(join(submit, "ipa/previous-release.txt"), "utf8")).toBe(`${previous}\n`);
       expect(() =>
         checkSameQuality(JSON.parse(readFileSync(join(submit, "ipa/quality-initial.json"), "utf8")), {
           sha,
@@ -2310,7 +2387,22 @@ describe("the release subcommands", () => {
       const changed = JSON.stringify({ ...JSON.parse(release), buildNumber: "15" });
       const refused = "did not open with this run's key";
       const switched = current({ ...admitted, clientId: "client_b" });
-      for (const [env, message, oauth] of [
+      const otherPrevious = found("d".repeat(40));
+      for (const [env, message, oauth, previousFile] of [
+        // The build qualified against another previous release than the submit job found.
+        [
+          { EXPO_TOKEN: token, BUILT_RELEASE: release },
+          "another previous release than the one this job found",
+          undefined,
+          otherPrevious,
+        ],
+        // A record naming the release commit as its own previous release would leave an empty range.
+        [
+          { EXPO_TOKEN: token, BUILT_RELEASE: JSON.stringify({ ...JSON.parse(release), previousRelease: sha }) },
+          "The previous release must be an earlier commit than the release.",
+          undefined,
+          found(sha),
+        ],
         [{ EXPO_TOKEN: "expo_other_token_value", BUILT_RELEASE: release }, refused],
         [{ EXPO_TOKEN: token, BUILT_RELEASE: changed }, refused],
         [{ EXPO_TOKEN: token, BUILT_RELEASE: release, GITHUB_RUN_ID: "124" }, refused],
@@ -2331,7 +2423,7 @@ describe("the release subcommands", () => {
         [{ BUILT_RELEASE: release }, "Pass EXPO_TOKEN"],
       ]) {
         const out = `refused-${Math.random().toString(16).slice(2)}`;
-        const result = command(oauth ? openArgs(out, oauth) : openArgs(out), env);
+        const result = command(openArgs(out, oauth, previousFile), env);
         expect(result.status).not.toBe(0);
         expect(result.stdout).toBe("");
         expect(result.stderr.trim()).toContain(message);
@@ -2812,6 +2904,59 @@ process.stdout.write(JSON.stringify(result));`,
     const archive = source.slice(source.indexOf("async function checkArchive"));
     expect(archive.indexOf("verifySignature(bundle);")).toBeGreaterThan(0);
     expect(archive.indexOf("verifySignature(bundle);")).toBeLessThan(archive.indexOf('"--entitlements"'));
+  });
+
+  test("production must still name the OAuth pair the archive was opened and verified with", () => {
+    const admitted = { issuer: "https://clerk.example.com", clientId: "client_a" };
+    expect(() => checkSameOAuth(admitted, { ...admitted })).not.toThrow();
+    for (const change of [{ clientId: "client_b" }, { issuer: "https://clerk.example.org" }])
+      expect(() => checkSameOAuth(admitted, { ...admitted, ...change })).toThrow(
+        "Production now names another OAuth issuer or client than the archive was verified with.",
+      );
+    // Production switches from client A to client B while the submit job verifies the archive: the
+    // archive opened with A, and the final read of the production environment names B.
+    const root = mkdtempSync(join(tmpdir(), "release-same-oauth-"));
+    try {
+      const script = new URL("../scripts/release-ios.mjs", import.meta.url).pathname;
+      const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 30_000 });
+      const environment = (name, clientId) => {
+        const path = join(root, `${name}.txt`);
+        writeFileSync(path, `FITNESS_OAUTH_ISSUER=https://clerk.example.com\nFITNESS_OAUTH_CLIENT_ID=${clientId}\n`);
+        return path;
+      };
+      for (const [name, clientId] of [
+        ["eas-env-submit", "client_a"],
+        ["eas-env-final", "client_b"],
+        ["eas-env-same", "client_a"],
+      ])
+        expect(
+          run("oauth-env", "--env-file", environment(name, clientId), "--out", join(root, `${name}.json`)).status,
+        ).toBe(0);
+      const same = run(
+        "same-oauth",
+        "--expected",
+        join(root, "eas-env-submit.json"),
+        "--current",
+        join(root, "eas-env-same.json"),
+      );
+      expect(same.status).toBe(0);
+      expect(same.stdout).toBe("Production still names the OAuth issuer and client the archive was verified with.\n");
+      const rotated = run(
+        "same-oauth",
+        "--expected",
+        join(root, "eas-env-submit.json"),
+        "--current",
+        join(root, "eas-env-final.json"),
+      );
+      expect(rotated.status).not.toBe(0);
+      expect(rotated.stdout).toBe("");
+      expect(rotated.stderr.trim()).toBe(
+        "Production now names another OAuth issuer or client than the archive was verified with.",
+      );
+      for (const value of ["client_a", "client_b", "clerk.example.com"]) expect(rotated.stderr).not.toContain(value);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("both qualifications must name the same Quality run at the same attempt", () => {

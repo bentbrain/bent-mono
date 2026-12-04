@@ -11,6 +11,7 @@
 //   oauth-env --env-file <eas env:list output> --out <path>
 //   oauth-value --oauth-file <oauth-env output> --name issuer|clientId
 //   admit [--check-privacy]   (reads RELEASE_OAUTH_* from its step)
+//   same-oauth --expected <oauth-env output> --current <oauth-env output>
 //   same-quality --initial <path> --current <path>
 //   submissions-query --build-list <eas build:list JSON> --sha <sha> --out <path>
 //   check-no-submissions --build-list <path> --sha <sha> --file <EAS GraphQL reply>
@@ -24,7 +25,7 @@
 //                --previous <previous release file> --oauth-file <path> --key-file <archive-key output>
 //                --sha <sha> --out <sealed file> --github-output <path>
 //   open-archive --sealed <sealed file> --sha <sha> --oauth-file <path> --archive-out <ipa> --expected-out <path>
-//                --quality-out <path> --previous-out <path>   (reads BUILT_RELEASE, EXPO_TOKEN and GITHUB_RUN_ID)
+//                --quality-out <path> --previous <path>   (reads BUILT_RELEASE, EXPO_TOKEN and GITHUB_RUN_ID)
 //   verify-archive --archive <ipa> --expected <build job record> --oauth-file <path> --work-dir <dir> --out <path>
 //   submission-query --submit-output <eas submit output> --out <path>
 //   submission-status --query <submission-query output> --file <EAS GraphQL reply>
@@ -824,6 +825,12 @@ export function oauthFromFile(settings) {
   });
 }
 
+/** Production must name the OAuth issuer and client the archive was opened and verified with. */
+export function checkSameOAuth(expected, current) {
+  if (expected.issuer !== current.issuer || expected.clientId !== current.clientId)
+    fail("Production now names another OAuth issuer or client than the archive was verified with.");
+}
+
 const readOAuthFile = async (found) =>
   oauthFromFile(await readResponse(required(found, "--oauth-file"), "The OAuth settings file"));
 
@@ -1081,7 +1088,9 @@ const npmRegistry = "https://registry.npmjs.org/";
  * version, with no scripts, and a lockfile that resolves every package from
  * the npm registry with a sha512 integrity hash. Packages bundled inside
  * another package's tarball carry no hash of their own; that tarball's hash
- * covers them.
+ * covers them. `overrides` may pin a transitive package to an exact version,
+ * such as a security fix the EAS CLI has not taken yet, and every copy of
+ * that package in the lockfile must be at it.
  */
 export function checkReleaseToolchain(manifest, lock, version) {
   const expected = Object.fromEntries(toolchainPackages.map((name) => [name, version]));
@@ -1095,9 +1104,28 @@ export function checkReleaseToolchain(manifest, lock, version) {
     fail(
       `The release toolchain must depend on exactly ${Object.keys(expected).join(" and ")} at eas.json's EAS CLI version, with no scripts.`,
     );
+  const overrides = manifest.overrides ?? {};
+  if (
+    overrides === null ||
+    typeof overrides !== "object" ||
+    Array.isArray(overrides) ||
+    Object.entries(overrides).some(
+      ([name, pinned]) =>
+        toolchainPackages.includes(name) ||
+        !/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name) ||
+        typeof pinned !== "string" ||
+        !/^\d+\.\d+\.\d+$/.test(pinned),
+    )
+  )
+    fail("The release toolchain's overrides must pin other packages to exact versions.");
   const packages = lock?.packages;
   if (lock?.lockfileVersion !== 3 || !packages || !same(packages[""]?.dependencies))
     fail("The release toolchain lockfile must be an npm lockfile (version 3) of the toolchain's package.json.");
+  for (const [name, pinned] of Object.entries(overrides)) {
+    const copies = Object.entries(packages).filter(([path]) => path.endsWith(`node_modules/${name}`));
+    if (copies.length === 0 || copies.some(([, entry]) => entry?.version !== pinned))
+      fail(`The release toolchain lockfile must lock every copy of ${name} at its override, ${pinned}.`);
+  }
   for (const name of toolchainPackages)
     if (packages[`node_modules/${name}`]?.version !== version)
       fail("The release toolchain lockfile must lock the EAS CLI and the local build plugin at eas.json's version.");
@@ -1141,6 +1169,7 @@ export function builtRelease(value) {
     !SHA.test(value.previousRelease ?? "")
   )
     fail("The build job's release record holds a value that is not a commit, hash, app version or Quality run.");
+  if (value.previousRelease === value.sha) fail("The previous release must be an earlier commit than the release.");
   return Object.fromEntries(keys.map((key) => [key, value[key]]));
 }
 
@@ -1414,6 +1443,14 @@ const commands = {
     if (found["--check-privacy"]) await privacyPage();
     console.log("Fitness production and the OAuth issuer accept the build's OAuth client.");
   },
+  async "same-oauth"(argv) {
+    const found = options(argv, { values: ["--expected", "--current"] });
+    checkSameOAuth(
+      await readOAuthFile({ "--oauth-file": required(found, "--expected") }),
+      await readOAuthFile({ "--oauth-file": required(found, "--current") }),
+    );
+    console.log("Production still names the OAuth issuer and client the archive was verified with.");
+  },
   async "same-quality"(argv) {
     const found = options(argv, { values: ["--initial", "--current"] });
     checkSameQuality(
@@ -1519,15 +1556,7 @@ const commands = {
   },
   async "open-archive"(argv) {
     const found = options(argv, {
-      values: [
-        "--sealed",
-        "--sha",
-        "--oauth-file",
-        "--archive-out",
-        "--expected-out",
-        "--quality-out",
-        "--previous-out",
-      ],
+      values: ["--sealed", "--sha", "--oauth-file", "--archive-out", "--expected-out", "--quality-out", "--previous"],
     });
     const sha = requireSha(found["--sha"]);
     let recorded;
@@ -1538,6 +1567,9 @@ const commands = {
     }
     const release = builtRelease(recorded);
     if (release.sha !== sha) fail("The build job's release record names another commit.");
+    // The submit job finds the previous release itself; the build job's record must agree with it.
+    if (release.previousRelease !== (await readPreviousRelease(required(found, "--previous"))))
+      fail("The build qualified against another previous release than the one this job found.");
     const archive = openSealedArchive(
       await readFile(required(found, "--sealed")),
       release,
@@ -1557,7 +1589,6 @@ const commands = {
       qualityRunId: release.qualityRunId,
       qualityAttempt: release.qualityAttempt,
     });
-    await writeFile(required(found, "--previous-out"), `${release.previousRelease}\n`, { mode: 0o600 });
     console.log(`Opened ${release.version} (${release.buildNumber}), SHA-256 ${release.archiveSha256}.`);
   },
   async "record-build-job"(argv) {
