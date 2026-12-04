@@ -82,6 +82,13 @@ private final class CueOrder {
     return slot
   }
 
+  /// Settles every cue still waiting as silent: the runner paused or turned Voice off.
+  /// A late answer for one of them is ignored.
+  func cancelAll() {
+    for slot in slots where slot.result == nil { slot.result = true }
+    flush()
+  }
+
   fileprivate func flush() {
     while let first = slots.first, let result = first.result {
       slots.removeFirst()
@@ -236,6 +243,7 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     cueGeneration += 1
     for (offer, reply) in pendingCues.values where offer.claim() { reply.answer(true) }
     pendingCues = [:]
+    cueOrder.cancelAll()
     let session = WCSession.default
     guard session.activationState == .activated, session.isReachable else { return }
     // iPhone answers messages through its reply handler, so this asks for an answer it ignores.
