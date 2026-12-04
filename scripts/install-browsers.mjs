@@ -2,12 +2,7 @@ import { includesPath, workspaceScope } from "./ci-scope.mjs";
 import { installPlaywright } from "./install-playwright.mjs";
 
 if (process.argv[2] !== "browser") throw new Error("Select browser.");
-const applications = [
-  "apps/jp",
-  "apps/toolbar",
-  "apps/trackmap",
-  "apps/fitness",
-];
+const applications = ["apps/jp", "apps/toolbar", "apps/trackmap"];
 const app = process.argv[3];
 const scope = app
   ? null

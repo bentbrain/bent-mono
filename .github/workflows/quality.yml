@@ -12,9 +12,9 @@ permissions:
 concurrency:
   group: quality-${{ github.ref }}
   cancel-in-progress: true
-# Time budget: every job stops within 20 minutes. The longest chain, CI scope (3)
-# then the native iPhone suite (20), its gate (3) and Release qualification (3),
-# stays under 30 minutes. Browser shards stop at 15 minutes.
+# Time budget: every job stops within 15 minutes. The longest chain, CI scope (3)
+# then the browser shards (15), their gate (3) and Release qualification (3),
+# stays under 30 minutes.
 jobs:
   release-qualification:
     name: Release qualification
@@ -26,8 +26,6 @@ jobs:
       - secrets
       - dependencies
       - codeql
-      - fitness-ios
-      - fitness-ios-native
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -37,8 +35,7 @@ jobs:
         run: |
           node --input-type=module -e '
             const jobs = JSON.parse(process.env.QUALITY_RESULTS);
-            const expected = ["checks", "browser", "public-source", "secrets", "dependencies", "codeql",
-              "fitness-ios", "fitness-ios-native"];
+            const expected = ["checks", "browser", "public-source", "secrets", "dependencies", "codeql"];
             if (Object.keys(jobs).sort().join() !== expected.sort().join() ||
                 Object.values(jobs).some(job => job.result !== "success")) {
               throw new Error("Every Quality job must succeed before production release");
@@ -89,7 +86,6 @@ jobs:
       matrix: ${{ steps.scope.outputs.matrix }}
       has_work: ${{ steps.scope.outputs.has_work }}
       tier: ${{ steps.scope.outputs.tier }}
-      ios_native: ${{ steps.scope.outputs.ios_native }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -275,109 +271,3 @@ jobs:
           path: ${{ runner.temp }}/codeql-results/*.sarif
           if-no-files-found: error
           retention-days: 14
-  fitness-ios:
-    name: fitness-ios
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/fitness-ios
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run knip
-      - run: bun run test
-      - name: Read the Expo config for each variant
-        run: |
-          APP_VARIANT=development bunx expo config --type public --json > /dev/null
-          APP_VARIANT=production bunx expo config --type public --json > /dev/null
-      - name: Check packages against the installed Expo SDK
-        # Offline, expo-doctor checks versions against the installed SDK's
-        # bundledNativeModules.json. Online it checks the newest SDK release,
-        # which bunfig.toml's one-day minimumReleaseAge keeps out of installs.
-        run: EXPO_OFFLINE=1 bunx expo-doctor
-      - run: node scripts/fingerprint-check.mjs
-  fitness-ios-native-suite:
-    name: fitness-ios-native suite
-    needs: ci-scope
-    if: needs.ci-scope.outputs.ios_native == 'true'
-    runs-on: macos-26
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/fitness-ios
-    env:
-      APP_VARIANT: production
-      # The runner and its Simulator are Apple silicon, so the builds make
-      # only the arm64 slice, which keeps the suite well inside its limit.
-      XCODEBUILD_SETTINGS: ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
-    steps:
-      - name: Keep native build output outside the checkout
-        working-directory: .
-        run: echo "NATIVE_BUILD_DIR=$RUNNER_TEMP/fitness-ios" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Select Xcode 26.6
-        run: |
-          sudo xcode-select -s /Applications/Xcode_26.6.app
-          node scripts/native.mjs xcode 26.6
-      - uses: ./.github/actions/setup
-      - name: Install verified SwiftLint
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # SwiftLint 0.65.1, portable macOS release asset.
-          archive="$RUNNER_TEMP/portable_swiftlint.zip"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --retry 3 --retry-max-time 60 --connect-timeout 10 --max-time 60 \
-            --header "Authorization: Bearer ${GH_TOKEN:?GitHub token is required}" \
-            --header 'Accept: application/octet-stream' --output "$archive" \
-            https://api.github.com/repos/realm/SwiftLint/releases/assets/524187565
-          printf '%s  %s\n' 'c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0' "$archive" | shasum -a 256 --check
-          mkdir -p "$RUNNER_TEMP/swiftlint" && unzip -q "$archive" -d "$RUNNER_TEMP/swiftlint"
-          echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
-      - run: node scripts/native.mjs lint
-      - run: node scripts/native.mjs prebuild
-      - run: node scripts/native.mjs build
-      - run: node scripts/native.mjs artifact
-      - run: node scripts/native.mjs seeder
-      - run: node scripts/native.mjs core-test
-      - name: Start a temporary Postgres for the round trip
-        run: |
-          brew install postgresql@16
-          pg="$(brew --prefix postgresql@16)/bin"
-          data="$RUNNER_TEMP/postgres"
-          "$pg/initdb" -D "$data" -U test --auth=trust > /dev/null
-          "$pg/pg_ctl" -D "$data" -o "-p 55432 -k $RUNNER_TEMP -c listen_addresses=127.0.0.1" \
-            -l "$RUNNER_TEMP/postgres.log" -w start
-          "$pg/createdb" -h 127.0.0.1 -p 55432 -U test fitness_test
-          echo "POSTGRES_BIN=$pg" >> "$GITHUB_ENV"
-          echo "FITNESS_TEST_DATABASE_URL=postgres://test@127.0.0.1:55432/fitness_test" >> "$GITHUB_ENV"
-      - run: node scripts/roundtrip.mjs
-      - name: Stop Postgres
-        if: always()
-        run: |
-          if [ -n "${POSTGRES_BIN:-}" ]; then "$POSTGRES_BIN/pg_ctl" -D "$RUNNER_TEMP/postgres" -w stop; fi
-  fitness-ios-native:
-    # Branch protection and release qualification require this stable context.
-    name: fitness-ios-native
-    if: always()
-    needs: [ci-scope, fitness-ios-native-suite]
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Require the selected native iPhone suite
-        env:
-          SCOPE_RESULT: ${{ needs.ci-scope.result }}
-          IOS_NATIVE: ${{ needs.ci-scope.outputs.ios_native }}
-          SUITE_RESULT: ${{ needs.fitness-ios-native-suite.result }}
-        run: node scripts/require-ios-native.mjs

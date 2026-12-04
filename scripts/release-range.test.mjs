@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -36,11 +35,11 @@ const numbers = {
   [sha]: 13,
 };
 
-// A main history of squash merges: previous, then an unreviewed Fitness pull
+// A main history of squash merges: previous, then an unreviewed Stay pull
 // request, a docs-only one, a Trackmap one and the release commit.
 function history({ files = {}, ancestor = true } = {}) {
   const changed = {
-    [appCommit]: ["apps/fitness/src/app.tsx"],
+    [appCommit]: ["apps/stay/src/app/page.tsx"],
     [docsCommit]: ["README.md"],
     [otherAppCommit]: ["apps/trackmap/src/map.tsx"],
     [sha]: ["docs/release-notes.md"],
@@ -118,7 +117,7 @@ function github({ reviewed = [], codeql = true, pulls = {} } = {}) {
   return { api, paths };
 }
 
-const fitnessOnly = (file) => file.startsWith("apps/fitness/");
+const stayOnly = (file) => file.startsWith("apps/stay/");
 
 test("a release refuses an unreviewed pull request merged before the release commit", async () => {
   const { api, paths } = github({ reviewed: [heads[otherAppCommit]] });
@@ -149,7 +148,7 @@ test("every reviewed pull request in the range passes, the release commit includ
   // A release commit that changes a root build input needs review evidence,
   // though the release check's own path list does not include that file.
   const rootInput = history({ files: { [sha]: ["turbo.json"] } });
-  const affects = (file) => fitnessOnly(file) || file === "turbo.json";
+  const affects = (file) => stayOnly(file) || file === "turbo.json";
   await assert.rejects(
     requireReleaseRange(
       { previous, sha, affectsApp: affects, git: rootInput },
@@ -170,7 +169,7 @@ test("an application release checks only pull requests it builds, plus release c
   const { api } = github({ reviewed: [heads[appCommit]] });
   assert.deepEqual(
     await requireReleaseRange(
-      { previous, sha, affectsApp: fitnessOnly, git: history() },
+      { previous, sha, affectsApp: stayOnly, git: history() },
       api,
     ),
     [10],
@@ -181,7 +180,7 @@ test("an application release checks only pull requests it builds, plus release c
   });
   await assert.rejects(
     requireReleaseRange(
-      { previous, sha, affectsApp: fitnessOnly, git: releaseCode },
+      { previous, sha, affectsApp: stayOnly, git: releaseCode },
       github({ reviewed: [heads[appCommit]] }).api,
     ),
     { message: /^Pull request #12 in this release: / },
@@ -190,7 +189,7 @@ test("an application release checks only pull requests it builds, plus release c
   const empty = history({ files: { [docsCommit]: [] } });
   await assert.rejects(
     requireReleaseRange(
-      { previous, sha, affectsApp: fitnessOnly, git: empty },
+      { previous, sha, affectsApp: stayOnly, git: empty },
       github({ reviewed: [heads[appCommit]] }).api,
     ),
     { message: /without a merged pull request|#11/ },
@@ -270,7 +269,7 @@ test("a first release checks the release commit alone", async () => {
     if (args[0] === "diff") return files.map((name) => `${name}\0`).join("");
     throw new Error(`Unexpected git ${args.join(" ")}`);
   };
-  const affects = (file) => fitnessOnly(file) || file === "turbo.json";
+  const affects = (file) => stayOnly(file) || file === "turbo.json";
   await assert.rejects(
     requireReleaseRange(
       {
@@ -321,15 +320,12 @@ test("range review covers reviewed paths and treats an empty change list as revi
   assert.equal(rangeCommitNeedsReview(["docs/guide.md"]), false);
   assert.equal(rangeCommitNeedsReview(["packages/ui/src/button.tsx"]), true);
   assert.equal(
-    rangeCommitNeedsReview(["packages/ui/src/button.tsx"], fitnessOnly),
+    rangeCommitNeedsReview(["packages/ui/src/button.tsx"], stayOnly),
     false,
   );
-  assert.equal(rangeCommitNeedsReview(["bun.lock"], fitnessOnly), true);
+  assert.equal(rangeCommitNeedsReview(["bun.lock"], stayOnly), true);
   assert.equal(
-    rangeCommitNeedsReview(
-      [".github/workflows/deploy-vercel.yml"],
-      fitnessOnly,
-    ),
+    rangeCommitNeedsReview([".github/workflows/deploy-vercel.yml"], stayOnly),
     true,
   );
   // A root build input that selects the app's build counts, though it is not
@@ -459,35 +455,41 @@ test("the previous release is the newest deploy or unchanged baseline", async ()
 });
 
 test("earlier attempts of a rerun count, including the running workflow's own", async () => {
-  const submit = "Submit the build to TestFlight";
-  const ios = (id, overrides) =>
+  const release = "Release retained frontend and API Worker";
+  const toolbarRun = (id, overrides) =>
     workflowRun(id, {
-      path: ".github/workflows/deploy-fitness-ios.yml",
-      display_title: "Deploy Fitness iOS",
+      path: ".github/workflows/deploy-toolbar.yml",
+      display_title: "Deploy Toolbar",
       event: "workflow_dispatch",
       head_sha: runSha(id),
       ...overrides,
     });
-  // Attempt 1 submitted; attempt 2 failed before submitting.
+  // Attempt 1 released; attempt 2 failed before releasing.
   const rerun = releaseHistory(
-    [ios(3, { run_attempt: 2, conclusion: "failure" })],
-    { "3-2": deployJob(check), "3-1": deployJob(check, submit) },
+    [toolbarRun(3, { run_attempt: 2, conclusion: "failure" })],
+    { "3-2": deployJob(check), "3-1": deployJob(check, release) },
   );
   assert.deepEqual(
-    await previousReleaseSha("deploy-fitness-ios.yml", {
-      deploySteps: [submit],
+    await previousReleaseSha("deploy-toolbar.yml", {
+      deploySteps: [release],
       api: rerun.api,
     }),
     { sha: runSha(3) },
   );
   // The running workflow's attempt 2 checks its own attempt 1.
   const running = releaseHistory(
-    [ios(4, { run_attempt: 2, status: "in_progress", conclusion: null })],
-    { "4-1": deployJob(check, submit) },
+    [
+      toolbarRun(4, {
+        run_attempt: 2,
+        status: "in_progress",
+        conclusion: null,
+      }),
+    ],
+    { "4-1": deployJob(check, release) },
   );
   assert.deepEqual(
-    await previousReleaseSha("deploy-fitness-ios.yml", {
-      deploySteps: [submit],
+    await previousReleaseSha("deploy-toolbar.yml", {
+      deploySteps: [release],
       currentRunId: 4,
       currentRunAttempt: 2,
       api: running.api,
@@ -495,7 +497,7 @@ test("earlier attempts of a rerun count, including the running workflow's own", 
     { sha: runSha(4) },
   );
   // A dispatched run without a titled commit uses its main commit.
-  assert.equal(runSha(4), ios(4).head_sha);
+  assert.equal(runSha(4), toolbarRun(4).head_sha);
 });
 
 test("without a release in the readable history nothing is settled", async () => {
@@ -648,13 +650,13 @@ test("the previous-release command takes one destination and at least one deploy
 });
 
 test("a named previous release counts only when one of its runs completed the deploy step", async () => {
-  const submit = "Submit the build to TestFlight";
+  const release = "Release retained frontend and API Worker";
   const named = "d".repeat(40);
-  const iosRun = (id, overrides = {}) =>
+  const toolbarRun = (id, overrides = {}) =>
     workflowRun(id, {
-      path: ".github/workflows/deploy-fitness-ios.yml",
+      path: ".github/workflows/deploy-toolbar.yml",
       event: "workflow_dispatch",
-      display_title: "Deploy Fitness iOS",
+      display_title: "Deploy Toolbar",
       head_sha: named,
       ...overrides,
     });
@@ -662,7 +664,7 @@ test("a named previous release counts only when one of its runs completed the de
     const paths = [];
     const api = async (path) => {
       paths.push(path);
-      if (path.includes("/workflows/deploy-fitness-ios.yml/runs?")) {
+      if (path.includes("/workflows/deploy-toolbar.yml/runs?")) {
         assert.ok(path.includes(`head_sha=${named}`));
         return { total_count: runs.length, workflow_runs: runs };
       }
@@ -671,9 +673,9 @@ test("a named previous release counts only when one of its runs completed the de
       const job = jobs[`${id}-${attempt}`];
       return { total_count: job ? 1 : 0, jobs: job ? [job] : [] };
     };
-    const sha = await confirmedReleaseSha("deploy-fitness-ios.yml", {
+    const sha = await confirmedReleaseSha("deploy-toolbar.yml", {
       sha: named,
-      deploySteps: [submit],
+      deploySteps: [release],
       currentRunId: 99,
       api,
       ...options,
@@ -681,51 +683,51 @@ test("a named previous release counts only when one of its runs completed the de
     return { sha, paths };
   };
 
-  // The second attempt failed; the first submitted the build.
+  // The second attempt failed; the first released.
   const rerun = await confirm(
-    [iosRun(5, { run_attempt: 2, conclusion: "failure" })],
+    [toolbarRun(5, { run_attempt: 2, conclusion: "failure" })],
     {
       "5-2": {
         ...deployJob("Find the previous release"),
         conclusion: "failure",
       },
-      "5-1": deployJob(submit),
+      "5-1": deployJob(release),
     },
   );
   assert.equal(rerun.sha, named);
 
-  // Runs that never submitted, came from another branch, workflow or
+  // Runs that never released, came from another branch, workflow or
   // repository, or are the running one confirm nothing.
   for (const run of [
-    iosRun(6),
-    iosRun(7, { head_branch: "feature" }),
-    iosRun(8, { path: ".github/workflows/deploy-jp.yml" }),
-    iosRun(9, { head_repository: { full_name: "someone/bent-mono" } }),
-    iosRun(99),
+    toolbarRun(6),
+    toolbarRun(7, { head_branch: "feature" }),
+    toolbarRun(8, { path: ".github/workflows/deploy-jp.yml" }),
+    toolbarRun(9, { head_repository: { full_name: "someone/bent-mono" } }),
+    toolbarRun(99),
   ]) {
     const result = await confirm([run], {
       "6-1": deployJob("Find the previous release"),
       [`${run.id}-1`]:
         run.id === 6
           ? deployJob("Find the previous release")
-          : deployJob(submit),
+          : deployJob(release),
     });
     assert.equal(result.sha, null, `run ${run.id}`);
   }
 
   // A listing that does not hold every run for the commit is not trusted.
-  const partial = await confirmedReleaseSha("deploy-fitness-ios.yml", {
+  const partial = await confirmedReleaseSha("deploy-toolbar.yml", {
     sha: named,
-    deploySteps: [submit],
-    api: async () => ({ total_count: 101, workflow_runs: [iosRun(5)] }),
+    deploySteps: [release],
+    api: async () => ({ total_count: 101, workflow_runs: [toolbarRun(5)] }),
   });
   assert.equal(partial, null);
 
   // The job lookups are bounded.
-  const many = Array.from({ length: 30 }, (_, index) => iosRun(index + 1));
+  const many = Array.from({ length: 30 }, (_, index) => toolbarRun(index + 1));
   const bounded = await confirm(
     many,
-    { "30-1": deployJob(submit) },
+    { "30-1": deployJob(release) },
     { maxJobLookups: 20 },
   );
   assert.equal(bounded.sha, null);
@@ -736,9 +738,9 @@ test("a named previous release counts only when one of its runs completed the de
 
   // Malformed commits are refused without a request.
   assert.equal(
-    await confirmedReleaseSha("deploy-fitness-ios.yml", {
+    await confirmedReleaseSha("deploy-toolbar.yml", {
       sha: "main",
-      deploySteps: [submit],
+      deploySteps: [release],
       api: async () => assert.fail("no request"),
     }),
     null,
@@ -823,7 +825,7 @@ test("a logged release needs one RELEASE_SHA and a matching checkout", () => {
   );
 });
 
-test("each database operation starts from its own previous release", async () => {
+test("each anchored deploy step starts from its own previous release", async () => {
   const migrate = "Apply and verify the production schema";
   const raise = "Raise the active records contract";
   const migrated = "1".repeat(40);
@@ -853,30 +855,5 @@ test("each database operation starts from its own previous release", async () =>
   await assert.rejects(
     find(migrate, "Previous (release"),
     /Invalid anchor label/,
-  );
-
-  const workflow = readFileSync(
-    new URL(
-      "../.github/workflows/deploy-fitness-database.yml",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.match(
-    workflow,
-    /migrate\) step="Apply and verify the production schema" ;;/,
-  );
-  assert.match(workflow, /raise\) step="Raise the active records contract" ;;/);
-  assert.match(
-    workflow,
-    /--deploy-step "\$step" --anchor "Previous \$OPERATION release"/,
-  );
-  assert.match(
-    workflow,
-    /- name: Previous \$\{\{ inputs\.operation \}\} release \(\$\{\{ steps\.previous\.outputs\.sha \}\}\)/,
-  );
-  assert.doesNotMatch(
-    workflow,
-    /--deploy-step "Apply[^\n]*\n[^\n]*--deploy-step "Raise/,
   );
 });

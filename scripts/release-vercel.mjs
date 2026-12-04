@@ -166,33 +166,9 @@ export function validateTarget({
     fail("Current production changed.");
 }
 
-/**
- * The Fitness runtime receipt's `recordsContract`: the staged deployment's
- * `/api/contract` reply. It proves the deployment reads the stored records
- * contract, so schema.sql was applied, and that it understands the
- * contract its source declares.
- */
-function validateRecordsContract(check, { deployment, recordsContract }) {
-  const body = check?.body;
-  if (
-    !Number.isSafeInteger(recordsContract) ||
-    check?.status !== 200 ||
-    !body ||
-    typeof body !== "object" ||
-    body.deployment !== deployment.id ||
-    body.highest !== recordsContract ||
-    !Number.isSafeInteger(body.minimum) ||
-    body.minimum < 1 ||
-    body.minimum > body.highest
-  )
-    fail(
-      "Fitness runtime qualification must record the staged deployment's /api/contract reply with the records contract its source declares.",
-    );
-}
-
 export function validateRuntime(
   receipt,
-  { app, deployment, sha, fingerprint, recordsContract, now = Date.now() },
+  { app, deployment, sha, fingerprint, now = Date.now() },
 ) {
   if (!receipt || typeof receipt !== "object")
     fail("A protected runtime qualification receipt is required.");
@@ -219,27 +195,9 @@ export function validateRuntime(
           "guestGuidePhotos",
           "guestEditorDenied",
         ]
-      : app.name === "fitness"
-        ? ["applicationSmoke", "guidePictures"]
-        : ["applicationSmoke"];
+      : ["applicationSmoke"];
   if (required.some((name) => receipt.checks?.[name] !== true))
     fail("Application runtime checks have not passed.");
-  if (app.name === "fitness")
-    validateRecordsContract(receipt.checks?.recordsContract, {
-      deployment,
-      recordsContract,
-    });
-}
-
-/** The records contract Fitness's source at the checkout declares. */
-export async function fitnessRecordsContract(checkout = root) {
-  const source = await readFile(
-    resolve(checkout, "packages/fitness-contracts/src/app.ts"),
-    "utf8",
-  );
-  const match = /^export const appContract = (\d+);$/m.exec(source);
-  if (!match) fail("The Fitness source declares no records contract.");
-  return Number(match[1]);
 }
 
 const REQUIRED_CHECK_NAMES = new Set([
@@ -448,7 +406,6 @@ export async function releaseVercel(
     receipt,
     journalPath,
     sha,
-    recordsContract,
     useWorkflowBuildSelection = false,
     expectedAliasRequest,
   },
@@ -533,7 +490,6 @@ export async function releaseVercel(
         deployment,
         sha,
         fingerprint,
-        recordsContract,
       });
   }
   const report = {
@@ -631,7 +587,6 @@ export async function releaseVercel(
       deployment,
       sha,
       fingerprint,
-      recordsContract,
     });
   }
   await checkout(sha);
@@ -849,8 +804,6 @@ if (
             ? await protectedJson(options["--qualification"])
             : undefined,
           journalPath: options["--journal"],
-          recordsContract:
-            app.name === "fitness" ? await fitnessRecordsContract() : undefined,
         },
         {
           vercel: vercelApi,

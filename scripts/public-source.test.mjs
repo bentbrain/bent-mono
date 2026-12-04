@@ -17,21 +17,20 @@ test("private runtime files cannot enter the public repository", () => {
   }
 });
 
-test("safe examples, the single workspace lock and the Fitness iOS release toolchain lock remain supported", () => {
+test("safe examples and the single workspace lock remain supported", () => {
   for (const path of [
     "apps/stay/.env.example",
     "infra/config.tfvars.example",
     "apps/toolbar/.dev.vars.example",
     "bun.lock",
-    "apps/fitness-ios/release-toolchain/package-lock.json",
   ]) {
     assert.deepEqual(sourceProblems(path, ""), [], path);
   }
   for (const path of [
     "apps/jp/bun.lock",
     "apps/www/package-lock.json",
-    "apps/fitness-ios/package-lock.json",
-    "apps/fitness-ios/release-toolchain/bun.lock",
+    "apps/toolbar/package-lock.json",
+    "apps/toolbar/release-toolchain/bun.lock",
     "pnpm-lock.yaml",
   ]) {
     assert.ok(sourceProblems(path, "").length > 0, path);

@@ -64,7 +64,7 @@ export const apps: readonly ShowcaseApp[] = [
       "Bring-your-own-AI fitness app for training plans, food and bodyweight.",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
-    source: `${sourceRoot}/apps/fitness`,
+    source: "https://github.com/bentbrain/bent-fitness",
     description:
       "Fitness is a bring-your-own-AI fitness app. Connect ChatGPT, Claude or another MCP client, and your assistant plans your training and logs your meals, weigh-ins and runs. You accept each plan in Fitness. The iPhone app uses the same account and syncs with Apple Health.",
     highlights: [

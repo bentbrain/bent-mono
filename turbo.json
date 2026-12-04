@@ -41,18 +41,6 @@
     "format:check": {
       "cache": false
     },
-    "@bent/fitness#test": {
-      "dependsOn": ["^build"],
-      "passThroughEnv": ["FITNESS_TEST_DEADLINE_MS"],
-      "cache": false
-    },
-    "@bent/fitness#test:integration": {
-      "passThroughEnv": [
-        "FITNESS_TEST_DATABASE_URL",
-        "FITNESS_TEST_DEADLINE_MS"
-      ],
-      "cache": false
-    },
     "test:integration": {
       "cache": false
     },

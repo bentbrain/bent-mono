@@ -18,7 +18,6 @@ import {
   isAppAffected,
 } from "./release-scope.mjs";
 import {
-  fitnessRecordsContract,
   isProductionGitDeployment,
   PENDING_ALIAS_STATUSES,
   isTerminalDeployment,
@@ -85,33 +84,7 @@ const VERCEL_HOST =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$/;
 const DOMAIN_HOST =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const OAUTH_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
-const UNLISTED_OAUTH_CLIENT = "release-check-unlisted-client";
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
-
-export function normalizeHttpsOrigin(value) {
-  if (typeof value !== "string" || !value) return null;
-  const trimmed = value.replace(/\/$/, "");
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === "https:" &&
-      DOMAIN_HOST.test(parsed.hostname) &&
-      parsed.port === "" &&
-      parsed.username === "" &&
-      parsed.password === "" &&
-      parsed.pathname === "/" &&
-      parsed.search === "" &&
-      parsed.hash === "" &&
-      trimmed === parsed.origin
-    ) {
-      return parsed.origin;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
 
 export const ERROR_CODES = new Set([
   "INVALID_CONFIG",
@@ -126,7 +99,6 @@ export const ERROR_CODES = new Set([
   "INSPECT_FAILED",
   "AUTH_PROTECTION_BLOCKED",
   "SMOKE_CHECK_FAILED",
-  "CONTRACT_CHECK_FAILED",
   "PROMOTE_FAILED",
   "LIVE_VERIFICATION_FAILED",
   "INTERNAL_ERROR",
@@ -175,22 +147,6 @@ export function resolveProjectConfig(appName, env = process.env) {
         `Missing or invalid Vercel project configuration for ${appName}.`,
       );
     }
-    if (appName === "fitness") {
-      const oauthIssuer = normalizeHttpsOrigin(entry.oauthIssuer);
-      if (!isMatch(OAUTH_CLIENT_ID, entry.oauthClientId) || !oauthIssuer) {
-        fail(
-          "INVALID_CONFIG",
-          "Fitness Vercel project configuration requires valid oauthClientId and oauthIssuer.",
-        );
-      }
-      return {
-        teamId,
-        projectId: entry.projectId,
-        requiredCheckId: entry.requiredCheckId,
-        oauthClientId: entry.oauthClientId,
-        oauthIssuer,
-      };
-    }
     return {
       teamId,
       projectId: entry.projectId,
@@ -205,23 +161,6 @@ export function resolveProjectConfig(appName, env = process.env) {
       "INVALID_CONFIG",
       `Missing Vercel project or check ID for ${appName}.`,
     );
-  }
-  if (appName === "fitness") {
-    const oauthClientId = env.FITNESS_OAUTH_CLIENT_ID;
-    const oauthIssuer = normalizeHttpsOrigin(env.FITNESS_OAUTH_ISSUER);
-    if (!isMatch(OAUTH_CLIENT_ID, oauthClientId) || !oauthIssuer) {
-      fail(
-        "INVALID_CONFIG",
-        "Fitness CI release requires valid FITNESS_OAUTH_CLIENT_ID and FITNESS_OAUTH_ISSUER.",
-      );
-    }
-    return {
-      teamId,
-      projectId,
-      requiredCheckId,
-      oauthClientId,
-      oauthIssuer,
-    };
   }
   return { teamId, projectId, requiredCheckId };
 }
@@ -308,29 +247,11 @@ export async function waitForDeploymentReady(
   }
 }
 
-/**
- * The problems with how a Fitness deployment at `origin` and the asset
- * bucket serve the guide pictures this checkout's manifest lists. The
- * checkout is the release source, so this covers the pictures it loads.
- */
-export async function checkFitnessGuidePictures({ origin, headers }) {
-  const { checkGuideAssets, readManifest } =
-    await import("../apps/fitness/scripts/guide-assets.ts");
-  return checkGuideAssets({
-    origin,
-    headers: new Headers(headers),
-    manifest: readManifest(),
-  });
-}
-
 export async function qualifyStagedDeployment({
   app,
   deployment,
   project,
-  projectConfig,
-  recordsContract,
   fetchImpl = fetch,
-  checkGuidePictures = checkFitnessGuidePictures,
   retries = 3,
   retryDelayMs = 2_000,
   sleep = delay,
@@ -395,212 +316,7 @@ export async function qualifyStagedDeployment({
     );
   }
 
-  const checks = { applicationSmoke: true };
-  if (app.name === "fitness") {
-    const contractUrl = new URL("/api/contract", `https://${host}`);
-    let contractBody = null;
-    let lastContractStatus = 0;
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      const response = await fetchImpl(contractUrl, {
-        method: "GET",
-        headers,
-        redirect: "error",
-        signal: AbortSignal.timeout(30_000),
-      });
-      lastContractStatus = Number.isInteger(response.status)
-        ? response.status
-        : 0;
-      if (response.status === 200) {
-        let body;
-        try {
-          body = await response.json();
-        } catch {
-          fail(
-            "CONTRACT_CHECK_FAILED",
-            "Staged Fitness /api/contract returned unreadable JSON.",
-          );
-        }
-        if (
-          !body ||
-          typeof body !== "object" ||
-          body.deployment !== deployment.id ||
-          body.highest !== recordsContract ||
-          !Number.isSafeInteger(body.minimum) ||
-          body.minimum < 1 ||
-          body.minimum > body.highest
-        ) {
-          fail(
-            "CONTRACT_CHECK_FAILED",
-            "Staged Fitness /api/contract reply does not match the staged deployment or declared records contract.",
-          );
-        }
-        contractBody = body;
-        break;
-      }
-      if (attempt < retries) await sleep(retryDelayMs);
-    }
-    if (!contractBody) {
-      fail(
-        "CONTRACT_CHECK_FAILED",
-        `Staged Fitness /api/contract failed with HTTP ${lastContractStatus}.`,
-      );
-    }
-    checks.recordsContract = { status: 200, body: contractBody };
-
-    // Pages and installed iPhone builds load guide pictures from the bucket
-    // and from this deployment, so promotion waits until both serve them.
-    const pictureFailures = await checkGuidePictures({
-      origin: `https://${host}`,
-      headers,
-    });
-    if (pictureFailures.length) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        `Staged Fitness or the asset bucket doesn't serve ${pictureFailures.length} guide picture checks, starting with: ${pictureFailures.slice(0, 3).join("; ")}. Upload the pictures with \`bun scripts/guide-pictures.ts upload\` in apps/fitness, then run the release again.`,
-      );
-    }
-    checks.guidePictures = true;
-
-    const exportUrl = new URL("/api/export", `https://${host}`);
-    const exportResponse = await fetchImpl(exportUrl, {
-      method: "GET",
-      headers,
-      redirect: "manual",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (exportResponse.status !== 403) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        `Staged Fitness /api/export returned unexpected HTTP ${Number.isInteger(exportResponse.status) ? exportResponse.status : 0}.`,
-      );
-    }
-
-    const reportUrl = new URL(
-      "/api/app/illustration-reports",
-      `https://${host}`,
-    );
-    const reportResponse = await fetchImpl(reportUrl, {
-      method: "POST",
-      headers: {
-        ...headers,
-        "X-Fitness-Contract": String(recordsContract),
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (reportResponse.status !== 401) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        `Staged Fitness /api/app/illustration-reports returned unexpected HTTP ${Number.isInteger(reportResponse.status) ? reportResponse.status : 0}.`,
-      );
-    }
-
-    const oauthClientId = projectConfig?.oauthClientId;
-    const oauthIssuer = normalizeHttpsOrigin(projectConfig?.oauthIssuer);
-    if (!isMatch(OAUTH_CLIENT_ID, oauthClientId) || !oauthIssuer) {
-      fail(
-        "INVALID_CONFIG",
-        "Fitness staged qualification requires valid oauthClientId and oauthIssuer.",
-      );
-    }
-
-    const protectedResourceUrl = new URL(
-      "/.well-known/oauth-protected-resource",
-      `https://${host}`,
-    );
-    const protectedResourceResponse = await fetchImpl(protectedResourceUrl, {
-      method: "GET",
-      headers,
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (protectedResourceResponse.status !== 200) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        `Staged Fitness OAuth protected-resource metadata returned HTTP ${Number.isInteger(protectedResourceResponse.status) ? protectedResourceResponse.status : 0}.`,
-      );
-    }
-    let protectedResourceBody;
-    try {
-      protectedResourceBody = await protectedResourceResponse.json();
-    } catch {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        "Staged Fitness OAuth protected-resource metadata returned unreadable JSON.",
-      );
-    }
-    if (
-      protectedResourceBody?.resource !== `https://${app.domains[0]}/api/mcp` ||
-      !Array.isArray(protectedResourceBody?.authorization_servers) ||
-      protectedResourceBody.authorization_servers.length !== 1 ||
-      normalizeHttpsOrigin(protectedResourceBody.authorization_servers[0]) !==
-        oauthIssuer
-    ) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        "Staged Fitness OAuth protected-resource metadata does not match the production issuer or resource.",
-      );
-    }
-
-    const unlistedReadyUrl = new URL(
-      `/api/health/devices/ready?clientId=${encodeURIComponent(UNLISTED_OAUTH_CLIENT)}`,
-      `https://${host}`,
-    );
-    const unlistedReadyResponse = await fetchImpl(unlistedReadyUrl, {
-      method: "GET",
-      headers,
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    let unlistedReadyBody;
-    try {
-      unlistedReadyBody = await unlistedReadyResponse.json();
-    } catch {
-      unlistedReadyBody = null;
-    }
-    if (
-      unlistedReadyResponse.status !== 403 ||
-      unlistedReadyBody?.code !== "client_not_allowed"
-    ) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        "Staged Fitness /api/health/devices/ready did not reject an unlisted OAuth client ID.",
-      );
-    }
-
-    const deviceReadyUrl = new URL(
-      `/api/health/devices/ready?clientId=${encodeURIComponent(oauthClientId)}`,
-      `https://${host}`,
-    );
-    const deviceReadyResponse = await fetchImpl(deviceReadyUrl, {
-      method: "GET",
-      headers,
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (deviceReadyResponse.status !== 200) {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        `Staged Fitness /api/health/devices/ready returned HTTP ${Number.isInteger(deviceReadyResponse.status) ? deviceReadyResponse.status : 0}.`,
-      );
-    }
-    let deviceReadyBody;
-    try {
-      deviceReadyBody = await deviceReadyResponse.json();
-    } catch {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        "Staged Fitness /api/health/devices/ready returned unreadable JSON.",
-      );
-    }
-    if (deviceReadyBody?.enrollment !== "enabled") {
-      fail(
-        "SMOKE_CHECK_FAILED",
-        "Staged Fitness /api/health/devices/ready did not report enrollment enabled for the production iPhone client.",
-      );
-    }
-  }
-  return checks;
+  return { applicationSmoke: true };
 }
 
 function redirectMatchesTarget(location, expectedHost, requestUrl) {
@@ -621,7 +337,6 @@ export async function verifyLiveProduction({
   app,
   projectId,
   deploymentId,
-  recordsContract,
   vercel = vercelApi,
   fetchImpl = fetch,
   pollIntervalMs = 3_000,
@@ -663,19 +378,8 @@ export async function verifyLiveProduction({
     await sleep(pollIntervalMs);
   }
 
-  const primaryDomain = app.domains[0];
-  let fitnessContract = null;
   for (const alias of verifiedAliases) {
-    const isPrimaryFitness =
-      alias.domain === primaryDomain && app.name === "fitness";
-    if (isPrimaryFitness && alias.redirect) {
-      fail(
-        "LIVE_VERIFICATION_FAILED",
-        "Primary Fitness domain must serve directly without a redirect.",
-      );
-    }
-    const livePath = isPrimaryFitness ? "/api/contract" : "/";
-    const liveUrl = new URL(livePath, `https://${alias.domain}`);
+    const liveUrl = new URL("/", `https://${alias.domain}`);
     while (true) {
       let ok = false;
       try {
@@ -684,28 +388,7 @@ export async function verifyLiveProduction({
           redirect: "manual",
           signal: AbortSignal.timeout(15_000),
         });
-        if (isPrimaryFitness) {
-          if (response.status === 200) {
-            const body = await response.json();
-            if (
-              body &&
-              typeof body === "object" &&
-              body.deployment === deploymentId &&
-              Number.isSafeInteger(body.highest) &&
-              Number.isSafeInteger(body.minimum) &&
-              body.minimum >= 1 &&
-              body.minimum <= body.highest &&
-              (recordsContract === undefined ||
-                body.highest === recordsContract)
-            ) {
-              fitnessContract = {
-                highest: body.highest,
-                minimum: body.minimum,
-              };
-              ok = true;
-            }
-          }
-        } else if (alias.redirect) {
+        if (alias.redirect) {
           ok =
             REDIRECT_STATUSES.has(response.status) &&
             redirectMatchesTarget(
@@ -723,26 +406,18 @@ export async function verifyLiveProduction({
       if (now() >= deadline) {
         fail(
           "LIVE_VERIFICATION_FAILED",
-          `Live verification at https://${alias.domain}${livePath} did not confirm deployment ${deploymentId}.`,
+          `Live verification at https://${alias.domain}/ did not confirm deployment ${deploymentId}.`,
         );
       }
       await sleep(pollIntervalMs);
     }
   }
-  if (app.name === "fitness" && !fitnessContract) {
-    fail(
-      "LIVE_VERIFICATION_FAILED",
-      "Live Fitness verification did not confirm the records contract.",
-    );
-  }
-
   return {
     domains: verifiedAliases.map((alias) => ({
       domain: alias.domain,
       redirect: alias.redirect,
     })),
     deploymentId,
-    ...(fitnessContract ? { contract: fitnessContract } : {}),
   };
 }
 
@@ -820,16 +495,6 @@ export function formatPublicResult(result) {
                   : null,
               }))
           : [],
-        ...(result.live.contract &&
-        Number.isSafeInteger(result.live.contract.highest) &&
-        Number.isSafeInteger(result.live.contract.minimum)
-          ? {
-              contract: {
-                highest: result.live.contract.highest,
-                minimum: result.live.contract.minimum,
-              },
-            }
-          : {}),
       }
     : undefined;
 
@@ -1812,7 +1477,6 @@ async function runCheckPhase(
     sha,
     projectConfig,
     force = false,
-    recordsContract,
     summaryFile,
     currentRunId = null,
     currentRunAttempt = 1,
@@ -1912,7 +1576,6 @@ async function runCheckPhase(
               app,
               projectId: projectConfig.projectId,
               deploymentId: liveProductionId,
-              recordsContract,
               vercel,
               fetchImpl,
               pollIntervalMs: livePollIntervalMs,
@@ -2039,7 +1702,6 @@ async function runStagePhase(
     app,
     sha,
     projectConfig,
-    recordsContract,
     summaryFile,
     state,
     currentRunId = null,
@@ -2110,7 +1772,6 @@ async function runStagePhase(
         config,
         sha,
         journalPath: stageJournal,
-        recordsContract,
         useWorkflowBuildSelection: true,
       },
       { vercel, qualify, checkout },
@@ -2144,7 +1805,6 @@ async function runQualifyPhase(
     app,
     sha,
     projectConfig,
-    recordsContract,
     summaryFile,
     state,
     currentRunId = null,
@@ -2156,7 +1816,6 @@ async function runQualifyPhase(
     qualify = (commit) => requireReleaseChecks(commit, github),
     checkout,
     fetchImpl = fetch,
-    checkGuidePictures,
     pollIntervalMs = 5_000,
     readyTimeoutMs = 15 * 60_000,
     retryDelayMs = 2_000,
@@ -2218,7 +1877,6 @@ async function runQualifyPhase(
         config,
         sha,
         deploymentId: stagedDeploymentId,
-        recordsContract,
       },
       { vercel, qualify, checkout },
     );
@@ -2228,9 +1886,7 @@ async function runQualifyPhase(
       deployment: readyDeployment,
       project,
       projectConfig,
-      recordsContract,
       fetchImpl,
-      checkGuidePictures,
       retryDelayMs,
       sleep,
     });
@@ -2258,7 +1914,6 @@ async function runPromotePhase(
     app,
     sha,
     projectConfig,
-    recordsContract,
     summaryFile,
     state,
     currentRunId = null,
@@ -2368,7 +2023,6 @@ async function runPromotePhase(
         deploymentId: stagedDeploymentId,
         receipt: state.receipt,
         journalPath: promoteJournal,
-        recordsContract,
         expectedAliasRequest: state.aliasRequest,
       },
       { vercel, qualify: qualifyRelease, checkout, sleep, now },
@@ -2380,7 +2034,6 @@ async function runPromotePhase(
       app,
       projectId: projectConfig.projectId,
       deploymentId: stagedDeploymentId,
-      recordsContract,
       vercel,
       fetchImpl,
       pollIntervalMs: livePollIntervalMs,
@@ -2420,7 +2073,6 @@ export async function releaseVercelInCi(
     sha,
     projectConfig,
     force = false,
-    recordsContract,
     summaryFile,
     currentRunId = null,
     currentRunAttempt = 1,
@@ -2439,7 +2091,6 @@ export async function releaseVercelInCi(
     projectConfig,
     force,
     supersedeRollback,
-    recordsContract,
     summaryFile,
     currentRunId,
     currentRunAttempt,
@@ -2540,8 +2191,6 @@ async function main() {
     }
   };
   const projectConfig = resolveProjectConfig(app.name, process.env);
-  const recordsContract =
-    app.name === "fitness" ? await fitnessRecordsContract(root) : undefined;
   const result = await releaseVercelInCi(
     {
       app,
@@ -2560,7 +2209,6 @@ async function main() {
       currentRunAttempt,
       eventName: process.env.GITHUB_EVENT_NAME ?? "",
       reconciledRun: options.reconciledRun,
-      recordsContract,
     },
     { checkout },
   );

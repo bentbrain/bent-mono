@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const browserShardCounts = {
-  fitness: 1,
   trackmap: 1,
   jp: 4,
   toolbar: 3,
@@ -20,61 +19,6 @@ const browserDocumentation = new Set([
   "apps/toolbar/README.md",
   "apps/toolbar/LICENSE",
 ]);
-
-// The inputs of the native iPhone checks: Quality's fitness-ios-native suite
-// and the Fitness iOS Verification workflow, whose push paths are this list.
-// Root files: the dependency install and the Turbo graph that selects the
-// suite, the shared setup action, the reviewed CodeQL flows, the two workflows
-// and the root scripts they run. Workspace files: the iPhone app and the
-// workspace code it builds and tests against. ci-scope.test.mjs keeps the
-// workflow's push paths equal to this list.
-export const iosNativeInputs = [
-  "package.json",
-  "bun.lock",
-  "bunfig.toml",
-  "turbo.json",
-  ".github/actions/setup/**",
-  ".github/codeql/**",
-  ".github/workflows/quality.yml",
-  ".github/workflows/fitness-ios-verify.yml",
-  "scripts/ci-scope.mjs",
-  "scripts/require-ios-native.mjs",
-  "scripts/check-sarif.mjs",
-  "apps/fitness-ios/**",
-  "packages/fitness-contracts/**",
-  "packages/design-tokens/**",
-  "apps/fitness/schema.sql",
-  "apps/fitness/package.json",
-  "apps/fitness/bunfig.toml",
-  "apps/fitness/src/**",
-  "apps/fitness/tests/ios-*",
-  "apps/fitness/tests/clerk-fake.ts",
-  "apps/fitness/tests/isolated-schema.ts",
-  "apps/fitness/tests/deadline.ts",
-  "apps/fitness/tests/preload.ts",
-  "apps/fitness/tests/fixtures/wire/**",
-];
-
-// GitHub's path filter syntax: `*` stays within one path segment and `**`
-// crosses segments.
-export function pathFilter(patterns) {
-  const expressions = patterns.map(
-    (pattern) =>
-      new RegExp(
-        `^${pattern
-          .split(/(\*\*|\*)/)
-          .map((part) =>
-            part === "**"
-              ? ".*"
-              : part === "*"
-                ? "[^/]*"
-                : part.replace(/[.?+^${}()|[\]\\]/g, "\\$&"),
-          )
-          .join("")}$`,
-      ),
-  );
-  return (file) => expressions.some((expression) => expression.test(file));
-}
 
 function documentationOnly(files, readDiff) {
   if (!files.length || !files.every((path) => browserDocumentation.has(path)))
@@ -113,12 +57,10 @@ export function comparison(eventName, event, head) {
 
 // Turbo owns lockfile resolution and the transitive workspace dependency graph.
 // Missing history or an unrecognised event must widen checks, never skip them.
-// With `rootInputs`, only root files that match those patterns select every
-// workspace. Other root files, such as documentation, select nothing.
 export function workspaceScope(
   environment = process.env,
   execute = execFileSync,
-  { browser = false, rootInputs } = {},
+  { browser = false } = {},
 ) {
   const full =
     environment.GITHUB_EVENT_NAME === "schedule" ||
@@ -181,32 +123,14 @@ export function workspaceScope(
           .filter((item) => file.startsWith(`${item.path}/`))
           .sort((a, b) => b.path.length - a.path.length)[0];
       const rootFiles = files.filter((file) => !owner(file));
-      const rootInput = rootInputs && pathFilter(rootInputs);
-      // Root automation/configuration affects every product. Without
-      // `rootInputs`, Turbo resolves a lockfile change on its own.
-      const rootChanged = rootInput
-        ? rootFiles.some(rootInput)
-        : rootFiles.some((file) => file !== "bun.lock");
+      // Root automation/configuration affects every product. Turbo resolves a
+      // lockfile change on its own.
+      const rootChanged = rootFiles.some((file) => file !== "bun.lock");
       if (!rootChanged) {
-        // Turbo's --affected leaves out workspace changes made beside a root
-        // file. When `rootInputs` leaves root files out, select the changed
-        // workspaces and their consumers by name instead.
-        const changed = [
-          ...new Set(
-            files
-              .map(owner)
-              .filter(Boolean)
-              .map((item) => item.name),
-          ),
-        ];
-        selected = !(rootInput && rootFiles.length)
-          ? inventory(["--affected"], {
-              TURBO_SCM_BASE: range.base,
-              TURBO_SCM_HEAD: range.head,
-            })
-          : changed.length
-            ? inventory(changed.map((name) => `--filter=...${name}`))
-            : [];
+        selected = inventory(["--affected"], {
+          TURBO_SCM_BASE: range.base,
+          TURBO_SCM_HEAD: range.head,
+        });
         // Product-root automation is not a dependency of each nested package.
         // Include those children when their containing workspace is affected.
         const parents = selected;
@@ -248,53 +172,17 @@ export function browserMatrix(scope) {
   );
 }
 
-// The native iPhone job builds the app, its Health module and the Fitness
-// handlers its round trip calls. Turbo adds their workspace consumers.
-const iosNativeWorkspaces = [
-  "apps/fitness-ios",
-  "packages/fitness-contracts",
-  "apps/fitness",
-];
-
-// Main pushes leave the native iPhone job to the Fitness iOS Verification
-// workflow, which runs it for main pushes that touch `iosNativeInputs`, and
-// daily.
-export function mainPush(environment) {
-  return (
-    environment.GITHUB_EVENT_NAME === "push" &&
-    environment.GITHUB_REF === "refs/heads/main"
-  );
-}
-
-export function iosNativeSelected(scope, environment = {}) {
-  if (mainPush(environment)) return false;
-  return (
-    scope.full ||
-    iosNativeWorkspaces.some((directory) => includesPath(scope, directory))
-  );
-}
-
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   const scope = workspaceScope(process.env, execFileSync, { browser: true });
   const include = browserMatrix(scope);
-  // Main pushes check every browser suite. Other events run the native
-  // iPhone job for changes that reach it.
-  const iosNative =
-    !mainPush(process.env) &&
-    iosNativeSelected(
-      workspaceScope(process.env, execFileSync, {
-        rootInputs: iosNativeInputs,
-      }),
-      process.env,
-    );
-  console.log(JSON.stringify({ browser: scope, iosNative }));
+  console.log(JSON.stringify({ browser: scope }));
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `matrix=${JSON.stringify({ include })}\nhas_work=${include.length > 0}\ntier=${scope.full ? "full" : "critical"}\nios_native=${iosNative}\n`,
+      `matrix=${JSON.stringify({ include })}\nhas_work=${include.length > 0}\ntier=${scope.full ? "full" : "critical"}\n`,
     );
   }
 }

@@ -173,12 +173,7 @@ test("every active browser job pins the official image to its installed Playwrig
     ),
   );
   assert(browser.includes("    defaults:\n      run:\n        shell: bash\n"));
-  for (const directory of [
-    "apps/jp",
-    "apps/toolbar",
-    "apps/trackmap",
-    "apps/fitness",
-  ]) {
+  for (const directory of ["apps/jp", "apps/toolbar", "apps/trackmap"]) {
     assert.equal(
       JSON.parse(read(`${directory}/package.json`)).devDependencies[
         "@playwright/test"

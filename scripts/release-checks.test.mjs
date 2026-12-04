@@ -16,7 +16,6 @@ import {
   requireBrowserSuites,
   withRetries,
 } from "./require-browser-suites.mjs";
-import { requireIosNative } from "./require-ios-native.mjs";
 
 const sha = "a".repeat(40);
 const head = "b".repeat(40);
@@ -51,8 +50,6 @@ const names = [
   "secret-scan",
   "dependencies",
   "CodeQL",
-  "fitness-ios",
-  "fitness-ios-native",
   "Release qualification",
 ];
 const qualitySource = () =>
@@ -88,26 +85,11 @@ test("the production aggregate depends on every Quality job and runs after failu
     "secrets",
     "dependencies",
     "codeql",
-    "fitness-ios",
-    "fitness-ios-native",
   ]);
   const browserDependencies = jobDependencies(qualityJob(source, "browser"));
   assert.deepEqual(browserDependencies, ["ci-scope", "browser-suite"]);
-  const nativeDependencies = jobDependencies(
-    qualityJob(source, "fitness-ios-native"),
-  );
-  assert.deepEqual(nativeDependencies, [
-    "ci-scope",
-    "fitness-ios-native-suite",
-  ]);
   assert.deepEqual(
-    [
-      ...new Set([
-        ...dependencies,
-        ...browserDependencies,
-        ...nativeDependencies,
-      ]),
-    ].sort(),
+    [...new Set([...dependencies, ...browserDependencies])].sort(),
     declared.filter((name) => name !== "release-qualification").sort(),
   );
   assert.ok(
@@ -115,17 +97,17 @@ test("the production aggregate depends on every Quality job and runs after failu
       'Object.values(jobs).some(job => job.result !== "success")',
     ),
   );
-  assert.ok(aggregate.includes('"fitness-ios", "fitness-ios-native"];'));
-  assert.ok(!source.includes("codeql-swift"));
+  assert.ok(
+    aggregate.includes(
+      '["checks", "browser", "public-source", "secrets", "dependencies", "codeql"];',
+    ),
+  );
 });
 
-test("one CI scope job selects the browser suites and the native iPhone suite", async () => {
+test("one CI scope job selects the browser suites", async () => {
   const source = await qualitySource();
   const scope = qualityJob(source, "ci-scope");
   assert.match(scope, /^    name: Select CI scope$/m);
-  assert.ok(
-    scope.includes("ios_native: ${{ steps.scope.outputs.ios_native }}"),
-  );
   assert.ok(scope.includes("run: node scripts/ci-scope.mjs"));
   assert.ok(!source.includes("browser-scope"));
   const suite = qualityJob(source, "browser-suite");
@@ -133,461 +115,6 @@ test("one CI scope job selects the browser suites and the native iPhone suite", 
     suite.includes(
       "    needs: ci-scope\n    if: needs.ci-scope.outputs.has_work == 'true'\n",
     ),
-  );
-  const native = qualityJob(source, "fitness-ios-native-suite");
-  assert.ok(
-    native.includes(
-      "    needs: ci-scope\n    if: needs.ci-scope.outputs.ios_native == 'true'\n    runs-on: macos-26\n    timeout-minutes: 20\n",
-    ),
-  );
-  assert.ok(native.includes("run: node scripts/roundtrip.mjs"));
-  assert.ok(!native.includes("flows.mjs"));
-  const gate = qualityJob(source, "fitness-ios-native");
-  assert.match(gate, /^    name: fitness-ios-native$\n    if: always\(\)$/m);
-  assert.ok(gate.includes("runs-on: ubuntu-latest"));
-  assert.ok(
-    gate.includes("IOS_NATIVE: ${{ needs.ci-scope.outputs.ios_native }}"),
-  );
-  assert.ok(
-    gate.includes("SUITE_RESULT: ${{ needs.fitness-ios-native-suite.result }}"),
-  );
-  assert.ok(gate.includes("run: node scripts/require-ios-native.mjs"));
-});
-
-test("the required native iPhone check admits a passed suite or an intentionally skipped one", () => {
-  assert.match(
-    requireIosNative({
-      SCOPE_RESULT: "success",
-      IOS_NATIVE: "true",
-      SUITE_RESULT: "success",
-    }),
-    /passed/,
-  );
-  assert.match(
-    requireIosNative({
-      SCOPE_RESULT: "success",
-      IOS_NATIVE: "false",
-      SUITE_RESULT: "skipped",
-    }),
-    /not selected/,
-  );
-  for (const scope of ["success", "failure", "cancelled", "skipped", ""]) {
-    for (const selected of ["true", "false", "", "TRUE"]) {
-      for (const suite of ["success", "failure", "cancelled", "skipped", ""]) {
-        const admitted =
-          scope === "success" &&
-          ((selected === "true" && suite === "success") ||
-            (selected === "false" && suite === "skipped"));
-        const check = () =>
-          requireIosNative({
-            SCOPE_RESULT: scope,
-            IOS_NATIVE: selected,
-            SUITE_RESULT: suite,
-          });
-        if (admitted) assert.doesNotThrow(check);
-        else assert.throws(check);
-      }
-    }
-  }
-});
-
-const verifySource = () =>
-  readFile(
-    new URL("../.github/workflows/fitness-ios-verify.yml", import.meta.url),
-    "utf8",
-  );
-test("Fitness iOS Verification runs every native check in parallel jobs with pinned actions", async () => {
-  const source = await verifySource();
-  const pinned = await qualitySource();
-  for (const [, action, ref] of source.matchAll(/uses: ([^@\s]+)@(\S+)/g)) {
-    assert.match(ref, /^[a-f0-9]{40}$/, action);
-    assert.ok(
-      pinned.includes(`uses: ${action}@${ref}`) ||
-        ((action === "github/codeql-action/init" ||
-          action === "github/codeql-action/analyze") &&
-          pinned.includes(`@${ref}`)) ||
-        // The flow shards download the flow build; Quality has no artifact to download. v4.3.0.
-        (action === "actions/download-artifact" &&
-          ref === "d3f86a106a0bac45b974a628896c90dbdf5c8093"),
-      action,
-    );
-  }
-  assert.ok(
-    source.startsWith(
-      'name: Fitness iOS Verification\non:\n  workflow_dispatch:\n  schedule:\n    - cron: "0 17 * * *"\n  push:\n    branches: [main]\n',
-    ),
-  );
-  assert.ok(
-    source.includes(
-      "permissions:\n  contents: read\nconcurrency:\n  group: fitness-ios-verify-${{ github.ref }}\n  cancel-in-progress: true\n",
-    ),
-  );
-  const checkouts = source.match(/uses: actions\/checkout@/g).length;
-  assert.equal(
-    source.match(
-      /uses: actions\/checkout@\S+\n        with:\n          persist-credentials: false\n/g,
-    ).length,
-    checkouts,
-  );
-  // Every expression in a shell step arrives through env.
-  for (const block of source.split(/\n\s+- /)) {
-    const script = block.match(/run: ([\s\S]*)/)?.[1];
-    if (script) assert.ok(!script.includes("${{"), block);
-  }
-  const declared = [
-    ...source.split("\njobs:\n")[1].matchAll(/^  ([a-z][a-z0-9-]*):$/gm),
-  ].map((match) => match[1]);
-  assert.deepEqual(declared, [
-    "codeql-swift-build",
-    "codeql-swift-app",
-    "codeql-swift-modules",
-    "codeql-swift-tools",
-    "production-build",
-    "simulator-build",
-    "simulator-flow",
-    "verification",
-  ]);
-  const job = (name) => qualityJob(source, name);
-  const replay =
-    "    needs: codeql-swift-build\n    runs-on: macos-26\n    timeout-minutes: 25\n";
-  for (const [name, scope, traces, head] of [
-    ["codeql-swift-app", "app", ["native.mjs replay-swift app"], replay],
-    [
-      "codeql-swift-modules",
-      "modules",
-      ["native.mjs replay-swift modules"],
-      replay,
-    ],
-    [
-      "codeql-swift-tools",
-      "tools",
-      ["native.mjs replay-swift seeder", "native.mjs core-build"],
-      "    runs-on: macos-26\n    timeout-minutes: 27\n",
-    ],
-  ]) {
-    const codeql = job(name);
-    assert.ok(
-      codeql.includes(`    name: CodeQL Swift (${scope})\n${head}`),
-      name,
-    );
-    assert.match(
-      codeql,
-      /^    permissions:\n      contents: read\n(      #.*\n)?      security-events: read\n    steps:\n/m,
-    );
-    assert.ok(codeql.includes('CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"'));
-    assert.ok(codeql.includes('CODEQL_ACTION_OVERLAY_ANALYSIS: "false"'));
-    assert.ok(
-      codeql.includes(
-        "languages: swift\n          build-mode: manual\n          queries: security-extended,security-and-quality\n",
-      ),
-    );
-    assert.ok(codeql.includes("--install-rosetta"));
-    assert.ok(
-      codeql.includes(
-        `category: fitness-codeql-swift-${scope}\n          output: \${{ runner.temp }}/codeql-swift-results\n          upload: never\n          upload-database: false\n`,
-      ),
-    );
-    assert.ok(
-      codeql.includes(
-        "CODEQL_LANGUAGES: swift\n        run: node scripts/check-sarif.mjs\n",
-      ),
-    );
-    assert.ok(
-      codeql.includes(
-        `node scripts/codeql-coverage.mjs --scope ${scope} "$RUNNER_TEMP/codeql_databases/swift"`,
-      ),
-    );
-    assert.ok(
-      codeql.includes(
-        `        if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: codeql-swift-${scope}-original-sarif\n          path: \${{ runner.temp }}/codeql-swift-results/*.sarif\n          if-no-files-found: error\n          retention-days: 90\n`,
-      ),
-    );
-    assert.ok(codeql.includes(`name: codeql-swift-${scope}-extractor-logs`));
-    // Every trace runs after init and before the single analysis, in order.
-    const positions = traces.map((trace) =>
-      codeql.indexOf(`run: time node scripts/${trace}\n`),
-    );
-    assert.ok(
-      positions.every(
-        (position) => position > codeql.indexOf("codeql-action/init@"),
-      ),
-      name,
-    );
-    assert.deepEqual(
-      [...positions].sort((x, y) => x - y),
-      positions,
-      name,
-    );
-    assert.ok(
-      positions.at(-1) < codeql.indexOf("codeql-action/analyze@"),
-      name,
-    );
-    assert.equal(
-      codeql.match(/codeql-action\/(init|analyze)@/g).length,
-      2,
-      name,
-    );
-  }
-  // One job builds the production app for the app and modules jobs: one unoptimised arm64 Simulator slice without a dSYM.
-  const codeqlBuild = job("codeql-swift-build");
-  assert.ok(
-    codeqlBuild.includes(
-      "    name: CodeQL Swift build\n    runs-on: macos-26\n    timeout-minutes: 20\n",
-    ),
-  );
-  assert.ok(codeqlBuild.includes("APP_VARIANT: production"));
-  assert.ok(codeqlBuild.includes('SKIP_BUNDLING: "1"'));
-  assert.ok(
-    codeqlBuild.includes(
-      "          XCODEBUILD_SETTINGS: >-\n" +
-        "            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO\n" +
-        "            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES\n" +
-        "            SWIFT_COMPILATION_MODE=wholemodule SWIFT_PRECOMPILE_BRIDGING_HEADER=NO\n" +
-        "            SWIFT_OPTIMIZATION_LEVEL=-Onone GCC_OPTIMIZATION_LEVEL=0\n" +
-        "            DEBUG_INFORMATION_FORMAT=dwarf\n",
-    ),
-  );
-  assert.ok(
-    codeqlBuild.includes(
-      "run: |\n          node scripts/native.mjs prebuild\n          node scripts/native.mjs build\n",
-    ),
-  );
-  assert.ok(!codeqlBuild.includes("codeql-action/"));
-  assert.ok(
-    codeqlBuild.includes(
-      'printf \'%s\\n%s\\n\' "$GITHUB_WORKSPACE" "$NATIVE_BUILD_DIR" > "$NATIVE_BUILD_DIR/paths.txt"\n',
-    ),
-  );
-  assert.ok(
-    codeqlBuild.includes(
-      "          name: fitness-ios-codeql-build\n          path: |\n" +
-        "            ${{ runner.temp }}/fitness-ios-codeql-build.tar\n            ${{ runner.temp }}/fitness-ios-codeql-project.tar\n" +
-        "          if-no-files-found: error\n",
-    ),
-  );
-  assert.ok(
-    codeqlBuild.includes("--exclude='fitness-ios/app/SDKStatCaches.noindex'"),
-  );
-  // The app and modules jobs replay that build's logged commands at the same paths, after init and before analysis.
-  for (const name of ["codeql-swift-app", "codeql-swift-modules"]) {
-    const body = job(name);
-    assert.ok(!/native\.mjs (prebuild|build)\n/.test(body), name);
-    assert.ok(!body.includes("XCODEBUILD_SETTINGS"), name);
-    assert.ok(
-      body.includes(
-        "uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          name: fitness-ios-codeql-build\n",
-      ),
-      name,
-    );
-    const unpack = body.indexOf("name: Unpack the production build\n");
-    assert.ok(unpack > 0 && unpack < body.indexOf("codeql-action/init@"), name);
-    assert.ok(
-      body.includes(
-        'if [ "$(cat "$NATIVE_BUILD_DIR/paths.txt")" != "$expected" ]; then\n',
-      ),
-      name,
-    );
-    // The SDK stat caches hold the build runner's file IDs, so each job makes them again before the replay.
-    const statCaches = body.indexOf(
-      "grep -h '^ClangStatCache ' \"$NATIVE_BUILD_DIR/app-build.log\"",
-    );
-    assert.ok(
-      statCaches > 0 && statCaches < body.indexOf("codeql-action/init@"),
-      name,
-    );
-  }
-  assert.ok(
-    job("codeql-swift-app").includes(
-      '--scope app "$RUNNER_TEMP/codeql_databases/swift" "$NATIVE_BUILD_DIR/app"\n',
-    ),
-  );
-  assert.ok(
-    job("codeql-swift-modules").includes(
-      '--scope modules "$RUNNER_TEMP/codeql_databases/swift"\n',
-    ),
-  );
-  // The tools job builds the seeder untraced, then traces it and the module's package into one database.
-  const tools = job("codeql-swift-tools");
-  assert.ok(
-    tools.indexOf("run: node scripts/native.mjs seeder\n") <
-      tools.indexOf("codeql-action/init@"),
-  );
-  assert.ok(!tools.includes("./.github/actions/setup"));
-  assert.ok(tools.includes("uses: actions/setup-node@"));
-  // The production build job runs the rest of Quality's native suite on the arm64 production app.
-  const production = job("production-build");
-  assert.ok(
-    production.includes(
-      "    name: Production build\n    runs-on: macos-26\n    timeout-minutes: 20\n",
-    ),
-  );
-  assert.ok(
-    production.includes(
-      "    env:\n      APP_VARIANT: production\n      XCODEBUILD_SETTINGS: ARCHS=arm64 ONLY_ACTIVE_ARCH=YES\n",
-    ),
-  );
-  const order = (body, runs) => {
-    const positions = runs.map((run) => body.indexOf(`run: ${run}\n`));
-    assert.ok(
-      positions.every((position) => position > 0),
-      runs.join(),
-    );
-    assert.deepEqual(
-      [...positions].sort((x, y) => x - y),
-      positions,
-    );
-  };
-  order(production, [
-    "node scripts/native.mjs prebuild",
-    "node scripts/native.mjs build",
-    "node scripts/native.mjs artifact",
-    "node scripts/native.mjs lint",
-    "node scripts/native.mjs core-test",
-    "node scripts/roundtrip.mjs",
-  ]);
-  assert.ok(
-    production.indexOf("name: Install verified SwiftLint\n") <
-      production.indexOf("run: node scripts/native.mjs lint\n"),
-  );
-  assert.ok(
-    production.indexOf("name: Start a temporary Postgres\n") <
-      production.indexOf("run: node scripts/roundtrip.mjs\n"),
-  );
-  // One job builds the development app and the seeder for every flow shard.
-  const build = job("simulator-build");
-  assert.ok(
-    build.includes(
-      "    name: Simulator flow build\n    runs-on: macos-26\n    timeout-minutes: 20\n",
-    ),
-  );
-  assert.match(
-    build,
-    /^      XCODEBUILD_SETTINGS: >-\n        ARCHS=arm64 ONLY_ACTIVE_ARCH=YES\n/m,
-  );
-  order(build, ["node scripts/flows.mjs --build-only"]);
-  assert.ok(
-    build.includes(
-      "app/Build/Products/Release-iphonesimulator/bentFitnessDev.app \\\n            seeder/Build/Products\n",
-    ),
-  );
-  assert.ok(
-    build.includes(
-      "          name: fitness-ios-sim-build\n          path: ${{ runner.temp }}/fitness-ios-sim-build.tar\n          if-no-files-found: error\n",
-    ),
-  );
-  const flows = job("simulator-flow");
-  assert.ok(
-    flows.includes(
-      "    name: Simulator flow (${{ matrix.label }})\n    needs: simulator-build\n    runs-on: macos-26\n    # Room for two attempts on new Simulators, with cleanup, inside the limit.\n    timeout-minutes: 25\n",
-    ),
-  );
-  for (const [label, flow] of [
-    ["denied", "testDeniedHealthAccessSendsNothing"],
-    ["allowed", "testAllowedHealthAccessSyncsTheSeededHistory"],
-    ["partial", "testPartialHealthAccessHoldsRunsWithoutDistance"],
-  ]) {
-    assert.ok(
-      flows.includes(
-        `          - label: ${label}\n            flow: ${flow}\n`,
-      ),
-    );
-  }
-  // The flow's time budget ends 22.5 minutes after the job started, and the two steps after it
-  // take at most a minute each, so the 25-minute limit never cuts an attempt, its cleanup or
-  // a failed flow's upload short, however long setup takes.
-  const started = flows.indexOf(
-    'echo "FLOW_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"\n',
-  );
-  assert.ok(started > 0 && started < flows.indexOf("uses: actions/checkout@"));
-  assert.ok(
-    flows.includes(
-      "FLOW: ${{ matrix.flow }}\n        run: |\n          budget=$((FLOW_JOB_STARTED + 1350 - $(date +%s)))\n",
-    ),
-  );
-  assert.ok(
-    flows.includes(
-      "      - name: Retain the Simulator flow results\n        if: failure()\n        timeout-minutes: 1\n",
-    ),
-  );
-  assert.ok(
-    flows.includes(
-      "      - name: Stop Postgres\n        if: always()\n        timeout-minutes: 1\n",
-    ),
-  );
-  assert.ok(
-    flows.includes(
-      '          FITNESS_FLOW_BUDGET_SECONDS="$budget" node scripts/flows.mjs --prebuilt "$FLOW"\n',
-    ),
-  );
-  // No flow shard builds the app or runs the module's checks; each runs the flow build's app and seeder.
-  assert.ok(
-    !/native\.mjs (prebuild|build|seeder|lint|core-test)\n|roundtrip\.mjs/.test(
-      flows,
-    ),
-  );
-  assert.ok(flows.includes("          name: fitness-ios-sim-build\n"));
-  const unpack = flows.indexOf(
-    "name: Unpack the built app and the seeder's test products\n",
-  );
-  assert.ok(
-    unpack > 0 &&
-      unpack < flows.indexOf('node scripts/flows.mjs --prebuilt "$FLOW"'),
-  );
-  const aggregate = job("verification");
-  assert.ok(
-    aggregate.includes(
-      "    name: Fitness iOS verification\n    if: always()\n",
-    ),
-  );
-  assert.deepEqual(
-    jobDependencies(aggregate),
-    declared.filter((name) => name !== "verification"),
-  );
-  assert.ok(
-    aggregate.includes(
-      'const expected = ["codeql-swift-build", "codeql-swift-app", "codeql-swift-modules", "codeql-swift-tools", "production-build", "simulator-build", "simulator-flow"];',
-    ),
-  );
-  assert.ok(
-    aggregate.includes(
-      'Object.values(jobs).some(job => job.result !== "success")',
-    ),
-  );
-});
-
-test("Fitness iOS Verification never uploads to Code Scanning and keeps each original SARIF report", async () => {
-  const source = await verifySource();
-  // A category uploaded from main alone would leave GitHub's CodeQL check on every pull request neutral.
-  assert.ok(!source.includes("security-events: write"));
-  assert.ok(!source.includes("codeql-action/upload-sarif"));
-  assert.ok(!/^\s*upload: (?!never$)/m.test(source));
-  const analyses = [
-    ...source.matchAll(
-      /uses: github\/codeql-action\/analyze@\S+\n        with:\n((?:          .*\n)+)/g,
-    ),
-  ];
-  assert.equal(analyses.length, 3);
-  for (const [, inputs] of analyses) {
-    assert.match(inputs, /^          upload: never$/m);
-    assert.match(inputs, /^          upload-database: false$/m);
-    assert.match(
-      inputs,
-      /^          output: \$\{\{ runner\.temp \}\}\/codeql-swift-results$/m,
-    );
-  }
-  assert.ok(!/^\s*upload-database: (?!false$)/m.test(source));
-  assert.equal(
-    source.match(/uses: github\/codeql-action\/analyze@/g).length,
-    3,
-  );
-  assert.equal(
-    source.match(/run: node scripts\/check-sarif\.mjs\n/g).length,
-    3,
-  );
-  assert.equal(
-    source.match(/name: codeql-swift-(app|modules|tools)-original-sarif\n/g)
-      .length,
-    3,
   );
 });
 
@@ -598,7 +125,7 @@ const timeouts = (source, name) => {
     minutes: Number(body?.match(/^    timeout-minutes: (\d+)$/m)?.[1]),
   };
 };
-test("every Quality job stops within 20 minutes and the longest job chain stays under 30", async () => {
+test("every Quality job stops within 15 minutes and the longest job chain stays under 30", async () => {
   const source = await qualitySource();
   const declared = [
     ...source.split("\njobs:\n")[1].matchAll(/^  ([a-z][a-z0-9-]*):$/gm),
@@ -608,8 +135,8 @@ test("every Quality job stops within 20 minutes and the longest job chain stays 
   );
   for (const [name, { minutes }] of Object.entries(limits)) {
     assert.ok(
-      Number.isInteger(minutes) && minutes > 0 && minutes <= 20,
-      `${name} needs a job timeout of at most 20 minutes`,
+      Number.isInteger(minutes) && minutes > 0 && minutes <= 15,
+      `${name} needs a job timeout of at most 15 minutes`,
     );
   }
   assert.equal(limits["browser-suite"].minutes, 15);
@@ -622,70 +149,6 @@ test("every Quality job stops within 20 minutes and the longest job chain stays 
     `The longest Quality chain takes ${longest("release-qualification")} minutes`,
   );
 });
-test("Fitness iOS Verification fits five macOS runners and keeps every job short", async () => {
-  const source = await verifySource();
-  const declared = [
-    ...source.split("\njobs:\n")[1].matchAll(/^  ([a-z][a-z0-9-]*):$/gm),
-  ].map((match) => match[1]);
-  const needs = (body) => jobDependencies(body) ?? [];
-  const jobs = Object.fromEntries(
-    declared.map((name) => {
-      const body = qualityJob(source, name);
-      const shards = [
-        ...(body.split("\n        include:\n")[1] ?? "").matchAll(
-          /^          - label: (\S+)\n/gm,
-        ),
-      ].length;
-      const minutes = Number(body.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
-      assert.ok(
-        Number.isInteger(minutes) && minutes > 0,
-        `${name} needs a fixed job timeout`,
-      );
-      return [
-        name,
-        {
-          macos: /^    runs-on: macos-/m.test(body),
-          runners: Math.max(1, shards),
-          minutes,
-          needs: needs(body),
-        },
-      ];
-    }),
-  );
-  // The tools job stops at 27 minutes, the jobs that wait for a build at 25 and the builds at 20.
-  const limit = (name) =>
-    name === "codeql-swift-tools" ? 27 : jobs[name].needs.length ? 25 : 20;
-  for (const name of declared.filter((name) => jobs[name].macos))
-    assert.ok(jobs[name].minutes <= limit(name), `${name} runs too long`);
-  // The jobs that start at once fit the five macOS runners.
-  const first = declared.filter(
-    (name) => jobs[name].macos && jobs[name].needs.length === 0,
-  );
-  assert.deepEqual(first, [
-    "codeql-swift-build",
-    "codeql-swift-tools",
-    "production-build",
-    "simulator-build",
-  ]);
-  assert.ok(first.reduce((total, name) => total + jobs[name].runners, 0) <= 5);
-  // The flows wait only for the flow build, and the app and modules CodeQL jobs only for theirs.
-  assert.deepEqual(jobs["simulator-flow"].needs, ["simulator-build"]);
-  assert.deepEqual(jobs["codeql-swift-app"].needs, ["codeql-swift-build"]);
-  assert.deepEqual(jobs["codeql-swift-modules"].needs, ["codeql-swift-build"]);
-  assert.equal(jobs["simulator-flow"].runners, 3);
-  assert.ok(!source.includes("max-parallel"));
-  assert.deepEqual(
-    jobs.verification.needs,
-    declared.filter((name) => jobs[name].macos),
-  );
-  assert.equal(jobs.verification.macos, false);
-  assert.equal(jobs.verification.minutes, 2);
-  // Every job running to its limit: a build, then a flow or a CodeQL replay, then the aggregate.
-  const worst = (name) =>
-    jobs[name].minutes + Math.max(0, ...jobs[name].needs.map(worst));
-  assert.equal(worst("verification"), 47);
-});
-
 test("the required browser aggregate only admits successful work or an intentional empty matrix", async () => {
   const source = await qualitySource();
   const job = qualityJob(source, "browser");
@@ -958,7 +421,7 @@ function fixture(change = () => {}) {
         target_url: `https://github.com/${repo}/pull/2#issuecomment-123`,
       },
     ],
-    files: [{ filename: "apps/fitness/src/server/devices.ts" }],
+    files: [{ filename: "apps/toolbar/src/server/app.ts" }],
     finalRun: structuredClone(run),
   };
   change(data);
@@ -1003,7 +466,8 @@ test("qualifies exact successful main and reviewed merged PR using the latest ru
     ],
   );
   // Release qualification reads only the Quality workflow's runs.
-  assert.ok(!api.paths.some((path) => path.includes("fitness-ios-verify")));
+  for (const path of api.paths.filter((path) => path.includes("/workflows/")))
+    assert.match(path, /\/workflows\/(?:quality\.yml$|12\/runs\?)/, path);
 });
 test("a newer run or a new attempt that appears during qualification supersedes the selected run", async () => {
   const changed = {
@@ -1197,8 +661,8 @@ test("the command takes exactly one --sha", () => {
     [],
     ["--sha"],
     [sha],
-    ["--sha", sha, "--ios"],
-    ["--ios", "--sha", sha],
+    ["--sha", sha, "--unknown"],
+    ["--unknown", "--sha", sha],
     ["--sha", sha, "--sha", sha],
     ["--sha", sha, "extra"],
     ["--SHA", sha],
@@ -1341,12 +805,12 @@ test("the local GitHub CLI fallback discards the CLI's diagnostics and shows onl
 
 test("only pull requests that change application, package or release code need review evidence", async () => {
   for (const filename of [
-    "apps/fitness/src/routes/privacy.tsx",
+    "apps/stay/src/app/page.tsx",
     "packages/ui/src/button.tsx",
     "products/drive/app.ts",
     "scripts/release-vercel.mjs",
     "scripts/require-release-checks.mjs",
-    ".github/workflows/deploy-fitness-ios.yml",
+    ".github/workflows/deploy-jp.yml",
     "AGENTS.md",
     "package.json",
     "bun.lock",
@@ -1386,7 +850,7 @@ test("only pull requests that change application, package or release code need r
     needsReview([
       {
         filename: "docs/moved.md",
-        previous_filename: "apps/fitness/README.md",
+        previous_filename: "apps/jp/README.md",
       },
     ]),
     true,

@@ -52,8 +52,6 @@ const env = {
       regions: ["sea1"],
     }),
   ).toString("base64"),
-  FITNESS_TEST_DATABASE_URL:
-    process.env.PAYLOAD_MIGRATION_TEST_DATABASE_URI ?? "",
   PUBLIC_HOME_LATITUDE: "0",
   PUBLIC_HOME_LONGITUDE: "0",
   PUBLIC_HOME_BALCONY_BEARING: "90",
@@ -78,12 +76,6 @@ function application(directory, script, overrides, args = []) {
 if (task === "browser") {
   const shard =
     selectedBrowser && total !== "1" ? [`--shard=${part}/${total}`] : [];
-  application("apps/fitness", "test:browser", {
-    VITE_CLERK_PUBLISHABLE_KEY: "",
-    CLERK_SECRET_KEY: "",
-    DATABASE_URL: "",
-    FITNESS_ALLOWED_EMAILS: "",
-  });
   application("apps/trackmap", "build");
   application("apps/trackmap", "test:browser");
   if (!selectedBrowser || part === "1")

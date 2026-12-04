@@ -49,10 +49,9 @@ test("resolves exact workspace dependency directories for each app", () => {
   const apps = Object.fromEntries(
     loadApplications().map((app) => [app.name, app]),
   );
-  assert.deepEqual(appInputDirectories(apps.fitness), [
-    "apps/fitness",
+  assert.deepEqual(appInputDirectories(apps.trackmap), [
+    "apps/trackmap",
     "packages/design-tokens",
-    "packages/fitness-contracts",
     "packages/ui",
   ]);
   assert.deepEqual(appInputDirectories(apps.www), [
@@ -80,14 +79,13 @@ test("resolves exact workspace dependency directories for each app", () => {
 });
 
 test("isolates app-specific and package-specific changes accurately", () => {
-  // Fitness-only change affects fitness, not www, trackmap, jp, or toolbar.
-  const fitnessFiles = [
-    "apps/fitness/src/components/plan-proposal.tsx",
-    "packages/fitness-contracts/src/proposal.ts",
-    "apps/fitness-ios/src/screens/week/RunTimeline.tsx",
+  // A Trackmap-only change affects Trackmap, not the other applications.
+  const trackmapFiles = [
+    "apps/trackmap/src/main.ts",
+    "apps/trackmap/tests/browser/map.spec.ts",
   ];
   assert.equal(
-    isAppAffected("fitness", base, head, { execute: fakeGit(fitnessFiles) })
+    isAppAffected("trackmap", base, head, { execute: fakeGit(trackmapFiles) })
       .affected,
     true,
   );
@@ -95,24 +93,24 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "www",
     "collage",
     "drive",
-    "trackmap",
     "stay",
     "jp",
     "toolbar",
+    "home",
   ]) {
     const result = isAppAffected(app, base, head, {
-      execute: fakeGit(fitnessFiles),
+      execute: fakeGit(trackmapFiles),
     });
     assert.equal(
       result.affected,
       false,
-      `${app} should skip fitness-only diff`,
+      `${app} should skip a Trackmap-only diff`,
     );
   }
 
   // @bent/ui affects apps that depend on it, not apps that only use design-tokens.
   const uiFiles = ["packages/ui/src/button.tsx"];
-  for (const app of ["fitness", "trackmap", "stay", "jp", "toolbar"]) {
+  for (const app of ["trackmap", "stay", "jp", "toolbar"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(uiFiles) }).affected,
       true,
@@ -129,7 +127,7 @@ test("isolates app-specific and package-specific changes accurately", () => {
 
   // scripts/vercel-bun.mjs affects Vercel apps, not pure Cloudflare apps.
   assert.equal(
-    isAppAffected("fitness", base, head, {
+    isAppAffected("trackmap", base, head, {
       execute: fakeGit(["scripts/vercel-bun.mjs"]),
     }).affected,
     true,
@@ -155,7 +153,7 @@ test("isolates app-specific and package-specific changes accurately", () => {
     true,
   );
   assert.equal(
-    isAppAffected("fitness", base, head, {
+    isAppAffected("trackmap", base, head, {
       execute: fakeGit([".github/actions/setup/action.yml"]),
     }).affected,
     false,
@@ -169,11 +167,13 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "scripts/release-vercel.mjs",
     "scripts/release-vercel-ci.mjs",
     "scripts/release-scope.test.mjs",
+    // Removed with Fitness; earlier commits in a release range still touch it.
+    "scripts/require-ios-native.mjs",
     "README.md",
     "AGENTS.md",
     "deployments.json",
   ];
-  for (const app of ["fitness", "www", "jp", "toolbar"]) {
+  for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(nonRuntimeFiles) })
         .affected,
@@ -183,7 +183,7 @@ test("isolates app-specific and package-specific changes accurately", () => {
   }
 
   // Root dependency changes affect every app.
-  for (const app of ["fitness", "www", "jp", "toolbar"]) {
+  for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(["bun.lock"]) })
         .affected,
@@ -195,13 +195,13 @@ test("isolates app-specific and package-specific changes accurately", () => {
 
 test("skips when base equals head and fails safe when history is invalid or unavailable", () => {
   assert.deepEqual(
-    isAppAffected("fitness", head, head, {
+    isAppAffected("trackmap", head, head, {
       execute: () => {
         throw new Error("should not invoke git when base === head");
       },
     }),
     {
-      app: "fitness",
+      app: "trackmap",
       base: head,
       head,
       affected: false,
@@ -211,25 +211,25 @@ test("skips when base equals head and fails safe when history is invalid or unav
   );
   for (const badBase of [null, undefined, "", "0".repeat(40), "main"]) {
     assert.equal(
-      isAppAffected("fitness", badBase, head, { execute: fakeGit([]) })
+      isAppAffected("trackmap", badBase, head, { execute: fakeGit([]) })
         .affected,
       true,
     );
   }
   assert.equal(
-    isAppAffected("fitness", base, head, {
+    isAppAffected("trackmap", base, head, {
       execute: fakeGit([], { isAncestor: false }),
     }).affected,
     true,
   );
   assert.equal(
-    isAppAffected("fitness", base, head, {
+    isAppAffected("trackmap", base, head, {
       execute: fakeGit([], { headSha: base }),
     }).affected,
     true,
   );
   assert.equal(
-    isAppAffected("fitness", base, head, {
+    isAppAffected("trackmap", base, head, {
       execute: fakeGit([], { unavailable: true }),
     }).affected,
     true,
