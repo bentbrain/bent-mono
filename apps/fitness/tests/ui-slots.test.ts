@@ -19,12 +19,30 @@ function files(folder: string): string[] {
   );
 }
 
-/** The JSX a function can return, through conditionals and fallbacks. */
+/**
+ * What a function can return at its root, through conditionals, fallbacks and
+ * local bindings. A name it can't resolve stays in the list, so the check
+ * treats it as unslotted.
+ */
 function roots(fn: ts.Node): ts.Node[] {
   const values: ts.Node[] = [];
+  const bindings = new Map<string, ts.Expression | undefined>();
+  const seen = new Set<ts.Node>();
   const add = (node: ts.Node | undefined): void => {
-    if (!node) return;
-    if (ts.isParenthesizedExpression(node)) return add(node.expression);
+    if (!node || seen.has(node)) return;
+    seen.add(node);
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node)
+    )
+      return add(node.expression);
+    if (ts.isIdentifier(node)) {
+      if (bindings.has(node.text)) return add(bindings.get(node.text));
+      values.push(node);
+      return;
+    }
     if (ts.isConditionalExpression(node)) {
       add(node.whenTrue);
       add(node.whenFalse);
@@ -58,6 +76,18 @@ function roots(fn: ts.Node): ts.Node[] {
       ? fn.body
       : fn;
   if (!body) return values;
+  // Names the function body binds once, outside nested functions.
+  body.forEachChild(function collect(node) {
+    if (ts.isFunctionLike(node)) return;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      node.parent.flags & ts.NodeFlags.Const
+    )
+      bindings.set(node.name.text, node.initializer);
+    node.forEachChild(collect);
+  });
   if (!ts.isBlock(body)) add(body);
   else
     body.forEachChild(function visit(node) {
@@ -152,17 +182,25 @@ export const LeftRoot = () => (<div />) ?? <div data-slot="fallback" />;
 export const EitherRoot = ({ a }: { a: boolean }) => (a ? <div data-slot="a" /> : <span />);
 export function Nested() { const inner = () => <div />; return <div data-slot="nested">{inner()}</div>; }
 export const Sdk = () => <DialogContent />;
-export const Slotted = () => <div data-slot="ok" />;`,
+export const Slotted = () => <div data-slot="ok" />;
+export function Bound() { const root = <div />; return root; }
+export function BoundEither({ a }: { a: boolean }) { const root = <div />; return a ? root : <div data-slot="b" />; }
+export function BoundSlotted() { const root = <div data-slot="bound" />; return root; }
+export const Passthrough = ({ children }: { children: unknown }) => children as never;`,
   );
   expect(Object.fromEntries(verdicts.map((v) => [v.name, v.slotted]))).toEqual({
     Descendant: false,
     Fragment: false,
-    Fallback: true,
+    Fallback: false,
     LeftRoot: false,
     EitherRoot: false,
     Nested: true,
     Sdk: true,
     Slotted: true,
+    Bound: false,
+    BoundEither: false,
+    BoundSlotted: true,
+    Passthrough: false,
   });
 });
 

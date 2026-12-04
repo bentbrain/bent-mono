@@ -48,39 +48,59 @@ export default {
       context.report({ node, messageId: "style" });
     };
 
-    /** The object literal an expression is, or a local const name binds. */
-    const objectOf = (node, seen = new Set()) => {
-      if (!node) return undefined;
-      if (node.type === "ObjectExpression") return node;
-      if (
-        node.type === "TSAsExpression" ||
-        node.type === "TSSatisfiesExpression"
-      )
-        return objectOf(node.expression, seen);
-      if (node.type !== "Identifier" || seen.has(node)) return undefined;
+    /**
+     * The object literals an expression can evaluate to: written inline,
+     * bound to a local name, or chosen by a conditional or logical operator.
+     */
+    const objectsOf = (node, seen = new Set()) => {
+      if (!node || seen.has(node)) return [];
       seen.add(node);
-      let scope = source.getScope(node);
-      while (scope) {
-        const variable = scope.set.get(node.name);
-        if (variable) {
-          for (const definition of variable.defs)
-            if (definition.node.type === "VariableDeclarator")
-              return objectOf(definition.node.init, seen);
-          return undefined;
+      switch (node.type) {
+        case "ObjectExpression":
+          return [node];
+        case "TSAsExpression":
+        case "TSSatisfiesExpression":
+        case "TSNonNullExpression":
+          return objectsOf(node.expression, seen);
+        case "ConditionalExpression":
+          return [
+            ...objectsOf(node.consequent, seen),
+            ...objectsOf(node.alternate, seen),
+          ];
+        case "LogicalExpression":
+          // `a && b` yields b when it yields an object; `||` and `??` yield either.
+          return node.operator === "&&"
+            ? objectsOf(node.right, seen)
+            : [...objectsOf(node.left, seen), ...objectsOf(node.right, seen)];
+        case "Identifier": {
+          let scope = source.getScope(node);
+          while (scope) {
+            const variable = scope.set.get(node.name);
+            if (variable)
+              return variable.defs.flatMap((definition) =>
+                definition.node.type === "VariableDeclarator"
+                  ? objectsOf(definition.node.init, seen)
+                  : [],
+              );
+            scope = scope.upper;
+          }
+          return [];
         }
-        scope = scope.upper;
+        default:
+          return [];
       }
-      return undefined;
     };
 
-    /** Reports a style property in an object, including nested spreads. */
-    const checkObject = (object, seen = new Set()) => {
-      if (!object || seen.has(object)) return;
-      seen.add(object);
-      for (const property of object.properties) {
-        if (property.type === "SpreadElement")
-          checkObject(objectOf(property.argument), seen);
-        else if (keyName(property) === "style") report(property);
+    /** Reports a style property in each object, including nested spreads. */
+    const checkObjects = (objects, seen = new Set()) => {
+      for (const object of objects) {
+        if (seen.has(object)) continue;
+        seen.add(object);
+        for (const property of object.properties) {
+          if (property.type === "SpreadElement")
+            checkObjects(objectsOf(property.argument), seen);
+          else if (keyName(property) === "style") report(property);
+        }
       }
     };
 
@@ -90,7 +110,7 @@ export default {
           report(node);
       },
       JSXSpreadAttribute(node) {
-        checkObject(objectOf(node.argument));
+        checkObjects(objectsOf(node.argument));
       },
       CallExpression(node) {
         const callee =
@@ -101,7 +121,7 @@ export default {
               ? node.callee.property.name
               : undefined;
         if (callee && propsCalls.has(callee))
-          checkObject(objectOf(node.arguments[1]));
+          checkObjects(objectsOf(node.arguments[1]));
       },
     };
   },

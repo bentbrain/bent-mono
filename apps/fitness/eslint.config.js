@@ -3,6 +3,7 @@ import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
 import tailwind from "eslint-plugin-better-tailwindcss";
 import ts from "typescript-eslint";
 import noInlineStyle from "./eslint-rules/no-inline-style.js";
+import stylesheetExtensions from "./eslint-rules/stylesheet-extensions.json" with { type: "json" };
 
 /** Elements the UI SDK agent bridge can't see, with the part to use instead. */
 const rawControls = {
@@ -31,16 +32,42 @@ const otherKits = {
 };
 
 /** A stylesheet path, with any query or fragment. */
-const stylesheet =
-  "\\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)(?:[?#].*)?$";
+const stylesheet = `\\.(?:${stylesheetExtensions.join("|")})(?:[?#].*)?$`;
 const stylesheetMessage =
   "Style with Tailwind classes. src/styles.css is the only stylesheet, and only the root route imports it.";
 
 /** CSS named colours, which only theme tokens may stand in for. */
 const namedColours =
-  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
-    .split(" ")
-    .join("|");
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split(
+    " ",
+  );
+
+/** A regular expression source that matches a word in any letter case. */
+const anyCase = (word) =>
+  word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+
+/**
+ * A class whose own arbitrary value or property holds a literal colour, as
+ * Tailwind reads it: any letter case, with underscores for spaces. Quoted
+ * content and arbitrary variant selectors are left alone.
+ */
+const literalColour = (() => {
+  const before = "(?<![a-zA-Z0-9-])";
+  const after = "(?![a-zA-Z0-9-])";
+  const functions = [
+    "rgba?",
+    "hsla?",
+    "hwb",
+    "oklch",
+    "oklab",
+    "lab",
+    "lch",
+    "color-mix",
+    "color",
+  ].map(anyCase);
+  const colour = `(?:${before}(?:${namedColours.map(anyCase).join("|")})${after}|#[0-9a-fA-F]{3,8}${after}|${before}(?:${functions.join("|")})\\()`;
+  return `(?:^|:)!?(?:[a-z][a-z0-9-]*-)?\\[(?![&@])[^\\]'"]*?${colour}[^\\]'"]*\\](?:\\/[^\\s:]+)?!?$`;
+})();
 
 export default ts.config(
   js.configs.recommended,
@@ -150,15 +177,7 @@ export default ts.config(
         {
           restrict: [
             {
-              // Hex values and colour functions, in any arbitrary value or property.
-              pattern:
-                "\\[[^\\]]*(?:#[0-9a-fA-F]{3,8}(?![\\w-])|(?<![\\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix|color)\\()",
-              message:
-                "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
-            },
-            {
-              // Named colours, such as bg-[red] or [fill:navy].
-              pattern: `\\[[^\\]]*(?<![\\w-])(?:${namedColours})(?![\\w-])[^\\]]*\\]`,
+              pattern: literalColour,
               message:
                 "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
             },

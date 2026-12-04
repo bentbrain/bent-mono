@@ -56,7 +56,7 @@ function AssistantSetup() {
               if (value) setClient(value);
             }}
           />
-          <ol className="my-4 grid list-none gap-4 ps-6">
+          <ol className="my-4 grid list-decimal gap-4 ps-6">
             <li>
               <h2 className="m-0">Connect Fitness</h2>
               <p className="mb-4">

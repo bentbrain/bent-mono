@@ -21,7 +21,7 @@ export const Route = createFileRoute("/privacy")({
 /** Spacing and colour for the policy's headings, paragraphs and lists. */
 const heading = "mt-[18px] mb-0";
 const text = "m-0 max-w-[65ch] text-secondary-foreground";
-const list = cn(text, "grid gap-2 pl-[1.25em]");
+const list = cn(text, "grid list-disc gap-2 pl-[1.25em]");
 
 function Privacy() {
   return (
