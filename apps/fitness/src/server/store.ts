@@ -422,7 +422,7 @@ function accountChange(
       const { operations } = await tablesIn(sql);
       const [row] =
         await sql`SELECT id, result->'undo' AS undo FROM ${operations}
-        WHERE owner_id=${owner} AND result->'undo'->>'connectionId'=${agent.connectionId}
+        WHERE owner_id=${owner} AND result ? 'undo' AND result->'undo'->>'connectionId'=${agent.connectionId}
         ORDER BY created_at DESC, id DESC LIMIT 1`;
       if (!row) return null;
       const undo = z
@@ -589,6 +589,8 @@ export async function changeOnce(
      */
     earlier?: { fingerprint: string; replay: boolean };
     legacy?: { id: string; fingerprints: string[] };
+    /** Answers an exact retry with the result past `receiptRetentionDays`. */
+    keep?: boolean;
   },
   work: (change: AccountChange) => Promise<object>,
   agent?: AgentWriter,
@@ -610,7 +612,7 @@ export async function changeOnce(
       // Past the window a result is gone, or about to be compacted.
       if (
         kept.compacted === true ||
-        (previous.expired === true && kept.keep !== true)
+        (previous.expired === true && !receipt.keep)
       )
         throw new StoreRuleError(resultExpired);
       return kept;
@@ -647,9 +649,18 @@ const savedEarlier =
  * proposal's, stays.
  */
 export const receiptRetentionDays = 30;
-const resultExpired = `Fitness saved this request more than ${receiptRetentionDays} days ago and no longer keeps its result. Check the entries in Fitness, and send a new request ID to make another change.`;
+const resultExpired = `Fitness saved this request more than ${receiptRetentionDays} days ago and answers retries with its result for ${receiptRetentionDays} days. Check the entries in Fitness, and send a new request ID to make another change.`;
 /** The most receipts one save compacts, so each save's cost stays small. */
 const compactPerSave = 20;
+/**
+ * An assistant result that stays past `receiptRetentionDays`: one marked
+ * `keep`, or a plan proposal's from a release before that mark, which has
+ * the review link. For a query that names the receipt `receipt`.
+ */
+function keptResult(sql: TransactionSql) {
+  return sql`(receipt.result ? 'keep' OR receipt.result->'full' ? 'reviewUrl'
+    OR receipt.result->'receipt' ? 'reviewUrl')`;
+}
 /**
  * A newer receipt of the same connection carries an undo batch, for a
  * query that names the receipt `receipt`. Undo reads only the newest.
@@ -657,7 +668,7 @@ const compactPerSave = 20;
 function supersededBatch(sql: TransactionSql) {
   return sql`EXISTS (
     SELECT 1 FROM ${relation(sql, "fitness_operations")} newer
-    WHERE newer.owner_id = receipt.owner_id
+    WHERE newer.owner_id = receipt.owner_id AND newer.result ? 'undo'
       AND newer.result->'undo'->>'connectionId' = receipt.result->'undo'->>'connectionId'
       AND (newer.created_at, newer.id) > (receipt.created_at, receipt.id))`;
 }
@@ -665,7 +676,7 @@ function supersededBatch(sql: TransactionSql) {
  * Receipts to compact, for a query that names the receipt `receipt`: a
  * record save from a release that kept the saved record, at any age; an
  * assistant request's result older than `receiptRetentionDays`, unless it
- * is marked `keep`; and an undo batch a newer batch of its connection
+ * stays (`keptResult`); and an undo batch a newer batch of its connection
  * replaced. The first line matches the `fitness_operations_copies` index.
  */
 export function compactableReceipt(sql: TransactionSql) {
@@ -673,7 +684,7 @@ export function compactableReceipt(sql: TransactionSql) {
       OR (receipt.result ? 'full' AND NOT (receipt.result ? 'keep'))
       OR receipt.result ? 'undo')
     AND (jsonb_typeof(receipt.result->'record') = 'object'
-      OR (receipt.result ? 'full' AND NOT (receipt.result ? 'keep')
+      OR (receipt.result ? 'full' AND NOT ${keptResult(sql)}
         AND receipt.created_at < now() - make_interval(days => ${receiptRetentionDays}))
       OR (NOT (receipt.result ? 'full') AND receipt.result ? 'undo'
         AND ${supersededBatch(sql)}))`;

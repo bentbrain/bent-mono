@@ -1015,8 +1015,8 @@ const outcome = z.object({
 });
 /**
  * Runs a write tool once per request ID and connection. A retry with the same input
- * returns the first result instead of saving again, for `receiptRetentionDays`
- * unless the result is marked `keep`; later, it fails and saves nothing. The full result includes
+ * returns the first result instead of saving again, for `receiptRetentionDays`,
+ * or at any time for a plan proposal; later, it fails and saves nothing. The full result includes
  * the day's other entries and previous values, so only connections with read
  * access see it. Others get a receipt of what they submitted.
  */
@@ -1029,10 +1029,10 @@ async function once(
     full: object;
     receipt: object;
     undoEntries?: { id: string; revision: number }[];
-    /** Keeps the result past `receiptRetentionDays`. */
-    keep?: true;
   }>,
 ) {
+  // An exact retry of a proposal gets its ID and review link at any time.
+  const keep = tool === "propose_plan";
   const payload = { tool, input };
   const fingerprint = (value: object) =>
     createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -1073,9 +1073,10 @@ async function once(
               fingerprint({ tool: name, input }),
             ),
           },
+          keep,
         },
         async (change) => {
-          const { undoEntries, keep, ...produced } = await work(change);
+          const { undoEntries, ...produced } = await work(change);
           // The fingerprint includes read access, so a retry reads the same
           // half. The other half stays an empty object, which releases
           // before this one also read.
@@ -2101,8 +2102,7 @@ export async function proposePlan(
         reviewUrl: reviewUrl(),
       };
       // A plan connection can read the plan, so both replies are the same.
-      // An exact retry gets the proposal's ID and review link at any time.
-      return { full: result, receipt: result, keep: true };
+      return { full: result, receipt: result };
     },
   );
 }

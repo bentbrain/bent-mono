@@ -72,15 +72,12 @@ export function build35<R extends Entry>(recordSchema: z.ZodType<R>) {
       contract: z.number().int().positive().optional(),
     }),
   ]);
-  function sameRecordId(a: string, b: string) {
-    return a.toLowerCase() === b.toLowerCase();
-  }
   function acknowledgedRecords(
     records: readonly R[],
     request: Request,
     result: Saved<R>,
   ): { records: R[]; settled: boolean } {
-    const others = records.filter((r) => !sameRecordId(r.id, request.id));
+    const others = records.filter((r) => r.id !== request.id);
     if (result.replayed)
       return {
         records: result.replayed.current
@@ -89,7 +86,7 @@ export function build35<R extends Entry>(recordSchema: z.ZodType<R>) {
         settled: true,
       };
     if (!result.first) return { records: [...records], settled: false };
-    const held = records.find((r) => sameRecordId(r.id, request.id));
+    const held = records.find((r) => r.id === request.id);
     if (held && held.revision > request.revision + 1)
       return { records: [...records], settled: true };
     return {
