@@ -2,6 +2,7 @@ import { Ket } from "../components/ket";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { cn } from "@bent/ui/utils";
 import { Wordmark } from "../components/ui/public-page";
+import { textLinkVariants } from "../components/ui/text-link";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -208,7 +209,10 @@ function Privacy() {
           if you want it to stop too.
         </li>
         <li>
-          In Settings, choose <Link to="/delete-account">Delete account</Link>
+          In Settings, choose{" "}
+          <Link to="/delete-account" className={textLinkVariants()}>
+            Delete account
+          </Link>{" "}
           to permanently remove your sign-in and the data stored for your
           account. Fitness keeps a one-way digest of the old account ID to
           prevent queued sync from recreating the account. To remove offline

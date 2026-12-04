@@ -146,7 +146,7 @@ Every component follows the same rules:
 - **Style with Tailwind classes only.** Give variants with `cva`, merge classes with `cn()` from `@bent/ui/utils` (clsx and tailwind-merge), accept a `className` prop for overrides and put a `data-slot` attribute on each part. A component whose root is a UI SDK part takes that part's own slot. Tests and code find the app's own elements by role, label or `data-slot`, not by class name.
 - **Read tokens from the theme.** Colours, radii, shadows, spacing and type sizes are CSS variables that `src/styles.css` maps into Tailwind's theme. `src/styles.css` is the only stylesheet: the Tailwind import, the tokens and the base layer.
 - **Lint enforces these rules.** `bun run lint` rejects:
-  - a `style` prop, unless it sets a value only known at runtime, such as a bar's measured height, and sits behind an `eslint-disable` comment that says why
+  - a `style` prop, written directly, spread into props or passed to `createElement`, unless it sets a value only known at runtime, such as a bar's measured height, and sits behind an `eslint-disable-next-line fitness/no-inline-style` comment that says why
   - stylesheet imports, static or dynamic, other than the root route's `styles.css`, and any stylesheet file besides `src/styles.css`
   - classes Tailwind doesn't know, conflicting or duplicate classes, and classes out of Tailwind's order (`bun run lint --fix` sorts them)
   - arbitrary colour values such as `bg-[#fff]` or `bg-[red]`; use a theme token

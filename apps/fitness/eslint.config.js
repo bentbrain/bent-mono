@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
 import tailwind from "eslint-plugin-better-tailwindcss";
 import ts from "typescript-eslint";
+import noInlineStyle from "./eslint-rules/no-inline-style.js";
 
 /** Elements the UI SDK agent bridge can't see, with the part to use instead. */
 const rawControls = {
@@ -35,9 +36,11 @@ const stylesheet =
 const stylesheetMessage =
   "Style with Tailwind classes. src/styles.css is the only stylesheet, and only the root route imports it.";
 
-/** Props objects passed to createElement, cloneElement or the JSX runtime. */
-const propsCall =
-  "CallExpression:matches([callee.name=/^(createElement|cloneElement|jsxs?|jsxDEV)$/], [callee.property.name=/^(createElement|cloneElement)$/])";
+/** CSS named colours, which only theme tokens may stand in for. */
+const namedColours =
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+    .split(" ")
+    .join("|");
 
 export default ts.config(
   js.configs.recommended,
@@ -73,12 +76,7 @@ export default ts.config(
             "Fitness builds its controls from UI SDK. Use the @bent/ui/sdk/* entries.",
         },
         {
-          selector: `JSXAttribute[name.name='style'], JSXSpreadAttribute Property[key.name='style'], JSXSpreadAttribute Property[key.value='style'], ${propsCall} > ObjectExpression Property[key.name='style'], ${propsCall} > ObjectExpression Property[key.value='style']`,
-          message:
-            "Style with Tailwind classes. A value only known at runtime may use `style` behind an eslint-disable comment that says why.",
-        },
-        {
-          selector: `ImportExpression[source.value=/${stylesheet}/]`,
+          selector: `ImportExpression[source.value=/${stylesheet}/], ImportExpression > TemplateLiteral[expressions.length=0] > TemplateElement[value.cooked=/${stylesheet}/]`,
           message: stylesheetMessage,
         },
       ],
@@ -122,7 +120,10 @@ export default ts.config(
   {
     // Classes come from Tailwind and its theme tokens only.
     files: ["src/**/*.ts", "src/**/*.tsx"],
-    plugins: { "better-tailwindcss": tailwind },
+    plugins: {
+      "better-tailwindcss": tailwind,
+      fitness: { rules: { "no-inline-style": noInlineStyle } },
+    },
     settings: {
       "better-tailwindcss": {
         entryPoint: "src/styles.css",
@@ -138,6 +139,7 @@ export default ts.config(
       },
     },
     rules: {
+      "fitness/no-inline-style": "error",
       "better-tailwindcss/no-unknown-classes": "error",
       "better-tailwindcss/no-conflicting-classes": "error",
       "better-tailwindcss/no-duplicate-classes": "error",
@@ -148,15 +150,15 @@ export default ts.config(
         {
           restrict: [
             {
+              // Hex values and colour functions, in any arbitrary value or property.
               pattern:
-                "\\[(?:color:|--[\\w-]+:)?(?:#|rgba?\\(|hsla?\\(|oklch\\(|oklab\\(|lab\\(|lch\\(|color-mix\\(|color\\()",
+                "\\[[^\\]]*(?:#[0-9a-fA-F]{3,8}(?![\\w-])|(?<![\\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix|color)\\()",
               message:
                 "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
             },
             {
-              // Named colours such as bg-[red] or [color:navy].
-              pattern:
-                "(?:^|:)!?(?:bg|text|border(?:-[trblxyse])?|outline|ring(?:-offset)?|fill|stroke|shadow|inset-shadow|drop-shadow|decoration|accent|caret|from|via|to|divide|placeholder)-\\[(?:color:)?[a-zA-Z]+\\]|\\[(?:background-|border-|outline-|text-decoration-)?color:[a-zA-Z]+\\]",
+              // Named colours, such as bg-[red] or [fill:navy].
+              pattern: `\\[[^\\]]*(?<![\\w-])(?:${namedColours})(?![\\w-])[^\\]]*\\]`,
               message:
                 "Use a colour token from the theme in src/styles.css instead of an arbitrary colour.",
             },

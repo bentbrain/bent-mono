@@ -13,6 +13,7 @@ import {
   PublicText,
   PublicTitle,
 } from "../components/ui/public-page";
+import { textLinkVariants } from "../components/ui/text-link";
 
 export const Route = createFileRoute("/beta")({
   head: () => ({ meta: [{ title: "iPhone beta · bent Fitness" }] }),
@@ -65,7 +66,9 @@ function Beta() {
         <PublicText>TestFlight enrollment is closed.</PublicText>
       )}
       <PublicText>
-        <Link to="/privacy">Privacy policy</Link>
+        <Link to="/privacy" className={textLinkVariants()}>
+          Privacy policy
+        </Link>
       </PublicText>
       <Button className={plainLinkClass} render={<Link to="/" search={{}} />}>
         {userId ? "Open Fitness" : "Back to Fitness"}

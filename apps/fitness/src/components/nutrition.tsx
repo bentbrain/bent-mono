@@ -679,13 +679,13 @@ function DayStrip({
                   <span
                     data-slot="fill"
                     className="absolute inset-x-[15%] bottom-0 rounded-t-[6px] rounded-b-[3px] bg-chart-1 group-hover:bg-emphasis group-aria-[current=page]:bg-emphasis"
-                    // eslint-disable-next-line no-restricted-syntax -- The bar's height is the day's calories, known only at runtime.
+                    // eslint-disable-next-line fitness/no-inline-style -- The bar's height is the day's calories, known only at runtime.
                     style={{ height: `${(value / highest) * 100}%` }}
                   />
                   <i
                     data-slot="target"
                     className="absolute inset-x-0 border-t-2 border-dashed border-secondary-foreground ring-1 ring-card"
-                    // eslint-disable-next-line no-restricted-syntax -- The target line's height is the target, known only at runtime.
+                    // eslint-disable-next-line fitness/no-inline-style -- The target line's height is the target, known only at runtime.
                     style={{
                       bottom: `${(target / highest) * 100}%`,
                     }}

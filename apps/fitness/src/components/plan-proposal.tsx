@@ -699,7 +699,7 @@ function ProposalRuns({ schedule }: { schedule: ProposalRunSchedule }) {
                                 ? "bg-border-strong"
                                 : runZoneFill[item.timeline.peakZone],
                             )}
-                            // eslint-disable-next-line no-restricted-syntax -- A bar's height is its run's size, known only at runtime.
+                            // eslint-disable-next-line fitness/no-inline-style -- A bar's height is its run's size, known only at runtime.
                             style={{ height: `${height}px` }}
                           />
                         );

@@ -30,15 +30,20 @@ function roots(fn: ts.Node): ts.Node[] {
       add(node.whenFalse);
       return;
     }
-    if (
-      ts.isBinaryExpression(node) &&
-      [
-        ts.SyntaxKind.AmpersandAmpersandToken,
-        ts.SyntaxKind.BarBarToken,
-        ts.SyntaxKind.QuestionQuestionToken,
-      ].includes(node.operatorToken.kind)
-    )
-      return add(node.right);
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind;
+      // `a && <b />` renders <b /> or nothing; `a || b` and `a ?? b` render either.
+      if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
+        return add(node.right);
+      if (
+        operator === ts.SyntaxKind.BarBarToken ||
+        operator === ts.SyntaxKind.QuestionQuestionToken
+      ) {
+        add(node.left);
+        add(node.right);
+        return;
+      }
+    }
     if (
       ts.isJsxElement(node) ||
       ts.isJsxSelfClosingElement(node) ||
@@ -69,12 +74,18 @@ function roots(fn: ts.Node): ts.Node[] {
  * it can return at its root sets data-slot or is a UI SDK part.
  */
 function components() {
+  return files(dir).flatMap((path) =>
+    analyse(relative(dir, path), readFileSync(path, "utf8")),
+  );
+}
+
+/** The exported components in one source file, and whether each is slotted. */
+function analyse(file: string, text: string) {
   const found: { file: string; name: string; slotted: boolean }[] = [];
-  for (const path of files(dir)) {
-    const file = relative(dir, path);
+  {
     const source = ts.createSourceFile(
       file,
-      readFileSync(path, "utf8"),
+      text,
       ts.ScriptTarget.Latest,
       true,
       ts.ScriptKind.TSX,
@@ -129,6 +140,31 @@ function components() {
   }
   return found;
 }
+
+test("the slot check reads every root a component can render", () => {
+  const verdicts = analyse(
+    "probe.tsx",
+    `import { DialogContent } from "@ui-sdk/react/dialog";
+export function Descendant() { return <div><span data-slot="label" /></div>; }
+export const Fragment = () => <><span data-slot="x" /></>;
+export const Fallback = ({ a }: { a?: unknown }) => (a as never) ?? <div data-slot="fallback" />;
+export const LeftRoot = () => (<div />) ?? <div data-slot="fallback" />;
+export const EitherRoot = ({ a }: { a: boolean }) => (a ? <div data-slot="a" /> : <span />);
+export function Nested() { const inner = () => <div />; return <div data-slot="nested">{inner()}</div>; }
+export const Sdk = () => <DialogContent />;
+export const Slotted = () => <div data-slot="ok" />;`,
+  );
+  expect(Object.fromEntries(verdicts.map((v) => [v.name, v.slotted]))).toEqual({
+    Descendant: false,
+    Fragment: false,
+    Fallback: true,
+    LeftRoot: false,
+    EitherRoot: false,
+    Nested: true,
+    Sdk: true,
+    Slotted: true,
+  });
+});
 
 test("every component in src/components/ui sets a data-slot on its root", () => {
   const all = components();

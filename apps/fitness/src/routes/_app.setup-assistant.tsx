@@ -7,6 +7,7 @@ import { useAccount } from "../components/account-context";
 import { ChoiceField } from "../components/fields";
 import { Page } from "../components/ui/page";
 import { plainLinkClass } from "../components/ui/public-page";
+import { textLinkVariants } from "../components/ui/text-link";
 
 export const Route = createFileRoute("/_app/setup-assistant")({
   head: () => ({
@@ -65,7 +66,10 @@ function AssistantSetup() {
               </p>
               {selected?.instructions && (
                 <p className="mb-4">
-                  <a href={selected.instructions}>
+                  <a
+                    href={selected.instructions}
+                    className={textLinkVariants()}
+                  >
                     Connector instructions for {selected.label}
                   </a>
                 </p>
