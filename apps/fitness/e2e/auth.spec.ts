@@ -10,6 +10,7 @@ import { removeAccounts, testDatabase } from "./test-database";
 import { settleWrites, trackWrites } from "./quiescence";
 import { z } from "zod";
 import { guideImagePath } from "@bent/fitness-contracts/guides";
+import { serveGuidePictures } from "./guide-pictures";
 
 /** Answers the app's own confirmation question in the page. */
 async function answer(page: Page, choice: string) {
@@ -63,6 +64,7 @@ test.beforeAll(async () => {
 });
 test.beforeEach(async ({ page, context }) => {
   trackWrites(context);
+  await serveGuidePictures(context);
   await setupClerkTestingToken({ page });
 });
 test("real accounts sync workout drafts, food and weight and isolate photos and exports", async ({

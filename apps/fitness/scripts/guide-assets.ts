@@ -1,58 +1,39 @@
 /**
- * Guide pictures as a list of paths and hashes, and the check that a
- * deployment serves them. `public/exercise-guides/manifest.json` lists every
- * picture the site serves: each revision's sheet and thumbnail, earlier
- * revisions that released builds still use, and the plain `<id>.png` files
- * that the earliest builds load. Pictures are only ever added:
- * tests/guide-sources.test.ts fails when a change drops or alters a picture
- * that main's manifest lists, and releases ship only current main.
+ * Guide pictures as lists of paths and hashes, and the check that they are
+ * served. `public/exercise-guides/manifest.json` lists every picture:
+ *
+ * - `pictures`: the PNG sheets and JPEG thumbnails as approved, including
+ *   earlier revisions and the plain `<id>.png` files that released builds
+ *   load from `https://fitness.bent.build/exercise-guides/<path>`. Fitness
+ *   serves that path from the asset bucket (see vercel.json).
+ * - `encoded`: the AVIF copy of each revision's sheet and thumbnail, which
+ *   current builds of both apps load from the asset bucket.
+ *
+ * The bucket serves every file at `${picturesUrl}<path>`. Pictures are only
+ * ever added: tests/guide-sources.test.ts fails when a change drops or
+ * alters one that main's manifest lists, and releases ship only current main.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-/** Picture path under /exercise-guides/ → sha256 of its bytes. */
+/** Picture path under the pictures folder → sha256 of its bytes. */
 export type Pictures = Record<string, string>;
+export type Manifest = { pictures: Pictures; encoded: Pictures };
 
-const sha256 = (bytes: Uint8Array) =>
+/**
+ * Where the bucket serves guide pictures. It matches `guidePicturesUrl` in
+ * @bent/fitness-contracts/guides, which this file doesn't import so that
+ * Node runs it without a build.
+ */
+export const picturesUrl = "https://assets.bent.build/fitness/exercise-guides/";
+/** The committed manifest. */
+export const manifestFile = new URL(
+  "../public/exercise-guides/manifest.json",
+  import.meta.url,
+);
+
+export const sha256 = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
-
-/** The pictures in a checkout's public/exercise-guides folder. */
-export function picturesIn(directory: URL): Pictures {
-  const names = [
-    ...readdirSync(directory).filter((name) => name.endsWith(".png")),
-    ...readdirSync(new URL("thumbs/", directory))
-      .filter((name) => name.endsWith(".jpg"))
-      .map((name) => `thumbs/${name}`),
-  ].sort();
-  return Object.fromEntries(
-    names.map((name) => [name, sha256(readFileSync(new URL(name, directory)))]),
-  );
-}
-
-type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
-
-async function served(
-  fetcher: Fetch,
-  origin: string,
-  path: string,
-  headers: Headers,
-) {
-  try {
-    const response = await fetcher(
-      new URL(`/exercise-guides/${path}`, origin),
-      {
-        headers,
-        redirect: "error",
-      },
-    );
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return response.ok
-      ? { hash: sha256(bytes) }
-      : { error: `HTTP ${response.status}` };
-  } catch (error) {
-    return { error: String(error) };
-  }
-}
 
 /**
  * The pictures Fitness served before the manifest existed: the plain sheets
@@ -101,83 +82,176 @@ export const legacyPictures: Pictures = {
 };
 
 const picturePath = /^(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*\.(png|jpg)$/;
-/** A manifest's pictures, or an error when it isn't a valid manifest. */
-export function parseManifest(value: unknown): Pictures | string {
-  const pictures =
-    value && typeof value === "object" && "pictures" in value
-      ? (value as { pictures: unknown }).pictures
-      : undefined;
-  if (!pictures || typeof pictures !== "object" || Array.isArray(pictures))
-    return "it has no pictures";
-  const entries = Object.entries(pictures);
-  if (entries.length === 0) return "it lists no pictures";
-  for (const [path, hash] of entries)
+const encodedPath = /^(thumbs\/)?[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{10}\.avif$/;
+
+function entriesOf(value: unknown, pattern: RegExp, name: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return `it has no ${name}`;
+  for (const [path, hash] of Object.entries(value))
     if (
-      !picturePath.test(path) ||
+      !pattern.test(path) ||
       typeof hash !== "string" ||
       !/^[0-9a-f]{64}$/.test(hash)
     )
       return `${path} isn't a valid entry`;
-  return pictures as Pictures;
-}
-
-type Manifest =
-  | { kind: "pictures"; pictures: Pictures }
-  | { kind: "missing" }
-  | { kind: "error"; error: string };
-
-async function manifestOf(
-  fetcher: Fetch,
-  origin: string,
-  headers: Headers,
-): Promise<Manifest> {
-  try {
-    const response = await fetcher(
-      new URL("/exercise-guides/manifest.json", origin),
-      { headers, redirect: "error" },
-    );
-    if (response.status === 404) return { kind: "missing" };
-    if (!response.ok)
-      return { kind: "error", error: `HTTP ${response.status}` };
-    const parsed = parseManifest(await response.json());
-    return typeof parsed === "string"
-      ? { kind: "error", error: `invalid manifest: ${parsed}` }
-      : { kind: "pictures", pictures: parsed };
-  } catch (error) {
-    return { kind: "error", error: String(error) };
-  }
+  return value as Pictures;
 }
 
 /**
- * The problems with a deployment's guide pictures: it must serve a valid
- * manifest that lists every picture in `checkout` with the same hash, and
- * serve each of those pictures byte for byte.
+ * A manifest's pictures and encoded copies, or an error when it isn't a
+ * valid manifest. Manifests from before the encoded copies have none.
+ */
+export function parseManifest(value: unknown): Manifest | string {
+  const object = value && typeof value === "object" ? value : {};
+  const pictures = entriesOf(
+    "pictures" in object ? object.pictures : undefined,
+    picturePath,
+    "pictures",
+  );
+  if (typeof pictures === "string") return pictures;
+  if (Object.keys(pictures).length === 0) return "it lists no pictures";
+  const encoded =
+    "encoded" in object
+      ? entriesOf(object.encoded, encodedPath, "encoded copies")
+      : {};
+  if (typeof encoded === "string") return encoded;
+  return { pictures, encoded };
+}
+
+/** The committed manifest; an invalid one is an error. */
+export function readManifest(file: URL = manifestFile): Manifest {
+  const parsed = parseManifest(JSON.parse(readFileSync(file, "utf8")));
+  if (typeof parsed === "string")
+    throw new Error(`${file.pathname} is invalid: ${parsed}`);
+  return parsed;
+}
+
+/** Every file a manifest lists, path → hash. */
+export const allPictures = (manifest: Manifest): Pictures => ({
+  ...manifest.pictures,
+  ...manifest.encoded,
+});
+
+/** The media type the bucket serves a file with. */
+export function contentType(path: string) {
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".jpg")) return "image/jpeg";
+  if (path.endsWith(".avif")) return "image/avif";
+  if (path.endsWith(".json")) return "application/json";
+  throw new Error(`${path} isn't a guide picture or the manifest.`);
+}
+
+/**
+ * How long caches keep a file. A picture's bytes never change, so caches
+ * keep it for a year; the manifest changes with each new revision.
+ */
+export function cacheControl(path: string) {
+  return path === "manifest.json"
+    ? "public, max-age=300"
+    : "public, max-age=31536000, immutable";
+}
+
+type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
+
+async function served(fetcher: Fetch, url: URL, headers: Headers) {
+  try {
+    const response = await fetcher(url, { headers, redirect: "error" });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return response.ok
+      ? { hash: sha256(bytes), headers: response.headers }
+      : { error: `HTTP ${response.status}` };
+  } catch (error) {
+    return { error: String(error) };
+  }
+}
+
+async function manifestAt(fetcher: Fetch, url: URL, headers: Headers) {
+  try {
+    const response = await fetcher(url, { headers, redirect: "error" });
+    if (!response.ok) return `HTTP ${response.status}`;
+    const parsed = parseManifest(await response.json());
+    return typeof parsed === "string" ? `invalid manifest: ${parsed}` : parsed;
+  } catch (error) {
+    return String(error);
+  }
+}
+
+/** The ways a served manifest differs from the committed one. */
+function manifestFailures(
+  label: string,
+  served: Manifest | string,
+  expected: Manifest,
+) {
+  if (typeof served === "string") return [`${label}: ${served}`];
+  const listed = allPictures(served);
+  return Object.entries(allPictures(expected))
+    .filter(([path, hash]) => listed[path] !== hash)
+    .map(([path]) => `${label}: ${path} isn't listed as it is here`);
+}
+
+/**
+ * The problems with how guide pictures are served:
+ *
+ * - Fitness at `origin` serves a manifest listing every file in `manifest`
+ *   with the same hash, and every picture byte for byte at
+ *   /exercise-guides/<path>, the URLs released builds load.
+ * - The bucket at `assets` serves the manifest and every file it lists byte
+ *   for byte, with its media type and cache lifetime.
+ *
+ * `headers` go only to Fitness, and redirects are refused, so a deployment
+ * protection token never reaches another host.
  */
 export async function checkGuideAssets({
   origin,
-  checkout,
+  manifest,
+  assets = picturesUrl,
   headers = new Headers(),
   fetcher = fetch,
 }: {
   origin: string;
-  checkout: Pictures;
+  manifest: Manifest;
+  assets?: string;
   headers?: Headers;
   fetcher?: Fetch;
 }) {
   const failures: string[] = [];
-  const manifest = await manifestOf(fetcher, origin, headers);
-  if (manifest.kind !== "pictures")
-    failures.push(
-      `manifest.json: ${manifest.kind === "error" ? manifest.error : "HTTP 404"}`,
-    );
-  else
-    for (const [path, hash] of Object.entries(checkout))
-      if (manifest.pictures[path] !== hash)
-        failures.push(`manifest.json: ${path} isn't listed as it is here`);
-  for (const [path, hash] of Object.entries(checkout)) {
-    const result = await served(fetcher, origin, path, headers);
+  const site = (path: string) => new URL(`/exercise-guides/${path}`, origin);
+  failures.push(
+    ...manifestFailures(
+      "manifest.json",
+      await manifestAt(fetcher, site("manifest.json"), headers),
+      manifest,
+    ),
+  );
+  for (const [path, hash] of Object.entries(manifest.pictures)) {
+    const result = await served(fetcher, site(path), headers);
     if ("error" in result) failures.push(`${path}: ${result.error}`);
     else if (result.hash !== hash) failures.push(`${path}: different bytes`);
+  }
+  const bucket = (path: string) => new URL(path, assets);
+  const none = new Headers();
+  const assetsManifest = bucket("manifest.json");
+  failures.push(
+    ...manifestFailures(
+      assetsManifest.href,
+      await manifestAt(fetcher, assetsManifest, none),
+      manifest,
+    ),
+  );
+  for (const [path, hash] of Object.entries(allPictures(manifest))) {
+    const url = bucket(path);
+    const result = await served(fetcher, url, none);
+    if ("error" in result) failures.push(`${url.href}: ${result.error}`);
+    else if (result.hash !== hash)
+      failures.push(`${url.href}: different bytes`);
+    else {
+      const type = result.headers.get("content-type") ?? "none";
+      if (type !== contentType(path))
+        failures.push(`${url.href}: served as ${type}`);
+      const cache = result.headers.get("cache-control") ?? "none";
+      if (cache !== cacheControl(path))
+        failures.push(`${url.href}: cached as ${cache}`);
+    }
   }
   return failures;
 }

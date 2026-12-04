@@ -1,4 +1,3 @@
-import Constants from "expo-constants";
 import { LoadingImage } from "../../ui/Image";
 import { View } from "react-native";
 import { loadTag, loadWording } from "@bent/fitness-contracts/domain";
@@ -8,8 +7,6 @@ import { guideImagePath, guides, guideThumbPath } from "@bent/fitness-contracts/
 import { formatDuration } from "@bent/fitness-contracts/timing";
 import { Symbol } from "../../ui/Symbol";
 import { cn } from "../../ui/utils";
-
-const origin = String(Constants.expoConfig?.extra?.fitnessOrigin ?? "https://fitness.bent.build").replace(/\/$/, "");
 
 export const guideFor = (id: string) => guides.find((guide) => guide.id === id);
 type WithCustom = Pick<Settings, "customExercises"> | null | undefined;
@@ -28,11 +25,10 @@ export const helpTitle = (
   prescription?: Exercise,
 ) => titleFor(guideExerciseId(settings, id), settings, prescription);
 
-const served = (path: string | undefined) => (path ? `${origin}${path}` : undefined);
-/** The full illustration for a guide, served by Fitness and cached on the iPhone, when it has one. */
-export const guideImage = (id: string) => served(guideImagePath(id));
+/** The full illustration for a guide, from assets.bent.build and cached on the iPhone, when it has one. */
+export const guideImage = (id: string) => guideImagePath(id);
 /** The middle frames of the illustration, as a small picture, when it has one. */
-export const guideThumb = (id: string) => served(guideThumbPath(id));
+export const guideThumb = (id: string) => guideThumbPath(id);
 
 /** "3 × 8–12 reps each side · 2:00 rest" */
 export function prescriptionText(exercise: Exercise) {

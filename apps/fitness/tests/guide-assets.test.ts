@@ -1,108 +1,178 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { checkGuideAssets } from "../scripts/guide-assets";
+import {
+  cacheControl,
+  checkGuideAssets,
+  contentType,
+  parseManifest,
+} from "../scripts/guide-assets";
+import type { Manifest } from "../scripts/guide-assets";
 
 const hash = (text: string) =>
   createHash("sha256").update(new TextEncoder().encode(text)).digest("hex");
-/** A site serving `files` (path under /exercise-guides/ → bytes) and an optional manifest. */
-function site(files: Record<string, string>, manifest = true) {
-  return (path: string) => {
+const hashes = (files: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(files).map(([name, bytes]) => [name, hash(bytes)]),
+  );
+
+const production = "https://fitness.bent.build";
+const assets = "https://assets.example.com/fitness/exercise-guides/";
+const pictures = {
+  "row.png": "legacy row",
+  "row-aaaaaaaaaa.png": "row first revision",
+  "thumbs/row-aaaaaaaaaa.jpg": "row first thumb",
+};
+const encoded = {
+  "row-aaaaaaaaaa.avif": "row first revision, smaller",
+  "thumbs/row-aaaaaaaaaa.avif": "row first thumb, smaller",
+};
+const manifest: Manifest = {
+  pictures: hashes(pictures),
+  encoded: hashes(encoded),
+};
+
+type Serve = (path: string) => Response;
+/** Serves `files` with the bucket's headers, and `listed` as the manifest. */
+function folder(
+  files: Record<string, string>,
+  listed: Manifest | null = manifest,
+): Serve {
+  return (path) => {
     if (path === "manifest.json")
-      return manifest
-        ? Response.json({
-            pictures: Object.fromEntries(
-              Object.entries(files).map(([name, bytes]) => [name, hash(bytes)]),
-            ),
+      return listed
+        ? Response.json(listed, {
+            headers: { "cache-control": cacheControl("manifest.json") },
           })
         : new Response("missing", { status: 404 });
     const bytes = files[path];
     return bytes === undefined
       ? new Response("missing", { status: 404 })
-      : new Response(bytes);
+      : new Response(bytes, {
+          headers: {
+            "content-type": contentType(path),
+            "cache-control": cacheControl(path),
+          },
+        });
   };
 }
-function fetcherFor(sites: Record<string, (path: string) => Response>) {
+function fetcher(site: Serve, bucket: Serve) {
   return async (url: URL) => {
-    const serve = sites[url.origin];
-    if (!serve) throw new Error(`No site at ${url.origin}`);
-    return serve(url.pathname.replace("/exercise-guides/", ""));
+    if (
+      url.origin === production &&
+      url.pathname.startsWith("/exercise-guides/")
+    )
+      return site(url.pathname.slice("/exercise-guides/".length));
+    if (url.href.startsWith(assets))
+      return bucket(url.href.slice(assets.length));
+    throw new Error(`Nothing at ${url.href}`);
   };
 }
-const production = "https://fitness.bent.build";
-const candidate = "https://candidate.example.com";
-const released = {
-  "row.png": "legacy row",
-  "row-aaaa.png": "row first revision",
-  "thumbs/row-aaaa.jpg": "row first thumb",
-};
-
-test("a deployment that serves every picture in the checkout passes", async () => {
-  const checkout = Object.fromEntries(
-    Object.entries(released).map(([name, bytes]) => [name, hash(bytes)]),
-  );
-  const failures = await checkGuideAssets({
+const check = (site: Serve, bucket: Serve) =>
+  checkGuideAssets({
     origin: production,
-    checkout,
-    fetcher: fetcherFor({ [production]: site(released) }),
+    assets,
+    manifest,
+    fetcher: fetcher(site, bucket),
   });
-  expect(failures).toEqual([]);
+
+test("Fitness and the bucket serving every listed picture pass", async () => {
+  expect(
+    await check(folder(pictures), folder({ ...pictures, ...encoded })),
+  ).toEqual([]);
 });
 
-test("changed bytes and missing pictures are reported", async () => {
-  const checkout = Object.fromEntries(
-    Object.entries(released).map(([name, bytes]) => [name, hash(bytes)]),
+test("changed bytes and missing pictures are reported on either host", async () => {
+  const failures = await check(
+    folder({
+      "row.png": "edited",
+      "row-aaaaaaaaaa.png": pictures["row-aaaaaaaaaa.png"],
+    }),
+    folder({ ...pictures, "row-aaaaaaaaaa.avif": "edited" }),
   );
-  const failures = await checkGuideAssets({
-    origin: candidate,
-    checkout,
-    fetcher: fetcherFor({
-      [candidate]: site({
-        "row.png": "edited",
-        "row-aaaa.png": released["row-aaaa.png"],
-      }),
-    }),
-  });
-  expect(failures).toContain("row.png: different bytes");
-  expect(failures).toContain("thumbs/row-aaaa.jpg: HTTP 404");
-  expect(failures).toContain(
-    "manifest.json: row.png isn't listed as it is here",
-  );
-});
-
-test("a deployment without a valid manifest is refused", async () => {
-  const checkout = { "row.png": hash("legacy row") };
-  const missing = await checkGuideAssets({
-    origin: candidate,
-    checkout,
-    fetcher: fetcherFor({
-      [candidate]: site({ "row.png": "legacy row" }, false),
-    }),
-  });
-  expect(missing).toEqual(["manifest.json: HTTP 404"]);
-  const empty = await checkGuideAssets({
-    origin: candidate,
-    checkout,
-    fetcher: fetcherFor({
-      [candidate]: (path) =>
-        path === "manifest.json"
-          ? Response.json({})
-          : new Response("legacy row"),
-    }),
-  });
-  expect(empty).toEqual([
-    "manifest.json: invalid manifest: it has no pictures",
+  expect(failures).toEqual([
+    "row.png: different bytes",
+    "thumbs/row-aaaaaaaaaa.jpg: HTTP 404",
+    `${assets}row-aaaaaaaaaa.avif: different bytes`,
+    `${assets}thumbs/row-aaaaaaaaaa.avif: HTTP 404`,
   ]);
 });
 
-test("redirects are refused", async () => {
-  const redirects = new Set<RequestRedirect | undefined>();
+test("a manifest that misses a picture or is absent is refused", async () => {
+  const older: Manifest = { pictures: manifest.pictures, encoded: {} };
+  const failures = await check(
+    folder(pictures, older),
+    folder({ ...pictures, ...encoded }, null),
+  );
+  expect(failures).toEqual([
+    "manifest.json: row-aaaaaaaaaa.avif isn't listed as it is here",
+    "manifest.json: thumbs/row-aaaaaaaaaa.avif isn't listed as it is here",
+    `${assets}manifest.json: HTTP 404`,
+  ]);
+});
+
+test("the bucket must serve each file's media type and cache lifetime", async () => {
+  const bucket = folder({ ...pictures, ...encoded });
+  const failures = await check(folder(pictures), (path) => {
+    const response = bucket(path);
+    if (path !== "row-aaaaaaaaaa.avif") return response;
+    return new Response(response.body, {
+      headers: { "content-type": "application/octet-stream" },
+    });
+  });
+  expect(failures).toEqual([
+    `${assets}row-aaaaaaaaaa.avif: served as application/octet-stream`,
+    `${assets}row-aaaaaaaaaa.avif: cached as none`,
+  ]);
+});
+
+test("pictures are cached for a year and the manifest briefly", () => {
+  expect(cacheControl("row-aaaaaaaaaa.avif")).toBe(
+    "public, max-age=31536000, immutable",
+  );
+  expect(cacheControl("row.png")).toBe("public, max-age=31536000, immutable");
+  expect(cacheControl("manifest.json")).toBe("public, max-age=300");
+  expect(contentType("thumbs/row.jpg")).toBe("image/jpeg");
+  expect(contentType("row-aaaaaaaaaa.avif")).toBe("image/avif");
+});
+
+test("manifests are validated", () => {
+  expect(parseManifest({})).toBe("it has no pictures");
+  expect(parseManifest({ pictures: {} })).toBe("it lists no pictures");
+  expect(parseManifest({ pictures: manifest.pictures })).toEqual({
+    pictures: manifest.pictures,
+    encoded: {},
+  });
+  expect(
+    parseManifest({
+      pictures: manifest.pictures,
+      encoded: { "row.avif": hash("x") },
+    }),
+  ).toBe("row.avif isn't a valid entry");
+});
+
+test("only Fitness gets the request headers, and redirects are refused", async () => {
+  const seen: { host: string; token: string | null; redirect?: string }[] = [];
+  const bucket = folder({ ...pictures, ...encoded });
+  const site = folder(pictures);
   await checkGuideAssets({
-    origin: candidate,
-    checkout: { "row.png": hash("legacy row") },
-    fetcher: async (_url, init) => {
-      redirects.add(init.redirect);
-      return new Response("legacy row");
+    origin: production,
+    assets,
+    manifest,
+    headers: new Headers({ "x-vercel-protection-bypass": "secret" }),
+    fetcher: async (url, init) => {
+      seen.push({
+        host: url.host,
+        token: new Headers(init.headers).get("x-vercel-protection-bypass"),
+        redirect: init.redirect,
+      });
+      return fetcher(site, bucket)(url);
     },
   });
-  expect([...redirects]).toEqual(["error"]);
+  expect(new Set(seen.map((item) => item.redirect))).toEqual(
+    new Set(["error"]),
+  );
+  for (const item of seen)
+    expect(item.token).toBe(
+      item.host === "fitness.bent.build" ? "secret" : null,
+    );
 });

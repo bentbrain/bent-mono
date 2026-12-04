@@ -112,6 +112,7 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
+        "@aws-sdk/client-s3": "3.1162.0",
         "@clerk/testing": "2.3.0",
         "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
         "@eslint/js": "9.39.5",
@@ -127,6 +128,7 @@
         "happy-dom": "21.0.4",
         "knip": "6.44.1",
         "nitro": "3.0.261103-rc",
+        "sharp": "0.35.5",
         "tailwindcss": "4.3.4",
         "typescript": "6.0.3",
         "typescript-eslint": "8.72.1",
@@ -614,8 +616,8 @@
     },
   },
   "trustedDependencies": [
-    "esbuild",
     "sharp",
+    "esbuild",
     "utf-8-validate",
     "unrs-resolver",
     "msgpackr-extract",

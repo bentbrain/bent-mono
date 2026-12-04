@@ -7,7 +7,9 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { Guide } from "@bent/fitness-contracts/guides";
 
@@ -84,9 +86,16 @@ const draftSource = guideSource
   .extend({ checksums: z.unknown(), review: z.unknown() });
 
 export const sourcesDirectory = new URL("../guide-sources/", import.meta.url);
-export const guidesDirectory = new URL(
-  "../public/exercise-guides/",
-  import.meta.url,
+/** Video frames, rounds and other work files, never committed. */
+export const workDirectory =
+  process.env.FITNESS_GUIDE_WORK ??
+  join(homedir(), ".cache/bent-fitness-guides");
+/**
+ * The local copy of every file the asset bucket serves, laid out as the
+ * manifest names them. `bun scripts/guide-pictures.ts restore` fills it.
+ */
+export const picturesDirectory = pathToFileURL(
+  `${process.env.FITNESS_GUIDE_PICTURES ?? join(workDirectory, "pictures")}/`,
 );
 
 /** A file's contents, or undefined when it doesn't exist. */
@@ -168,20 +177,17 @@ export function sourceChecksum(source: GuideSource) {
   );
 }
 
-/** The served sheet and thumbnail for one revision of a guide. */
+/**
+ * The files for one revision of a guide, as the manifest names them: the
+ * approved sheet and its thumbnail, and the AVIF copies both apps load.
+ */
 export function illustrationFiles(id: string, revision: string) {
   return {
-    sheet: new URL(`${id}-${revision}.png`, guidesDirectory),
-    thumbnail: new URL(`thumbs/${id}-${revision}.jpg`, guidesDirectory),
+    sheet: `${id}-${revision}.png`,
+    thumbnail: `thumbs/${id}-${revision}.jpg`,
+    encodedSheet: `${id}-${revision}.avif`,
+    encodedThumbnail: `thumbs/${id}-${revision}.avif`,
   };
-}
-
-export function illustrationChecksum(id: string, revision: string) {
-  return sha256(readFileSync(illustrationFiles(id, revision).sheet));
-}
-
-export function thumbnailChecksum(id: string, revision: string) {
-  return sha256(readFileSync(illustrationFiles(id, revision).thumbnail));
 }
 
 /**
