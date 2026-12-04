@@ -47,27 +47,20 @@ private final class CueReply {
   }
 }
 
-/// Delivers cue answers in the order the cues were sent. A cue still waiting for
-/// iPhone to accept it, for at most `WatchConnection.cueOfferSeconds`, holds back the
-/// answers of later cues, so a cue the Watch speaks can't jump ahead of an earlier one.
+/// Delivers cue answers in the order the cues were sent. A cue whose answer isn't
+/// known yet holds back the answers of later cues, so a cue the Watch speaks can't
+/// jump ahead of an earlier one that may still come back to the Watch.
 @MainActor
 private final class CueOrder {
   @MainActor
   final class Slot {
     fileprivate weak var order: CueOrder?
     fileprivate var result: Bool?
-    fileprivate var handedOver = false
     fileprivate let deliver: @MainActor (Bool) -> Void
 
     fileprivate init(order: CueOrder, deliver: @escaping @MainActor (Bool) -> Void) {
       self.order = order
       self.deliver = deliver
-    }
-
-    /// iPhone accepted the cue, so later cues stop waiting for it.
-    func handOver() {
-      handedOver = true
-      order?.flush()
     }
 
     func answer(_ value: Bool) {
@@ -90,10 +83,10 @@ private final class CueOrder {
   }
 
   fileprivate func flush() {
-    while let first = slots.first, first.result != nil || first.handedOver {
+    while let first = slots.first, let result = first.result {
       slots.removeFirst()
       first.order = nil
-      if let result = first.result { first.deliver(result) }
+      first.deliver(result)
     }
   }
 }
@@ -217,7 +210,6 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
           WatchConnection.shared.pendingCues[id] = nil
           guard offer.claim() else { return }
           if accepted {
-            slot.handOver()
             Self.followUp(id, scope: scope, grant: true, reply: reply)
           } else {
             reply.answer(false)

@@ -135,8 +135,9 @@ extension RunSplits {
       estimates.append(step.metric == .time ? remaining : secondsToCover(remaining, seconds: seconds, metres: metres))
     }
     if let halfway, !halfway.announced, !halfway.paused {
+      // A turnaround reached but not yet confirmed by HealthKit's leg totals is due now.
       let turnaround = halfway.turnaroundMetres(legs: legs)
-      if turnaround > metres { estimates.append(secondsToCover(turnaround - metres, seconds: seconds, metres: metres)) }
+      estimates.append(turnaround > metres ? secondsToCover(turnaround - metres, seconds: seconds, metres: metres) : 0)
     }
     return estimates.compactMap { $0 }.min()
   }

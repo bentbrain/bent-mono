@@ -175,6 +175,11 @@ final class RunSplitsTests: XCTestCase {
     _ = run(&splits, from: 0, to: 1_485, secondsPerKm: 300)
     var halfway = HalfwayTracking(goalMetres: 10_000, start: Date(timeIntervalSince1970: 0))
     XCTAssertTrue(halfway.confirmLeg(0))
+    // A detour, then back on the route.
+    halfway.togglePause(at: Date(timeIntervalSince1970: 1_000))
+    XCTAssertTrue(halfway.confirmLeg(1))
+    halfway.togglePause(at: Date(timeIntervalSince1970: 1_030))
+    XCTAssertTrue(halfway.confirmLeg(2))
     // 4,850 m on the route and a 100 m detour: the turnaround comes at 5,050 m.
     let legs: [HalfwayTracking.LegDistance] = [
       .init(number: 0, metres: 4_850), .init(number: 1, metres: 100), .init(number: 2, metres: 0),
@@ -183,6 +188,11 @@ final class RunSplitsTests: XCTestCase {
     let estimate = splits.plannedCueIn(
       step: nil, progress: RunProgress(), halfway: halfway, legs: legs, seconds: 1_485, metres: 4_950)
     XCTAssertEqual(try XCTUnwrap(estimate), 30, accuracy: 0.5)
+    // HealthKit's leg totals can trail the workout total: a turnaround reached but not
+    // yet confirmed is due now, so a split waiting for it keeps waiting.
+    let reached = splits.plannedCueIn(
+      step: nil, progress: RunProgress(), halfway: halfway, legs: legs, seconds: 1_515, metres: 5_050)
+    XCTAssertEqual(reached, 0)
   }
 
   func testPlanKeepsTheWatchSilentOnlyWhenAsked() throws {
