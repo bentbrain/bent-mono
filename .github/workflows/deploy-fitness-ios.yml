@@ -225,6 +225,8 @@ jobs:
       # production environment, then starts local-build-plugin.sh, which records the
       # job, saves it and the CLI's variables without the token to a private handoff
       # file, and exits. The EAS CLI then exits with its token.
+      # Capabilities are set on the App IDs in the Apple Developer portal. The CLI's
+      # capability sync would send WeatherKit as `WEATHERKIT`, which Apple refuses.
       - name: Prepare the build with the EAS CLI
         id: prepare
         timeout-minutes: 30
@@ -233,6 +235,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_NO_DOTENV: "1"
           EAS_SKIP_AUTO_FINGERPRINT: "1"
+          EXPO_NO_CAPABILITY_SYNC: "1"
           EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/apps/fitness-ios/scripts/local-build-plugin.sh
           EAS_LOCAL_BUILD_WORKINGDIR: ${{ runner.temp }}/eas-local
           NO_COLOR: "1"
