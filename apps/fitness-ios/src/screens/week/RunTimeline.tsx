@@ -16,7 +16,7 @@ import type {
 } from "@bent/fitness-contracts/running";
 import { haptic } from "../../ui/haptics";
 import { AppText } from "../../ui/Text";
-import { cn, shape } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import { segmentIndexAtOffset } from "./logic";
 import type { SegmentBounds } from "./logic";
 
@@ -55,6 +55,7 @@ export function RunTimelineBar({
   showFormula = false,
   showLegend = false,
   showBreakdown = false,
+  onInk = false,
   onSelectStep,
 }: {
   timeline: RunTimelineModel;
@@ -64,6 +65,8 @@ export function RunTimelineBar({
   showFormula?: boolean;
   showLegend?: boolean;
   showBreakdown?: boolean;
+  /** Text tones for an ink panel. */
+  onInk?: boolean;
   onSelectStep?: (index: number) => void;
 }) {
   const [selected, setSelected] = useState<number | null>(showReadout ? 0 : null);
@@ -146,10 +149,13 @@ export function RunTimelineBar({
   );
 
   const dense = timeline.segments.length > 20;
-  const height = size === "micro" ? 7 : size === "compact" ? 15 : 24;
-  const radius = size === "micro" ? 3 : size === "compact" ? 5 : 7;
-  const gap = size === "micro" ? 0 : dense ? 1 : 2;
-  const minSegWidth = size === "micro" ? 0 : dense ? 2 : 5;
+  const track = {
+    micro: "h-[7px] gap-0 rounded-[3px]",
+    compact: cn("h-[15px] rounded-[5px]", dense ? "gap-px" : "gap-0.5"),
+    default: cn("h-6 rounded-[7px]", dense ? "gap-px" : "gap-0.5"),
+  }[size];
+  const segmentClass =
+    size === "micro" ? "min-w-0 rounded-none" : cn("rounded-xs", dense ? "min-w-0.5" : "min-w-[5px]");
 
   return (
     <View className={size === "micro" ? "w-full" : "gap-2.5"}>
@@ -186,8 +192,7 @@ export function RunTimelineBar({
             const next = Math.max(0, Math.min(timeline.segments.length - 1, base + delta));
             selectIndex(next, true);
           }}
-          className="w-full flex-row overflow-hidden bg-card-alt"
-          style={{ height, borderRadius: radius, gap }}
+          className={cn("w-full flex-row overflow-hidden bg-card-alt", track)}
         >
           {timeline.segments.map((segment, index) => {
             const isActive = current === index;
@@ -200,13 +205,9 @@ export function RunTimelineBar({
                   const { x, width } = event.nativeEvent.layout;
                   segmentBounds.current[index] = { x, width };
                 }}
-                className={cn(zoneBackground[segment.zone], dimmed && "opacity-35")}
-                style={{
-                  flexGrow: segment.fraction,
-                  flexBasis: 0,
-                  minWidth: minSegWidth,
-                  borderRadius: size === "micro" ? 0 : 2,
-                }}
+                className={cn("basis-0", segmentClass, zoneBackground[segment.zone], dimmed && "opacity-35")}
+                // eslint-disable-next-line no-restricted-syntax -- each step's width is its share of the run.
+                style={{ flexGrow: segment.fraction }}
               />
             );
           })}
@@ -214,10 +215,7 @@ export function RunTimelineBar({
       </View>
 
       {interactive && activeSegment && (showReadout || current !== null) ? (
-        <View
-          className="gap-1 bg-card-alt px-3 py-2"
-          style={{ borderRadius: shape.control, borderCurve: "continuous" }}
-        >
+        <View className="gap-1 bg-card-alt px-3 py-2 rounded-control border-continuous">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1 flex-row items-center gap-2">
               <View className={cn("h-2.5 w-2.5 rounded-sm", zoneBackground[activeSegment.zone])} />
@@ -238,7 +236,7 @@ export function RunTimelineBar({
       ) : null}
 
       {showFormula ? (
-        <AppText textRole="footnote" tone="secondary">
+        <AppText textRole="footnote" tone={onInk ? "inkMuted" : "secondary"}>
           {timeline.formula}
         </AppText>
       ) : null}
@@ -276,10 +274,9 @@ export function RunTimelineBar({
                   if (first !== undefined) selectIndex(first, true);
                 }}
                 className={cn(
-                  "flex-row items-center justify-between gap-2 px-2.5 py-2",
+                  "flex-row items-center justify-between gap-2 px-2.5 py-2 rounded-control border-continuous",
                   isGroupActive ? "bg-card-alt" : "bg-transparent",
                 )}
-                style={{ borderRadius: shape.control, borderCurve: "continuous" }}
               >
                 <View className="flex-1 flex-row items-center gap-2">
                   <View className={cn("h-2.5 w-2.5 rounded-sm", zoneBackground[primary.zone])} />

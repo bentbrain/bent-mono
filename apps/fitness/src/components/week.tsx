@@ -37,6 +37,8 @@ import {
   removeDaySession,
   saveExtraSession,
   sessionCopy,
+  unmatchedRecordedText,
+  unmatchedResults,
 } from "@bent/fitness-contracts/week";
 import { useAccount } from "./account-context";
 import { ProposalNotice } from "./plan-proposal";
@@ -63,6 +65,8 @@ export function WeekScreen() {
   const workout = useStartWorkout();
   const info = dayInfo(settings, completedActivity(sync.records), date, today);
   const visible = dayCards(info, date, workout.active?.data);
+  const unmatched = unmatchedRecordedText(info, date, today);
+  const unmatchedId = unmatchedResults(info)[0]?.recordId;
   return (
     <section className="week-screen" data-feedback-private data-feedback-redact>
       <header className="page-head">
@@ -114,6 +118,9 @@ export function WeekScreen() {
             workout={workout}
           />
         ))}
+        {unmatched && unmatchedId && (
+          <RecordedPanel day={date} text={unmatched} resultId={unmatchedId} />
+        )}
       </div>
       <WeekTotals monday={monday} records={sync.records} />
     </section>
@@ -254,6 +261,42 @@ function ResumePanel({ record }: { record: RecordEntry }) {
         </Button>
       </div>
     </aside>
+  );
+}
+
+/**
+ * Results recorded on the day that no session card shows, such as an Apple
+ * Health run on a strength day. View results opens History at the first of
+ * them, beside the day's other results.
+ */
+function RecordedPanel({
+  day,
+  text,
+  resultId,
+}: {
+  day: string;
+  text: string;
+  resultId: string;
+}) {
+  const { today } = useAccount();
+  return (
+    <article className="now-panel" data-testid="recorded-panel">
+      <p>{text}</p>
+      <div className="now-actions">
+        <Button
+          className={buttonVariants({ appearance: "outline" })}
+          render={
+            <Link
+              to="/history"
+              search={dateSearch(day, today)}
+              hash={`result-${resultId}`}
+            />
+          }
+        >
+          View results
+        </Button>
+      </div>
+    </article>
   );
 }
 

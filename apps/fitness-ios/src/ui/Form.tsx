@@ -5,7 +5,8 @@ import { View } from "react-native";
 import type { TextInputInstance, TextInputProps } from "react-native";
 import { haptic } from "./haptics";
 import { AppText, AppTextInput } from "./Text";
-import { cn } from "./typography";
+import { StyledHost } from "./host";
+import { cn } from "./utils";
 
 /** A labelled field: label above, control, then an optional hint or error. */
 export function Field({
@@ -22,8 +23,8 @@ export function Field({
   className?: string;
 }) {
   return (
-    <View className={cn("gap-1.5", className)}>
-      <AppText textRole="footnote" weight="medium" tone="secondary">
+    <View data-slot="field" className={cn("gap-2", className)}>
+      <AppText textRole="footnote" weight="semibold" tone="secondary">
         {label}
       </AppText>
       {children}
@@ -100,8 +101,8 @@ export function NumberField({
           keyboardType={integer ? "number-pad" : "decimal-pad"}
           inputMode={integer ? "numeric" : "decimal"}
           selectTextOnFocus
+          numeric
           className={cn("flex-1", unit && "pr-12")}
-          style={{ fontVariant: ["tabular-nums"] }}
         />
         {unit ? (
           <AppText tone="muted" className="absolute right-3.5" pointerEvents="none">
@@ -128,7 +129,7 @@ export function Segmented<T extends string>({
   testID?: string;
 }) {
   return (
-    <Host matchContents={{ vertical: true }} style={{ width: "100%" }} testID={testID}>
+    <StyledHost matchContents={{ vertical: true }} className="w-full" testID={testID}>
       <Picker
         label={label}
         selection={value}
@@ -144,7 +145,7 @@ export function Segmented<T extends string>({
           </SwiftText>
         ))}
       </Picker>
-    </Host>
+    </StyledHost>
   );
 }
 

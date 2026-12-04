@@ -1,3 +1,5 @@
+import { cva } from "class-variance-authority";
+import type { VariantProps } from "class-variance-authority";
 import type { KetExpression } from "@bent/fitness-contracts/ket";
 import { Ket } from "./Ket";
 import type { ComponentRef, ReactNode, Ref } from "react";
@@ -7,11 +9,13 @@ import { useCSSVariable } from "uniwind";
 import { Symbol } from "./Symbol";
 import type { SFSymbol } from "./Symbol";
 import { AppText } from "./Text";
-import { cn, shape } from "./typography";
+import type { TextTone } from "./Text";
+import { cn } from "./utils";
 
 /**
  * A screen's scrolling content under a native header. Insets follow the
- * header and tab bar automatically.
+ * header and tab bar automatically. Sections sit 32 points apart; group
+ * related cards in a `Stack` 12 points apart.
  */
 export type ScrollHandle = ComponentRef<typeof ScrollView>;
 
@@ -38,7 +42,7 @@ export function Screen({
       ref={scrollRef}
       testID={testID}
       className="flex-1 bg-screen"
-      contentContainerClassName={cn("gap-6 px-4 pb-10 pt-3", className)}
+      contentContainerClassName={cn("gap-8 px-4 pb-12 pt-3", className)}
       contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
@@ -59,24 +63,59 @@ export function Screen({
   );
 }
 
-/** A rounded card for content that is not a list. */
-export function Card({ children, className, testID }: { children: ReactNode; className?: string; testID?: string }) {
+/** Related cards or fields, 12 points apart. */
+export function Stack({ children, className, testID }: { children: ReactNode; className?: string; testID?: string }) {
   return (
-    <View
-      testID={testID}
-      className={cn("gap-3 bg-card p-4", className)}
-      style={{ borderRadius: shape.card, borderCurve: "continuous" }}
-    >
+    <View data-slot="stack" testID={testID} className={cn("gap-3", className)}>
+      {children}
+    </View>
+  );
+}
+
+/**
+ * Card surfaces. `ink` is a hero panel with volt highlights; put `ink` and
+ * `inkMuted` text and `primary` or `onInk` buttons on it. `accent` is a
+ * soft volt panel.
+ */
+const cardVariants = cva("gap-3 rounded-card p-4 border-continuous", {
+  variants: {
+    tone: {
+      default: "border border-border bg-card",
+      ink: "border border-ink-border bg-ink",
+      accent: "border border-primary-line bg-primary-soft",
+      muted: "bg-card-alt",
+    },
+  },
+  defaultVariants: { tone: "default" },
+});
+
+/** A rounded card for content that is not a list. */
+export function Card({
+  children,
+  className,
+  tone,
+  testID,
+}: VariantProps<typeof cardVariants> & { children: ReactNode; className?: string; testID?: string }) {
+  return (
+    <View data-slot="card" testID={testID} className={cn(cardVariants({ tone }), className)}>
       {children}
     </View>
   );
 }
 
 /** A section heading above cards that are not grouped lists. */
-export function SectionTitle({ children, trailing }: { children: string; trailing?: ReactNode }) {
+export function SectionTitle({
+  children,
+  trailing,
+  className,
+}: {
+  children: string;
+  trailing?: ReactNode;
+  className?: string;
+}) {
   return (
-    <View className="flex-row items-end justify-between gap-3 px-1">
-      <AppText textRole="headline" weight="bold" accessibilityRole="header">
+    <View data-slot="section-title" className={cn("flex-row items-end justify-between gap-3", className)}>
+      <AppText textRole="title" weight="bold" accessibilityRole="header" className="shrink">
         {children}
       </AppText>
       {trailing}
@@ -84,11 +123,22 @@ export function SectionTitle({ children, trailing }: { children: string; trailin
   );
 }
 
-const noticeTones = {
-  info: { surface: "bg-primary-soft", icon: "info.circle.fill", tint: "accent-primary" },
-  success: { surface: "bg-done-soft", icon: "checkmark.circle.fill", tint: "accent-done" },
-  warning: { surface: "bg-missed-soft", icon: "exclamationmark.triangle.fill", tint: "accent-missed" },
-  danger: { surface: "bg-danger-soft", icon: "xmark.octagon.fill", tint: "accent-danger-foreground" },
+const noticeVariants = cva("gap-3 rounded-control border p-3.5 border-continuous", {
+  variants: {
+    tone: {
+      info: "border-primary-line bg-primary-soft",
+      success: "border-done-border bg-done-soft",
+      warning: "border-missed-border bg-missed-soft",
+      danger: "border-danger bg-danger-soft",
+    },
+  },
+  defaultVariants: { tone: "info" },
+});
+const noticeIcons = {
+  info: { icon: "info.circle.fill", tint: "accent-primary" },
+  success: { icon: "checkmark.circle.fill", tint: "accent-done" },
+  warning: { icon: "exclamationmark.triangle.fill", tint: "accent-missed" },
+  danger: { icon: "xmark.octagon.fill", tint: "accent-danger-foreground" },
 } as const;
 
 /** A short message with an icon, such as an error or a status. */
@@ -98,18 +148,20 @@ export function Notice({
   action,
   testID,
   ket,
+  className,
 }: {
   children: ReactNode;
   ket?: KetExpression;
-  tone?: keyof typeof noticeTones;
+  tone?: keyof typeof noticeIcons;
   action?: ReactNode;
   testID?: string;
+  className?: string;
 }) {
-  const style = noticeTones[tone];
+  const style = noticeIcons[tone];
   return (
     <View
-      className={cn("gap-3 p-3.5", style.surface)}
-      style={{ borderRadius: shape.control, borderCurve: "continuous" }}
+      data-slot="notice"
+      className={cn(noticeVariants({ tone }), className)}
       accessibilityRole={tone === "danger" ? "alert" : undefined}
     >
       <View className={cn("flex-row gap-2.5", ket && "items-center")}>
@@ -142,13 +194,15 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <View className="items-center gap-2 px-6 py-10">
+    <View data-slot="empty-state" className="items-center gap-2 px-6 py-10">
       {ket ? (
         <Ket expression={ket} motion size={104} />
       ) : (
-        <Symbol name={icon} size={40} tintColorClassName="accent-chevron" />
+        <View className="mb-1 size-16 items-center justify-center rounded-full bg-primary-soft">
+          <Symbol name={icon} size={28} tintColorClassName="accent-primary" />
+        </View>
       )}
-      <AppText textRole="headline" weight="semibold" className="text-center">
+      <AppText textRole="headline" weight="bold" className="text-center">
         {title}
       </AppText>
       {body ? (
@@ -156,39 +210,101 @@ export function EmptyState({
           {body}
         </AppText>
       ) : null}
-      {action ? <View className="mt-2">{action}</View> : null}
+      {action ? <View className="mt-3">{action}</View> : null}
     </View>
   );
 }
+
+const badgeVariants = cva("flex-row items-center gap-1 self-start rounded-full border px-2.5 py-1", {
+  variants: {
+    tone: {
+      default: "border-border bg-card-alt",
+      primary: "border-primary-line bg-primary-soft",
+      done: "border-done-border bg-done-soft",
+      missed: "border-missed-border bg-missed-soft",
+      volt: "border-volt bg-volt",
+      ink: "border-ink-muted bg-transparent",
+    },
+  },
+  defaultVariants: { tone: "default" },
+});
+type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>["tone"]>;
+const badgeText: Record<BadgeTone, TextTone> = {
+  default: "muted",
+  primary: "primary",
+  done: "done",
+  missed: "missed",
+  volt: "onVolt",
+  ink: "ink",
+};
+const badgeTints: Record<BadgeTone, string> = {
+  default: "accent-foreground-muted",
+  primary: "accent-primary",
+  done: "accent-done",
+  missed: "accent-missed",
+  volt: "accent-volt-foreground",
+  ink: "accent-volt",
+};
 
 /** A small rounded label, such as a session type or status. */
 export function Badge({
   label,
   tone = "default",
   icon,
+  className,
 }: {
   label: string;
-  tone?: "default" | "primary" | "done" | "missed";
+  tone?: BadgeTone;
   icon?: SFSymbol;
+  className?: string;
 }) {
-  const surfaces = {
-    default: "bg-card-alt",
-    primary: "bg-primary-soft",
-    done: "bg-done-soft",
-    missed: "bg-missed-soft",
-  };
-  const tints = {
-    default: "accent-foreground-muted",
-    primary: "accent-primary",
-    done: "accent-done",
-    missed: "accent-missed",
-  };
   return (
-    <View className={cn("flex-row items-center gap-1 self-start rounded-full px-2.5 py-1", surfaces[tone])}>
-      {icon ? <Symbol name={icon} size={11} weight="semibold" tintColorClassName={tints[tone]} /> : null}
-      <AppText textRole="caption" weight="semibold" tone={tone === "default" ? "muted" : tone}>
+    <View data-slot="badge" className={cn(badgeVariants({ tone }), className)}>
+      {icon ? <Symbol name={icon} size={11} weight="semibold" tintColorClassName={badgeTints[tone]} /> : null}
+      <AppText textRole="caption" weight="bold" tone={badgeText[tone]}>
         {label}
       </AppText>
+    </View>
+  );
+}
+
+const meterVariants = cva("h-2 overflow-hidden rounded-full", {
+  variants: {
+    tone: {
+      default: "bg-meter-track",
+      done: "bg-meter-track",
+      onInk: "bg-ink-foreground/15",
+    },
+  },
+  defaultVariants: { tone: "default" },
+});
+
+/**
+ * A bar showing a share of the work done: volt on an ink track, or green
+ * for a met plan. Screen readers skip it; give the value in text beside it.
+ */
+export function Meter({
+  fraction,
+  tone = "default",
+  className,
+}: {
+  fraction: number;
+  tone?: NonNullable<VariantProps<typeof meterVariants>["tone"]>;
+  className?: string;
+}) {
+  const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  return (
+    <View
+      data-slot="meter"
+      className={cn(meterVariants({ tone }), className)}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <View
+        className={cn("h-full rounded-full", tone === "done" ? "bg-done" : "bg-meter-fill")}
+        // eslint-disable-next-line no-restricted-syntax -- the fill's width is the measured fraction.
+        style={{ width: `${percent}%` }}
+      />
     </View>
   );
 }

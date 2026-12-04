@@ -2,25 +2,23 @@ import { View } from "react-native";
 import { formatShortDate, totals } from "@bent/fitness-contracts/domain";
 import { weeklySummary } from "@bent/fitness-contracts/progress";
 import { useConfiguredAccount } from "../../account/AccountProvider";
+import { Meter } from "../../ui/Layout";
 import { ListRow, ListSection } from "../../ui/List";
 import { Symbol } from "../../ui/Symbol";
 import { planProgress } from "@bent/fitness-contracts/week";
 import { rotationNote } from "./logic";
 import { useWeekNavigation } from "./navigation";
-import { Meter } from "./parts";
 
 /** A check once the week's plan is met, otherwise a bar of the sessions done. */
 function PlanProgress({ value }: { value: { done: number; planned: number; plannedDone?: number } }) {
   const progress = planProgress(value);
   if (!progress) return null;
   return (
-    <View className="w-14 items-end" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View className="w-16 items-end" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {progress.met ? (
-        <Symbol name="checkmark.circle.fill" size={22} tintColorClassName="accent-done" />
+        <Symbol name="checkmark.circle.fill" size={24} tintColorClassName="accent-done" />
       ) : (
-        <View className="w-full">
-          <Meter fraction={progress.fraction} fill="bg-done" />
-        </View>
+        <Meter fraction={progress.fraction} className="w-full" />
       )}
     </View>
   );

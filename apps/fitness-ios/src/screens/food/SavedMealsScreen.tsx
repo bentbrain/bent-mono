@@ -44,7 +44,7 @@ export function FoodSavedMealsScreen(): JSX.Element {
                 <IconButton
                   icon="trash"
                   tone="danger"
-                  size={34}
+                  size="md"
                   label={`Remove saved meal ${item.data.name}`}
                   onPress={() => remove(item)}
                   testID={`saved-meal-remove-${index}`}

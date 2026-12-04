@@ -118,24 +118,34 @@
   }
 }
 
-/* Type scale. Keep it aligned with src/ui/typography.ts. */
+/*
+ * Type scale, matching the roles in apps/fitness/docs/design.md: page title
+ * (text-2xl), section title (text-xl), card title (text-lg), body
+ * (text-base), meta (text-xs) and eyebrow (text-2xs). src/ui/Text.tsx maps
+ * each role to its class.
+ */
 @theme {
   --text-3xs: 11px;
   --text-3xs--line-height: 14px;
   --text-2xs: 12px;
   --text-2xs--line-height: 16px;
   --text-xs: 13px;
-  --text-xs--line-height: 17px;
+  --text-xs--line-height: 18px;
   --text-sm: 14px;
-  --text-sm--line-height: 19px;
+  --text-sm--line-height: 20px;
   --text-base: 16px;
   --text-base--line-height: 22px;
-  --text-lg: 18px;
+  --text-lg: 17px;
   --text-lg--line-height: 23px;
-  --text-xl: 21px;
-  --text-xl--line-height: 27px;
-  --text-2xl: 26px;
-  --text-2xl--line-height: 32px;
-  --text-3xl: 32px;
-  --text-3xl--line-height: 38px;
+  --text-xl: 20px;
+  --text-xl--line-height: 26px;
+  --text-2xl: 32px;
+  --text-2xl--line-height: 38px;
+  --text-3xl: 40px;
+  --text-3xl--line-height: 44px;
+
+  /* Corner radii: grouped lists, cards, controls such as fields and set rows. */
+  --radius-group: 22px;
+  --radius-card: 18px;
+  --radius-control: 14px;
 }

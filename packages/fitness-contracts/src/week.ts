@@ -127,7 +127,11 @@ export function dayInfo(
           ? "missed"
           : "planned";
   const status = activeRest ? "Activity recorded" : sessionStatus[state];
-  return { plan, name, state, status, done, sessions, resultId: undefined };
+  // A rest day's results open History at the first of them.
+  const resultId: string | undefined = activeRest
+    ? done?.sessions?.[0]?.recordId
+    : undefined;
+  return { plan, name, state, status, done, sessions, resultId };
 }
 
 const sessionStatus = {
@@ -137,7 +141,11 @@ const sessionStatus = {
   planned: "Planned",
 };
 
-/** Card information for each session, including the rest card when the date is empty. */
+/**
+ * Card information for each session, including the rest card when the date
+ * is empty. A workout in progress replaces its session's card, and a rest
+ * day keeps its card while it names recorded activity.
+ */
 export function dayCards(
   info: ReturnType<typeof dayInfo>,
   day: string,
@@ -145,6 +153,7 @@ export function dayCards(
 ) {
   if (active?.kind !== "workout" || active.date !== day)
     return info.sessions.length ? info.sessions : [info];
+  if (!info.sessions.length) return info.state === "done" ? [info] : [];
   return info.sessions.filter(
     ({ plan }) =>
       plan.type !== "strength" ||
@@ -266,26 +275,64 @@ export function workoutSessionLink(
     : undefined;
 }
 
-/** The recorded activity, including on days when the plan still needs doing. */
+function recordedLine(
+  strength: boolean | undefined,
+  run: boolean | undefined,
+  day: string,
+  today: string,
+) {
+  if (!strength && !run) return null;
+  const kind = strength
+    ? run
+      ? "Strength and run"
+      : "Strength workout"
+    : "Run";
+  return `${kind} recorded ${day === today ? "today" : `on ${formatDate(day)}`}.`;
+}
+
+/**
+ * Results recorded on a date with planned sessions that no session matched,
+ * such as an Apple Health run on a strength day or an extra unplanned
+ * workout. A rest day has no sessions to match, so its card names them all.
+ */
+export function unmatchedResults(info: ReturnType<typeof dayInfo>) {
+  if (!info.sessions.length) return [];
+  const matched = new Set(info.sessions.map(({ resultId }) => resultId));
+  return (info.done?.sessions ?? []).filter(
+    ({ recordId }) => !matched.has(recordId),
+  );
+}
+
+/**
+ * The recorded activity on the day's card: everything on a rest day, or
+ * the one session's result when nothing else was recorded. Other results
+ * appear apart from the cards, through `unmatchedRecordedText`.
+ */
 export function recordedText(
   info: ReturnType<typeof dayInfo>,
   day: string,
   today: string,
 ) {
-  const { done } = info;
-  if (
-    info.sessions.length > 1 ||
-    (info.sessions.length === 1 &&
-      done?.sessions?.some(({ unplanned }) => unplanned))
-  )
-    return null;
-  if (!done?.strength && !done?.run) return null;
-  const kind = done.strength
-    ? done.run
-      ? "Strength and run"
-      : "Strength workout"
-    : "Run";
-  return `${kind} recorded ${day === today ? "today" : `on ${formatDate(day)}`}.`;
+  if (info.sessions.length > 1 || unmatchedResults(info).length) return null;
+  return recordedLine(info.done?.strength, info.done?.run, day, today);
+}
+
+/**
+ * The line for results no session matched, shown on its own after the
+ * day's session cards.
+ */
+export function unmatchedRecordedText(
+  info: ReturnType<typeof dayInfo>,
+  day: string,
+  today: string,
+) {
+  const extra = unmatchedResults(info);
+  return recordedLine(
+    extra.some(({ type }) => type === "strength"),
+    extra.some(({ type }) => type === "run"),
+    day,
+    today,
+  );
 }
 
 /**

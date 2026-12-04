@@ -1,8 +1,9 @@
 import "../global.css";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, AppState, ScrollView, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Alert, AppState, ScrollView, View } from "react-native";
+import { SafeAreaListener, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Uniwind } from "uniwind";
 import { AccountProvider, api, session, useAccount, useSession } from "./account/AccountProvider";
 import { signOutAndClearAccount } from "./account/website";
 import { ApiError } from "./data/api";
@@ -22,6 +23,7 @@ import { Button } from "./ui/Button";
 import { KeyboardDoneBar } from "./ui/KeyboardDoneBar";
 import { Notice } from "./ui/Layout";
 import { Ket } from "./ui/Ket";
+import { LaunchScreen, WeekSkeleton } from "./ui/Loading";
 import { AppText } from "./ui/Text";
 import { endAllWorkoutActivities, useWorkoutActivity } from "./screens/week/workout/useWorkoutActivity";
 import { reminders } from "./data/reminders";
@@ -30,23 +32,13 @@ import { widget } from "./data/widget";
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar style="auto" />
-      <Root />
-      <KeyboardDoneBar />
+      {/* Safe-area classes such as pt-safe read these insets. */}
+      <SafeAreaListener onChange={({ insets }) => Uniwind.updateInsets(insets)}>
+        <StatusBar style="auto" />
+        <Root />
+        <KeyboardDoneBar />
+      </SafeAreaListener>
     </SafeAreaProvider>
-  );
-}
-
-function Loading({ label }: { label: string }) {
-  return (
-    <View
-      className="flex-1 items-center justify-center gap-3 bg-screen"
-      accessibilityLabel={label}
-      testID="screen-loading"
-    >
-      <Ket size={44} />
-      <ActivityIndicator />
-    </View>
   );
 }
 
@@ -99,9 +91,9 @@ function Root() {
   }, [closed]);
   switch (state.status) {
     case "loading":
-      return <Loading label="Opening bent Fitness" />;
+      return <LaunchScreen label="Opening bent Fitness" />;
     case "signingOut":
-      return <Loading label="Signing out" />;
+      return <LaunchScreen label="Signing out" />;
     case "signOutUnfinished":
       return <SignOutUnfinished />;
     case "signedOut":
@@ -145,7 +137,7 @@ function FindAccount() {
       active = false;
     };
   }, [attempt]);
-  if (!error) return <Loading label="Opening your account" />;
+  if (!error) return <WeekSkeleton label="Opening your account" />;
   return (
     <View className="flex-1 justify-center gap-4 bg-screen px-6" testID="screen-account-error">
       <Ket size={40} />
@@ -227,7 +219,7 @@ function SignedIn() {
           <HealthOutsideAccount />
         </View>
       );
-    return <Loading label="Opening your plan" />;
+    return <WeekSkeleton label="Opening your plan" />;
   }
   // Without saved settings, onboarding sets up the plan. Offline, its save
   // waits in the queue like any other change.

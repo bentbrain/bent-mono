@@ -21,7 +21,6 @@ import { Button } from "../../ui/Button";
 import { Field, NumberField, Segmented, TextField } from "../../ui/Form";
 import { Card, Notice } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
-import { shape } from "../../ui/typography";
 import { RunTimelineBar } from "./RunTimeline";
 
 export function RunPlanEditor({
@@ -87,7 +86,7 @@ export function RunPlanEditor({
         {run ? runCopy.edit : runCopy.schedule}
       </AppText>
       {preview ? (
-        <View className="gap-2 bg-card-alt p-3" style={{ borderRadius: shape.control, borderCurve: "continuous" }}>
+        <View className="gap-2 bg-card-alt p-3 rounded-control border-continuous">
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" weight="semibold" tone="muted" className="uppercase">
               Live preview

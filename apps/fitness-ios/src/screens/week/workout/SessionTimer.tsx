@@ -7,11 +7,11 @@ import { AccessibilityInfo, AppState, Pressable, View } from "react-native";
 import type { Workout } from "@bent/fitness-contracts/domain";
 import { elapsedSeconds, formatDuration, prescribedRestLabel, remainingRest } from "@bent/fitness-contracts/timing";
 import { Button } from "../../../ui/Button";
-import { Notice } from "../../../ui/Layout";
+import { Meter, Notice } from "../../../ui/Layout";
 import { Symbol } from "../../../ui/Symbol";
-import { AppText } from "../../../ui/Text";
+import { AppText, Eyebrow } from "../../../ui/Text";
 import { haptic } from "../../../ui/haptics";
-import { cn, shape } from "../../../ui/typography";
+import { cn } from "../../../ui/utils";
 import {
   progressText,
   restAnnouncement,
@@ -95,31 +95,26 @@ export function SessionTimer({
   return (
     <View
       testID="workout-timing"
-      className={cn("gap-2 px-4 py-2", restDone ? "bg-done-soft" : rest > 0 ? "bg-primary-soft" : "bg-card")}
-      style={{ borderRadius: shape.card, borderCurve: "continuous" }}
+      className={cn(
+        "gap-3 rounded-card border px-4 py-3 border-continuous",
+        restDone ? "border-done-border bg-done-soft" : "border-ink-border bg-ink",
+      )}
     >
       <View className="flex-row items-end gap-4">
-        <Ket expression={timerKet(rest > 0, restDone)} size={36} />
+        <Ket expression={timerKet(rest > 0, restDone)} size={44} onInk={!restDone} />
         <View
           className="flex-1 gap-0.5"
           accessible
           accessibilityRole="timer"
           accessibilityLabel={`Rest timer: ${rest > 0 ? formatDuration(rest) : restDone ? "Rest done" : "Not running"}`}
         >
-          <AppText textRole="caption" weight="medium" tone="muted" className="uppercase">
-            Rest
-          </AppText>
+          <Eyebrow tone={restDone ? "done" : "inkMuted"}>Rest</Eyebrow>
           {rest > 0 ? (
-            <AppText
-              testID="rest-remaining"
-              weight="heavy"
-              tone="primary"
-              style={{ fontSize: 30, lineHeight: 36, fontVariant: ["tabular-nums"] }}
-            >
+            <AppText testID="rest-remaining" textRole="display" weight="heavy" tone="volt" numeric>
               {formatDuration(rest)}
             </AppText>
           ) : (
-            <AppText testID="rest-remaining" textRole="title" weight="bold" tone={restDone ? "done" : "muted"}>
+            <AppText testID="rest-remaining" textRole="title" weight="bold" tone={restDone ? "done" : "ink"}>
               {restDone ? "Rest done" : "Not running"}
             </AppText>
           )}
@@ -130,23 +125,20 @@ export function SessionTimer({
           accessibilityRole="timer"
           accessibilityLabel={`Workout elapsed time: ${formatDuration(elapsed)}`}
         >
-          <AppText textRole="caption" weight="medium" tone="muted" className="uppercase">
-            Elapsed
-          </AppText>
-          <AppText testID="workout-elapsed" textRole="title" weight="bold" style={{ fontVariant: ["tabular-nums"] }}>
+          <Eyebrow tone={restDone ? "done" : "inkMuted"}>Elapsed</Eyebrow>
+          <AppText testID="workout-elapsed" textRole="title" weight="bold" tone={restDone ? "default" : "ink"} numeric>
             {formatDuration(elapsed)}
           </AppText>
         </View>
       </View>
       <View className="gap-1.5">
-        <View
-          className="h-2 overflow-hidden rounded-full bg-separator"
-          importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden
+        <Meter fraction={progress.fraction} tone={restDone ? "default" : "onInk"} />
+        <AppText
+          textRole="footnote"
+          weight="semibold"
+          tone={restDone ? "secondary" : "inkMuted"}
+          testID="workout-set-count"
         >
-          <View className="h-2 rounded-full bg-primary" style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
-        </View>
-        <AppText textRole="footnote" weight="semibold" tone="secondary" testID="workout-set-count">
           {progressText(progress)}
         </AppText>
       </View>
@@ -158,7 +150,7 @@ export function SessionTimer({
       {rest > 0 ? (
         <Button
           label="Skip rest"
-          tone="secondary"
+          tone="onInk"
           icon="forward.fill"
           fullWidth
           testID="skip-rest"
@@ -190,7 +182,7 @@ export function RestControls({
   const [controlsOpen, setControlsOpen] = useState(false);
 
   return (
-    <View className="overflow-hidden bg-grouped-card" style={{ borderRadius: shape.group, borderCurve: "continuous" }}>
+    <View className="overflow-hidden rounded-group border border-border bg-grouped-card border-continuous">
       <Pressable
         testID="rest-controls"
         accessibilityRole="button"

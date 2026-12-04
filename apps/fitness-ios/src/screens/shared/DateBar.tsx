@@ -5,7 +5,6 @@ import { IconButton } from "../../ui/Button";
 import { DateField } from "../../ui/Form";
 import { haptic } from "../../ui/haptics";
 import { AppText } from "../../ui/Text";
-import { cn, shape } from "../../ui/typography";
 
 /**
  * The day a screen shows, with day steps and a date picker. The Week, Food
@@ -20,8 +19,7 @@ export function DateBar({ step = false }: { step?: boolean }) {
   const next = addDays(date, 1);
   return (
     <View
-      className={cn("min-h-14 flex-row items-center gap-2 bg-card px-2 py-2")}
-      style={{ borderRadius: shape.card, borderCurve: "continuous" }}
+      className="min-h-14 flex-row items-center gap-2 rounded-card border border-border bg-card px-2 py-2 border-continuous"
       testID="date-bar"
     >
       {step ? (

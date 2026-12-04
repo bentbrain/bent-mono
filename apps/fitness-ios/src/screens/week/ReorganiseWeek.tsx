@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert, Modal, ScrollView, View } from "react-native";
-import { HStack, Host, Image, List, Section, Spacer, Text as SwiftText } from "@expo/ui/swift-ui";
+import { HStack, Image, List, Section, Spacer, Text as SwiftText } from "@expo/ui/swift-ui";
 import {
   accessibilityElement,
   accessibilityHint,
@@ -20,6 +20,7 @@ import type { Settings } from "@bent/fitness-contracts/domain";
 import { useConfiguredAccount } from "../../account/AccountProvider";
 import { Button, IconButton } from "../../ui/Button";
 import { haptic } from "../../ui/haptics";
+import { StyledHost } from "../../ui/host";
 import { Notice } from "../../ui/Layout";
 import { AppText } from "../../ui/Text";
 import {
@@ -179,7 +180,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
               icon="xmark"
               label="Close reorganisation"
               tone="secondary"
-              size={32}
+              size="sm"
               onPress={close}
               testID="reorganise-close"
             />
@@ -194,7 +195,7 @@ export function ReorganiseWeek({ monday }: { monday: string }) {
             <View className="flex-1" />
           )}
           {/* The actions take at most 45% of the sheet and scroll, so the list keeps room at large text sizes. */}
-          <ScrollView style={{ flexGrow: 0, maxHeight: "45%" }} contentContainerClassName="gap-3 px-4 pb-8 pt-3">
+          <ScrollView className="max-h-[45%] grow-0" contentContainerClassName="gap-3 px-4 pb-8 pt-3">
             {error ? (
               <Notice tone="danger" testID="reorganise-error">
                 {error}
@@ -240,7 +241,7 @@ function WeekOrder({
   const muted = useColour("--color-foreground-muted");
   const icon = useColour("--color-icon");
   return (
-    <Host style={{ flex: 1 }} testID="reorganise-list">
+    <StyledHost className="flex-1" testID="reorganise-list">
       <List
         modifiers={[listStyle("insetGrouped"), scrollContentBackground("hidden"), environment("editMode", "active")]}
       >
@@ -292,6 +293,6 @@ function WeekOrder({
           </List.ForEach>
         </Section>
       </List>
-    </Host>
+    </StyledHost>
   );
 }

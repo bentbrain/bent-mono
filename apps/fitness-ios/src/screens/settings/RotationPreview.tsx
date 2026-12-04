@@ -5,7 +5,7 @@ import { useAccount } from "../../account/AccountProvider";
 import { Card, SectionTitle } from "../../ui/Layout";
 import { Symbol } from "../../ui/Symbol";
 import { AppText } from "../../ui/Text";
-import { cn, shape } from "../../ui/typography";
+import { cn } from "../../ui/utils";
 import { RunTimelineBar } from "../week/RunTimeline";
 import { rotationPreview } from "./rules";
 
@@ -34,11 +34,10 @@ export function RotationPreview({ draft }: { draft: Settings }) {
               <View
                 key={day.day}
                 className={cn(
-                  "flex-row items-center gap-3 px-3 py-2",
+                  "flex-row items-center gap-3 px-3 py-2 rounded-control border-continuous",
                   style.surface,
                   day.day === today && "border border-border-strong",
                 )}
-                style={{ borderRadius: shape.control, borderCurve: "continuous" }}
                 accessible
                 accessibilityLabel={`${day.weekday}${day.day === today ? ", today" : ""}: ${day.title}`}
               >
