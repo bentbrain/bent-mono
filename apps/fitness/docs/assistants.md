@@ -30,6 +30,7 @@ Fitness runs an MCP server at `/api/mcp`. Tell an assistant what you ate and it 
 | `fitness_get_training_plan`   | The goal, repeating week, routines, dumbbell weights, custom exercises, planning profile and any proposal |
 | `fitness_propose_plan`        | Proposes a repeating week and routines, with any custom exercises they use, for the owner to accept       |
 | `fitness_get_plan_proposal`   | Whether a proposal is pending, accepted, dismissed or replaced                                            |
+| `fitness_update_run_cues`     | Sets whether Apple Watch speaks run cues when iPhone can't play them through headphones                   |
 
 Dates use the account timezone. Single-day tools default to today. Strength workouts are read-only in MCP. Record and correct them in Fitness.
 
@@ -59,12 +60,12 @@ Meal search, workout search and schedule results default to 10 matches per page.
 
 In `fitness_get_day`, the plan, in the full day or the `plan` section, returns each added session's ID, type and name with `fitness:read`, and its run steps or routine with `fitness:plan`.
 
-| Scope             | Allows                                                                                                                                                                                                    |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets                                                                             |
-| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                                                                                                     |
-| `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                      |
-| `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, and proposing new plans to accept: the four planning tools and the `set_up_training` prompt |
+| Scope             | Allows                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fitness:read`    | Reading meals, saved meals, bodyweight, runs, planned training, workouts with their sets and notes, the goal and food targets                                                                                                                           |
+| `fitness:write`   | Adding, changing and removing meals, saved meals, bodyweight and runs                                                                                                                                                                                   |
+| `fitness:targets` | Changing the calorie and protein targets, which of carbs, fat and fibre are tracked, and each tracked nutrient's daily target, through `fitness_update_food_targets`                                                                                    |
+| `fitness:plan`    | Reading the training plan, the planning profile with its injury and limitation notes, and proposal summaries, proposing new plans to accept, and choosing whether Apple Watch speaks run cues: the five planning tools and the `set_up_training` prompt |
 
 A token with none of these gets `403 insufficient_scope`. An API key without scopes, such as one made under Manage account, has all four. With write access alone, use that connection's receipts to update or remove entries it created. Once the app, another device or another connection changes one of those entries, only a connection with read and write access can change it. To update earlier entries or a weigh-in entered elsewhere, reconnect with read and write access.
 

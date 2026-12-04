@@ -337,18 +337,24 @@ final class WorkoutWatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable
         let now = Date().timeIntervalSince1970
         if let scope = self.voiceScope, self.snapshotFields(json)?["voiceScope"] as? String == scope,
           message["scope"] as? String == scope,
-          let at = message["at"] as? Double, at >= now - 8, at <= now + 2,
+          let at = message["at"] as? Double, at >= now - 2, at <= now + 2,
           cue.utf8.count <= 512 {
-          let halfway = message["halfway"] as? Bool == true
+          let announcement = message["announcement"] as? Bool == true
+          let anyOutput = message["anyOutput"] as? Bool == true
           DispatchQueue.main.async {
             if cue.isEmpty {
               RunVoice.shared.cancel()
+              replyHandler(["handled": true])
             } else {
-              RunVoice.shared.receive(cue, at: at, halfway: halfway)
+              // The Watch speaks the cue itself unless this iPhone answers that it handled it.
+              RunVoice.shared.receive(cue, at: at, announcement: announcement, anyOutput: anyOutput) { handled in
+                replyHandler(["handled": handled])
+              }
             }
           }
+        } else {
+          replyHandler(["handled": false])
         }
-        replyHandler([:])
         return
       }
       if message["takeStrengthStart"] as? Bool == true {

@@ -20,6 +20,8 @@ import {
   runCopy,
   runningContract,
   runTimeline,
+  speaksOnWatch,
+  watchSpeechContract,
 } from "@bent/fitness-contracts/running";
 import { RunTimelineBar } from "./run-plan";
 import { planningProfile } from "@bent/fitness-contracts/proposal";
@@ -667,6 +669,23 @@ export function SettingsEditor({
                 />
               ))}
             </div>
+            {sync.storedContract >= watchSpeechContract && (
+              <>
+                <h2 className={sectionLabel}>{runCopy.cues}</h2>
+                <div className={cardClass("grid gap-2")}>
+                  <Checkbox
+                    label={runCopy.watchSpeech}
+                    checked={speaksOnWatch(draft)}
+                    onCheckedChange={(checked) =>
+                      update({ watchSpeech: checked })
+                    }
+                  />
+                  <p className="m-0 text-meta text-muted-foreground">
+                    {runCopy.watchSpeechHelp}
+                  </p>
+                </div>
+              </>
+            )}
             <RotationPreview draft={draft} />
             <h2 className={sectionLabel}>Routines</h2>
             <p className={paragraph}>

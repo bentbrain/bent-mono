@@ -25,6 +25,21 @@ struct SnapshotDelivery {
   let checkedDisposition: WorkoutDisposition?
 }
 
+/// Delivers the first answer to a run cue and ignores later ones.
+@MainActor
+private final class CueReply {
+  private var handled: ((Bool) -> Void)?
+
+  init(_ handled: @escaping @MainActor (Bool) -> Void) {
+    self.handled = handled
+  }
+
+  func answer(_ value: Bool) {
+    handled?(value)
+    handled = nil
+  }
+}
+
 @MainActor
 final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
   static let shared = WatchConnection()
@@ -102,14 +117,35 @@ final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     return .legacyReply
   }
 
-  func runCue(_ text: String, scope: String, halfway: Bool = false) {
+  /// Sends a cue to iPhone and answers whether iPhone spoke it, within a few seconds.
+  /// With `anyOutput`, iPhone speaks through its speaker when no headphones are connected.
+  func runCue(
+    _ text: String, scope: String, announcement: Bool = false, anyOutput: Bool = false,
+    handled: @escaping @MainActor (Bool) -> Void = { _ in }
+  ) {
     let session = WCSession.default
-    guard session.activationState == .activated, session.isReachable else { return }
+    guard session.activationState == .activated, session.isReachable else {
+      handled(false)
+      return
+    }
+    let reply = CueReply(handled)
     session.sendMessage(
-      ["runCue": text, "scope": scope, "at": Date().timeIntervalSince1970, "halfway": halfway],
-      replyHandler: { _ in },
-      errorHandler: nil
+      [
+        "runCue": text, "scope": scope, "at": Date().timeIntervalSince1970, "announcement": announcement,
+        "anyOutput": anyOutput,
+      ],
+      replyHandler: { fields in
+        let spoken = fields["handled"] as? Bool == true
+        Task { @MainActor in reply.answer(spoken) }
+      },
+      errorHandler: { _ in
+        Task { @MainActor in reply.answer(false) }
+      }
     )
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(4))
+      reply.answer(false)
+    }
   }
 
   func takeRunStart() async -> RunPlan? {

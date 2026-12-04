@@ -10,13 +10,21 @@ let package = Package(
       path: "Watch",
       exclude: [
         "FitnessWatchApp.swift",
+        "RunAltimeter.swift",
+        "RunCues.swift",
+        "RunEffortView.swift",
         "RunRoute.swift",
+        "RunSpeech.swift",
+        "RunWorkoutView.swift",
         "RunWorkout.swift",
         "StrengthWorkout.swift",
         "WatchConnection.swift",
         "WorkoutSnapshot.swift",
       ],
-      sources: ["RunProgress.swift", "StrengthSessionState.swift"]
+      sources: [
+        "RunEffort.swift", "RunElevation.swift", "RunProgress.swift", "RunSplits.swift", "RunWeather.swift",
+        "StrengthSessionState.swift",
+      ]
     ),
     .testTarget(
       name: "FitnessRunProgressTests",

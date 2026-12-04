@@ -1,6 +1,16 @@
 import { z } from "zod";
 
 export const runningContract = 6;
+/** Records contract 9 adds `watchSpeech` to settings. */
+export const watchSpeechContract = 9;
+
+/**
+ * Whether Apple Watch speaks a run cue that iPhone can't play through
+ * headphones. Settings without the choice speak on Apple Watch.
+ */
+export function speaksOnWatch(settings: { watchSpeech?: boolean }) {
+  return settings.watchSpeech !== false;
+}
 export const maximumRunSteps = 40;
 
 export const runStepSchema = z
@@ -156,6 +166,10 @@ export const runCopy = {
   weekly: (weekday: string | undefined) =>
     weekday ? `Every ${weekday}` : "Every week",
   stepsHelp: "To add run steps, open a run day in Week.",
+  cues: "Run cues",
+  watchSpeech: "Speak cues on Apple Watch",
+  watchSpeechHelp:
+    "When iPhone can't play a cue through headphones, Apple Watch speaks it. Turn this off to keep Apple Watch silent: iPhone speaks every cue through its speaker or headphones, and Apple Watch taps.",
   save: "Save run plan",
   clear: "Remove weekly run steps",
   reset: "Use repeating week",

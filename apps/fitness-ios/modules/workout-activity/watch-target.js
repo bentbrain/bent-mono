@@ -9,14 +9,23 @@ const sourcePaths = [
   "FitnessWatchApp.swift",
   "WatchConnection.swift",
   "WorkoutSnapshot.swift",
+  "RunAltimeter.swift",
+  "RunCues.swift",
+  "RunEffort.swift",
+  "RunEffortView.swift",
+  "RunElevation.swift",
   "RunProgress.swift",
   "RunRoute.swift",
+  "RunSpeech.swift",
+  "RunSplits.swift",
+  "RunWeather.swift",
   "RunWorkout.swift",
+  "RunWorkoutView.swift",
   "StrengthSessionState.swift",
   "StrengthWorkout.swift",
   "../Shared/FitnessPalette.swift",
 ];
-const watchEntitlements = { "com.apple.developer.healthkit": true };
+const watchEntitlements = { "com.apple.developer.healthkit": true, "com.apple.developer.weatherkit": true };
 
 function addWatchTarget(project, { appId, version, buildNumber, iosDir }) {
   if (project.pbxTargetByName(targetName)) return;
@@ -130,7 +139,7 @@ function withWatchTarget(config, ketExpressions) {
         path.join(dir, "..", "FitnessWatch.entitlements"),
         `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>com.apple.developer.healthkit</key><true/></dict></plist>
+<plist version="1.0"><dict><key>com.apple.developer.healthkit</key><true/><key>com.apple.developer.weatherkit</key><true/></dict></plist>
 `,
       );
       // EAS writes the assigned App Store version and build number to this
@@ -159,11 +168,13 @@ function withWatchTarget(config, ketExpressions) {
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>NSHealthShareUsageDescription</key>
-  <string>Fitness reads heart rate, active energy and running distance during workouts, and accesses workouts and routes to save your GPS route.</string>
+  <string>Fitness reads heart rate, energy, running distance, steps and running form during workouts, and accesses workouts, routes and effort scores to save your run.</string>
   <key>NSHealthUpdateUsageDescription</key>
-  <string>Fitness saves strength workouts, runs, workout steps, active energy and recorded routes to Apple Health.</string>
+  <string>Fitness saves strength workouts and runs to Apple Health, with their heart rate, energy, distance, steps, running power, speed and form, workout steps, recorded routes, weather and the effort you rate.</string>
+  <key>NSMotionUsageDescription</key>
+  <string>Fitness uses the barometer during a run to measure the height you climb.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
-  <string>Fitness uses your location during a run to record its route on Apple Watch.</string>
+  <string>Fitness uses your location during a run to record its route and the weather on Apple Watch.</string>
   <key>WKBackgroundModes</key>
   <array><string>workout-processing</string></array>
   <key>UIBackgroundModes</key>

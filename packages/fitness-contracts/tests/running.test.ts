@@ -23,7 +23,9 @@ import {
   runDistanceGoal,
   runTimeline,
   runTimelineFromDraft,
+  speaksOnWatch,
   structuredRunSchema,
+  watchSpeechContract,
 } from "../src/running";
 import { planWeek, saveRunPlan, weekDays } from "../src/week";
 
@@ -1070,4 +1072,18 @@ test("proposalRunSchedule counts Easy runs without set steps and marks one-off e
   expect(later.weeks[0]?.openRuns.map(({ date }) => date)).toEqual([
     "2026-12-03",
   ]);
+});
+
+test("whether Apple Watch speaks run cues needs records contract 9", () => {
+  expect(speaksOnWatch(settings)).toBe(true);
+  expect(requiredContract(settings)).toBeLessThan(watchSpeechContract);
+  const quiet = settingsSchema.parse({ ...settings, watchSpeech: false });
+  expect(speaksOnWatch(quiet)).toBe(false);
+  expect(requiredContract(quiet)).toBe(watchSpeechContract);
+  expect(requiredContract({ ...settings, watchSpeech: true })).toBe(
+    watchSpeechContract,
+  );
+  expect(
+    settingsSchema.safeParse({ ...settings, watchSpeech: "no" }).success,
+  ).toBe(false);
 });

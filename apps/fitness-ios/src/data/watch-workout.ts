@@ -1,4 +1,4 @@
-import { runDistanceGoal } from "@bent/fitness-contracts/running";
+import { runDistanceGoal, speaksOnWatch } from "@bent/fitness-contracts/running";
 import {
   addDays,
   completedActivity,
@@ -162,6 +162,7 @@ export function watchSnapshot(
               run: session.run,
               label: name,
               distanceGoalMetres: runDistanceGoal(session.run),
+              ...(speaksOnWatch(settings) ? {} : { watchSpeech: false }),
               ...(state.storedContract >= multipleSessionsContract
                 ? { planSessionId: session.id ?? regularSessionId }
                 : {}),
