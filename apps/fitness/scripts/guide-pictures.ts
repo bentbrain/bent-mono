@@ -207,11 +207,20 @@ function gitPicture(revision: string, path: string) {
   return result.status === 0 ? result.stdout : undefined;
 }
 
-async function bucketPicture(path: string) {
-  const response = await fetch(new URL(path, picturesUrl), {
-    redirect: "error",
-  });
-  if (!response.ok) return undefined;
+/**
+ * A picture from the bucket, or undefined when the bucket doesn't have it
+ * (HTTP 404). Any other failure stops the restore with its status, so an
+ * outage never reads as missing files.
+ */
+export async function bucketPicture(
+  path: string,
+  fetcher: (url: URL, init: RequestInit) => Promise<Response> = fetch,
+) {
+  const url = new URL(path, picturesUrl);
+  const response = await fetcher(url, { redirect: "error" });
+  if (response.status === 404) return undefined;
+  if (!response.ok)
+    throw new Error(`${url.href} answered HTTP ${response.status}.`);
   return Buffer.from(await response.arrayBuffer());
 }
 

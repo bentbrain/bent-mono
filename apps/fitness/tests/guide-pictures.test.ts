@@ -14,6 +14,7 @@ import {
   keyFor,
   manifestText,
   planUpload,
+  bucketPicture,
   restore,
 } from "../scripts/guide-pictures";
 import type { Bucket, Stored } from "../scripts/guide-pictures";
@@ -291,6 +292,20 @@ test("restore leaves AVIF copies that neither source has for encode", async () =
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("only a missing object reads as missing; other bucket failures stop the restore", async () => {
+  const answer = (status: number) => async () =>
+    new Response(status === 200 ? "row sheet" : "", { status });
+  expect(
+    await bucketPicture("row-aaaaaaaaaa.avif", answer(404)),
+  ).toBeUndefined();
+  expect(
+    (await bucketPicture("row-aaaaaaaaaa.avif", answer(200)))?.toString(),
+  ).toBe("row sheet");
+  await expect(
+    bucketPicture("row-aaaaaaaaaa.avif", answer(503)),
+  ).rejects.toThrow("row-aaaaaaaaaa.avif answered HTTP 503.");
 });
 
 test("restore never replaces a file that appears during a download", async () => {
