@@ -16,7 +16,7 @@ const lifetime = 8 * 60 * 60_000;
 export function createConnectionStore(
   key: string,
   server: string,
-  { lockTimeout = 60_000 }: { lockTimeout?: number } = {},
+  { lockTimeout = 60_000, retryDelay = 1_000 }: { lockTimeout?: number; retryDelay?: number } = {},
 ) {
   let memory: Connection | null = null;
   let id: string | null = null;
@@ -82,6 +82,19 @@ export function createConnectionStore(
           operation,
         )
       : operation();
+  // Tries up to three times, so a brief network or server failure doesn't leave
+  // a forgotten refresh token valid.
+  const revoke = async (connection: Connection) => {
+    for (let attempt = 1; attempt < 3; attempt++) {
+      try {
+        await revokeConnection(server, connection.clientId, connection.refreshToken);
+        return;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, retryDelay * attempt));
+      }
+    }
+    await revokeConnection(server, connection.clientId, connection.refreshToken);
+  };
   let pending: Promise<Connection> | null = null;
   const current = () => {
     pending ??= locked(async () => {
@@ -101,9 +114,14 @@ export function createConnectionStore(
         if (!record.success) {
           // Another tab signed out while this refresh ran. Revoke the new token
           // instead of leaving it valid with no tab holding it.
-          await revokeConnection(server, connection.clientId, connection.refreshToken).catch(
-            () => undefined,
-          );
+          try {
+            await revoke(connection);
+          } catch {
+            throw new ConnectionError(
+              'You were signed out in another tab, but Feedback could not confirm the connection was revoked. Revoke it in Feedback under Account security, Connected tools and websites.',
+              true,
+            );
+          }
           throw new ConnectionError('Your connection expired or was revoked. Sign in again.', true);
         }
         localStorage.setItem(`${prefix}${id}`, JSON.stringify({ ...record.data, connection }));
@@ -123,13 +141,12 @@ export function createConnectionStore(
     }
     id = null;
   };
+  // Forgets the grant before revoking it. A refresh that finishes in another tab
+  // meanwhile finds no record and revokes its own new token.
   const revokeStored = async () => {
-    try {
-      const connection = read();
-      if (connection) await revokeConnection(server, connection.clientId, connection.refreshToken);
-    } finally {
-      clear();
-    }
+    const connection = read();
+    clear();
+    if (connection) await revoke(connection);
   };
   const signOut = async () => {
     await pending?.catch(() => undefined);
@@ -141,9 +158,8 @@ export function createConnectionStore(
       });
     } catch (failure) {
       if (attempt.started) throw failure;
-      // Another tab kept the grant locked past the timeout. Revoke and forget it
-      // anyway, so a reload can't restore it. A refresh still running in that tab
-      // can't store its new token once the record is gone.
+      // Another tab kept the grant locked past the timeout. Forget and revoke it
+      // anyway, so a reload can't restore it.
       await revokeStored();
     }
   };

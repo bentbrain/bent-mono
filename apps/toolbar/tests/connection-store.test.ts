@@ -5,6 +5,7 @@ import { ConnectionError } from '../src/shared/oauth.js';
 
 const key = 'feedback-embed:project:https://site.example';
 const server = 'https://toolbar.example';
+const options = { lockTimeout: 20, retryDelay: 1 };
 const connection = {
   token: 'access-token',
   refreshToken: 'refresh-token',
@@ -30,33 +31,57 @@ const storage = () => {
   return items;
 };
 
-// Fakes the browser globals the store uses. While `held` is set, lock requests
-// wait until their signal aborts, as they would behind another tab.
-const browser = (
-  t: TestContext,
-  {
-    revokeStatus = 200,
-    token = (): Promise<Response> => Promise.reject(new Error('Unexpected token request')),
-  } = {},
-) => {
-  const revoked: string[] = [];
-  const state = { held: false, revoked };
-  const locks = {
+const deferred = () => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+// One exclusive Web Lock shared by every store in the test, like copied tabs.
+// A waiting request gives up when its signal aborts.
+const lockManager = () => {
+  let busy = false;
+  const waiters: (() => void)[] = [];
+  return {
     request: async (
       _name: string,
       options: { signal?: AbortSignal },
       callback: () => Promise<unknown>,
     ) => {
-      if (!state.held) return callback();
-      const signal = options.signal;
-      if (!signal) throw new Error('Lock requests need a timeout');
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => {
-          reject(new Error('Lock request timed out', { cause: signal.reason }));
+      if (busy) {
+        await new Promise<void>((resolve, reject) => {
+          waiters.push(resolve);
+          options.signal?.addEventListener('abort', () => {
+            const index = waiters.indexOf(resolve);
+            if (index !== -1) waiters.splice(index, 1);
+            reject(new Error('Lock request timed out', { cause: options.signal?.reason }));
+          });
         });
-      });
+      }
+      busy = true;
+      try {
+        return await callback();
+      } finally {
+        const next = waiters.shift();
+        if (next) next();
+        else busy = false;
+      }
     },
   };
+};
+
+// Fakes the browser globals the store uses and records each revoked refresh token.
+const browser = (
+  t: TestContext,
+  {
+    revoke = (): Promise<Response> => Promise.resolve(new Response(null, { status: 200 })),
+    token = (): Promise<Response> => Promise.reject(new Error('Unexpected token request')),
+  } = {},
+) => {
+  const revoked: string[] = [];
+  const locks = lockManager();
   const local = storage();
   const session = storage();
   for (const [name, value] of Object.entries({
@@ -75,71 +100,135 @@ const browser = (
     if (url === `${server}/api/auth/oauth2/token`) return token();
     assert.equal(url, `${server}/api/auth/oauth2/revoke`);
     assert.ok(init.body instanceof URLSearchParams);
-    state.revoked.push(init.body.get('token') ?? '');
-    return Promise.resolve(new Response(null, { status: revokeStatus }));
+    revoked.push(init.body.get('token') ?? '');
+    return revoke();
   });
-  return { state, local, session };
+  // Holds the shared lock, as a frozen tab would, until the returned function runs.
+  const holdLock = () => {
+    const held = deferred();
+    void locks.request('held', {}, () => held.promise);
+    return held.resolve;
+  };
+  return { revoked, local, session, holdLock };
 };
 
+const rotated = () =>
+  Response.json({
+    access_token: 'rotated-access-token',
+    refresh_token: 'rotated-refresh-token',
+    expires_in: 3600,
+  });
+
 void test('sign-out revokes and forgets the shared grant', async (t) => {
-  const { state, local, session } = browser(t);
-  const store = createConnectionStore(key, server, { lockTimeout: 20 });
+  const { revoked, local, session } = browser(t);
+  const store = createConnectionStore(key, server, options);
   store.start(connection);
   assert.equal(Object.keys(local).length, 1);
   await store.signOut();
-  assert.deepEqual(state.revoked, ['refresh-token']);
+  assert.deepEqual(revoked, ['refresh-token']);
   assert.deepEqual(Object.keys(local), []);
   assert.deepEqual(Object.keys(session), []);
   assert.equal(store.read(), null);
 });
 
 void test('sign-out still revokes and forgets the grant when another tab keeps it locked', async (t) => {
-  const { state, local, session } = browser(t);
-  const store = createConnectionStore(key, server, { lockTimeout: 20 });
+  const { revoked, local, session, holdLock } = browser(t);
+  const store = createConnectionStore(key, server, options);
   store.start(connection);
-  state.held = true;
+  t.after(holdLock());
   await store.signOut();
-  assert.deepEqual(state.revoked, ['refresh-token']);
+  assert.deepEqual(revoked, ['refresh-token']);
   assert.deepEqual(Object.keys(local), []);
   assert.deepEqual(Object.keys(session), []);
   // A reload in this tab finds no grant to restore.
   assert.equal(createConnectionStore(key, server).read(), null);
 });
 
-void test('a failed revocation is reported once and the grant is still forgotten', async (t) => {
-  const { state, local } = browser(t, { revokeStatus: 500 });
-  const store = createConnectionStore(key, server, { lockTimeout: 20 });
+void test('a failed revocation is retried, reported and the grant still forgotten', async (t) => {
+  const { revoked, local } = browser(t, {
+    revoke: () => Promise.resolve(new Response(null, { status: 503 })),
+  });
+  const store = createConnectionStore(key, server, options);
   store.start(connection);
   await assert.rejects(store.signOut(), /could not be revoked/);
-  assert.deepEqual(state.revoked, ['refresh-token']);
+  assert.deepEqual(revoked, ['refresh-token', 'refresh-token', 'refresh-token']);
   assert.deepEqual(Object.keys(local), []);
 });
 
-void test('a refresh that finishes after another tab signs out revokes its new token', async (t) => {
-  let respond: () => void = () => undefined;
-  const responded = new Promise<void>((resolve) => {
-    respond = resolve;
+void test('a brief revocation failure is retried', async (t) => {
+  let failures = 1;
+  const { revoked } = browser(t, {
+    revoke: () => Promise.resolve(new Response(null, { status: failures-- > 0 ? 503 : 200 })),
   });
-  const { state, local } = browser(t, {
+  const store = createConnectionStore(key, server, options);
+  store.start(connection);
+  await store.signOut();
+  assert.deepEqual(revoked, ['refresh-token', 'refresh-token']);
+});
+
+void test('a refresh that finishes during a lockless sign-out revokes its new token', async (t) => {
+  const exchanged = deferred();
+  const revoking = deferred();
+  const { revoked, local } = browser(t, {
     token: async () => {
-      await responded;
-      return Response.json({
-        access_token: 'rotated-access-token',
-        refresh_token: 'rotated-refresh-token',
-        expires_in: 3600,
-      });
+      await exchanged.promise;
+      return rotated();
+    },
+    // Sign-out's revocation stays open until the other tab's refresh settles.
+    revoke: async () => {
+      await revoking.promise;
+      return new Response(null, { status: 200 });
     },
   });
-  const store = createConnectionStore(key, server, { lockTimeout: 20 });
+  const refreshingTab = createConnectionStore(key, server, options);
+  refreshingTab.start({ ...connection, expiresAt: Date.now() });
+  // A copied tab shares the same record and lock.
+  const signingOutTab = createConnectionStore(key, server, options);
+  const refreshing = refreshingTab.current();
+  const signingOut = signingOutTab.signOut();
+  // Sign-out times out waiting for the lock, forgets the record and starts revoking.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(Object.keys(local), []);
+  exchanged.resolve();
+  const settled = refreshing.then(
+    () => 'stored',
+    (failure: unknown) => failure,
+  );
+  // Let the refresh finish while sign-out's request is still open.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  revoking.resolve();
+  const outcome = await settled;
+  assert.ok(outcome instanceof ConnectionError && outcome.terminal, String(outcome));
+  await signingOut;
+  assert.deepEqual(revoked.toSorted(), ['refresh-token', 'rotated-refresh-token']);
+  assert.deepEqual(Object.keys(local), []);
+});
+
+void test('a refresh that cannot revoke its new token after sign-out reports it', async (t) => {
+  const exchanged = deferred();
+  const { revoked, local } = browser(t, {
+    token: async () => {
+      await exchanged.promise;
+      return rotated();
+    },
+    revoke: () => Promise.resolve(new Response(null, { status: 503 })),
+  });
+  const store = createConnectionStore(key, server, options);
   store.start({ ...connection, expiresAt: Date.now() });
   const refreshing = store.current();
   // Another tab signs out and removes the shared record while the refresh runs.
   for (const name of Object.keys(local)) Reflect.deleteProperty(local, name);
-  respond();
+  exchanged.resolve();
   await assert.rejects(
     refreshing,
-    (failure) => failure instanceof ConnectionError && failure.terminal,
+    (failure) =>
+      failure instanceof ConnectionError &&
+      failure.terminal &&
+      failure.message.includes('could not confirm the connection was revoked'),
   );
-  assert.deepEqual(state.revoked, ['rotated-refresh-token']);
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(revoked, [
+    'rotated-refresh-token',
+    'rotated-refresh-token',
+    'rotated-refresh-token',
+  ]);
 });
