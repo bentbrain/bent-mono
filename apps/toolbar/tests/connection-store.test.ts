@@ -273,3 +273,16 @@ void test('a refresh that writes its token just after another tab signs out remo
   assert.equal(Object.keys(session).length, 1);
   assert.equal(createConnectionStore(key, server).read(), null);
 });
+
+void test('sign-out still revokes and forgets the grant when storage is full', async (t) => {
+  const { revoked, local, hooks } = browser(t);
+  const store = createConnectionStore(key, server, options);
+  store.start(connection);
+  hooks.beforeSet = (name) => {
+    if (name.startsWith('feedback-signed-out:')) throw new Error('Storage quota exceeded');
+  };
+  await store.signOut();
+  assert.deepEqual(revoked, ['refresh-token']);
+  assert.deepEqual(Object.keys(local), []);
+  assert.equal(createConnectionStore(key, server).read(), null);
+});

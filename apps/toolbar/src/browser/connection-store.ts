@@ -170,8 +170,13 @@ export function createConnectionStore(
   // Marks and forgets the grant before revoking it. A refresh that finishes in
   // another tab meanwhile sees the mark and revokes its own new token.
   const revokeStored = async () => {
-    if (shared && id)
-      localStorage.setItem(`${signedOutPrefix}${id}`, String(Date.now() + lifetime));
+    if (shared && id) {
+      try {
+        localStorage.setItem(`${signedOutPrefix}${id}`, String(Date.now() + lifetime));
+      } catch {
+        // Storage is full. Forgetting and revoking the grant below still signs out.
+      }
+    }
     const connection = stored();
     clear();
     if (connection) await revoke(connection);
