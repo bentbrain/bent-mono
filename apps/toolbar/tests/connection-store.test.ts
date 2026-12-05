@@ -13,12 +13,14 @@ const connection = {
   expiresAt: Date.now() + 3_600_000,
 };
 
-const storage = () => {
+// `beforeSet` lets a test interleave another tab's storage writes with this one.
+const storage = (hooks: { beforeSet?: (name: string) => void } = {}) => {
   const items: Record<string, string> = {};
   Object.defineProperties(items, {
     getItem: { value: (name: string) => (Object.hasOwn(items, name) ? items[name] : null) },
     setItem: {
       value: (name: string, value: string) => {
+        hooks.beforeSet?.(name);
         items[name] = value;
       },
     },
@@ -82,7 +84,8 @@ const browser = (
 ) => {
   const revoked: string[] = [];
   const locks = lockManager();
-  const local = storage();
+  const hooks: { beforeSet?: (name: string) => void } = {};
+  const local = storage(hooks);
   const session = storage();
   for (const [name, value] of Object.entries({
     navigator: { locks },
@@ -109,8 +112,12 @@ const browser = (
     void locks.request('held', {}, () => held.promise);
     return held.resolve;
   };
-  return { revoked, local, session, holdLock };
+  return { revoked, local, session, holdLock, hooks };
 };
+
+// Saved grants, leaving out the signed-out marks that sign-out keeps.
+const grants = (local: Record<string, string>) =>
+  Object.keys(local).filter((name) => name.startsWith('feedback-connection:'));
 
 const rotated = () =>
   Response.json({
@@ -123,10 +130,10 @@ void test('sign-out revokes and forgets the shared grant', async (t) => {
   const { revoked, local, session } = browser(t);
   const store = createConnectionStore(key, server, options);
   store.start(connection);
-  assert.equal(Object.keys(local).length, 1);
+  assert.equal(grants(local).length, 1);
   await store.signOut();
   assert.deepEqual(revoked, ['refresh-token']);
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(grants(local), []);
   assert.deepEqual(Object.keys(session), []);
   assert.equal(store.read(), null);
 });
@@ -138,7 +145,7 @@ void test('sign-out still revokes and forgets the grant when another tab keeps i
   t.after(holdLock());
   await store.signOut();
   assert.deepEqual(revoked, ['refresh-token']);
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(grants(local), []);
   assert.deepEqual(Object.keys(session), []);
   // A reload in this tab finds no grant to restore.
   assert.equal(createConnectionStore(key, server).read(), null);
@@ -152,7 +159,7 @@ void test('a failed revocation is retried, reported and the grant still forgotte
   store.start(connection);
   await assert.rejects(store.signOut(), /could not be revoked/);
   assert.deepEqual(revoked, ['refresh-token', 'refresh-token', 'refresh-token']);
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(grants(local), []);
 });
 
 void test('a brief revocation failure is retried', async (t) => {
@@ -188,7 +195,7 @@ void test('a refresh that finishes during a lockless sign-out revokes its new to
   const signingOut = signingOutTab.signOut();
   // Sign-out times out waiting for the lock, forgets the record and starts revoking.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(grants(local), []);
   exchanged.resolve();
   const settled = refreshing.then(
     () => 'stored',
@@ -201,7 +208,7 @@ void test('a refresh that finishes during a lockless sign-out revokes its new to
   assert.ok(outcome instanceof ConnectionError && outcome.terminal, String(outcome));
   await signingOut;
   assert.deepEqual(revoked.toSorted(), ['refresh-token', 'rotated-refresh-token']);
-  assert.deepEqual(Object.keys(local), []);
+  assert.deepEqual(grants(local), []);
 });
 
 void test('a refresh that cannot revoke its new token after sign-out reports it', async (t) => {
@@ -217,7 +224,7 @@ void test('a refresh that cannot revoke its new token after sign-out reports it'
   store.start({ ...connection, expiresAt: Date.now() });
   const refreshing = store.current();
   // Another tab signs out and removes the shared record while the refresh runs.
-  for (const name of Object.keys(local)) Reflect.deleteProperty(local, name);
+  for (const name of grants(local)) Reflect.deleteProperty(local, name);
   exchanged.resolve();
   await assert.rejects(
     refreshing,
@@ -231,4 +238,38 @@ void test('a refresh that cannot revoke its new token after sign-out reports it'
     'rotated-refresh-token',
     'rotated-refresh-token',
   ]);
+});
+
+void test('a refresh that writes its token just after another tab signs out removes and revokes it', async (t) => {
+  const exchanged = deferred();
+  const { revoked, local, session, hooks } = browser(t, {
+    token: async () => {
+      await exchanged.promise;
+      return rotated();
+    },
+  });
+  const store = createConnectionStore(key, server, options);
+  store.start({ ...connection, expiresAt: Date.now() });
+  const refreshing = store.current();
+  // The refresh has read the saved grant. Another tab's sign-out marks and
+  // forgets it just before the refresh's write lands.
+  let interleaved = false;
+  hooks.beforeSet = (name) => {
+    if (interleaved || !name.startsWith('feedback-connection:')) return;
+    interleaved = true;
+    const id = session[key];
+    local[`feedback-signed-out:${id}`] = String(Date.now() + 60_000);
+    Reflect.deleteProperty(local, `feedback-connection:${id}`);
+  };
+  exchanged.resolve();
+  await assert.rejects(
+    refreshing,
+    (failure) => failure instanceof ConnectionError && failure.terminal,
+  );
+  assert.ok(interleaved);
+  assert.deepEqual(revoked, ['rotated-refresh-token']);
+  assert.deepEqual(grants(local), []);
+  // Reloading this tab, which still has its session pointer, restores nothing.
+  assert.equal(Object.keys(session).length, 1);
+  assert.equal(createConnectionStore(key, server).read(), null);
 });

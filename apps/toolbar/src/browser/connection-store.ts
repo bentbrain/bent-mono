@@ -9,6 +9,9 @@ import {
 type Connection = z.infer<typeof connectionSchema>;
 const recordSchema = z.object({ connection: connectionSchema, expires: z.number() });
 const prefix = 'feedback-connection:';
+// Sign-out marks a shared grant before forgetting it. Storage writes from other
+// tabs can interleave, so a marked grant never counts as signed in again.
+const signedOutPrefix = 'feedback-signed-out:';
 const lifetime = 8 * 60 * 60_000;
 
 // sessionStorage holds only a pointer. Copied tabs read and rotate the same record under a lock.
@@ -41,12 +44,18 @@ export function createConnectionStore(
         const record = recordSchema.safeParse(JSON.parse(localStorage.getItem(name) ?? 'null'));
         if (!record.success || record.data.expires <= Date.now()) localStorage.removeItem(name);
       }
+      for (const name of Object.keys(localStorage)) {
+        if (name.startsWith(signedOutPrefix) && !(Number(localStorage.getItem(name)) > Date.now()))
+          localStorage.removeItem(name);
+      }
     }
   } catch {
     shared = false;
     id = null;
   }
-  const read = (): Connection | null => {
+  const marked = () =>
+    shared && id !== null && localStorage.getItem(`${signedOutPrefix}${id}`) !== null;
+  const stored = (): Connection | null => {
     if (!shared || !id) return memory;
     try {
       const result = recordSchema.safeParse(
@@ -57,6 +66,14 @@ export function createConnectionStore(
     } catch {
       return null;
     }
+  };
+  const read = (): Connection | null => {
+    try {
+      if (marked()) return null;
+    } catch {
+      return null;
+    }
+    return stored();
   };
   const start = (connection: Connection) => {
     memory = connection;
@@ -108,10 +125,20 @@ export function createConnectionStore(
       if (!result.connection) throw new Error('Connection is busy. Try again shortly.');
       const connection = { ...result.connection, user: result.connection.user ?? previous.user };
       if (shared && id) {
-        const record = recordSchema.safeParse(
-          JSON.parse(localStorage.getItem(`${prefix}${id}`) ?? 'null'),
-        );
-        if (!record.success) {
+        const name = `${prefix}${id}`;
+        const record = recordSchema.safeParse(JSON.parse(localStorage.getItem(name) ?? 'null'));
+        let kept = record.success && !marked();
+        if (record.success && kept) {
+          localStorage.setItem(name, JSON.stringify({ ...record.data, connection }));
+          // Sign-out marks the grant before reading it. If the mark appeared
+          // after this write, sign-out may have read the old token, so this
+          // refresh removes and revokes its own.
+          if (marked()) {
+            localStorage.removeItem(name);
+            kept = false;
+          }
+        }
+        if (!kept) {
           // Another tab signed out while this refresh ran. Revoke the new token
           // instead of leaving it valid with no tab holding it.
           try {
@@ -124,7 +151,6 @@ export function createConnectionStore(
           }
           throw new ConnectionError('Your connection expired or was revoked. Sign in again.', true);
         }
-        localStorage.setItem(`${prefix}${id}`, JSON.stringify({ ...record.data, connection }));
       }
       memory = connection;
       return connection;
@@ -141,10 +167,12 @@ export function createConnectionStore(
     }
     id = null;
   };
-  // Forgets the grant before revoking it. A refresh that finishes in another tab
-  // meanwhile finds no record and revokes its own new token.
+  // Marks and forgets the grant before revoking it. A refresh that finishes in
+  // another tab meanwhile sees the mark and revokes its own new token.
   const revokeStored = async () => {
-    const connection = read();
+    if (shared && id)
+      localStorage.setItem(`${signedOutPrefix}${id}`, String(Date.now() + lifetime));
+    const connection = stored();
     clear();
     if (connection) await revoke(connection);
   };
