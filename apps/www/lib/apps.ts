@@ -88,7 +88,7 @@ export const apps: readonly ShowcaseApp[] = [
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: "https://github.com/bentbrain/bent-fitness",
     description:
-      "Fitness plans and logs strength sessions and runs, and tracks food and bodyweight, on the web, iPhone and Apple Watch. Connect ChatGPT, Claude or another MCP client, and your assistant logs your meals, weigh-ins and runs and proposes training plans for you to accept in Fitness. On a computer, press ⌘K to search, start a workout or log food. The iPhone app uses the same account and syncs weigh-ins and runs with Apple Health.",
+      "Fitness plans and logs strength sessions and runs, and tracks food and bodyweight, on the web and iPhone. On Apple Watch, you can record strength workouts and planned runs. Connect ChatGPT, Claude or another MCP client, and your assistant logs your meals, weigh-ins and runs and proposes training plans for you to accept in Fitness. On the website, press ⌘K on a Mac or Ctrl+K on Windows and Linux to search, start a workout or log food. The iPhone app uses the same account and syncs weigh-ins and runs with Apple Health.",
     highlights: [
       "Works with ChatGPT, Claude and other MCP clients",
       "Strength sets and step-by-step runs with voice cues on Apple Watch",
