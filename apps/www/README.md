@@ -2,7 +2,7 @@
 
 The Next.js landing website for [bent.build](https://bent.build) and `www.bent.build`.
 
-- Lists apps built by bent.build, on bent.build subdomains and other domains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots, a description, access notes, a link to the live site and, when its source is public, a link to the code on GitHub.
+- Lists apps built by bent.build, on bent.build subdomains and other domains. Hovering a name on desktop shows a phone preview, and selecting it opens desktop and phone screenshots in the site's light or dark theme, a description, access notes, a link to the live site and, when its source is public, a link to the code on GitHub.
 - Stores each app's metadata, screenshots and source URL in [`lib/apps.ts`](lib/apps.ts), rendered by `components/showcase`.
 - Bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 
@@ -39,7 +39,9 @@ The development site opens at `http://localhost:3000`.
 
 ## Screenshots
 
-Each app has a desktop and a mobile screenshot in `assets/screenshots`, named `<app>-desktop.webp` and `<app>-mobile.webp`. Capture desktop at 1440 × 900 and mobile at 390 × 844, both at 2× scale (light theme where the app has one), then save them as WebP at 1600 × 1000 and 780 × 1688. When a mobile screenshot's top edge is not white, set the app's `mobile.statusBar` in `lib/apps.ts` to that colour so the phone status bar matches.
+Each app has a desktop and a mobile screenshot in `assets/screenshots`, named `<app>-desktop.webp` and `<app>-mobile.webp`. Capture desktop at 1440 × 900 and mobile at 390 × 844, both at 2× scale in the light theme, then save them as WebP at 1600 × 1000 and 780 × 1688. When a mobile screenshot's top edge is not white, set the app's `mobile.statusBar` in `lib/apps.ts` to that colour so the phone status bar matches.
+
+When an app has a dark theme, capture the same view in it as `<app>-desktop-dark.webp` and `<app>-mobile-dark.webp`, and set them as the screenshots' `dark` images. The homepage shows the screenshots that match its colour scheme. Set `mobile.darkStatusBar` to the dark screenshot's top-edge colour when it isn't black.
 
 This repository is public. Capture public pages or local runs with synthetic data. Screenshots may show only people who have agreed to appear, and must not show account details, locations, vehicle data or private guide content.
 

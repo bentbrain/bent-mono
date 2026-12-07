@@ -4,21 +4,35 @@ import collageMobile from "@/assets/screenshots/collage-mobile.webp";
 import driveDesktop from "@/assets/screenshots/drive-desktop.webp";
 import driveMobile from "@/assets/screenshots/drive-mobile.webp";
 import fitnessDesktop from "@/assets/screenshots/fitness-desktop.webp";
+import fitnessDesktopDark from "@/assets/screenshots/fitness-desktop-dark.webp";
 import fitnessMobile from "@/assets/screenshots/fitness-mobile.webp";
+import fitnessMobileDark from "@/assets/screenshots/fitness-mobile-dark.webp";
 import homeDesktop from "@/assets/screenshots/home-desktop.webp";
 import homeMobile from "@/assets/screenshots/home-mobile.webp";
 import jpDesktop from "@/assets/screenshots/jp-desktop.webp";
+import jpDesktopDark from "@/assets/screenshots/jp-desktop-dark.webp";
 import jpMobile from "@/assets/screenshots/jp-mobile.webp";
+import jpMobileDark from "@/assets/screenshots/jp-mobile-dark.webp";
 import rockbustersDesktop from "@/assets/screenshots/rockbusters-desktop.webp";
+import rockbustersDesktopDark from "@/assets/screenshots/rockbusters-desktop-dark.webp";
 import rockbustersMobile from "@/assets/screenshots/rockbusters-mobile.webp";
+import rockbustersMobileDark from "@/assets/screenshots/rockbusters-mobile-dark.webp";
 import shopDesktop from "@/assets/screenshots/shop-desktop.webp";
+import shopDesktopDark from "@/assets/screenshots/shop-desktop-dark.webp";
 import shopMobile from "@/assets/screenshots/shop-mobile.webp";
+import shopMobileDark from "@/assets/screenshots/shop-mobile-dark.webp";
 import stayDesktop from "@/assets/screenshots/stay-desktop.webp";
+import stayDesktopDark from "@/assets/screenshots/stay-desktop-dark.webp";
 import stayMobile from "@/assets/screenshots/stay-mobile.webp";
+import stayMobileDark from "@/assets/screenshots/stay-mobile-dark.webp";
 import toolbarDesktop from "@/assets/screenshots/toolbar-desktop.webp";
+import toolbarDesktopDark from "@/assets/screenshots/toolbar-desktop-dark.webp";
 import toolbarMobile from "@/assets/screenshots/toolbar-mobile.webp";
+import toolbarMobileDark from "@/assets/screenshots/toolbar-mobile-dark.webp";
 import trackmapDesktop from "@/assets/screenshots/trackmap-desktop.webp";
+import trackmapDesktopDark from "@/assets/screenshots/trackmap-desktop-dark.webp";
 import trackmapMobile from "@/assets/screenshots/trackmap-mobile.webp";
+import trackmapMobileDark from "@/assets/screenshots/trackmap-mobile-dark.webp";
 
 export type AppId =
   | "fitness"
@@ -32,12 +46,20 @@ export type AppId =
   | "toolbar"
   | "collage";
 
-type Screenshot = Readonly<{ image: StaticImageData; alt: string }>;
+export type Screenshot = Readonly<{
+  image: StaticImageData;
+  /** The same view in the app's dark theme, shown when bent.build is dark. */
+  dark?: StaticImageData;
+  /** Describes both images, which show the same view. */
+  alt: string;
+}>;
 
-type PhoneScreenshot = Screenshot &
+export type PhoneScreenshot = Screenshot &
   Readonly<{
     /** CSS background for the phone status bar, matching the screenshot's top edge. Defaults to white. */
     statusBar?: string;
+    /** The status bar background for the dark screenshot. Defaults to black. */
+    darkStatusBar?: string;
   }>;
 
 const sourceRoot = "https://github.com/bentbrain/bent-mono/tree/main";
@@ -61,26 +83,28 @@ export const apps: readonly ShowcaseApp[] = [
     id: "fitness",
     name: "Fitness",
     tagline:
-      "Bring-your-own-AI fitness app for training plans, food and bodyweight.",
+      "Bring-your-own-AI fitness app for strength, runs, food and bodyweight.",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: "https://github.com/bentbrain/bent-fitness",
     description:
-      "Fitness is a bring-your-own-AI fitness app. Connect ChatGPT, Claude or another MCP client, and your assistant plans your training and logs your meals, weigh-ins and runs. You accept each plan in Fitness. The iPhone app uses the same account and syncs with Apple Health.",
+      "Fitness plans and logs strength sessions and runs, and tracks food and bodyweight, on the web and iPhone. On Apple Watch, you can record strength workouts and planned runs. Connect ChatGPT, Claude or another MCP client, and your assistant logs your meals, weigh-ins and runs and proposes training plans for you to accept in Fitness. On the website, press ⌘K on a Mac or Ctrl+K on Windows and Linux to search, start a workout or log food. The iPhone app uses the same account and syncs weigh-ins and runs with Apple Health.",
     highlights: [
       "Works with ChatGPT, Claude and other MCP clients",
-      "Training plans from your assistant",
-      "Log food, weigh-ins and runs from chat",
-      "Rest timer, progress charts and iPhone widgets",
+      "Strength sets and step-by-step runs with voice cues on Apple Watch",
+      "Run results with kilometre splits, heart rate and pace",
+      "Rest timer on the Lock Screen and iPhone widgets",
     ],
     desktop: {
       image: fitnessDesktop,
-      alt: "Fitness week view on desktop with two completed sessions, today's Strength B workout, weekly totals and the exercise list.",
+      dark: fitnessDesktopDark,
+      alt: "Fitness week on desktop with Monday's Strength A, Tuesday's easy run and Wednesday's Strength B done, and today's Strength A open with its six exercises and Start workout.",
     },
     mobile: {
       image: fitnessMobile,
-      alt: "Fitness week view on a phone with the seven-day schedule and today's Strength B workout.",
-      statusBar: "#f4f6f8",
+      dark: fitnessMobileDark,
+      alt: "Fitness week on a phone with strength, run and calorie rings above the day list, and today's Strength A highlighted.",
+      darkStatusBar: "#171914",
     },
   },
   {
@@ -99,10 +123,12 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: shopDesktop,
+      dark: shopDesktopDark,
       alt: "Shop product page on desktop with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
     },
     mobile: {
       image: shopMobile,
+      dark: shopMobileDark,
       alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
     },
   },
@@ -123,11 +149,14 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: rockbustersDesktop,
-      alt: "Rockbusters on desktop with the day's clue, an audio player, letter boxes for the initials G and K, and a countdown to the next clue.",
+      dark: rockbustersDesktopDark,
+      alt: "Rockbusters on desktop with the day's clue, an audio player, letter boxes for a hyphenated answer starting with D and L, and a countdown to the next clue.",
     },
     mobile: {
       image: rockbustersMobile,
-      alt: "Rockbusters on a phone with the day's clue, an audio player and letter boxes for the initials G and K.",
+      dark: rockbustersMobileDark,
+      alt: "Rockbusters on a phone with the day's clue, an audio player and letter boxes for a hyphenated answer starting with D and L.",
+      darkStatusBar: "#0f172b",
     },
   },
   {
@@ -147,12 +176,15 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: toolbarDesktop,
+      dark: toolbarDesktopDark,
       alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
     },
     mobile: {
       image: toolbarMobile,
+      dark: toolbarMobileDark,
       alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
       statusBar: "#f8f7f3",
+      darkStatusBar: "#1a1b17",
     },
   },
   {
@@ -171,10 +203,12 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: jpDesktop,
+      dark: jpDesktopDark,
       alt: "Japan blog on desktop with the email signup, a map of Japan with photo pins and three recent posts.",
     },
     mobile: {
       image: jpMobile,
+      dark: jpMobileDark,
       alt: "Japan blog on a phone with the email signup, the photo map and the latest post.",
     },
   },
@@ -218,10 +252,12 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: trackmapDesktop,
+      dark: trackmapDesktopDark,
       alt: "Trackmap editor on desktop with the sample route preview, file upload and appearance controls.",
     },
     mobile: {
       image: trackmapMobile,
+      dark: trackmapMobileDark,
       alt: "Trackmap on a phone with the sample route card showing distance, elevation gain and elapsed time.",
     },
   },
@@ -242,10 +278,12 @@ export const apps: readonly ShowcaseApp[] = [
     ],
     desktop: {
       image: stayDesktop,
+      dark: stayDesktopDark,
       alt: "Stay guest guide on desktop with sample content, a search box, the Ask AI button and the home controls card.",
     },
     mobile: {
       image: stayMobile,
+      dark: stayMobileDark,
       alt: "Stay guest guide on a phone with sample content, a search box, the Ask AI button and the home controls card.",
     },
   },
