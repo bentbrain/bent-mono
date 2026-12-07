@@ -260,9 +260,8 @@ export function AppIndex() {
         >
           <PhoneFrame
             key={preview.app.id}
-            image={preview.app.mobile.image}
+            screenshot={preview.app.mobile}
             alt=""
-            statusBar={preview.app.mobile.statusBar}
             sizes="12rem"
             className="w-full rotate-3"
           />
@@ -282,13 +281,10 @@ function IndexDetails({ app }: Readonly<{ app: ShowcaseApp }>) {
         className="-mx-4 flex snap-x snap-mandatory scroll-px-4 items-start gap-4 overflow-x-auto px-4 pb-4 focus-visible:outline-2 focus-visible:outline-cobalt md:mx-0 md:items-end md:px-0"
       >
         <PhoneFrame
-          image={app.mobile.image}
-          alt={app.mobile.alt}
-          statusBar={app.mobile.statusBar}
+          screenshot={app.mobile}
         />
         <BrowserFrame
-          image={app.desktop.image}
-          alt={app.desktop.alt}
+          screenshot={app.desktop}
           domain={app.domain}
         />
       </div>

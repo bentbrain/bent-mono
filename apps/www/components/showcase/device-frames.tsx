@@ -1,16 +1,48 @@
-import Image, { type StaticImageData } from "next/image";
+import Image from "next/image";
+import type { CSSProperties } from "react";
+import type { PhoneScreenshot, Screenshot } from "@/lib/apps";
 import { cn } from "@/lib/utils";
 
 type FrameProps = Readonly<{
-  image: StaticImageData;
-  alt: string;
+  screenshot: Screenshot;
+  /** Overrides the screenshot's description, for example with "" when decorative. */
+  alt?: string;
+  sizes: string;
 }>;
 
+/**
+ * The screenshot in the site's colour scheme. With a dark variant, both
+ * images render and CSS shows the one matching the theme; the hidden one is
+ * lazy, so the browser doesn't download it.
+ */
+function ThemedImage({ screenshot, alt = screenshot.alt, sizes }: FrameProps) {
+  const { image, dark } = screenshot;
+  return (
+    <>
+      <Image
+        src={image}
+        alt={alt}
+        placeholder="blur"
+        sizes={sizes}
+        className={cn("block h-auto w-full", dark && "dark:hidden")}
+      />
+      {dark ? (
+        <Image
+          src={dark}
+          alt={alt}
+          placeholder="blur"
+          sizes={sizes}
+          className="hidden h-auto w-full dark:block"
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function BrowserFrame({
-  image,
-  alt,
+  screenshot,
   domain,
-}: FrameProps & Readonly<{ domain: string }>) {
+}: Readonly<{ screenshot: Screenshot; domain: string }>) {
   return (
     <figure className="w-[min(82vw,46rem)] shrink-0 snap-start border border-border bg-background shadow-[0_24px_60px_-32px_rgb(0_0_0/0.35)] dark:shadow-none">
       <div className="flex h-8 items-center gap-3 border-b border-border px-3">
@@ -24,25 +56,31 @@ export function BrowserFrame({
         </span>
         <span aria-hidden="true" className="w-[3.25rem]" />
       </div>
-      <Image
-        src={image}
-        alt={alt}
-        placeholder="blur"
+      <ThemedImage
+        screenshot={screenshot}
         sizes="(min-width: 768px) 46rem, 82vw"
-        className="block h-auto w-full"
       />
     </figure>
   );
 }
 
 export function PhoneFrame({
-  image,
+  screenshot,
   alt,
   className,
-  statusBar = "#ffffff",
   sizes = "(min-width: 768px) 15rem, 52vw",
-}: FrameProps &
-  Readonly<{ className?: string; statusBar?: string; sizes?: string }>) {
+}: Readonly<{
+  screenshot: PhoneScreenshot;
+  alt?: string;
+  className?: string;
+  sizes?: string;
+}>) {
+  const statusBar = screenshot.statusBar ?? "#ffffff";
+  // The status bar follows the screenshot shown, so a light screenshot keeps
+  // its own colour when the app has no dark variant.
+  const darkStatusBar = screenshot.dark
+    ? (screenshot.darkStatusBar ?? "#000000")
+    : statusBar;
   return (
     <figure
       className={cn(
@@ -53,18 +91,17 @@ export function PhoneFrame({
       <div className="overflow-hidden rounded-[1.75rem] bg-white">
         <div
           aria-hidden="true"
-          className="flex h-7 items-center justify-center"
-          style={{ background: statusBar }}
+          className="flex h-7 items-center justify-center [background:var(--status-bar)] dark:[background:var(--status-bar-dark)]"
+          style={
+            {
+              "--status-bar": statusBar,
+              "--status-bar-dark": darkStatusBar,
+            } as CSSProperties
+          }
         >
           <span className="h-4 w-16 rounded-full bg-neutral-950" />
         </div>
-        <Image
-          src={image}
-          alt={alt}
-          placeholder="blur"
-          sizes={sizes}
-          className="block h-auto w-full"
-        />
+        <ThemedImage screenshot={screenshot} alt={alt} sizes={sizes} />
       </div>
     </figure>
   );
