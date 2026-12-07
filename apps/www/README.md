@@ -12,7 +12,7 @@ The Next.js landing website for [bent.build](https://bent.build) and `www.bent.b
 
 - Web Analytics reports page views, referrers, UTM parameters and visitor location.
 - Product Analytics groups `$autocapture` clicks by `interaction` and `app_id`. Expanding an app, collapsing it, opening its site and opening its source are distinct interactions. Footer links use `destination` to distinguish GitHub and X.
-- Heatmaps show click locations and scroll depth. Session Replay shows how visitors navigate and interact during a page visit.
+- Heatmaps show click locations and scroll depth. Session Replay shows how visitors navigate and interact during a page visit. The replay recorder loads from the site's own JavaScript chunks, so privacy filter lists that block PostHog's hosted recorder script leave replay running.
 
 PostHog keeps analytics state in page memory. Each full page load starts a fresh anonymous session. Event URLs, heatmap URLs, and recorded page URLs use the page path without the query string or fragment. UTM values have their own attribution fields. HTTP referrers sent to the analytics proxy carry only the site origin. The SDK respects Do Not Track, masks form values in replays, and disables replay capture of console logs and network diagnostics. The PostHog project discards client IP addresses after adding location data to each event.
 
