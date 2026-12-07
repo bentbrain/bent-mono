@@ -6,9 +6,8 @@ function pageUrl(url: string) {
   return url.split(/[?#]/, 1)[0];
 }
 
-// Analytics run only where the project key is configured (production on Vercel).
-if (posthogKey) {
-  posthog.init(posthogKey, {
+function startPostHog(key: string) {
+  posthog.init(key, {
     // Route analytics requests through the site's /ingest rewrite.
     api_host: "/ingest",
     ui_host: "https://us.posthog.com",
@@ -67,4 +66,15 @@ if (posthogKey) {
       }),
     },
   });
+}
+
+// Analytics run only where the project key is configured (production on Vercel).
+if (posthogKey) {
+  // Serve the replay recorder from the site's own bundle. Privacy filter lists
+  // such as EasyPrivacy block PostHog's hosted posthog-recorder.js on every
+  // domain, which stops replay while page views still arrive. The recorder
+  // registers itself before init, so the SDK finds it without fetching that
+  // script. If this chunk fails to load, PostHog falls back to its hosted copy.
+  const start = () => startPostHog(posthogKey);
+  import("posthog-js/dist/posthog-recorder").then(start, start);
 }
