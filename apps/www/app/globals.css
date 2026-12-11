@@ -66,31 +66,30 @@
 @theme {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-  --color-cobalt: hsl(var(--cobalt));
+  --color-tangerine: #ff6028;
 }
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
+    --background: 45 33% 97%;
+    --foreground: 40 10% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 40 10% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
+    --popover-foreground: 40 10% 10%;
     --primary: 224 100% 51%;
     --primary-foreground: 0 0% 100%;
-    --cobalt: 224 100% 51%;
     --secondary: 240 4.8% 95.9%;
     --secondary-foreground: 240 5.9% 10%;
     --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
+    --muted-foreground: 40 4% 37%;
     --accent: 240 4.8% 95.9%;
     --accent-foreground: 240 5.9% 10%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
+    --border: 40 11% 84%;
     --input: 240 5.9% 90%;
-    --ring: 224 100% 51%;
+    --ring: 17 90% 41%;
     --chart-1: 12 76% 61%;
     --chart-2: 173 58% 39%;
     --chart-3: 197 37% 24%;
@@ -99,7 +98,7 @@
     --radius: var(--bent-radius);
   }
   .dark {
-    --background: 0 0% 0%;
+    --background: 36 8% 10%;
     --foreground: 0 0% 98%;
     --card: 240 6% 7%;
     --card-foreground: 0 0% 98%;
@@ -107,7 +106,6 @@
     --popover-foreground: 0 0% 98%;
     --primary: 224 100% 51%;
     --primary-foreground: 0 0% 100%;
-    --cobalt: 220 100% 58%;
     --secondary: 240 3.7% 15.9%;
     --secondary-foreground: 0 0% 98%;
     --muted: 240 3.7% 15.9%;
@@ -116,9 +114,9 @@
     --accent-foreground: 0 0% 98%;
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
+    --border: 36 6% 24%;
     --input: 240 3.7% 15.9%;
-    --ring: 220 100% 58%;
+    --ring: 17 100% 65%;
     --chart-1: 220 70% 50%;
     --chart-2: 160 60% 45%;
     --chart-3: 30 80% 55%;
@@ -130,6 +128,10 @@
 @layer base {
   * {
     @apply border-border;
+  }
+  button,
+  a {
+    @apply cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring;
   }
   body {
     @apply bg-background text-foreground font-sans;

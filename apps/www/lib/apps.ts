@@ -56,9 +56,9 @@ export type Screenshot = Readonly<{
 
 export type PhoneScreenshot = Screenshot &
   Readonly<{
-    /** CSS background for the phone status bar, matching the screenshot's top edge. Defaults to white. */
+    /** Tailwind background utility for the phone status bar. Defaults to white. */
     statusBar?: string;
-    /** The status bar background for the dark screenshot. Defaults to black. */
+    /** Dark variant of the utility. Defaults to dark:bg-black. */
     darkStatusBar?: string;
   }>;
 
@@ -82,8 +82,7 @@ export const apps: readonly ShowcaseApp[] = [
   {
     id: "fitness",
     name: "Fitness",
-    tagline:
-      "Bring-your-own-AI fitness app for strength, runs, food and bodyweight.",
+    tagline: "Plan runs, log workouts and track meals with your AI assistant.",
     domain: "fitness.bent.build",
     access: "Invited accounts only. The iPhone app is in TestFlight.",
     source: "https://github.com/bentbrain/bent-fitness",
@@ -104,7 +103,35 @@ export const apps: readonly ShowcaseApp[] = [
       image: fitnessMobile,
       dark: fitnessMobileDark,
       alt: "Fitness week on a phone with strength, run and calorie rings above the day list, and today's Strength A highlighted.",
-      darkStatusBar: "#171914",
+      darkStatusBar: "dark:bg-[#171914]",
+    },
+  },
+  {
+    id: "toolbar",
+    name: "Feedback toolbar",
+    tagline: "Pin comments to a website and send changes to a coding agent.",
+    domain: "toolbar.bent.build",
+    access: "Sign in with GitHub",
+    source: `${sourceRoot}/apps/toolbar`,
+    description:
+      "Add a script tag to a website. Project members can then pin comment threads to page elements, reply and react, and send work requests to a coding agent on their own computer. The agent posts its results back to the thread.",
+    highlights: [
+      "Works with any web framework",
+      "Runs in an iframe, separate from the site's styles",
+      "Project members can use it on registered website origins",
+      "Open source under the MIT license",
+    ],
+    desktop: {
+      image: toolbarDesktop,
+      dark: toolbarDesktopDark,
+      alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
+    },
+    mobile: {
+      image: toolbarMobile,
+      dark: toolbarMobileDark,
+      alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
+      statusBar: "bg-[#f8f7f3]",
+      darkStatusBar: "dark:bg-[#1a1b17]",
     },
   },
   {
@@ -114,9 +141,9 @@ export const apps: readonly ShowcaseApp[] = [
     domain: "shop.bent.build",
     access: "Open to everyone. Ships to Australia only.",
     description:
-      "Buy a design from the shop, or make your own on a phone: take or upload a photo, adjust the background and effect, then order it on a t-shirt or tote.",
+      "Pick a design from the shop or upload a photo on your phone. Adjust the background and effects, then order a t-shirt or tote.",
     highlights: [
-      "Design editor on phones; desktop shows a QR code to continue on a phone",
+      "Scan a QR code on desktop to edit on your phone",
       "Live t-shirt and tote previews",
       "Share a design by its link",
       "Change the delivery address or cancel from an email link for one hour after ordering",
@@ -156,35 +183,7 @@ export const apps: readonly ShowcaseApp[] = [
       image: rockbustersMobile,
       dark: rockbustersMobileDark,
       alt: "Rockbusters on a phone with the day's clue, an audio player and letter boxes for a hyphenated answer starting with D and L.",
-      darkStatusBar: "#0f172b",
-    },
-  },
-  {
-    id: "toolbar",
-    name: "Feedback toolbar",
-    tagline: "Comment threads on website elements, with coding-agent requests.",
-    domain: "toolbar.bent.build",
-    access: "Sign in with GitHub",
-    source: `${sourceRoot}/apps/toolbar`,
-    description:
-      "Add a script tag to a website. Project members can then pin comment threads to page elements, reply and react, and send work requests to a coding agent on their own computer. The agent posts its results back to the thread.",
-    highlights: [
-      "Works with any web framework",
-      "Runs in an iframe, separate from the site's styles",
-      "Project members can use it on registered website origins",
-      "Open source under the MIT license",
-    ],
-    desktop: {
-      image: toolbarDesktop,
-      dark: toolbarDesktopDark,
-      alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
-    },
-    mobile: {
-      image: toolbarMobile,
-      dark: toolbarMobileDark,
-      alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
-      statusBar: "#f8f7f3",
-      darkStatusBar: "#1a1b17",
+      darkStatusBar: "dark:bg-[#0f172b]",
     },
   },
   {
@@ -310,7 +309,7 @@ export const apps: readonly ShowcaseApp[] = [
       image: driveMobile,
       alt: "Drive website on a phone with the overview.",
       statusBar:
-        "linear-gradient(90deg, #1e0c0d, #280c0f 20%, #320d10 50%, #270b0e 80%, #200b0d)",
+        "bg-[linear-gradient(90deg,#1e0c0d,#280c0f_20%,#320d10_50%,#270b0e_80%,#200b0d)]",
     },
   },
   {
@@ -334,7 +333,7 @@ export const apps: readonly ShowcaseApp[] = [
     mobile: {
       image: collageMobile,
       alt: "Maya's Collages feed on a phone with sample collages.",
-      statusBar: "#f5f5f5",
+      statusBar: "bg-[#f5f5f5]",
     },
   },
 ];
