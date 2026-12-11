@@ -16,8 +16,9 @@ const geistMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "bent.build",
-  description: "Websites, tools and games built by bent.build.",
+  title: "Liam Cullen | Design engineer | bent.build",
+  description:
+    "Explore apps, websites and games by Liam Cullen, a design engineer based in Brisbane, Australia. Get in touch to work together.",
 };
 
 export default function RootLayout({
