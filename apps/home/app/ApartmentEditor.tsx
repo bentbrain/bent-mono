@@ -264,25 +264,34 @@ export function ApartmentEditor({
           },
         });
         worldRef.current = runtime.world;
+        runtime.world.setPresentationPaused(true);
         dispose = runtime.dispose;
         if (pendingWorld.current) runtime.world.update(pendingWorld.current);
+        const modelBase = spriteBase.replace(/\/sprites\/?$/, "/models");
+        const initialIds =
+          pendingWorld.current?.items.map((item) => item.productId) ?? [];
         runtime.world
-          .load(spriteBase.replace(/\/sprites\/?$/, "/models"))
+          .load(modelBase, initialIds)
           .then(() => {
             if (!cancelled && !failed) {
+              runtime.world.setPresentationPaused(false);
               setReady(true);
               setStatus(
                 playground
                   ? ""
                   : "Room ready. Choose furniture or bind a lamp to a real light.",
               );
+              // Warm remaining catalogue models in the background for editor placement.
+              void runtime.world.load(modelBase).catch(() => {});
             }
           })
           .catch(() => {
-            if (!cancelled)
+            if (!cancelled) {
+              runtime.world.setPresentationPaused(false);
               setStatus(
                 "Some 3D models could not load. Reload the page to try again.",
               );
+            }
           });
       })
       .catch(() => {
@@ -343,6 +352,24 @@ export function ApartmentEditor({
     }, 50);
     return () => clearInterval(id);
   }, [playground, showCats, petGraph]);
+  const ghostProductId = ghost?.productId ?? null;
+  useEffect(() => {
+    if (!ready || !worldRef.current) return;
+    const required = items.map((item) => item.productId);
+    if (ghostProductId) required.push(ghostProductId);
+    const modelBase = spriteBase.replace(/\/sprites\/?$/, "/models");
+    let cancelled = false;
+    void worldRef.current.load(modelBase, required).catch(() => {
+      if (!cancelled) {
+        setStatus(
+          "Some 3D models could not load. Reload the page to try again.",
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, items, ghostProductId, spriteBase]);
   useEffect(() => {
     const options: WorldOptions = {
       q,

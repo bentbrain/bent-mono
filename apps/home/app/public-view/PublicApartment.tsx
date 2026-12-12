@@ -164,7 +164,9 @@ export function PublicApartment() {
           },
         });
         world.current = runtime.world;
-        runtime.world.setPresentationPaused(interacting.current);
+        // Hold WebGL work until the initial models finish downloading so shaders
+        // and shadow maps compile once on the furnished scene instead of twice.
+        runtime.world.setPresentationPaused(true);
         runtime.world.setLightingInteraction(lightingInteracting.current);
         dispose = runtime.dispose;
         if (pending.current) runtime.world.update(pending.current);
@@ -174,11 +176,13 @@ export function PublicApartment() {
           loaded = pending.current?.items;
           await runtime.world.load(
             "/models",
-            loaded?.map((item) => item.productId) ?? [],
+            (loaded ?? initialLayout.items).map((item) => item.productId),
             true,
+            process.env.NODE_ENV === "production",
           );
         } while (!cancelled && loaded !== pending.current?.items);
         if (!cancelled && !failed) {
+          runtime.world.setPresentationPaused(interacting.current);
           setStatus("ready");
           noteAction("ready");
           if (rendererAttempt > 0)
@@ -188,6 +192,7 @@ export function PublicApartment() {
       })
       .catch((error) => {
         if (!cancelled) {
+          world.current?.setPresentationPaused(interacting.current);
           reportFrontend("scene-load-error", error);
           setStatus("error");
         }

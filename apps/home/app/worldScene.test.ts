@@ -1885,3 +1885,337 @@ test("Zero-output public lights keep shader slots but defer stale shadows until 
   });
   expect(map._shouldRender()).toBe(true);
 });
+
+import modelManifest from "../public/models/manifest.json";
+
+test("Public model pack loads bundled static models in one request and falls back for unbundled items", async () => {
+  const e = new NullEngine(),
+    w = new ApartmentWorld(e),
+    requests: string[] = [];
+  const manifestHashes = new Map<string, string>(
+    Object.entries(modelManifest.hashes),
+  );
+  const bundledNames = [
+    "dejsa",
+    "kd27",
+    "casalino",
+    "giano",
+    "bath-mirror",
+    "bath-shower",
+    "bath-toilet",
+    "bath-vanity",
+    "bedroom-robe",
+    "kitchen-overheads",
+    "kitchen-run",
+    "laundry-sink",
+  ];
+  const index: Record<string, [number, number, string]> = {};
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  for (const name of bundledNames) {
+    const bytes = new Uint8Array(
+      await Bun.file(
+        new URL("../public/models/" + name + ".glb", import.meta.url),
+      ).arrayBuffer(),
+    );
+    index[name] = [offset, bytes.byteLength, manifestHashes.get(name) ?? ""];
+    chunks.push(bytes);
+    offset += bytes.byteLength;
+  }
+  const indexBytes = new TextEncoder().encode(JSON.stringify(index));
+  const rawPack = new Uint8Array(4 + indexBytes.byteLength + offset);
+  new DataView(rawPack.buffer).setUint32(0, indexBytes.byteLength, true);
+  rawPack.set(indexBytes, 4);
+  let pos = 4 + indexBytes.byteLength;
+  for (const chunk of chunks) {
+    rawPack.set(chunk, pos);
+    pos += chunk.byteLength;
+  }
+  const gzPack = Bun.gzipSync(rawPack);
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const name = new URL(req.url).pathname.split("/").at(-1) ?? "";
+      requests.push(name);
+      if (name === "public-pack.bin.gz") return new Response(gzPack);
+      const file = Bun.file(
+        new URL(
+          "../public/models/" + name.replace(/\.gz$/, ""),
+          import.meta.url,
+        ),
+      );
+      return new Response(
+        name.endsWith(".gz") ? Bun.gzipSync(await file.arrayBuffer()) : file,
+      );
+    },
+  });
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    await Promise.all([
+      w.load(
+        base,
+        ["dejsa", "kd27", "casalino", "giano", "blasverk"],
+        true,
+        true,
+      ),
+      w.load(
+        base,
+        ["dejsa", "kd27", "casalino", "giano", "blasverk"],
+        true,
+        false,
+      ),
+    ]);
+    expect(requests.filter((r) => r === "public-pack.bin.gz")).toHaveLength(1);
+    expect(requests).not.toContain("dejsa.glb.gz");
+    expect(requests).not.toContain("casalino.glb.gz");
+    expect(requests.filter((r) => r === "blasverk.glb.gz")).toHaveLength(1);
+    expect(requests.filter((r) => r === "pearl.glb.gz")).toHaveLength(1);
+    expect(requests.filter((r) => r === "maree.glb.gz")).toHaveLength(1);
+  } finally {
+    server.stop(true);
+    w.dispose();
+    e.dispose();
+  }
+}, 20000);
+
+test("Active lighting interaction staggers waking stale shadows and flushes on release", () => {
+  const items = parseItems(JSON.stringify(initialPublic.items), true);
+  const offLights = simulatedLights(items, {}, 0, 0);
+  const onLights = simulatedLights(items, {}, 100, 100);
+  const base: WorldOptions = {
+    ...options,
+    items,
+    cats: [],
+    hass: undefined,
+    environment: { ...DEFAULT_ENVIRONMENT, mode: "night" },
+    sceneLights: offLights,
+  };
+  world.update(base, true);
+  world.render(performance.now());
+  for (const source of world.sources.values()) {
+    source.shadow.getShadowMap()?._shouldRender();
+  }
+  world.invalidate();
+  world.setLightingInteraction(true);
+  try {
+    world.update({ ...base, sceneLights: onLights });
+    const staleLitBefore = [...world.sources.values()].filter(
+      (source) => source.shadowStale && source.light.intensity > 0,
+    ).length;
+    expect(staleLitBefore).toBeGreaterThan(2);
+    let pendingBefore = 0;
+    for (const source of world.sources.values()) {
+      if (source.shadow.getShadowMap()?._shouldRender()) pendingBefore++;
+    }
+    expect(pendingBefore).toBe(0);
+    world.render(performance.now() + 16);
+    const staleLitAfterOneFrame = [...world.sources.values()].filter(
+      (source) => source.shadowStale && source.light.intensity > 0,
+    ).length;
+    expect(staleLitAfterOneFrame).toBe(staleLitBefore - 1);
+    world.setLightingInteraction(false);
+    let flushedOnRelease = 0;
+    for (const source of world.sources.values()) {
+      if (source.shadow.getShadowMap()?._shouldRender()) flushedOnRelease++;
+    }
+    expect(flushedOnRelease).toBe(staleLitAfterOneFrame);
+  } finally {
+    world.setLightingInteraction(false);
+  }
+});
+
+test("Cat clock static body meshes omit zero-delta morph managers while tail and pupils animate", () => {
+  world.update({
+    ...options,
+    items: [
+      {
+        id: "clock-static-check",
+        productId: "orange-cat-clock",
+        x: 3,
+        z: 4,
+        rotation: 0,
+        entityId: "",
+        elevation: 1.4,
+      },
+    ],
+  });
+  const clockMeshes = world.scene.meshes.filter((m) =>
+    m.name.startsWith("clock-static-check/"),
+  );
+  const morphing = clockMeshes.filter((m) => Boolean(m.morphTargetManager));
+  const staticBody = clockMeshes.filter((m) => !m.morphTargetManager);
+  expect(morphing.length).toBe(2);
+  expect(staticBody.length).toBeGreaterThan(0);
+});
+
+test("Moving cats update local light selection in canonical order during cat-only updates", () => {
+  const items = parseItems(JSON.stringify(initialPublic.items), true);
+  const state: WorldOptions = {
+    ...options,
+    items,
+    hass: undefined,
+    sceneLights: simulatedLights(items, {}, 100, 100),
+    cats: [
+      {
+        id: "pearl",
+        x: 7.0,
+        z: 1.0,
+        height: 0,
+        direction: 0,
+        animation: "walk",
+        frame: 0,
+      },
+    ],
+  };
+  world.update(state, true);
+  const pearlMeshes = world.scene.meshes.filter(
+    (m) => m.name.startsWith("pet/pearl/") && m.getTotalVertices() > 0,
+  );
+  expect(pearlMeshes.length).toBe(4);
+  for (const mesh of pearlMeshes) {
+    const stripCount = mesh.lightSources.filter((l) =>
+      l.name.startsWith("kitchen-strip/"),
+    ).length;
+    expect(stripCount).toBe(0);
+  }
+
+  // Cat-only update moving Pearl onto the kitchen bench must bind the kitchen strip lights
+  // identically to a full forced update and preserve canonical light-type ordering.
+  const onBench: WorldOptions = {
+    ...state,
+    cats: [
+      {
+        id: "pearl",
+        x: 0.4,
+        z: 3.9,
+        height: 0.9,
+        direction: 0,
+        animation: "walk",
+        frame: 1,
+      },
+    ],
+  };
+  world.update(onBench);
+  const rank = (typeId: number) =>
+    typeId === 3 ? 0 : typeId === 1 ? 1 : typeId === 2 ? 2 : 3;
+  const afterCatOnly = pearlMeshes.map((mesh) =>
+    mesh.lightSources.map((l) => l.name),
+  );
+  for (const mesh of pearlMeshes) {
+    const stripCount = mesh.lightSources.filter((l) =>
+      l.name.startsWith("kitchen-strip/"),
+    ).length;
+    expect(stripCount).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < mesh.lightSources.length; i++) {
+      const prev = mesh.lightSources[i - 1];
+      const curr = mesh.lightSources[i];
+      if (!prev || !curr) continue;
+      expect(rank(prev.getTypeID())).toBeLessThanOrEqual(
+        rank(curr.getTypeID()),
+      );
+    }
+  }
+  world.update(onBench, true);
+  const afterForced = pearlMeshes.map((mesh) =>
+    mesh.lightSources.map((l) => l.name),
+  );
+  expect(afterCatOnly).toEqual(afterForced);
+});
+
+test("Partial model batch failures still instantiate loaded models and allow later retries", async () => {
+  const e = new NullEngine(),
+    w = new ApartmentWorld(e);
+  let blasverkAttempts = 0;
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const file = new URL(req.url).pathname.split("/").pop() ?? "";
+      if (file === "blasverk.glb") {
+        blasverkAttempts++;
+        if (blasverkAttempts === 1) {
+          return new Response("unavailable", { status: 503 });
+        }
+      }
+      const source = Bun.file(
+        new URL("../public/models/" + file, import.meta.url),
+      );
+      if (!(await source.exists())) return new Response("404", { status: 404 });
+      return new Response(source, {
+        headers: { "content-type": "model/gltf-binary" },
+      });
+    },
+  });
+  try {
+    const dejsaItem: Item = {
+      id: "placed-dejsa",
+      productId: "dejsa",
+      x: 3.0,
+      z: 3.0,
+      rotation: 0,
+      entityId: "",
+      elevation: 0,
+    };
+    const blasverkItem: Item = {
+      id: "placed-blasverk",
+      productId: "blasverk",
+      x: 4.0,
+      z: 3.0,
+      rotation: 0,
+      entityId: "",
+      elevation: 0,
+    };
+    w.update({ ...options, items: [dejsaItem] });
+    let caught = "";
+    try {
+      await w.load(`http://127.0.0.1:${server.port}/models`, [
+        "dejsa",
+        "blasverk",
+      ]);
+    } catch (error) {
+      caught = error instanceof Error ? error.message : String(error);
+    }
+    expect(caught).toContain("Model blasverk: HTTP 503");
+    // Successful DEJSA must already be instantiated despite unrelated BLÅSVERK failure.
+    expect(w.scene.meshes.some((m) => m.name.startsWith("placed-dejsa/"))).toBe(
+      true,
+    );
+
+    // Retrying BLÅSVERK after placing it succeeds and renders it.
+    w.update({ ...options, items: [dejsaItem, blasverkItem] });
+    await w.load(`http://127.0.0.1:${server.port}/models`, [
+      "dejsa",
+      "blasverk",
+    ]);
+    expect(blasverkAttempts).toBe(2);
+    expect(
+      w.scene.meshes.some((m) => m.name.startsWith("placed-blasverk/")),
+    ).toBe(true);
+  } finally {
+    server.stop(true);
+    w.dispose();
+    e.dispose();
+  }
+}, 20000);
+
+test("Brightness-only public slider updates preserve prioritized per-mesh light lists", () => {
+  const items = parseItems(JSON.stringify(initialPublic.items), true);
+  const base: WorldOptions = {
+    ...options,
+    items,
+    cats: [],
+    hass: undefined,
+    environment: { ...DEFAULT_ENVIRONMENT, mode: "night" },
+    sceneLights: simulatedLights(items, {}, 50, 50),
+  };
+  world.update(base, true);
+  const visibleMeshes = world.scene.meshes.filter(
+    (m) => m.getTotalVertices() > 0 && Boolean(m.material),
+  );
+  expect(visibleMeshes.length).toBeGreaterThan(50);
+  const before = visibleMeshes.map((m) => m.lightSources.map((l) => l.name));
+
+  world.update({ ...base, sceneLights: simulatedLights(items, {}, 60, 50) });
+  const after = visibleMeshes.map((m) => m.lightSources.map((l) => l.name));
+  expect(after).toEqual(before);
+});
