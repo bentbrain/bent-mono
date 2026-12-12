@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
         "/agents",
         "/AGENTS.md",
         "/llms.txt",
+        "/api/activity",
         "/api/profile",
         "/api/skills",
         "/api/experience",

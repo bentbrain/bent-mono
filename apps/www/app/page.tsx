@@ -2,6 +2,7 @@ import Image from "next/image";
 import { ArrowUp, ArrowUpRight, Mail } from "lucide-react";
 import { email } from "@/lib/contact";
 import { PortfolioDialog } from "@/components/showcase/portfolio-dialog";
+import { WeeklyMerges } from "@/components/github-activity";
 import { Nameplate } from "@/components/nameplate";
 import { AppIndex } from "@/components/showcase/app-index";
 import { LocalTime, ThemeSwitch } from "@/components/studio";
@@ -133,10 +134,15 @@ export default function Home() {
         <section className="py-10 sm:py-14 lg:py-16">
           <Nameplate />
           <div className="mt-7 flex flex-wrap items-center justify-between gap-6 sm:mt-10 lg:mt-12">
-            <p className="max-w-[23em] text-pretty text-xl leading-snug tracking-[-0.03em] sm:text-2xl lg:text-[1.7rem]">
-              I’m a design engineer in Brisbane. I design and build websites and
-              apps.
-            </p>
+            <div>
+              <p className="max-w-[23em] text-pretty text-xl leading-snug tracking-[-0.03em] sm:text-2xl lg:text-[1.7rem]">
+                I’m a design engineer in Brisbane. I design and build websites
+                and apps.
+              </p>
+              <div className="mt-3 flex min-h-6 items-center">
+                <WeeklyMerges />
+              </div>
+            </div>
             <ProfileActions />
           </div>
         </section>

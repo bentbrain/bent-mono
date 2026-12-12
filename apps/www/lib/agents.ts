@@ -14,6 +14,11 @@ export const endpoints = [
     title: "Experience",
     detail: "Dated roles and selected projects with source links",
   },
+  {
+    path: "/api/activity",
+    title: "GitHub activity",
+    detail: "Public PRs merged since Monday in Brisbane",
+  },
 ];
 
 export const guidance = [

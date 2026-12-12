@@ -8,6 +8,12 @@ Liam Cullen’s portfolio at [bent.build](https://bent.build) and `www.bent.buil
 - Update projects in [`lib/apps.ts`](lib/apps.ts), gallery artwork in [`components/showcase/cover.tsx`](components/showcase/cover.tsx) and the enquiry address in [`lib/contact.ts`](lib/contact.ts).
 - The site bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 
+## GitHub activity
+
+The intro counts public pull requests by `bentbrain` that merged since Monday at midnight in Brisbane. Select the count to see the matching pull requests on GitHub.
+
+[`/api/activity`](app/api/activity/route.ts) returns the weekly count and the matching GitHub search URL. The count refreshes hourly.
+
 ## Agent access
 
 The homepage links to the [agent guide](https://www.bent.build/AGENTS.md) and the [profile](https://www.bent.build/api/profile) through HTML metadata. The [Agents page](https://www.bent.build/agents) and [llms.txt](https://www.bent.build/llms.txt) describe the read-only JSON endpoints. Anyone can read them. They request `noindex` to keep them out of search results.
