@@ -1337,7 +1337,8 @@ export class ApartmentWorld {
       CENTER.z - sun.direction.z * 24,
     );
     this.sun.intensity = sun.direct;
-    this.sun.setEnabled(sun.direct > 0);
+    const sunEnabled = sun.direct > 0;
+    if (this.sun.isEnabled() !== sunEnabled) this.sun.setEnabled(sunEnabled);
     this.sun.diffuse.copyFrom(sun.elevation < 12 ? SUN_LOW : SUN_HIGH);
     if (this.options.background === "light") {
       this.scene.clearColor.copyFrom(CLEAR_LIGHT);
@@ -1459,9 +1460,10 @@ export class ApartmentWorld {
       const color = rgbToRef(value.color, this.tempColor);
       source.light.diffuse.copyFrom(color);
       source.light.intensity = value.brightness * 0.8 * (value.power ?? 1);
-      source.light.setEnabled(
-        o.sceneLights !== undefined || value.brightness > 0,
-      );
+      const lightEnabled = o.sceneLights !== undefined || value.brightness > 0;
+      if (source.light.isEnabled() !== lightEnabled) {
+        source.light.setEnabled(lightEnabled);
+      }
       if (
         source.shadowStale &&
         source.light.intensity > 0 &&
@@ -1477,7 +1479,9 @@ export class ApartmentWorld {
           ? stripVisible
           : value.brightness > 0 &&
             ((o.devices && !value.ownerId) || value.kind === "point"));
-      source.bulb.setEnabled(bulbVisible);
+      if (source.bulb.isEnabled() !== bulbVisible) {
+        source.bulb.setEnabled(bulbVisible);
+      }
       const bulbScale = value.stripLength ? value.brightness : 1;
       source.material.emissiveColor.set(
         color.r * bulbScale,

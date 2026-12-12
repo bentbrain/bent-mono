@@ -2197,3 +2197,25 @@ test("Partial model batch failures still instantiate loaded models and allow lat
     e.dispose();
   }
 }, 20000);
+
+test("Brightness-only public slider updates preserve prioritized per-mesh light lists", () => {
+  const items = parseItems(JSON.stringify(initialPublic.items), true);
+  const base: WorldOptions = {
+    ...options,
+    items,
+    cats: [],
+    hass: undefined,
+    environment: { ...DEFAULT_ENVIRONMENT, mode: "night" },
+    sceneLights: simulatedLights(items, {}, 50, 50),
+  };
+  world.update(base, true);
+  const visibleMeshes = world.scene.meshes.filter(
+    (m) => m.getTotalVertices() > 0 && Boolean(m.material),
+  );
+  expect(visibleMeshes.length).toBeGreaterThan(50);
+  const before = visibleMeshes.map((m) => m.lightSources.map((l) => l.name));
+
+  world.update({ ...base, sceneLights: simulatedLights(items, {}, 60, 50) });
+  const after = visibleMeshes.map((m) => m.lightSources.map((l) => l.name));
+  expect(after).toEqual(before);
+});
