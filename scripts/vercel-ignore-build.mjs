@@ -54,6 +54,7 @@ export function shouldBuild(
           "AGENTS.md",
           "SOURCE_PROVENANCE.json",
           ".gitignore",
+          ".gitleaksignore",
         ].includes(file)
       )
         return false;
