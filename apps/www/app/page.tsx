@@ -1,6 +1,8 @@
 import Image from "next/image";
 import { ArrowUp, ArrowUpRight, Mail } from "lucide-react";
+import { descriptions } from "@/lib/agents";
 import { email } from "@/lib/contact";
+import { person } from "@/lib/person";
 import { PortfolioDialog } from "@/components/showcase/portfolio-dialog";
 import { WeeklyMerges } from "@/components/github-activity";
 import { Nameplate } from "@/components/nameplate";
@@ -78,17 +80,23 @@ function ProfileActions() {
 export default function Home() {
   return (
     <div className="mx-auto max-w-[1248px] px-5 sm:px-10 lg:px-16" id="top">
-      <link
-        rel="describedby"
-        type="text/markdown"
-        href="/AGENTS.md"
-        title="Agent guide"
-      />
-      <link
-        rel="describedby"
-        type="application/json"
-        href="/api/profile"
-        title="Professional profile"
+      {descriptions.map(({ href, type, title }) => (
+        <link
+          key={href}
+          rel="describedby"
+          type={type}
+          href={href}
+          title={title}
+        />
+      ))}
+      <script
+        type="application/ld+json"
+        // JSON.stringify output is safe in a script once "<" is escaped.
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(
+            person(socialLinks.map(({ url }) => url)),
+          ).replace(/</g, "\\u003c"),
+        }}
       />
       <header className="flex h-20 items-center justify-between border-b md:h-24">
         <a

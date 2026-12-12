@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { linkHeader } from "./lib/agents";
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@bent/ui"],
@@ -18,6 +19,13 @@ const nextConfig: NextConfig = {
         source,
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       })),
+      {
+        source: "/",
+        headers: [
+          { key: "Link", value: linkHeader },
+          { key: "Vary", value: "Accept" },
+        ],
+      },
       {
         source: "/:path*",
         // Requests to the same-origin analytics proxy only need the site origin.

@@ -16,7 +16,9 @@ The intro counts public pull requests by `bentbrain` that merged since Monday at
 
 ## Agent access
 
-The homepage links to the [agent guide](https://www.bent.build/AGENTS.md) and the [profile](https://www.bent.build/api/profile) through HTML metadata. The [Agents page](https://www.bent.build/agents) and [llms.txt](https://www.bent.build/llms.txt) describe the read-only JSON endpoints. Anyone can read them. They request `noindex` to keep them out of search results.
+The homepage links to the [agent guide](https://www.bent.build/AGENTS.md) and the [profile](https://www.bent.build/api/profile) through HTML metadata and a `Link` response header. Requests for the homepage that accept `text/markdown` receive the agent guide as Markdown, and browsers receive the HTML page. The homepage also includes schema.org `Person` data built from the profile. `robots.txt` points crawlers to a sitemap that lists the homepage.
+
+The [Agents page](https://www.bent.build/agents) and [llms.txt](https://www.bent.build/llms.txt) describe the read-only JSON endpoints. Anyone can read them. They request `noindex` to keep them out of search results.
 
 Edit public professional details in [`lib/profile.ts`](lib/profile.ts). The full profile, skills and experience responses all use that file. Keep each role’s dates and examples separate from personal projects.
 

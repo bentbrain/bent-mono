@@ -5,8 +5,13 @@ import { GET as plain } from "@/app/llms.txt/route";
 import { GET as full } from "@/app/api/profile/route";
 import { GET as skills } from "@/app/api/skills/route";
 import { GET as experience } from "@/app/api/experience/route";
+import robots from "@/app/robots";
+import sitemap from "@/app/sitemap";
+import { NextRequest } from "next/server";
 import config from "../next.config";
-import { endpoints } from "./agents";
+import { middleware } from "../middleware";
+import { descriptions, endpoints, linkHeader } from "./agents";
+import { person } from "./person";
 import { profile } from "./profile";
 
 test("the agent guides describe the same public GET endpoints", async () => {
@@ -74,4 +79,52 @@ test("the smaller JSON responses match the professional profile", async () => {
     assert.equal(new URL(project.source).protocol, "https:");
     assert.ok(project.skills.length);
   }
+});
+
+test("the homepage serves the agent guide to clients that ask for Markdown", () => {
+  const visit = (accept: string) =>
+    middleware(
+      new NextRequest("https://www.bent.build/", { headers: { accept } }),
+    );
+  const agent = visit("text/markdown, text/html;q=0.9");
+  assert.equal(
+    agent.headers.get("x-middleware-rewrite"),
+    "https://www.bent.build/AGENTS.md",
+  );
+  assert.equal(agent.headers.get("vary"), "Accept");
+  const browser = visit("text/html,application/xhtml+xml,*/*;q=0.8");
+  assert.equal(browser.headers.get("x-middleware-rewrite"), null);
+  assert.equal(browser.headers.get("vary"), "Accept");
+});
+
+test("the homepage links to the agent guide and profile", async () => {
+  const rules = await config.headers?.();
+  const home = rules?.find((rule) => rule.source === "/");
+  assert.deepEqual(home?.headers, [
+    { key: "Link", value: linkHeader },
+    { key: "Vary", value: "Accept" },
+  ]);
+  for (const { href, type } of descriptions) {
+    assert.ok(
+      linkHeader.includes(`<${href}>; rel="describedby"; type="${type}"`),
+    );
+  }
+});
+
+test("crawlers find the sitemap, which lists only the portfolio", () => {
+  assert.deepEqual(sitemap(), [{ url: profile.portfolio }]);
+  assert.equal(robots().sitemap, "https://www.bent.build/sitemap.xml");
+});
+
+test("the Person data matches the professional profile", () => {
+  const sameAs = ["https://github.com/bentbrain"];
+  const data = person(sameAs);
+  assert.equal(data.name, profile.name);
+  assert.equal(data.email, `mailto:${profile.email}`);
+  assert.equal(data.url, profile.portfolio);
+  assert.deepEqual(data.sameAs, sameAs);
+  assert.deepEqual(data.worksFor, [
+    { "@type": "Organization", name: "Energy Queensland" },
+  ]);
+  assert.deepEqual(data.knowsAbout, Object.values(profile.skills).flat());
 });
