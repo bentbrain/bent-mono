@@ -137,26 +137,26 @@ export const apps: readonly ShowcaseApp[] = [
   {
     id: "shop",
     name: "Shop",
-    tagline: "T-shirts and totes printed with your photo.",
+    tagline: "Design a t-shirt or tote from your photo. Orders have closed.",
     domain: "shop.bent.build",
-    access: "Open to everyone. Ships to Australia only.",
+    access: "Open to everyone. No longer taking orders.",
     description:
-      "Pick a design from the shop or upload a photo on your phone. Adjust the background and effects, then order a t-shirt or tote.",
+      "Pick the featured design or upload a photo on your phone. Adjust the background and effects, preview the result on a t-shirt and tote, then share the design by its link. The shop stopped taking orders on 11 December 2026.",
     highlights: [
       "Scan a QR code on desktop to edit on your phone",
       "Live t-shirt and tote previews",
       "Share a design by its link",
-      "Change the delivery address or cancel from an email link for one hour after ordering",
+      "Designs stay saved on your device",
     ],
     desktop: {
       image: shopDesktop,
       dark: shopDesktopDark,
-      alt: "Shop product page on desktop with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
+      alt: "Shop product page on desktop with a black t-shirt printed with a photo of a person in a white shirt that repeats the same photo, colour options, Make your own and a note that the shop no longer takes orders.",
     },
     mobile: {
       image: shopMobile,
       dark: shopMobileDark,
-      alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person wearing the same shirt, colour and size options.",
+      alt: "Shop product page on a phone with a black t-shirt printed with a photo of a person in a white shirt that repeats the same photo, colour options, Make your own and a note that the shop no longer takes orders.",
     },
   },
   {
