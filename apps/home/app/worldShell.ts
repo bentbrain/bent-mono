@@ -1,6 +1,7 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
+import { CreateLineSystem } from "@babylonjs/core/Meshes/Builders/linesBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
@@ -40,6 +41,7 @@ export function makeShell(scene: Scene): Shell {
     m.diffuseColor = Color3.FromHexString(color);
     m.specularColor = Color3.Black();
     m.maxSimultaneousLights = 12;
+    m.allowShaderHotSwapping = false;
     materials.set(color, m);
     return m;
   }
@@ -50,7 +52,7 @@ export function makeShell(scene: Scene): Shell {
     top: number,
     color: string,
   ): Mesh {
-    const mesh = MeshBuilder.CreateBox(
+    const mesh = CreateBox(
       name,
       { width: r.w, depth: r.d, height: (top - bottom) * HEIGHT_SCALE },
       scene,
@@ -67,6 +69,7 @@ export function makeShell(scene: Scene): Shell {
     return mesh;
   }
   const floors = new Map<string, Mesh[]>();
+  const frameShadows: Mesh[] = [];
   for (const zone of ZONES) {
     box(`slab-${zone.id}`, zone, -0.12, -0.015, "#8b958c");
     const step =
@@ -124,7 +127,7 @@ export function makeShell(scene: Scene): Shell {
         new Vector3(zone.x, 0.006, zone.z + z),
         new Vector3(zone.x + zone.w, 0.006, zone.z + z),
       ]);
-    const grid = MeshBuilder.CreateLineSystem("grid", { lines }, scene);
+    const grid = CreateLineSystem("grid", { lines }, scene);
     grid.color = Color3.FromHexString("#ead39d");
     grids.push(grid);
     grid.setEnabled(false);
@@ -137,6 +140,13 @@ export function makeShell(scene: Scene): Shell {
       meshes.push(merged);
     }
   }
+  const glassMaterial = new StandardMaterial("glass", scene);
+  glassMaterial.diffuseColor = Color3.FromHexString("#a8d6dd");
+  glassMaterial.alpha = 0.12;
+  glassMaterial.specularColor = new Color3(0.3, 0.3, 0.3);
+  glassMaterial.backFaceCulling = false;
+  glassMaterial.maxSimultaneousLights = 12;
+  glassMaterial.allowShaderHotSwapping = false;
   for (const [index, w] of WALLS.entries()) {
     if (w.kind === "robe") continue;
     const vertical = Math.abs(w.b.x - w.a.x) < 0.01;
@@ -159,6 +169,7 @@ export function makeShell(scene: Scene): Shell {
         part(2.16, 2.7, "#f6f5ee");
       }
       const divisions = window ? 4 : w.kind === "glass" ? 3 : 4;
+      const wallFrames: Mesh[] = [];
       for (let i = 0; i <= divisions; i++) {
         const p = {
           x: w.a.x + ((w.b.x - w.a.x) * i) / divisions,
@@ -171,8 +182,7 @@ export function makeShell(scene: Scene): Shell {
           high,
           "#303c3d",
         );
-        walls.push({ mesh: post, wall: w, low, high });
-        casters.push(post);
+        wallFrames.push(post);
       }
       for (const height of [low, high]) {
         const rail = box(
@@ -182,13 +192,28 @@ export function makeShell(scene: Scene): Shell {
           height + 0.015,
           "#303c3d",
         );
+        wallFrames.push(rail);
+      }
+      const frameLow = low - 0.015;
+      const frameHigh = high + 0.015;
+      const frameCenterY = ((frameLow + frameHigh) * HEIGHT_SCALE) / 2;
+      for (const piece of wallFrames) piece.position.y -= frameCenterY;
+      const mergedFrames = Mesh.MergeMeshes(wallFrames, true, true);
+      if (mergedFrames) {
+        mergedFrames.name = `frame-${index}`;
+        mergedFrames.position.y = frameCenterY;
+        mergedFrames.receiveShadows = true;
+        mergedFrames.layerMask = CAMERA_LAYER;
+        meshes.push(mergedFrames);
         walls.push({
-          mesh: rail,
+          mesh: mergedFrames,
           wall: w,
-          low: height - 0.015,
-          high: height + 0.015,
+          low: frameLow,
+          high: frameHigh,
         });
-        casters.push(rail);
+        const shadow = mergedFrames.clone(`frame-shadow-${index}`);
+        shadow.layerMask = SHADOW_LAYER;
+        frameShadows.push(shadow);
       }
       const pane = box(
         `glass-${index}`,
@@ -197,13 +222,7 @@ export function makeShell(scene: Scene): Shell {
         high - 0.02,
         "#a8d6dd",
       );
-      const glass = new StandardMaterial("glass", scene);
-      glass.diffuseColor = Color3.FromHexString("#a8d6dd");
-      glass.alpha = 0.12;
-      glass.specularColor = new Color3(0.3, 0.3, 0.3);
-      glass.backFaceCulling = false;
-      glass.maxSimultaneousLights = 12;
-      pane.material = glass;
+      pane.material = glassMaterial;
       walls.push({ mesh: pane, wall: w, low, high });
       continue;
     }
@@ -269,15 +288,35 @@ export function makeShell(scene: Scene): Shell {
     const bath = w.a.z === 5.65 && w.a.x >= 6.3;
     part(0, 2.7, bath ? "#626865" : "#f6f5ee");
     if (bath) {
+      const grouts: Mesh[] = [];
       for (let h = 0.3; h < 2.7; h += 0.3) {
-        const grout = box(
-          "bath-grout",
-          { ...r, z: r.z - 0.009, d: 0.015 },
-          h,
-          h + 0.008,
-          "#89908b",
+        grouts.push(
+          box(
+            "bath-grout",
+            { ...r, z: r.z - 0.009, d: 0.015 },
+            h,
+            h + 0.008,
+            "#89908b",
+          ),
         );
-        walls.push({ mesh: grout, wall: w, low: h, high: h + 0.008 });
+      }
+      const groutLow = 0.3;
+      const groutHigh = 2.7;
+      const groutCenterY = ((groutLow + groutHigh) * HEIGHT_SCALE) / 2;
+      for (const piece of grouts) piece.position.y -= groutCenterY;
+      const mergedGrout = Mesh.MergeMeshes(grouts, true, true);
+      if (mergedGrout) {
+        mergedGrout.name = `bath-grout-${index}`;
+        mergedGrout.position.y = groutCenterY;
+        mergedGrout.receiveShadows = true;
+        mergedGrout.layerMask = CAMERA_LAYER;
+        meshes.push(mergedGrout);
+        walls.push({
+          mesh: mergedGrout,
+          wall: w,
+          low: groutLow,
+          high: groutHigh,
+        });
       }
     }
   }
@@ -341,5 +380,13 @@ export function makeShell(scene: Scene): Shell {
     1.98,
     "#89908b",
   );
+  if (frameShadows.length > 0) {
+    const mergedFrameShadow = Mesh.MergeMeshes(frameShadows, true, true);
+    if (mergedFrameShadow) {
+      mergedFrameShadow.name = "frame-shadow-merged";
+      mergedFrameShadow.layerMask = SHADOW_LAYER;
+      casters.push(mergedFrameShadow);
+    }
+  }
   return { walls, casters, grids, meshes };
 }

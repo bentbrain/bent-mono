@@ -133,8 +133,11 @@ export interface Item {
   bedding?: string;
   supportSurface?: string;
 }
+const CATALOG_BY_ID = new Map<string, Product>(
+  CATALOG.map((product) => [product.id, product]),
+);
 export function productFor(id: string): Product | undefined {
-  return CATALOG.find((p) => p.id === id);
+  return CATALOG_BY_ID.get(id);
 }
 export function bounds(item: Item): Rect {
   const p = productFor(item.productId);

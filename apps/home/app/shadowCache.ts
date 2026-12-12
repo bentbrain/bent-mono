@@ -1,4 +1,5 @@
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { SmartArray } from "@babylonjs/core/Misc/smartArray";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -187,12 +188,94 @@ export class ShadowCachePool {
   }
 }
 
+/**
+ * Conservative 90-degree cubemap face frustum check matching Babylon PointLight face order:
+ * 0: +X, 1: -X, 2: -Y, 3: +Y, 4: +Z, 5: -Z.
+ */
+function intersectsCubeFace(
+  mesh: AbstractMesh,
+  light: PointLight,
+  face: number,
+): boolean {
+  const box = mesh.getBoundingInfo().boundingBox;
+  const p = light.position;
+  const eps = 0.08;
+  const xMin = box.minimumWorld.x - p.x;
+  const xMax = box.maximumWorld.x - p.x;
+  const yMin = box.minimumWorld.y - p.y;
+  const yMax = box.maximumWorld.y - p.y;
+  const zMin = box.minimumWorld.z - p.z;
+  const zMax = box.maximumWorld.z - p.z;
+  switch (face) {
+    case 0: // +X
+      return (
+        xMax >= -eps &&
+        yMax >= -xMax - eps &&
+        yMin <= xMax + eps &&
+        zMax >= -xMax - eps &&
+        zMin <= xMax + eps
+      );
+    case 1: {
+      // -X
+      const reach = -xMin;
+      return (
+        xMin <= eps &&
+        yMax >= -reach - eps &&
+        yMin <= reach + eps &&
+        zMax >= -reach - eps &&
+        zMin <= reach + eps
+      );
+    }
+    case 2: {
+      // -Y (Babylon PointLight.getShadowDirection(2) === (0, -1, 0))
+      const reach = -yMin;
+      return (
+        yMin <= eps &&
+        xMax >= -reach - eps &&
+        xMin <= reach + eps &&
+        zMax >= -reach - eps &&
+        zMin <= reach + eps
+      );
+    }
+    case 3: // +Y (Babylon PointLight.getShadowDirection(3) === (0, +1, 0))
+      return (
+        yMax >= -eps &&
+        xMax >= -yMax - eps &&
+        xMin <= yMax + eps &&
+        zMax >= -yMax - eps &&
+        zMin <= yMax + eps
+      );
+    case 4: // +Z
+      return (
+        zMax >= -eps &&
+        xMax >= -zMax - eps &&
+        xMin <= zMax + eps &&
+        yMax >= -zMax - eps &&
+        yMin <= zMax + eps
+      );
+    case 5: {
+      // -Z
+      const reach = -zMin;
+      return (
+        zMin <= eps &&
+        xMax >= -reach - eps &&
+        xMin <= reach + eps &&
+        yMax >= -reach - eps &&
+        yMin <= reach + eps
+      );
+    }
+    default:
+      return true;
+  }
+}
+
 /** Cache each cubemap face separately; morphing cats/clocks are drawn over the cached depth. */
 export class StaticShadowCache {
   private faces = new Map<number, Face>();
   private faceIndex = 0;
   private previousList: readonly AbstractMesh[] | null = null;
   private moving: AbstractMesh[] = [];
+  private faceStaticLists = new Map<number, AbstractMesh[]>();
   private available = true;
   private readonly groups = Array.from(
     { length: 8 },
@@ -206,10 +289,12 @@ export class StaticShadowCache {
     if (!map) return;
     const render = map.customRenderFunction;
     if (!render) return;
+    const light = shadow.getLight();
+    const pointLight = light instanceof PointLight ? light : null;
     map.getCustomRenderList = (face, list) => {
-      if (!this.available || !this.faces.get(face)?.valid) return null;
       if (list !== this.previousList) {
         this.previousList = list;
+        this.faceStaticLists.clear();
         this.moving =
           list?.filter(
             (mesh) =>
@@ -222,7 +307,24 @@ export class StaticShadowCache {
               ),
           ) ?? [];
       }
-      return this.moving;
+      if (this.available && this.faces.get(face)?.valid) {
+        if (!pointLight || this.moving.length === 0) return this.moving;
+        return this.moving.filter((mesh) =>
+          intersectsCubeFace(mesh, pointLight, face),
+        );
+      }
+      if (!pointLight || !list) return null;
+      let filtered = this.faceStaticLists.get(face);
+      if (!filtered) {
+        filtered = list.filter(
+          (mesh) =>
+            (mesh instanceof Mesh &&
+              Boolean(mesh.morphTargetManager || mesh.skeleton)) ||
+            intersectsCubeFace(mesh, pointLight, face),
+        );
+        this.faceStaticLists.set(face, filtered);
+      }
+      return filtered;
     };
     map.onBeforeRenderObservable.add((face) => {
       this.faceIndex = face;
@@ -288,6 +390,7 @@ export class StaticShadowCache {
   }
   invalidate(): void {
     for (const face of this.faces.values()) face.valid = false;
+    this.faceStaticLists.clear();
   }
   dispose(): void {
     for (const face of this.faces.values()) this.pool.release(face);
