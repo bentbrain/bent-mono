@@ -192,6 +192,7 @@ export function PublicApartment() {
       })
       .catch((error) => {
         if (!cancelled) {
+          world.current?.setPresentationPaused(interacting.current);
           reportFrontend("scene-load-error", error);
           setStatus("error");
         }
