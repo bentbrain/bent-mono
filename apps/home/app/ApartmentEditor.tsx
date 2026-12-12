@@ -352,6 +352,24 @@ export function ApartmentEditor({
     }, 50);
     return () => clearInterval(id);
   }, [playground, showCats, petGraph]);
+  const ghostProductId = ghost?.productId ?? null;
+  useEffect(() => {
+    if (!ready || !worldRef.current) return;
+    const required = items.map((item) => item.productId);
+    if (ghostProductId) required.push(ghostProductId);
+    const modelBase = spriteBase.replace(/\/sprites\/?$/, "/models");
+    let cancelled = false;
+    void worldRef.current.load(modelBase, required).catch(() => {
+      if (!cancelled) {
+        setStatus(
+          "Some 3D models could not load. Reload the page to try again.",
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, items, ghostProductId, spriteBase]);
   useEffect(() => {
     const options: WorldOptions = {
       q,

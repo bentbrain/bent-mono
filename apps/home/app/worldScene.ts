@@ -268,6 +268,7 @@ export class ApartmentWorld {
   private selectedId: string | null = null;
   private ghostKey = "";
   private poses = new Map<string, string>();
+  private petLightPos = new Map<string, string>();
   private disposed = false;
   private loadAbort = new AbortController();
   private presentationPaused = false;
@@ -412,6 +413,8 @@ export class ApartmentWorld {
     if (!names.length || this.disposed) return;
 
     const cleanBase = base.replace(/\/$/, "");
+    let firstError: unknown = null;
+    const attempted = new Set<string>();
     if (this.packPromise) {
       await this.packPromise;
       if (this.disposed) return;
@@ -431,22 +434,42 @@ export class ApartmentWorld {
       this.packPromise = packPromise;
       // Fetch cats in parallel while the static furniture pack downloads.
       const catNames = remaining.filter((n) => n === "pearl" || n === "maree");
-      await Promise.all([
+      for (const name of catNames) attempted.add(name);
+      const packResults = await Promise.allSettled([
         packPromise,
         ...catNames.map((name) => this.loadSingleModel(cleanBase, name, true)),
       ]);
+      for (const result of packResults) {
+        if (result.status === "rejected" && firstError === null) {
+          firstError = result.reason;
+        }
+      }
       if (this.disposed) return;
-      remaining = names.filter((name) => !this.templates.has(name));
+      remaining = names.filter(
+        (name) => !this.templates.has(name) && !attempted.has(name),
+      );
     }
 
     if (remaining.length > 0 && !this.disposed) {
-      await Promise.all(
+      const results = await Promise.allSettled(
         remaining.map((name) =>
           this.loadSingleModel(cleanBase, name, compressed),
         ),
       );
+      for (const result of results) {
+        if (result.status === "rejected" && firstError === null) {
+          firstError = result.reason;
+        }
+      }
     }
-    if (this.options && !this.disposed) this.update(this.options, true);
+    if (
+      this.options &&
+      !this.disposed &&
+      names.some((name) => this.templates.has(name))
+    ) {
+      this.update(this.options, true);
+    }
+    if (firstError !== null) throw firstError;
   }
   private loadSingleModel(
     base: string,
@@ -1093,16 +1116,33 @@ export class ApartmentWorld {
       }
     }
 
+    const movedPetMeshes: AbstractMesh[] = [];
+    if (force) this.petLightPos.clear();
     if (force || placementsChanged || catsKey !== this.lastCatsPoseKey) {
       this.lastCatsPoseKey = catsKey;
       for (const id of ["pearl", "maree"]) {
         const model = this.models.get("pet/" + id),
           cat = options.cats.find((c) => c.id === id);
-        if (!model) continue;
+        if (!model) {
+          this.petLightPos.delete(id);
+          continue;
+        }
         model.root.setEnabled(Boolean(cat));
-        if (!cat) continue;
+        if (!cat) {
+          this.petLightPos.delete(id);
+          continue;
+        }
         model.root.position.set(cat.x, (cat.height ?? 0) * HEIGHT_SCALE, cat.z);
         model.root.rotation.y = (-cat.direction * Math.PI) / 2;
+        const posKey = `${cat.x}|${cat.z}|${cat.height ?? 0}|${cat.direction}`;
+        if (this.petLightPos.get(id) !== posKey) {
+          this.petLightPos.set(id, posKey);
+          model.root.computeWorldMatrix(true);
+          for (const node of model.root.getChildTransformNodes(false)) {
+            node.computeWorldMatrix(true);
+          }
+          movedPetMeshes.push(...model.meshes);
+        }
         const pose = cat.animation + "_" + (cat.frame ?? 0);
         if (this.poses.get(id) === pose) continue;
         this.poses.set(id, pose);
@@ -1185,11 +1225,24 @@ export class ApartmentWorld {
       }
     }
     if (geometryChanged || cameraChanged) this.refreshMirrors();
+    let selectionUpdated = false;
     if (force || lightingKey !== this.lightingKey) {
       this.lightingKey = lightingKey;
-      this.updateLighting(sun, lights, lightsGeomKey, itemsKey);
+      selectionUpdated = this.updateLighting(
+        sun,
+        lights,
+        lightsGeomKey,
+        itemsKey,
+      );
       this.invalidateMirrors();
     } else if (catsKey !== previousCatShadowKey) this.invalidateMirrors(); // Cats can cast a visible shadow even when outside the reflection.
+    if (!selectionUpdated && movedPetMeshes.length > 0) {
+      prioritizeRoomLights(
+        this.scene,
+        this.nominalLightMap(lights),
+        movedPetMeshes,
+      );
+    }
   }
   pickSurface(x: number, y: number): { owner: string; height: number } | null {
     const hit = this.scene.pick(
@@ -1249,13 +1302,31 @@ export class ApartmentWorld {
     this.lampGlow.isEnabled =
       !this.glowWarmed || this.hasLampGlow || this.hasTvGlow;
   }
+  private nominalLightMap(
+    lights: readonly SceneLight[],
+  ): ReadonlyMap<PointLight | SpotLight, number> | undefined {
+    if (!this.options?.sceneLights) return undefined;
+    return new Map(
+      lights.flatMap((value) => {
+        const source = this.sources.get(value.key);
+        return source
+          ? [
+              [source.light, 0.8 * (value.power ?? 1)] satisfies [
+                PointLight | SpotLight,
+                number,
+              ],
+            ]
+          : [];
+      }),
+    );
+  }
   private updateLighting(
     sun: Sunlight,
     lights: SceneLight[],
     lightsGeomKey: string,
     itemsKey: string,
-  ): void {
-    if (!this.options) return;
+  ): boolean {
+    if (!this.options) return false;
     const o = this.options;
     this.sky.intensity = 0.12 + sun.daylight * 0.55;
     Color3.LerpToRef(SKY_NIGHT, SKY_DAY, sun.daylight, this.sky.diffuse);
@@ -1460,23 +1531,10 @@ export class ApartmentWorld {
     if (selectionKey !== this.lightSelectionKey) {
       this.lightSelectionKey = selectionKey;
       this.settling = true;
-      const nominal = o.sceneLights
-        ? new Map(
-            lights.flatMap((value) => {
-              const source = this.sources.get(value.key);
-              return source
-                ? [
-                    [source.light, 0.8 * (value.power ?? 1)] satisfies [
-                      PointLight | SpotLight,
-                      number,
-                    ],
-                  ]
-                : [];
-            }),
-          )
-        : undefined;
-      prioritizeRoomLights(this.scene, nominal);
+      prioritizeRoomLights(this.scene, this.nominalLightMap(lights));
+      return true;
     }
+    return false;
   }
   pickItem(x: number, y: number): string | null {
     const hit = this.scene.pick(x, y, (m) => {

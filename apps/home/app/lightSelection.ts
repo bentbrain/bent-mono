@@ -58,6 +58,7 @@ function lightTypeRank(light: Light): number {
 export function prioritizeRoomLights(
   scene: Scene,
   nominalIntensity?: ReadonlyMap<Light, number>,
+  targetMeshes?: Iterable<AbstractMesh>,
 ): void {
   const lightInfoMap = new Map<Light, LightInfo>();
   for (let i = 0; i < scene.lights.length; i++) {
@@ -153,13 +154,12 @@ export function prioritizeRoomLights(
   const scores = new Map<Light, number>();
   const allEnabledLights = scene.lights.filter((l) => l.isEnabled());
 
-  for (const mesh of scene.meshes) {
+  for (const mesh of targetMeshes ?? scene.meshes) {
     if (mesh.getTotalVertices() === 0 || !mesh.material) continue;
     const budget =
       mesh.material instanceof StandardMaterial
         ? mesh.material.maxSimultaneousLights
         : 12;
-    const isDynamicPet = mesh.name.startsWith("pet/");
     mesh.computeWorldMatrix(true);
     const box = mesh.getBoundingInfo().boundingBox;
     const centre = box.centerWorld;
@@ -176,9 +176,7 @@ export function prioritizeRoomLights(
       const info = lightInfoMap.get(light);
       const s = scoreFor(info, cx, cy, cz, box.minimumWorld, box.maximumWorld);
       scores.set(light, s);
-      if (isDynamicPet) {
-        if (s > -1) inRange.push(light);
-      } else if (s > 0) {
+      if (s > 0) {
         inRange.push(light);
       }
     }

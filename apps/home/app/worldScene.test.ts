@@ -2048,3 +2048,152 @@ test("Cat clock static body meshes omit zero-delta morph managers while tail and
   expect(morphing.length).toBe(2);
   expect(staticBody.length).toBeGreaterThan(0);
 });
+
+test("Moving cats update local light selection in canonical order during cat-only updates", () => {
+  const items = parseItems(JSON.stringify(initialPublic.items), true);
+  const state: WorldOptions = {
+    ...options,
+    items,
+    hass: undefined,
+    sceneLights: simulatedLights(items, {}, 100, 100),
+    cats: [
+      {
+        id: "pearl",
+        x: 7.0,
+        z: 1.0,
+        height: 0,
+        direction: 0,
+        animation: "walk",
+        frame: 0,
+      },
+    ],
+  };
+  world.update(state, true);
+  const pearlMeshes = world.scene.meshes.filter(
+    (m) => m.name.startsWith("pet/pearl/") && m.getTotalVertices() > 0,
+  );
+  expect(pearlMeshes.length).toBe(4);
+  for (const mesh of pearlMeshes) {
+    const stripCount = mesh.lightSources.filter((l) =>
+      l.name.startsWith("kitchen-strip/"),
+    ).length;
+    expect(stripCount).toBe(0);
+  }
+
+  // Cat-only update moving Pearl onto the kitchen bench must bind the kitchen strip lights
+  // identically to a full forced update and preserve canonical light-type ordering.
+  const onBench: WorldOptions = {
+    ...state,
+    cats: [
+      {
+        id: "pearl",
+        x: 0.4,
+        z: 3.9,
+        height: 0.9,
+        direction: 0,
+        animation: "walk",
+        frame: 1,
+      },
+    ],
+  };
+  world.update(onBench);
+  const rank = (typeId: number) =>
+    typeId === 3 ? 0 : typeId === 1 ? 1 : typeId === 2 ? 2 : 3;
+  const afterCatOnly = pearlMeshes.map((mesh) =>
+    mesh.lightSources.map((l) => l.name),
+  );
+  for (const mesh of pearlMeshes) {
+    const stripCount = mesh.lightSources.filter((l) =>
+      l.name.startsWith("kitchen-strip/"),
+    ).length;
+    expect(stripCount).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < mesh.lightSources.length; i++) {
+      const prev = mesh.lightSources[i - 1];
+      const curr = mesh.lightSources[i];
+      if (!prev || !curr) continue;
+      expect(rank(prev.getTypeID())).toBeLessThanOrEqual(
+        rank(curr.getTypeID()),
+      );
+    }
+  }
+  world.update(onBench, true);
+  const afterForced = pearlMeshes.map((mesh) =>
+    mesh.lightSources.map((l) => l.name),
+  );
+  expect(afterCatOnly).toEqual(afterForced);
+});
+
+test("Partial model batch failures still instantiate loaded models and allow later retries", async () => {
+  const e = new NullEngine(),
+    w = new ApartmentWorld(e);
+  let blasverkAttempts = 0;
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const file = new URL(req.url).pathname.split("/").pop() ?? "";
+      if (file === "blasverk.glb") {
+        blasverkAttempts++;
+        if (blasverkAttempts === 1) {
+          return new Response("unavailable", { status: 503 });
+        }
+      }
+      const source = Bun.file(
+        new URL("../public/models/" + file, import.meta.url),
+      );
+      if (!(await source.exists())) return new Response("404", { status: 404 });
+      return new Response(source, {
+        headers: { "content-type": "model/gltf-binary" },
+      });
+    },
+  });
+  try {
+    const dejsaItem: Item = {
+      id: "placed-dejsa",
+      productId: "dejsa",
+      x: 3.0,
+      z: 3.0,
+      rotation: 0,
+      entityId: "",
+      elevation: 0,
+    };
+    const blasverkItem: Item = {
+      id: "placed-blasverk",
+      productId: "blasverk",
+      x: 4.0,
+      z: 3.0,
+      rotation: 0,
+      entityId: "",
+      elevation: 0,
+    };
+    w.update({ ...options, items: [dejsaItem] });
+    let caught = "";
+    try {
+      await w.load(`http://127.0.0.1:${server.port}/models`, [
+        "dejsa",
+        "blasverk",
+      ]);
+    } catch (error) {
+      caught = error instanceof Error ? error.message : String(error);
+    }
+    expect(caught).toContain("Model blasverk: HTTP 503");
+    // Successful DEJSA must already be instantiated despite unrelated BLÅSVERK failure.
+    expect(w.scene.meshes.some((m) => m.name.startsWith("placed-dejsa/"))).toBe(
+      true,
+    );
+
+    // Retrying BLÅSVERK after placing it succeeds and renders it.
+    w.update({ ...options, items: [dejsaItem, blasverkItem] });
+    await w.load(`http://127.0.0.1:${server.port}/models`, [
+      "dejsa",
+      "blasverk",
+    ]);
+    expect(blasverkAttempts).toBe(2);
+    expect(
+      w.scene.meshes.some((m) => m.name.startsWith("placed-blasverk/")),
+    ).toBe(true);
+  } finally {
+    server.stop(true);
+    w.dispose();
+    e.dispose();
+  }
+}, 20000);
