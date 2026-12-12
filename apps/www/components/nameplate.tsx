@@ -1,5 +1,6 @@
 "use client";
 
+import { Toggle } from "@bent/ui/sdk/button";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -44,11 +45,10 @@ export function Nameplate() {
   const [pixel, setPixel] = useState(false);
   return (
     <h1 className="[container-type:inline-size]" aria-label="Liam Cullen">
-      <button
-        type="button"
+      <Toggle
         aria-label="Toggle pixel lettering for Liam Cullen"
-        aria-pressed={pixel}
-        onClick={() => setPixel(!pixel)}
+        pressed={pixel}
+        onPressedChange={setPixel}
         className="flex w-full flex-col items-start text-[32.5cqw] font-bold leading-[.89] tracking-[-.065em] sm:flex-row sm:items-center sm:justify-between sm:text-[16.1cqw]"
       >
         {["Liam", "Cullen"].map((word) => (
@@ -89,7 +89,7 @@ export function Nameplate() {
         <span className="hidden sm:block">
           <Star pixel={pixel} />
         </span>
-      </button>
+      </Toggle>
     </h1>
   );
 }

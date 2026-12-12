@@ -57,6 +57,7 @@ test("resolves exact workspace dependency directories for each app", () => {
   assert.deepEqual(appInputDirectories(apps.www), [
     "apps/www",
     "packages/design-tokens",
+    "packages/ui",
   ]);
   assert.deepEqual(appInputDirectories(apps.drive), [
     "packages/design-tokens",
@@ -110,14 +111,14 @@ test("isolates app-specific and package-specific changes accurately", () => {
 
   // @bent/ui affects apps that depend on it, not apps that only use design-tokens.
   const uiFiles = ["packages/ui/src/button.tsx"];
-  for (const app of ["trackmap", "stay", "jp", "toolbar"]) {
+  for (const app of ["www", "trackmap", "stay", "jp", "toolbar"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(uiFiles) }).affected,
       true,
       `${app} depends on @bent/ui`,
     );
   }
-  for (const app of ["www", "collage", "drive"]) {
+  for (const app of ["collage", "drive"]) {
     assert.equal(
       isAppAffected(app, base, head, { execute: fakeGit(uiFiles) }).affected,
       false,

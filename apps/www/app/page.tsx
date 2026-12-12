@@ -2,6 +2,7 @@ import Image from "next/image";
 import { ArrowUp, ArrowUpRight, Mail } from "lucide-react";
 import { email } from "@/lib/contact";
 import { PortfolioDialog } from "@/components/showcase/portfolio-dialog";
+import { WeeklyMerges } from "@/components/github-activity";
 import { Nameplate } from "@/components/nameplate";
 import { AppIndex } from "@/components/showcase/app-index";
 import { LocalTime, ThemeSwitch } from "@/components/studio";
@@ -59,12 +60,15 @@ function ProfileActions() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-x-6 lg:gap-x-8">
       <Button
-        asChild
-        className="h-12 gap-2.5 rounded-full bg-tangerine px-5 text-[15px] font-semibold text-neutral-950 shadow-none hover:bg-[#ff7847] sm:h-[52px] sm:px-6 sm:text-base"
+        className="h-12 gap-2.5 bg-tangerine px-5 text-[15px] font-semibold text-neutral-950 shadow-none hover:bg-[#ff7847] sm:h-[52px] sm:px-6 sm:text-base"
+        render={
+          <a
+            href="#contact"
+            data-ph-capture-attribute-interaction="open_contact"
+          />
+        }
       >
-        <a href="#contact" data-ph-capture-attribute-interaction="open_contact">
-          <Mail /> Work with me
-        </a>
+        <Mail /> Work with me
       </Button>
       <Socials />
     </div>
@@ -74,6 +78,18 @@ function ProfileActions() {
 export default function Home() {
   return (
     <div className="mx-auto max-w-[1248px] px-5 sm:px-10 lg:px-16" id="top">
+      <link
+        rel="describedby"
+        type="text/markdown"
+        href="/AGENTS.md"
+        title="Agent guide"
+      />
+      <link
+        rel="describedby"
+        type="application/json"
+        href="/api/profile"
+        title="Professional profile"
+      />
       <header className="flex h-20 items-center justify-between border-b md:h-24">
         <a
           href="#top"
@@ -118,10 +134,15 @@ export default function Home() {
         <section className="py-10 sm:py-14 lg:py-16">
           <Nameplate />
           <div className="mt-7 flex flex-wrap items-center justify-between gap-6 sm:mt-10 lg:mt-12">
-            <p className="max-w-[23em] text-pretty text-xl leading-snug tracking-[-0.03em] sm:text-2xl lg:text-[1.7rem]">
-              I’m a design engineer in Brisbane. I build websites, apps and the
-              occasional game.
-            </p>
+            <div>
+              <p className="max-w-[23em] text-pretty text-xl leading-snug tracking-[-0.03em] sm:text-2xl lg:text-[1.7rem]">
+                I’m a design engineer in Brisbane. I design and build websites
+                and apps.
+              </p>
+              <div className="mt-3 flex min-h-6 items-center">
+                <WeeklyMerges />
+              </div>
+            </div>
             <ProfileActions />
           </div>
         </section>

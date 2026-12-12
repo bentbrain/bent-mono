@@ -162,7 +162,7 @@ export const apps: readonly ShowcaseApp[] = [
   {
     id: "rockbusters",
     name: "Rockbusters",
-    tagline: "Daily band-guessing game based on Karl Pilkington's clues.",
+    tagline: "Guess the band from one of Karl Pilkington’s cryptic clues.",
     domain: "rockbusters.lol",
     access: "Open to everyone",
     source: "https://github.com/bentbrain/rockbusters",
