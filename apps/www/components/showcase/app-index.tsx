@@ -1,5 +1,7 @@
 "use client";
 
+import { Toggle } from "@bent/ui/sdk/button";
+import { ToggleGroup } from "@ui-sdk/react/toggle";
 import { useState } from "react";
 import { ArrowUpRight, LayoutGrid, List } from "lucide-react";
 import { apps } from "@/lib/apps";
@@ -25,8 +27,10 @@ export function AppIndex() {
             ({apps.length})
           </sup>
         </h2>
-        <div
-          role="group"
+        <ToggleGroup
+          value={[grid ? "Grid" : "List"]}
+          deselectable={false}
+          onValueChange={([view]) => setGrid(view === "Grid")}
           aria-label="Project view"
           className="flex gap-0.5 rounded-full bg-foreground/[0.06] p-1"
         >
@@ -34,19 +38,17 @@ export function AppIndex() {
             { label: "Grid", Icon: LayoutGrid },
             { label: "List", Icon: List },
           ].map(({ label, Icon }) => (
-            <button
+            <Toggle
               key={label}
-              type="button"
               aria-label={label + " view"}
               title={label + " view"}
-              aria-pressed={grid === (label === "Grid")}
-              onClick={() => setGrid(label === "Grid")}
+              value={label}
               className="grid h-8 w-10 place-items-center rounded-full text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
             >
               <Icon size={18} />
-            </button>
+            </Toggle>
           ))}
-        </div>
+        </ToggleGroup>
       </div>
       <ol
         className={cn(

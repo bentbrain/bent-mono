@@ -1,4 +1,7 @@
 import posthog from "posthog-js";
+import { registerBrowserTools } from "@/lib/browser-agent";
+
+registerBrowserTools();
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 

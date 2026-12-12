@@ -1,10 +1,22 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  transpilePackages: ["@bent/ui"],
   // PostHog's ingestion API uses trailing slashes, so keep them on /ingest requests.
   skipTrailingSlashRedirect: true,
   async headers() {
     return [
+      ...[
+        "/agents",
+        "/AGENTS.md",
+        "/llms.txt",
+        "/api/profile",
+        "/api/skills",
+        "/api/experience",
+      ].map((source) => ({
+        source,
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      })),
       {
         source: "/:path*",
         // Requests to the same-origin analytics proxy only need the site origin.

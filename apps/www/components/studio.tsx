@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@bent/ui/sdk/button";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
@@ -7,7 +8,7 @@ import { useEffect, useState } from "react";
 export function ThemeSwitch() {
   const { resolvedTheme, setTheme } = useTheme();
   return (
-    <button
+    <Button
       type="button"
       aria-label="Toggle light and dark theme"
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
@@ -15,7 +16,7 @@ export function ThemeSwitch() {
     >
       <Moon className="size-5 dark:hidden" />
       <Sun className="hidden size-5 dark:block" />
-    </button>
+    </Button>
   );
 }
 

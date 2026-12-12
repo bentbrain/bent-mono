@@ -7,51 +7,51 @@ export function AppLinks({ app }: { app: ShowcaseApp }) {
   return (
     <div className="flex flex-wrap gap-2">
       <Button
-        asChild
-        className="h-11 rounded-full bg-foreground px-5 text-background hover:bg-foreground/85"
+        className="h-11 px-5"
+        render={
+          <a
+            href={`https://${app.domain}/`}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-ph-capture-attribute-interaction="open_app"
+            data-ph-capture-attribute-app_id={app.id}
+          />
+        }
       >
-        <a
-          href={`https://${app.domain}/`}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-ph-capture-attribute-interaction="open_app"
-          data-ph-capture-attribute-app_id={app.id}
-        >
-          Visit site <ArrowUpRight />
-        </a>
+        Visit site <ArrowUpRight />
       </Button>
       {app.source && (
         <>
           <Button
-            asChild
             variant="outline"
-            className="h-11 rounded-full border-border px-4 shadow-none"
+            className="h-11 px-4"
+            render={
+              <a
+                href={app.source}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-ph-capture-attribute-interaction="open_source"
+                data-ph-capture-attribute-app_id={app.id}
+              />
+            }
           >
-            <a
-              href={app.source}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-ph-capture-attribute-interaction="open_source"
-              data-ph-capture-attribute-app_id={app.id}
-            >
-              <Code2 /> Source
-            </a>
+            <Code2 /> Source
           </Button>
           <Button
-            asChild
             variant="outline"
-            className="h-11 rounded-full border-border px-4 shadow-none"
+            className="h-11 px-4"
+            render={
+              <a
+                href={repository}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-ph-capture-attribute-interaction="star_repository"
+                data-ph-capture-attribute-app_id={app.id}
+              />
+            }
           >
-            <a
-              href={repository}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-ph-capture-attribute-interaction="star_repository"
-              data-ph-capture-attribute-app_id={app.id}
-            >
-              <Star /> Star on GitHub{" "}
-              <span className="sr-only">({repository?.split("/").at(-1)})</span>
-            </a>
+            <Star /> Star on GitHub{" "}
+            <span className="sr-only">({repository?.split("/").at(-1)})</span>
           </Button>
         </>
       )}

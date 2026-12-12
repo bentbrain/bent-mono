@@ -8,11 +8,14 @@
     "start": "next start",
     "lint": "eslint .",
     "knip": "knip",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@bent/design-tokens": "workspace:*",
-    "@radix-ui/react-slot": "1.5.0",
+    "@bent/ui": "workspace:*",
+    "@ui-sdk/core": "0.1.0-beta.18",
+    "@ui-sdk/react": "0.1.0-beta.18",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.66.0",

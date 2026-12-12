@@ -1,0 +1,191 @@
+import { email } from "./contact";
+
+// Each entry is public. Keep professional roles and personal projects separate
+// so a reader can tell where a skill was used.
+const experience = [
+  {
+    employer: "Energy Queensland",
+    title: "DevOps Specialist",
+    start: "2024-05",
+    end: null,
+    work: ["Design and build software as a full-stack developer."],
+    skills: ["Full-stack development", "UI design"],
+  },
+  {
+    employer: "Kogan.com",
+    title: "Web Designer",
+    start: "2022-01",
+    end: "2024-05",
+    work: [
+      "Designed storefront pages in Figma and built them with Astro, TypeScript and Tailwind CSS.",
+      "Redesigned the Kogan First signup flow as part of a company-wide membership initiative.",
+      "Built a Next.js tool for marketers to assemble email modules for Salesforce campaigns.",
+      "Built a Chrome extension that took marketers from a product listing straight to its editing page.",
+    ],
+    skills: [
+      "Figma",
+      "Photoshop",
+      "Illustrator",
+      "Astro",
+      "TypeScript",
+      "Tailwind CSS",
+      "Next.js",
+      "Chrome extensions",
+    ],
+  },
+  {
+    employer: "Kogan.com",
+    title: "Marketing Content Coordinator",
+    start: "2021-05",
+    end: "2022-01",
+    work: [
+      "Replaced size chart images with HTML tables that screen readers could read. Built a spreadsheet tool so buyers could generate those tables.",
+      "Worked with customer care and engineering to redesign the order confirmation page.",
+    ],
+    skills: ["HTML", "Accessibility", "UX design"],
+  },
+  {
+    employer: "Kogan.com",
+    title: "Customer Service Specialist",
+    start: "2021-01",
+    end: "2021-05",
+    work: ["Moved the team knowledge base from Google Docs to Slab."],
+    skills: ["Customer support", "Documentation"],
+  },
+  {
+    employer: "Self-employed",
+    title: "Freelance designer",
+    start: "2020-03",
+    end: "2021-01",
+    work: [
+      "Designed logos, packaging and graphics for websites and email campaigns.",
+    ],
+    skills: ["Brand design", "Graphic design"],
+  },
+  {
+    employer: "Wellcom Worldwide",
+    title: "Digital Finishing Artist",
+    start: "2019-07",
+    end: "2020-03",
+    work: [
+      "Retouched campaign photography and prepared print and digital artwork for retailers including Target and Coles.",
+    ],
+    skills: ["Photo retouching", "Print production"],
+  },
+  {
+    employer: "Papas Shorts",
+    title: "Graphic design intern",
+    start: "2019-01",
+    end: "2019-02",
+    work: [
+      "Ran photo shoots, edited social videos and redesigned product packaging for a fashion startup in Berlin.",
+    ],
+    skills: ["Photography", "Video editing", "Packaging design"],
+  },
+];
+
+const projects = [
+  {
+    name: "Fitness",
+    url: "https://fitness.bent.build/",
+    source: "https://github.com/bentbrain/bent-fitness",
+    work: "Built a training log for web, iPhone and Apple Watch with coding agents in T3 Code. The iPhone app is in TestFlight. ChatGPT and Claude connect through an MCP server to log meals and propose training plans for the user to approve.",
+    skills: [
+      "React Native",
+      "Expo",
+      "TanStack Start",
+      "PostgreSQL",
+      "MCP",
+      "OAuth",
+      "Coding agents",
+    ],
+  },
+  {
+    name: "Feedback toolbar",
+    url: "https://toolbar.bent.build/",
+    source: "https://github.com/bentbrain/bent-mono/tree/main/apps/toolbar",
+    work: "Built a toolbar that lets reviewers pin comments to a page element and send a work request to a coding agent. The agent posts its result in the same thread.",
+    skills: ["TypeScript", "Shadow DOM", "Coding agents"],
+  },
+  {
+    name: "Japan blog",
+    url: "https://jp.bent.build/",
+    source: "https://github.com/bentbrain/bent-mono/tree/main/apps/jp",
+    work: "Built a travel blog with a rich text editor, a photo and video processing pipeline and a map of geotagged media.",
+    skills: ["Astro", "EmDash", "Tiptap", "Cloudflare Workers", "D1", "R2"],
+  },
+  {
+    name: "T3 Code contributions",
+    source: "https://github.com/pingdotgg/t3code/pull/18858",
+    work: "Used a coding agent to fit long project names to the available space in the shared web and desktop interface. The visible name keeps both ends so similar projects are easy to distinguish. Screen readers get the full name.",
+    skills: ["React", "Typography", "Accessibility", "Unit testing"],
+  },
+];
+
+const skills = {
+  design: [
+    "UI design",
+    "UX design",
+    "Accessibility",
+    "Wireframing",
+    "Typography",
+    "Motion design",
+    "Brand design",
+    "Figma",
+    "Photoshop",
+    "Illustrator",
+    "After Effects",
+  ],
+  development: [
+    "TypeScript",
+    "React",
+    "React Native",
+    "Expo",
+    "Next.js",
+    "Astro",
+    "TanStack Start",
+    "Node.js",
+    "Bun",
+    "tRPC",
+    "GraphQL",
+    "HTML",
+    "CSS",
+    "Tailwind CSS",
+    "shadcn/ui",
+    "Playwright",
+  ],
+  platforms: [
+    "PostgreSQL",
+    "AWS Lambda",
+    "Amazon ECS",
+    "Amazon Kinesis",
+    "Cloudflare Workers",
+    "D1",
+    "R2",
+    "Terraform",
+    "GitHub Actions",
+    "Storyblok",
+    "LaunchDarkly",
+    "Dynatrace",
+  ],
+  agents: ["MCP", "Claude Code", "Codex", "T3 Code"],
+};
+
+export const profile = {
+  name: "Liam Cullen",
+  headline: "Design engineer and full-stack developer",
+  location: "Brisbane, Australia",
+  email,
+  portfolio: "https://www.bent.build/",
+  github: "https://github.com/bentbrain",
+  skills,
+  experience,
+  projects,
+  education: {
+    degree: "Bachelor of Design (Communication Design)",
+    institution: "Swinburne University of Technology",
+    start: "2016",
+    end: "2020",
+    award: "Swinburne Excellence in Design Award",
+  },
+};

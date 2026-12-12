@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@ui-sdk/react/dialog";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import { apps, type ShowcaseApp } from "@/lib/apps";
 import { cn } from "@/lib/utils";
@@ -11,12 +17,9 @@ import { BrowserFrame, PhoneFrame } from "./device-frames";
 function Project({ app }: { app: ShowcaseApp }) {
   return (
     <div className="px-5 py-8 sm:p-10">
-      <h2
-        id="project-title"
-        className="pr-12 text-4xl font-semibold tracking-tighter sm:text-5xl"
-      >
+      <DialogTitle className="pr-12 text-4xl font-semibold tracking-tighter sm:text-5xl">
         {app.name}
-      </h2>
+      </DialogTitle>
       <p className="mb-5 mt-3 text-sm text-muted-foreground">{app.access}</p>
       <AppLinks app={app} />
       <div
@@ -51,7 +54,6 @@ function Project({ app }: { app: ShowcaseApp }) {
 }
 
 export function PortfolioDialog() {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [hash, setHash] = useState("");
   const app = apps.find((item) => item.id === hash);
   const contact = hash === "contact";
@@ -69,18 +71,6 @@ export function PortfolioDialog() {
     return () => window.removeEventListener("hashchange", sync);
   }, []);
 
-  useEffect(() => {
-    const panel = dialog.current;
-    if (!panel) return;
-    if (contact || app) {
-      panel.showModal();
-      panel.scrollTop = 0;
-      panel.querySelector("button")?.focus();
-    } else {
-      panel.close();
-    }
-  }, [contact, app]);
-
   function close() {
     history.replaceState(
       history.state,
@@ -91,36 +81,35 @@ export function PortfolioDialog() {
   }
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={contact ? "contact-title" : "project-title"}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close();
+    <Dialog
+      open={Boolean(app || contact)}
+      onOpenChange={(open) => {
+        if (!open) close();
       }}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      className={cn(
-        "fixed inset-0 m-auto max-h-[90dvh] overflow-y-auto overscroll-contain rounded-3xl bg-background text-foreground backdrop:bg-black/45",
-        contact ? "w-[min(92vw,30rem)]" : "w-[min(94vw,66rem)]",
-      )}
     >
-      <div className="sticky top-0 z-10 h-0">
-        <button
-          className="absolute right-3 top-3 grid size-10 place-items-center rounded-full border bg-background hover:bg-accent"
-          onClick={close}
-          aria-label="Close"
-          data-ph-capture-attribute-interaction={
-            app ? "collapse_app" : "close_contact"
-          }
-          data-ph-capture-attribute-app_id={app?.id}
-        >
-          <X size={20} />
-        </button>
-      </div>
-      {app && <Project key={app.id} app={app} />}
-      {contact && <Contact />}
-    </dialog>
+      <DialogContent
+        key={hash}
+        initialFocus="[data-slot=dialog-close]"
+        className={cn(
+          "fixed inset-0 m-auto h-fit max-h-[90dvh] overflow-y-auto overscroll-contain rounded-3xl bg-background text-foreground backdrop:bg-black/45",
+          contact ? "w-[min(92vw,30rem)]" : "w-[min(94vw,66rem)]",
+        )}
+      >
+        <div className="sticky top-0 z-10 h-0">
+          <DialogClose
+            className="absolute right-3 top-3 grid size-10 place-items-center rounded-full border bg-background hover:bg-accent"
+            aria-label="Close"
+            data-ph-capture-attribute-interaction={
+              app ? "collapse_app" : "close_contact"
+            }
+            data-ph-capture-attribute-app_id={app?.id}
+          >
+            <X size={20} />
+          </DialogClose>
+        </div>
+        {app && <Project key={app.id} app={app} />}
+        {contact && <Contact />}
+      </DialogContent>
+    </Dialog>
   );
 }

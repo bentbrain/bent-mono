@@ -8,6 +8,14 @@ Liam Cullen’s portfolio at [bent.build](https://bent.build) and `www.bent.buil
 - Update projects in [`lib/apps.ts`](lib/apps.ts), gallery artwork in [`components/showcase/cover.tsx`](components/showcase/cover.tsx) and the enquiry address in [`lib/contact.ts`](lib/contact.ts).
 - The site bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 
+## Agent access
+
+The homepage links to the [agent guide](https://www.bent.build/AGENTS.md) and the [profile](https://www.bent.build/api/profile) through HTML metadata. The [Agents page](https://www.bent.build/agents) and [llms.txt](https://www.bent.build/llms.txt) describe the read-only JSON endpoints. Anyone can read them. They request `noindex` to keep them out of search results.
+
+Edit public professional details in [`lib/profile.ts`](lib/profile.ts). The full profile, skills and experience responses all use that file. Keep each role’s dates and examples separate from personal projects.
+
+The site uses shadcn/ui with Vercel UI SDK and the shared `@bent/ui` controls. Browsers with WebMCP can call `read_professional_profile` to fetch the same JSON as `/api/profile`. The UI SDK bridge lets agents inspect the controls and switch project views and lettering.
+
 ## Analytics
 
 [`instrumentation-client.ts`](instrumentation-client.ts) starts PostHog when `NEXT_PUBLIC_POSTHOG_KEY` is set. `next.config.ts` routes requests through `/ingest` on the site's own domain. In the `bent.build` project:
