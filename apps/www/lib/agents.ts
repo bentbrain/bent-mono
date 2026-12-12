@@ -21,6 +21,24 @@ export const endpoints = [
   },
 ];
 
+// The homepage points agents to these documents from its <head> and its Link
+// response header.
+export const descriptions = [
+  { href: "/AGENTS.md", type: "text/markdown", title: "Agent guide" },
+  {
+    href: "/api/profile",
+    type: "application/json",
+    title: "Professional profile",
+  },
+];
+
+export const linkHeader = descriptions
+  .map(
+    ({ href, type, title }) =>
+      `<${href}>; rel="describedby"; type="${type}"; title="${title}"`,
+  )
+  .join(", ");
+
 export const guidance = [
   "Match each role requirement to a specific job or project. Cite the employer and dates or link to the project source.",
   "Distinguish paid work from personal projects. Employment dates use YYYY-MM. A null end date means the role is current.",
