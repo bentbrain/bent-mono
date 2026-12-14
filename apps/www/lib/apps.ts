@@ -81,15 +81,16 @@ export type ShowcaseApp = Readonly<{
 export const apps: readonly ShowcaseApp[] = [
   {
     id: "fitness",
-    name: "Fitness",
-    tagline: "Plan runs, log workouts and track meals with your AI assistant.",
+    name: "byo.fitness",
+    tagline:
+      "Plan runs, log workouts and track meals with the AI assistant you already use.",
     domain: "fitness.bent.build",
-    access: "Invited accounts only. The iPhone app is in TestFlight.",
+    access: "Open to everyone. The iPhone app is in public beta on TestFlight.",
     source: "https://github.com/bentbrain/bent-fitness",
     description:
-      "Fitness plans and logs strength sessions and runs, and tracks food and bodyweight, on the web and iPhone. On Apple Watch, you can record strength workouts and planned runs. Connect ChatGPT, Claude or another MCP client, and your assistant logs your meals, weigh-ins and runs and proposes training plans for you to accept in Fitness. On the website, press ⌘K on a Mac or Ctrl+K on Windows and Linux to search, start a workout or log food. The iPhone app uses the same account and syncs weigh-ins and runs with Apple Health.",
+      "byo.fitness plans and records strength sessions and runs, and tracks food and bodyweight, on the web and iPhone. Bring your own AI assistant. Connect ChatGPT, Claude or another MCP client, approve what it can read and change, and it logs your meals, weigh-ins and runs and proposes training plans for you to accept. On Apple Watch, you can record strength workouts and planned runs. On the website, press ⌘K on a Mac or Ctrl+K on Windows and Linux to search, start a workout or log food. The iPhone app uses the same account and syncs weigh-ins and runs with Apple Health.",
     highlights: [
-      "Works with ChatGPT, Claude and other MCP clients",
+      "Bring your own assistant, such as ChatGPT, Claude or another MCP client",
       "Strength sets and step-by-step runs with voice cues on Apple Watch",
       "Run results with kilometre splits, heart rate and pace",
       "Rest timer on the Lock Screen and iPhone widgets",
@@ -97,13 +98,14 @@ export const apps: readonly ShowcaseApp[] = [
     desktop: {
       image: fitnessDesktop,
       dark: fitnessDesktopDark,
-      alt: "Fitness week on desktop with Monday's Strength A, Tuesday's easy run and Wednesday's Strength B done, and today's Strength A open with its six exercises and Start workout.",
+      alt: "byo.fitness week on desktop with Monday's Strength B, Tuesday's easy run and Wednesday's Strength A done, and today's Strength B open with its six exercises and Start workout.",
     },
     mobile: {
       image: fitnessMobile,
       dark: fitnessMobileDark,
-      alt: "Fitness week on a phone with strength, run and calorie rings above the day list, and today's Strength A highlighted.",
-      darkStatusBar: "dark:bg-[#171914]",
+      alt: "byo.fitness week on a phone with strength, run and calorie rings, a day strip with Monday to Wednesday done and Friday selected, and today's Strength B with Start workout.",
+      statusBar: "bg-[#f4f9fa]",
+      darkStatusBar: "dark:bg-[#10151a]",
     },
   },
   {

@@ -3,7 +3,7 @@ import type { AppId, ShowcaseApp } from "@/lib/apps";
 import { cn } from "@/lib/utils";
 
 const colours: Record<AppId, string> = {
-  fitness: "bg-[#d6ef93]",
+  fitness: "bg-[#50e7f5]",
   toolbar: "bg-[#c8c0f6]",
   shop: "bg-[#a7c4fc]",
   home: "bg-[#f5dfba]",
@@ -35,7 +35,7 @@ function Handset({
       <span
         className={cn(
           "block overflow-hidden rounded-[13%/6%]",
-          dark ? "bg-[#171914]" : "bg-white",
+          dark ? "bg-[#10151a]" : (app.mobile.statusBar ?? "bg-white"),
         )}
       >
         <span className="mx-auto my-[3%] block aspect-[4/1] w-[26%] rounded-full bg-black" />

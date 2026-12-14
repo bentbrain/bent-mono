@@ -86,10 +86,10 @@ const experience = [
 
 const projects = [
   {
-    name: "Fitness",
+    name: "byo.fitness",
     url: "https://fitness.bent.build/",
     source: "https://github.com/bentbrain/bent-fitness",
-    work: "Built a training log for web, iPhone and Apple Watch with coding agents in T3 Code. The iPhone app is in TestFlight. ChatGPT and Claude connect through an MCP server to log meals and propose training plans for the user to approve.",
+    work: "Built a training log for web, iPhone and Apple Watch with coding agents in T3 Code. People bring their own AI assistant. ChatGPT, Claude and other MCP clients connect through an MCP server with OAuth sign-in to log meals, weigh-ins and runs and propose training plans for the user to approve. The iPhone app is in public beta on TestFlight.",
     skills: [
       "React Native",
       "Expo",
