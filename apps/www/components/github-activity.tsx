@@ -50,8 +50,8 @@ export function WeeklyMerges() {
         className="size-4 text-emerald-700 dark:text-emerald-400"
       />
       <span>
-        <strong className="font-mono font-semibold">{merged}</strong> PRs
-        merged this week
+        <strong className="font-mono font-semibold">{merged}</strong> PRs merged
+        this week
       </span>
       <ArrowUpRight
         aria-hidden="true"
