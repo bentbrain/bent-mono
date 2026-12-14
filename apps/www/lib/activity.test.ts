@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readActivity, weekStart } from "./activity";
+import { readActivity, visibleMerges, weekStart } from "./activity";
 
 const monday = Date.parse("2026-12-06T14:00:00Z");
 const saturday = Date.parse("2026-12-12T01:00:00Z");
@@ -41,4 +41,20 @@ test("a real zero is distinct from incomplete or unavailable activity", async ()
     incomplete_results: false,
   }));
   assert.equal(empty.mergedPRs, 0);
+});
+
+test("the intro shows the count from 20 merges", async () => {
+  for (const [total, shown] of [
+    [0, null],
+    [19, null],
+    [20, 20],
+    [130, 130],
+  ] as const) {
+    const activity = await readActivity(saturday, async () => ({
+      total_count: total,
+      incomplete_results: false,
+    }));
+    assert.equal(visibleMerges(activity), shown);
+  }
+  assert.equal(visibleMerges(null), null);
 });

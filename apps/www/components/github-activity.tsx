@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowUpRight, GitMerge } from "lucide-react";
-import { weekStart, type Activity } from "@/lib/activity";
+import { visibleMerges, weekStart, type Activity } from "@/lib/activity";
 
 export function WeeklyMerges() {
   const [activity, setActivity] = useState<Activity | null>(null);
@@ -34,7 +34,8 @@ export function WeeklyMerges() {
     };
   }, []);
 
-  if (!activity || activity.mergedPRs === null) return null;
+  const merged = visibleMerges(activity);
+  if (!activity || merged === null) return null;
   return (
     <a
       href={activity.searchUrl}
@@ -49,10 +50,8 @@ export function WeeklyMerges() {
         className="size-4 text-emerald-700 dark:text-emerald-400"
       />
       <span>
-        <strong className="font-mono font-semibold">
-          {activity.mergedPRs}
-        </strong>{" "}
-        {activity.mergedPRs === 1 ? "PR" : "PRs"} merged this week
+        <strong className="font-mono font-semibold">{merged}</strong> PRs merged
+        this week
       </span>
       <ArrowUpRight
         aria-hidden="true"
