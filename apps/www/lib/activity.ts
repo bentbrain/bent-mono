@@ -20,6 +20,14 @@ export function weekStart(now: number) {
     .replace(".000Z", "Z");
 }
 
+// The intro shows the weekly count once it reaches this many merges.
+const visibleFrom = 20;
+
+export function visibleMerges(activity: Activity | null): number | null {
+  const count = activity?.mergedPRs ?? null;
+  return count !== null && count >= visibleFrom ? count : null;
+}
+
 type ReadGitHub = (path: string) => Promise<unknown>;
 
 export async function readActivity(
