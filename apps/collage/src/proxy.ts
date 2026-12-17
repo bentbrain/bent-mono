@@ -1,5 +1,9 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
-import { NextResponse, type NextMiddleware } from "next/server";
+import {
+  NextResponse,
+  type NextMiddleware,
+  type NextRequest,
+} from "next/server";
 
 const isPublicRoute = createRouteMatcher([
   "/",
@@ -7,13 +11,21 @@ const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
   "/api/uploadthing(.*)",
   "/api/trpc/collage.getAllPublic(.*)",
-  "/api/media(.*)",
   "/privacy-policy",
 ]);
+const isPublicMediaRoute = createRouteMatcher(["/api/media(.*)"]);
+const publicMediaMethods = new Set(["GET", "HEAD"]);
+
+function isPublicRequest(request: NextRequest) {
+  return (
+    isPublicRoute(request) ||
+    (isPublicMediaRoute(request) && publicMediaMethods.has(request.method))
+  );
+}
 
 const authenticate = clerkMiddleware(
   async (auth, request) => {
-    if (!isPublicRoute(request)) {
+    if (!isPublicRequest(request)) {
       const authState = await auth();
 
       if (!authState.userId) {

@@ -6,9 +6,15 @@ import { NextRequest } from "next/server";
 import { NextFetchEvent } from "next/dist/server/web/spec-extension/fetch-event.js";
 
 const { default: proxy } = await import("../src/proxy");
+const { Media } = await import("../src/collections/Media");
 
-async function requestThroughProxy(url: string, hasClientCookie = false) {
+async function requestThroughProxy(
+  url: string,
+  hasClientCookie = false,
+  method = "GET",
+) {
   const request = new NextRequest(url, {
+    method,
     headers: {
       accept: new URL(url).pathname.startsWith("/api/")
         ? "application/json"
@@ -103,4 +109,85 @@ await test("anonymous protected API still rejects access", async () => {
   assert.ok(rewrite);
   assert.match(new URL(rewrite).pathname, /^\/clerk_\d+$/);
   assert.equal(response.headers.get("location"), null);
+});
+
+function assertClerkProtected(response: Response) {
+  // Clerk hides protected resources behind an internal not-found rewrite.
+  const rewrite = response.headers.get("x-middleware-rewrite");
+  assert.ok(rewrite);
+  assert.match(new URL(rewrite).pathname, /^\/clerk_\d+$/);
+  assert.equal(response.headers.get("location"), null);
+}
+
+for (const method of ["GET", "HEAD"]) {
+  await test(`anonymous ${method} media requests remain public`, async () => {
+    const response = await requestThroughProxy(
+      "https://maya-collage.bent.build/api/media/file/fixture.png",
+      false,
+      method,
+    );
+    assert.equal(response.status, 200);
+    const rewrite = response.headers.get("x-middleware-rewrite");
+    if (rewrite) assert.doesNotMatch(new URL(rewrite).pathname, /^\/clerk_/);
+    assert.equal(response.headers.get("location"), null);
+  });
+}
+
+for (const [method, path] of [
+  ["POST", "/api/media"],
+  ["PATCH", "/api/media/1"],
+  ["DELETE", "/api/media/1"],
+  ["DELETE", "/api/media?where[id][exists]=true"],
+]) {
+  await test(`anonymous ${method} ${path} requires sign-in`, async () => {
+    assertClerkProtected(
+      await requestThroughProxy(
+        `https://maya-collage.bent.build${path}`,
+        false,
+        method,
+      ),
+    );
+  });
+}
+
+type MediaAccess = (args: { req: { user: unknown } }) => unknown;
+
+function mediaAccess(operation: "create" | "delete" | "read" | "update") {
+  const access = Media.access?.[operation];
+  assert.ok(access);
+  return access as unknown as MediaAccess;
+}
+
+await test("media writes require a signed-in Payload user", async () => {
+  const previous = process.env.MIGRATION_MAINTENANCE_MODE;
+  try {
+    delete process.env.MIGRATION_MAINTENANCE_MODE;
+    for (const operation of ["create", "update", "delete"] as const) {
+      const access = mediaAccess(operation);
+      assert.equal(access({ req: { user: null } }), false);
+      assert.equal(
+        access({ req: { user: { id: 1, collection: "users" } } }),
+        true,
+      );
+    }
+
+    process.env.MIGRATION_MAINTENANCE_MODE = "true";
+    for (const operation of ["create", "update", "delete"] as const) {
+      assert.equal(
+        mediaAccess(operation)({
+          req: { user: { id: 1, collection: "users" } },
+        }),
+        false,
+      );
+    }
+  } finally {
+    if (previous === undefined) delete process.env.MIGRATION_MAINTENANCE_MODE;
+    else process.env.MIGRATION_MAINTENANCE_MODE = previous;
+  }
+});
+
+await test("media stays publicly readable and accepts only images", () => {
+  assert.equal(mediaAccess("read")({ req: { user: null } }), true);
+  assert.ok(typeof Media.upload === "object");
+  assert.deepEqual(Media.upload.mimeTypes, ["image/*"]);
 });
