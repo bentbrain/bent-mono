@@ -132,7 +132,8 @@ const consentTicket: ConsentTicket = {
 
 void test("consent tickets round-trip and expire", () => {
   const sealed = sealConsentTicket(consentTicket, testConfig);
-  assert.equal(sealed.includes("chatgpt.com"), false);
+  assert.match(sealed, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+  assert.equal(sealed.includes(consentTicket.request.clientState), false);
   assert.deepEqual(
     openConsentTicket(sealed, testConfig, nowEpoch),
     consentTicket,
