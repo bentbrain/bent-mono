@@ -242,14 +242,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # CodeQL v2.27.7, JavaScript Linux x64 release asset.
+          # CodeQL v2.27.4, JavaScript Linux x64 release asset.
           archive="$RUNNER_TEMP/codeql-bundle-javascript-linux64.tar.zst"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --retry 3 --retry-max-time 180 --connect-timeout 10 --max-time 120 \
             --header "Authorization: Bearer ${GH_TOKEN:?GitHub token is required}" \
             --header 'Accept: application/octet-stream' --output "$archive" \
-            https://api.github.com/repos/github/codeql-action/releases/assets/833156666
-          printf '%s  %s\n' '89ebdf1db6e4ef18e0e7a0112e04f085b5e01b75ac5341121ce75caab654b680' "$archive" | sha256sum --check
+            https://api.github.com/repos/github/codeql-action/releases/assets/692239234
+          printf '%s  %s\n' '082e798c97831283a2a5f69e9198c51270e5767013d5333daeeab6520af9ce72' "$archive" | sha256sum --check
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           tools: ${{ runner.temp }}/codeql-bundle-javascript-linux64.tar.zst
