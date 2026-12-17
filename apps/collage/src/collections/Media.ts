@@ -1,12 +1,15 @@
-import type { CollectionConfig } from "payload";
+import type { Access, CollectionConfig } from "payload";
+
+const signedInWritable: Access = ({ req: { user } }) =>
+  Boolean(user) && process.env.MIGRATION_MAINTENANCE_MODE !== "true";
 
 export const Media: CollectionConfig = {
   slug: "media",
   access: {
-    create: () => process.env.MIGRATION_MAINTENANCE_MODE !== "true",
-    delete: () => process.env.MIGRATION_MAINTENANCE_MODE !== "true",
+    create: signedInWritable,
+    delete: signedInWritable,
     read: () => true,
-    update: () => process.env.MIGRATION_MAINTENANCE_MODE !== "true",
+    update: signedInWritable,
   },
   fields: [
     {
@@ -26,5 +29,7 @@ export const Media: CollectionConfig = {
       hasMany: true,
     },
   ],
-  upload: true,
+  upload: {
+    mimeTypes: ["image/*"],
+  },
 };
