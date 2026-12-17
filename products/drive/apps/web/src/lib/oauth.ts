@@ -1,7 +1,14 @@
 import { z } from "zod";
 
 import { reveal } from "./config";
-import { open, randomToken, seal } from "./crypto";
+import {
+  constantTimeEqual,
+  hashToken,
+  keyedDigest,
+  open,
+  randomToken,
+  seal,
+} from "./crypto";
 
 import type { AppConfig } from "./config";
 
@@ -36,6 +43,24 @@ export const authorizationRequestSchema = z.object({
 });
 
 export type AuthorizeState = z.infer<typeof authorizeStateSchema>;
+
+const consentTicketSchema = z.object({
+  kind: z.literal("oauth_consent"),
+  clerkUserId: z.string().min(1),
+  expiresAtEpoch: z.number().int().positive(),
+  request: authorizeStateSchema.omit({ expiresAtEpoch: true }),
+});
+
+export type ConsentTicket = z.infer<typeof consentTicketSchema>;
+
+export const consentTicketTtlSeconds = 10 * 60;
+const consentCsrfPurpose = "bent-drive/oauth-consent-csrf/v1";
+
+export const consentDecisionSchema = z.object({
+  ticket: z.string().min(1).max(16_384),
+  csrf_token: z.string().min(1).max(256),
+  decision: z.enum(["approve", "deny"]),
+});
 
 const supportedScopes: readonly string[] = ["tesla.read"];
 
@@ -128,6 +153,74 @@ export function openAuthorizeState(
     );
   }
   return state;
+}
+
+export function sealConsentTicket(
+  ticket: ConsentTicket,
+  config: AppConfig,
+): string {
+  return seal(
+    JSON.stringify(consentTicketSchema.parse(ticket)),
+    reveal(config.tokenEncryptionKey),
+  );
+}
+
+export function openConsentTicket(
+  value: string,
+  config: AppConfig,
+  nowEpoch = Date.now() / 1000,
+): ConsentTicket {
+  const plaintext = open(value, reveal(config.tokenEncryptionKey));
+  const parsedJson: unknown = JSON.parse(plaintext);
+  const ticket = consentTicketSchema.parse(parsedJson);
+  if (ticket.expiresAtEpoch <= nowEpoch) {
+    throw new Error(
+      "The authorization request expired. Start the connection again.",
+    );
+  }
+  return ticket;
+}
+
+export function consentCsrfToken(
+  sealedTicket: string,
+  sessionId: string,
+  config: AppConfig,
+): string {
+  return keyedDigest(
+    `${sessionId}\n${hashToken(sealedTicket)}`,
+    reveal(config.tokenEncryptionKey),
+    consentCsrfPurpose,
+  );
+}
+
+export function isValidConsentCsrfToken(
+  token: string,
+  sealedTicket: string,
+  sessionId: string,
+  config: AppConfig,
+): boolean {
+  return constantTimeEqual(
+    token,
+    consentCsrfToken(sealedTicket, sessionId, config),
+  );
+}
+
+export function isSameOriginFormPost(
+  request: Request,
+  config: AppConfig,
+): boolean {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite !== null && fetchSite !== "same-origin") {
+    return false;
+  }
+  const origin = request.headers.get("origin");
+  if (!origin) {
+    return false;
+  }
+  return (
+    origin === new URL(request.url).origin ||
+    origin === new URL(config.appUrl).origin
+  );
 }
 
 export function buildTeslaAuthorizationUrl(

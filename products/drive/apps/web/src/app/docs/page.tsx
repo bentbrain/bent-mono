@@ -47,11 +47,12 @@ export default function DocsPage() {
           </CardHeader>
           <CardContent className="leading-7 text-muted-foreground">
             <p>
-              Sign in with an invited GitHub account, then authorize read-only
-              vehicle access on Tesla&apos;s site. The service uses OAuth 2.1
-              authorization-code flow with PKCE and dynamic client registration.
-              Bent Drive Copilot issues separate, short-lived tokens to the MCP
-              client.
+              Sign in with an invited GitHub account, confirm the app name and
+              return address on the Bent Drive Copilot consent page, then
+              authorize read-only vehicle access on Tesla&apos;s site. The
+              service uses OAuth 2.1 authorization-code flow with PKCE and
+              dynamic client registration. Bent Drive Copilot issues separate,
+              short-lived tokens to the MCP client.
             </p>
           </CardContent>
         </Card>
