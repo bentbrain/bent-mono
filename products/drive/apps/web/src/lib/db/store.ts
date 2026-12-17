@@ -8,6 +8,7 @@ const oauthClientRowSchema = z.object({
   client_id: z.string().min(1),
   redirect_uris: z.array(z.string().url()),
   client_name: z.string().nullable(),
+  created_at: z.coerce.date(),
 });
 
 const authorizationCodeRowSchema = z.object({
@@ -82,6 +83,7 @@ interface OAuthClient {
   clientId: string;
   redirectUris: string[];
   clientName: string | null;
+  createdAt: Date;
 }
 
 export interface AuthorizationCodeRecord {
@@ -165,7 +167,7 @@ export const getOAuthClient = (clientId: string) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
     const rows = yield* sql<Record<string, unknown>>`
-      SELECT client_id, redirect_uris, client_name
+      SELECT client_id, redirect_uris, client_name, created_at
       FROM oauth_clients
       WHERE client_id = ${clientId}
       LIMIT 1
@@ -182,6 +184,7 @@ export const getOAuthClient = (clientId: string) =>
       clientId: row.client_id,
       redirectUris: row.redirect_uris,
       clientName: row.client_name,
+      createdAt: row.created_at,
     } satisfies OAuthClient;
   }).pipe(
     Effect.withSpan("db.oauth_client.get", {

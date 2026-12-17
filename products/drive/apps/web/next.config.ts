@@ -5,6 +5,19 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/oauth/consent",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'none'",
+          },
+          // "no-referrer" would make browsers send `Origin: null` on the
+          // consent form post, which the same-origin check rejects.
+          { key: "Referrer-Policy", value: "same-origin" },
+        ],
+      },
+      {
         source: "/.well-known/appspecific/com.tesla.3p.public-key.pem",
         headers: [
           {

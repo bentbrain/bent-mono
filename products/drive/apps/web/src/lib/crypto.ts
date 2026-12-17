@@ -2,6 +2,8 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
+  hkdfSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
@@ -27,6 +29,26 @@ export function verifyPkce(
   const actual = Buffer.from(pkceChallenge(verifier));
   const expected = Buffer.from(expectedChallenge);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export function keyedDigest(
+  value: string,
+  encodedKey: string,
+  purpose: string,
+): string {
+  const subkey = Buffer.from(
+    hkdfSync("sha256", decodeEncryptionKey(encodedKey), "", purpose, 32),
+  );
+  return createHmac("sha256", subkey).update(value).digest("base64url");
+}
+
+export function constantTimeEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left);
+  const rightBytes = Buffer.from(right);
+  return (
+    leftBytes.length === rightBytes.length &&
+    timingSafeEqual(leftBytes, rightBytes)
+  );
 }
 
 export function seal(plaintext: string, encodedKey: string): string {

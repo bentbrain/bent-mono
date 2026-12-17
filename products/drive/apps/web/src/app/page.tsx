@@ -22,7 +22,7 @@ const steps = [
     number: "02",
     title: "Sign in with GitHub and Tesla",
     description:
-      "Sign in with an invited GitHub account, then authorize read-only vehicle access on Tesla's site.",
+      "Sign in with an invited GitHub account, check which app is asking, then authorize read-only vehicle access on Tesla's site.",
   },
   {
     number: "03",

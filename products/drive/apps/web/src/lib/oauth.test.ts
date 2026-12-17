@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { Redacted } from "effect";
+
 import {
+  buildTeslaAuthorizationUrl,
+  consentCsrfToken,
   hasDuplicateParameters,
   isAllowedOAuthRedirect,
+  isSameOriginFormPost,
+  isValidConsentCsrfToken,
   normalizeRequestedScopes,
+  openAuthorizeState,
+  openConsentTicket,
+  sealConsentTicket,
 } from "./oauth";
+
+import type { AppConfig } from "./config";
+import type { ConsentTicket } from "./oauth";
 
 void test("OAuth redirect allowlist accepts ChatGPT callbacks", () => {
   assert.equal(
@@ -77,5 +89,141 @@ void test("OAuth resource may repeat only when every value is identical", () => 
   assert.equal(
     hasDuplicateParameters(conflictingResources, ["resource"]),
     true,
+  );
+});
+
+const testConfig: AppConfig = {
+  appUrl: "https://drive.example.test",
+  mcpResource: "https://drive.example.test/mcp",
+  protectedResourceMetadataUrl:
+    "https://drive.example.test/.well-known/oauth-protected-resource/mcp",
+  databaseUrl: Redacted.make("postgres://synthetic@localhost/drive"),
+  tokenEncryptionKey: Redacted.make(Buffer.alloc(32, 9).toString("base64url")),
+  teslaClientId: "synthetic-tesla-client",
+  teslaClientSecret: Redacted.make("synthetic-tesla-secret"),
+  teslaRedirectUri: "https://drive.example.test/auth/tesla/callback",
+  teslaAuthorizationEndpoint: "https://auth.example.test/oauth2/v3/authorize",
+  teslaTokenEndpoint: "https://auth.example.test/oauth2/v3/token",
+  teslaFleetApiBaseUrl: "https://fleet.example.test",
+  teslaScopes: "openid offline_access vehicle_device_data",
+  adminGithubUsers: [],
+  allowedGithubUsers: [],
+  allowLocalOAuthRedirects: false,
+  mcpAccessTokenTtlSeconds: 3_600,
+  mcpRefreshTokenTtlSeconds: 86_400,
+};
+
+const nowEpoch = 1_800_000_000;
+
+const consentTicket: ConsentTicket = {
+  kind: "oauth_consent",
+  clerkUserId: "user_synthetic",
+  expiresAtEpoch: nowEpoch + 600,
+  request: {
+    clientId: "tbc_client_synthetic",
+    redirectUri: "https://chatgpt.com/connector/oauth/synthetic-callback",
+    clientState: "client-state",
+    codeChallenge: "c".repeat(43),
+    resource: "https://drive.example.test/mcp",
+    scopes: "tesla.read",
+    userId: "6f1c2b8e-4a0d-4c1e-9f7a-2b3c4d5e6f70",
+  },
+};
+
+void test("consent tickets round-trip and expire", () => {
+  const sealed = sealConsentTicket(consentTicket, testConfig);
+  assert.match(sealed, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+  assert.equal(sealed.includes(consentTicket.request.clientState), false);
+  assert.deepEqual(
+    openConsentTicket(sealed, testConfig, nowEpoch),
+    consentTicket,
+  );
+  assert.throws(
+    () => openConsentTicket(sealed, testConfig, nowEpoch + 600),
+    /expired/,
+  );
+});
+
+void test("consent tickets and Tesla callback states are not interchangeable", () => {
+  const sealedTicket = sealConsentTicket(consentTicket, testConfig);
+  assert.throws(() => openAuthorizeState(sealedTicket, testConfig, nowEpoch));
+
+  const teslaUrl = buildTeslaAuthorizationUrl(
+    { ...consentTicket.request, expiresAtEpoch: nowEpoch + 600 },
+    testConfig,
+  );
+  const teslaState = teslaUrl.searchParams.get("state") ?? "";
+  assert.throws(() => openConsentTicket(teslaState, testConfig, nowEpoch));
+});
+
+void test("consent CSRF tokens are bound to the session and the request", () => {
+  const sealed = sealConsentTicket(consentTicket, testConfig);
+  const otherSealed = sealConsentTicket(
+    { ...consentTicket, request: { ...consentTicket.request, clientId: "x" } },
+    testConfig,
+  );
+  const token = consentCsrfToken(sealed, "sess_one", testConfig);
+  assert.equal(
+    isValidConsentCsrfToken(token, sealed, "sess_one", testConfig),
+    true,
+  );
+  assert.equal(
+    isValidConsentCsrfToken(token, sealed, "sess_two", testConfig),
+    false,
+  );
+  assert.equal(
+    isValidConsentCsrfToken(token, otherSealed, "sess_one", testConfig),
+    false,
+  );
+  assert.equal(
+    isValidConsentCsrfToken("short", sealed, "sess_one", testConfig),
+    false,
+  );
+});
+
+void test("consent decisions require a same-origin form post", () => {
+  const post = (headers: Record<string, string>) =>
+    new Request("https://drive.example.test/oauth/authorize", {
+      method: "POST",
+      headers,
+    });
+  assert.equal(
+    isSameOriginFormPost(
+      post({
+        origin: "https://drive.example.test",
+        "sec-fetch-site": "same-origin",
+      }),
+      testConfig,
+    ),
+    true,
+  );
+  assert.equal(
+    isSameOriginFormPost(
+      post({ origin: "https://drive.example.test" }),
+      testConfig,
+    ),
+    true,
+  );
+  assert.equal(isSameOriginFormPost(post({}), testConfig), false);
+  assert.equal(
+    isSameOriginFormPost(
+      post({ origin: "https://attacker.example" }),
+      testConfig,
+    ),
+    false,
+  );
+  assert.equal(
+    isSameOriginFormPost(post({ origin: "null" }), testConfig),
+    false,
+  );
+  assert.equal(
+    isSameOriginFormPost(
+      post({
+        origin: "https://drive.example.test",
+        "sec-fetch-site": "cross-site",
+      }),
+      testConfig,
+    ),
+    false,
   );
 });
