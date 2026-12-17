@@ -1,4 +1,4 @@
-import { Config, Context, Effect, Layer, Redacted } from "effect";
+import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 
 export interface AppConfig {
   appUrl: string;
@@ -24,6 +24,12 @@ export class AppConfigService extends Context.Service<
   AppConfigService,
   AppConfig
 >()("@bent-drive/AppConfig") {}
+
+// Accepts surrounding whitespace, such as a trailing newline in a provisioned value.
+const TrimmedInt = Schema.Trim.pipe(
+  Schema.decodeTo(Schema.NumberFromString),
+  Schema.decodeTo(Schema.Int),
+);
 
 const rawConfig = Config.all({
   appUrl: Config.String("APP_URL"),
@@ -51,12 +57,14 @@ const rawConfig = Config.all({
   allowLocalOAuthRedirects: Config.Boolean("ALLOW_LOCAL_OAUTH_REDIRECTS").pipe(
     Config.withDefault(false),
   ),
-  mcpAccessTokenTtlSeconds: Config.Int("MCP_ACCESS_TOKEN_TTL_SECONDS").pipe(
-    Config.withDefault(3_600),
-  ),
-  mcpRefreshTokenTtlDays: Config.Int("MCP_REFRESH_TOKEN_TTL_DAYS").pipe(
-    Config.withDefault(90),
-  ),
+  mcpAccessTokenTtlSeconds: Config.schema(
+    TrimmedInt,
+    "MCP_ACCESS_TOKEN_TTL_SECONDS",
+  ).pipe(Config.withDefault(3_600)),
+  mcpRefreshTokenTtlDays: Config.schema(
+    TrimmedInt,
+    "MCP_REFRESH_TOKEN_TTL_DAYS",
+  ).pipe(Config.withDefault(90)),
 });
 
 const loadAppConfig = rawConfig.pipe(
@@ -103,10 +111,12 @@ function strictTlsDatabaseUrl(
 ): Redacted.Redacted<string> {
   const url = new URL(Redacted.value(value));
   const sslMode = url.searchParams.get("sslmode");
+  const ssl = url.searchParams.get("ssl");
   if (
     sslMode === "prefer" ||
     sslMode === "require" ||
-    sslMode === "verify-ca"
+    sslMode === "verify-ca" ||
+    (sslMode === null && (ssl === "true" || ssl === "1"))
   ) {
     url.searchParams.set("sslmode", "verify-full");
   }
