@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,7 +23,12 @@ const version = manifest.packageManager.slice(4);
 
 function fixture(
   t,
-  { installedVersion = version, npmStatus = 0, commandStatus = 0 } = {},
+  {
+    installedVersion = version,
+    npmStatus = 0,
+    commandStatus = 0,
+    lockfile = null,
+  } = {},
 ) {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "vercel-bootstrap-test-")),
@@ -32,10 +38,12 @@ function fixture(
   const app = join(root, "app");
   const temporary = join(root, "tmp");
   for (const directory of [bin, app, temporary]) mkdirSync(directory);
+  if (lockfile !== null) writeFileSync(join(root, "bun.lock"), lockfile);
   const report = join(root, "bootstrap.json");
   const executable = `#!/usr/bin/env node
 if (process.argv[2] === "--version") console.log(${JSON.stringify(installedVersion)});
 else {
+  if (${JSON.stringify(lockfile !== null)} && process.argv[2] === "install") require("node:fs").mkdirSync(require("node:path").join(process.cwd(), "..", "node_modules", "fresh"), { recursive: true });
   console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),ignoreScripts:process.env.npm_config_ignore_scripts}));
   process.exitCode = ${commandStatus};
 }
@@ -120,6 +128,43 @@ for (const options of [{ npmStatus: 7 }, { commandStatus: 8 }]) {
     assert.deepEqual(readdirSync(f.temporary), []);
   });
 }
+
+test("removes cached node_modules built from a different lockfile", (t) => {
+  const f = fixture(t, { lockfile: "lock-v2\n" });
+  const stale = [
+    join(f.root, "node_modules", "lucide-react"),
+    join(f.app, "node_modules", "lucide-react"),
+    join(f.root, "packages", "ui", "node_modules", "react"),
+  ];
+  for (const directory of stale) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(f.root, "node_modules", ".vercel-bun-lock"), "lock-v1");
+  mkdirSync(join(f.root, ".git", "node_modules"), { recursive: true });
+
+  const result = f.run(["install", "--frozen-lockfile"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Removing cached node_modules/);
+  for (const directory of stale) assert.equal(existsSync(directory), false);
+  assert.ok(existsSync(join(f.root, ".git", "node_modules")));
+  assert.ok(existsSync(join(f.root, "node_modules", "fresh")));
+  const stamp = readFileSync(
+    join(f.root, "node_modules", ".vercel-bun-lock"),
+    "utf8",
+  );
+  assert.match(stamp, /^[0-9a-f]{64}$/);
+
+  // A cache from the same lockfile and Bun version is reused.
+  mkdirSync(join(f.app, "node_modules", "kept"), { recursive: true });
+  const again = f.run(["install", "--frozen-lockfile"]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /Removing cached node_modules/);
+  assert.ok(existsSync(join(f.app, "node_modules", "kept")));
+
+  // Builds never remove installed dependencies.
+  writeFileSync(join(f.root, "bun.lock"), "lock-v3\n");
+  const build = f.run(["run", "build"]);
+  assert.equal(build.status, 0, build.stderr);
+  assert.ok(existsSync(join(f.app, "node_modules", "kept")));
+});
 
 test("rejects non-frozen install commands before bootstrapping", (t) => {
   const f = fixture(t);
