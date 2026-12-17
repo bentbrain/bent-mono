@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { auth } from "@clerk/nextjs/server";
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 
 import { hashToken } from "@/lib/crypto";
 import { createInvite } from "@/lib/db/store";
@@ -14,8 +14,8 @@ export const runtime = "nodejs";
 export async function POST(request: Request): Promise<Response> {
   await auth.protect();
   const program = Effect.gen(function* () {
-    const identityResult = yield* Effect.either(requireAdminIdentity);
-    if (Either.isLeft(identityResult)) {
+    const identityResult = yield* Effect.result(requireAdminIdentity);
+    if (Result.isFailure(identityResult)) {
       return Response.json({ error: "forbidden" }, { status: 403 });
     }
     const formData = yield* Effect.tryPromise({
@@ -41,7 +41,7 @@ export async function POST(request: Request): Promise<Response> {
       parsed.data.githubUsername,
       expiresAtEpoch,
       randomUUID(),
-      identityResult.right.clerkUserId,
+      identityResult.success.clerkUserId,
       githubUsernameFingerprint,
     );
     return Response.redirect(new URL("/admin/invites", request.url), 303);

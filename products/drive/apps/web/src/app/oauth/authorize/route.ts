@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { auth } from "@clerk/nextjs/server";
-import { Data, Effect, Either } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { authorizeGithubIdentity, getOAuthClient } from "@/lib/db/store";
@@ -64,7 +64,7 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
 
-    const scopeResult = yield* Effect.either(
+    const scopeResult = yield* Effect.result(
       Effect.try({
         try: () => normalizeRequestedScopes(parsed.data.scope),
         catch: (error) =>
@@ -76,18 +76,18 @@ export async function GET(request: Request): Promise<Response> {
           }),
       }),
     );
-    if (Either.isLeft(scopeResult)) {
-      return oauthErrorResponse("invalid_scope", scopeResult.left.message);
+    if (Result.isFailure(scopeResult)) {
+      return oauthErrorResponse("invalid_scope", scopeResult.failure.message);
     }
 
-    const identityResult = yield* Effect.either(
+    const identityResult = yield* Effect.result(
       getClerkIdentity(protectedAuth.userId),
     );
-    if (Either.isLeft(identityResult)) {
+    if (Result.isFailure(identityResult)) {
       yield* Effect.logWarning("oauth.authorization.identity_denied").pipe(
         Effect.annotateLogs({
-          identityError: identityResult.left._tag,
-          identityErrorMessage: identityResult.left.message,
+          identityError: identityResult.failure._tag,
+          identityErrorMessage: identityResult.failure.message,
         }),
       );
       return redirectWithOAuthResult(
@@ -99,7 +99,7 @@ export async function GET(request: Request): Promise<Response> {
         },
       );
     }
-    const identity = identityResult.right;
+    const identity = identityResult.success;
     const isAdmin = config.adminGithubUsers.includes(identity.githubUsername);
     const isAllowlisted = config.allowedGithubUsers.includes(
       identity.githubUsername,
@@ -139,7 +139,7 @@ export async function GET(request: Request): Promise<Response> {
         clientState: parsed.data.state,
         codeChallenge: parsed.data.code_challenge,
         resource: parsed.data.resource,
-        scopes: scopeResult.right,
+        scopes: scopeResult.success,
         userId: appUser.id,
         expiresAtEpoch: Math.floor(Date.now() / 1000) + 10 * 60,
       },
@@ -148,7 +148,7 @@ export async function GET(request: Request): Promise<Response> {
     yield* Effect.logInfo("oauth.authorization.redirect_to_tesla").pipe(
       Effect.annotateLogs({
         clientId: parsed.data.client_id,
-        scopes: scopeResult.right,
+        scopes: scopeResult.success,
         userId: appUser.id,
       }),
     );

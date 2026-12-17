@@ -1,13 +1,13 @@
-import * as OtelResource from "@effect/opentelemetry/Resource";
-import * as OtelTracer from "@effect/opentelemetry/Tracer";
+import * as OtelTracer from "@effect/opentelemetry/OtelTracer";
 import * as PgClient from "@effect/sql-pg/PgClient";
+import { trace } from "@opentelemetry/api";
 import { Cause, Effect, Layer, Logger, ManagedRuntime } from "effect";
 
 import { AppConfigLive, AppConfigService } from "./config";
 
-import type * as SqlClient from "@effect/sql/SqlClient";
+import type { SqlClient } from "effect/sql";
 
-const DatabaseFromConfig = Layer.unwrapEffect(
+const DatabaseFromConfig = Layer.unwrap(
   AppConfigService.pipe(
     Effect.map((config) =>
       PgClient.layer({
@@ -27,13 +27,11 @@ const DatabaseFromConfig = Layer.unwrapEffect(
 );
 
 const DatabaseLive = DatabaseFromConfig.pipe(Layer.provide(AppConfigLive));
-const TelemetryLive = OtelTracer.layerGlobal.pipe(
+const TelemetryLive = OtelTracer.layerWithoutOtelTracer.pipe(
   Layer.provide(
-    OtelResource.layer({
-      serviceName: "bent-drive-copilot",
-      serviceVersion: "0.3.0",
-      attributes: { "deployment.platform": "vercel" },
-    }),
+    Layer.sync(OtelTracer.OtelTracer, () =>
+      trace.getTracer("bent-drive-copilot", "0.3.0"),
+    ),
   ),
 );
 
@@ -41,7 +39,7 @@ const AppLayer = Layer.mergeAll(
   AppConfigLive,
   DatabaseLive,
   TelemetryLive,
-  Logger.json,
+  Logger.layer([Logger.consoleJson]),
 );
 
 export type AppServices =
@@ -57,12 +55,12 @@ export function runAppResponse<E>(
   const observed = effect.pipe(
     Effect.annotateLogs(annotations),
     Effect.annotateSpans(annotations),
-    Effect.tapErrorCause((cause) =>
+    Effect.tapCause((cause) =>
       Effect.logError("request.failed").pipe(
         Effect.annotateLogs({ spanName, cause: Cause.pretty(cause) }),
       ),
     ),
-    Effect.catchAllCause(() =>
+    Effect.catchCause(() =>
       Effect.succeed(
         Response.json(
           {

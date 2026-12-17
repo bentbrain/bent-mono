@@ -68,7 +68,7 @@ export function createHostedMcpServer(config: AppConfig): McpServer {
           structuredContent,
         } satisfies CallToolResult;
       }),
-      Effect.catchAll((error) =>
+      Effect.catch((error) =>
         reportToolFailure(error, connectionId, "tesla_list_vehicles"),
       ),
       Effect.annotateLogs({ connectionId, toolName: "tesla_list_vehicles" }),
@@ -111,7 +111,7 @@ export function createHostedMcpServer(config: AppConfig): McpServer {
             structuredContent,
           } satisfies CallToolResult;
         }),
-        Effect.catchAll((error) =>
+        Effect.catch((error) =>
           reportToolFailure(error, connectionId, "tesla_get_vehicle_status"),
         ),
         Effect.annotateLogs({

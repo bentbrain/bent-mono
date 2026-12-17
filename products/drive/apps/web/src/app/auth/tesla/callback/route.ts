@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { Data, Effect, Either } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { hashToken, randomToken } from "@/lib/crypto";
@@ -28,7 +28,7 @@ export function GET(request: Request): Promise<Response> {
     }
 
     const config = yield* AppConfigService;
-    const stateResult = yield* Effect.either(
+    const stateResult = yield* Effect.result(
       Effect.try({
         try: () => openAuthorizeState(sealedState, config),
         catch: (error) =>
@@ -40,13 +40,16 @@ export function GET(request: Request): Promise<Response> {
           }),
       }).pipe(Effect.withSpan("oauth.callback.open_state")),
     );
-    if (Either.isLeft(stateResult)) {
+    if (Result.isFailure(stateResult)) {
       return Response.json(
-        { error: "invalid_state", error_description: stateResult.left.message },
+        {
+          error: "invalid_state",
+          error_description: stateResult.failure.message,
+        },
         { status: 400 },
       );
     }
-    const state = stateResult.right;
+    const state = stateResult.success;
 
     const upstreamError = url.searchParams.get("error");
     if (upstreamError) {
@@ -93,8 +96,8 @@ export function GET(request: Request): Promise<Response> {
       return { connectionId: connection.id, authorizationCode };
     });
 
-    const completionResult = yield* Effect.either(completion);
-    if (Either.isLeft(completionResult)) {
+    const completionResult = yield* Effect.result(completion);
+    if (Result.isFailure(completionResult)) {
       yield* Effect.logError("oauth.callback.failed").pipe(
         Effect.annotateLogs({ clientId: state.clientId }),
       );
@@ -108,11 +111,11 @@ export function GET(request: Request): Promise<Response> {
     yield* Effect.logInfo("oauth.callback.completed").pipe(
       Effect.annotateLogs({
         clientId: state.clientId,
-        connectionId: completionResult.right.connectionId,
+        connectionId: completionResult.success.connectionId,
       }),
     );
     return redirectWithOAuthResult(state.redirectUri, state.clientState, {
-      code: completionResult.right.authorizationCode,
+      code: completionResult.success.authorizationCode,
     });
   });
 

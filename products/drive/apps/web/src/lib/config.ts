@@ -1,4 +1,4 @@
-import { Config, Context, Effect, Layer, Redacted } from "effect";
+import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 
 export interface AppConfig {
   appUrl: string;
@@ -20,43 +20,51 @@ export interface AppConfig {
   mcpRefreshTokenTtlSeconds: number;
 }
 
-export class AppConfigService extends Context.Tag("@bent-drive/AppConfig")<
+export class AppConfigService extends Context.Service<
   AppConfigService,
   AppConfig
->() {}
+>()("@bent-drive/AppConfig") {}
+
+// Accepts surrounding whitespace, such as a trailing newline in a provisioned value.
+const TrimmedInt = Schema.Trim.pipe(
+  Schema.decodeTo(Schema.NumberFromString),
+  Schema.decodeTo(Schema.Int),
+);
 
 const rawConfig = Config.all({
-  appUrl: Config.string("APP_URL"),
-  databaseUrl: Config.redacted("DATABASE_URL"),
-  tokenEncryptionKey: Config.redacted("TOKEN_ENCRYPTION_KEY"),
-  teslaClientId: Config.string("TESLA_CLIENT_ID"),
-  teslaClientSecret: Config.redacted("TESLA_CLIENT_SECRET"),
-  teslaRedirectUri: Config.string("TESLA_REDIRECT_URI"),
-  teslaAuthorizationEndpoint: Config.string(
+  appUrl: Config.String("APP_URL"),
+  databaseUrl: Config.Redacted("DATABASE_URL"),
+  tokenEncryptionKey: Config.Redacted("TOKEN_ENCRYPTION_KEY"),
+  teslaClientId: Config.String("TESLA_CLIENT_ID"),
+  teslaClientSecret: Config.Redacted("TESLA_CLIENT_SECRET"),
+  teslaRedirectUri: Config.String("TESLA_REDIRECT_URI"),
+  teslaAuthorizationEndpoint: Config.String(
     "TESLA_AUTHORIZATION_ENDPOINT",
   ).pipe(Config.withDefault("https://auth.tesla.com/oauth2/v3/authorize")),
-  teslaTokenEndpoint: Config.string("TESLA_TOKEN_ENDPOINT").pipe(
+  teslaTokenEndpoint: Config.String("TESLA_TOKEN_ENDPOINT").pipe(
     Config.withDefault(
       "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
     ),
   ),
-  teslaFleetApiBaseUrl: Config.string("TESLA_FLEET_API_BASE_URL").pipe(
+  teslaFleetApiBaseUrl: Config.String("TESLA_FLEET_API_BASE_URL").pipe(
     Config.withDefault("https://fleet-api.prd.na.vn.cloud.tesla.com"),
   ),
-  teslaScopes: Config.string("TESLA_SCOPES").pipe(
+  teslaScopes: Config.String("TESLA_SCOPES").pipe(
     Config.withDefault("openid offline_access vehicle_device_data"),
   ),
-  adminGithubUsers: Config.string("BENT_DRIVE_ADMIN_GITHUB_USERS"),
-  allowedGithubUsers: Config.string("BENT_DRIVE_ALLOWED_GITHUB_USERS"),
-  allowLocalOAuthRedirects: Config.boolean("ALLOW_LOCAL_OAUTH_REDIRECTS").pipe(
+  adminGithubUsers: Config.String("BENT_DRIVE_ADMIN_GITHUB_USERS"),
+  allowedGithubUsers: Config.String("BENT_DRIVE_ALLOWED_GITHUB_USERS"),
+  allowLocalOAuthRedirects: Config.Boolean("ALLOW_LOCAL_OAUTH_REDIRECTS").pipe(
     Config.withDefault(false),
   ),
-  mcpAccessTokenTtlSeconds: Config.integer("MCP_ACCESS_TOKEN_TTL_SECONDS").pipe(
-    Config.withDefault(3_600),
-  ),
-  mcpRefreshTokenTtlDays: Config.integer("MCP_REFRESH_TOKEN_TTL_DAYS").pipe(
-    Config.withDefault(90),
-  ),
+  mcpAccessTokenTtlSeconds: Config.schema(
+    TrimmedInt,
+    "MCP_ACCESS_TOKEN_TTL_SECONDS",
+  ).pipe(Config.withDefault(3_600)),
+  mcpRefreshTokenTtlDays: Config.schema(
+    TrimmedInt,
+    "MCP_REFRESH_TOKEN_TTL_DAYS",
+  ).pipe(Config.withDefault(90)),
 });
 
 const loadAppConfig = rawConfig.pipe(
@@ -103,10 +111,12 @@ function strictTlsDatabaseUrl(
 ): Redacted.Redacted<string> {
   const url = new URL(Redacted.value(value));
   const sslMode = url.searchParams.get("sslmode");
+  const ssl = url.searchParams.get("ssl");
   if (
     sslMode === "prefer" ||
     sslMode === "require" ||
-    sslMode === "verify-ca"
+    sslMode === "verify-ca" ||
+    (sslMode === null && (ssl === "true" || ssl === "1"))
   ) {
     url.searchParams.set("sslmode", "verify-full");
   }

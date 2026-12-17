@@ -137,7 +137,7 @@ function handleMcpRequest(request: Request): Promise<Response> {
                   : "MCP server cleanup failed.",
             }),
         }).pipe(
-          Effect.catchAll((error) =>
+          Effect.catch((error) =>
             Effect.logWarning("mcp.server.close_failed", error),
           ),
         ),
