@@ -30,10 +30,12 @@
     "clean": "rm -rf .next && rm -rf node_modules && rm -rf .turbo && rm -rf .drizzle",
     "knip": "SKIP_ENV_VALIDATION=1 knip",
     "test:security": "node --import tsx --test tests/convex-security.test.ts",
+    "test:convex": "node --import tsx --test tests/convex-collages.test.ts",
+    "test:storage": "node --conditions=react-server --import tsx --test tests/r2-render-upload.test.ts",
     "test:auth": "node --import tsx --test tests/clerk-handshake.test.ts",
     "migration:payload-storage-schema": "tsx scripts/migration/payload-storage-schema.ts",
     "test:storage-schema": "node --import tsx --test tests/payload-storage-schema.test.ts",
-    "test": "bun run test:security && bun run test:auth && bun run test:storage-schema"
+    "test": "bun run test:security && bun run test:convex && bun run test:storage && bun run test:auth && bun run test:storage-schema"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1191.0",
