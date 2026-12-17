@@ -48,7 +48,7 @@ Toggle pins to show up to 256 loaded, open threads on the current page. Feedback
 
 ## Agent-assisted setup
 
-Use Node 24 and Bun 1.4.4. Use WSL on Windows for the CLI's secure file operations.
+Use Node 24 and Bun 1.4.5. Use WSL on Windows for the CLI's secure file operations.
 
 From the repository root:
 

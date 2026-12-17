@@ -21,7 +21,7 @@ New gallery selections start in capture-time order, oldest first. Drag the galle
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then run app commands from `apps/jp`:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root, then run app commands from `apps/jp`:
 
 ```sh
 bun install --frozen-lockfile

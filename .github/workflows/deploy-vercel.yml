@@ -63,13 +63,13 @@ jobs:
     env:
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
       - name: Check whether release commit is still current main
         id: current
         env:
@@ -158,16 +158,16 @@ jobs:
           else
             echo "is_current_main=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.current.outputs.is_current_main == 'true'
         with:
           ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.current.outputs.is_current_main == 'true'
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
       - name: Recheck exact-head release qualification before using Vercel credentials
         if: steps.current.outputs.is_current_main == 'true'
         env:
@@ -209,7 +209,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/release-state"
       - name: Upload sanitized release reconciliation summary on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-vercel-summary-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-summary

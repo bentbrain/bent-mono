@@ -15,7 +15,7 @@ import {
   installPlaywright,
 } from "./install-playwright.mjs";
 
-const version = "1.64.1";
+const version = "1.66.0";
 const imageName = (version) => `mcr.microsoft.com/playwright:v${version}-noble`;
 const hosted = {
   platform: "linux",
@@ -165,7 +165,7 @@ test("local browser setup retains dependency installation and propagates CLI fai
 test("every active browser job pins the official image to its installed Playwright version", () => {
   const browser = job(".github/workflows/quality.yml", "browser-suite");
   const digest =
-    "ee15712262f017b8157421b212b12099146645f44b1bc5c0514cbbe6a229b1d0";
+    "53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9";
   assert(browser.includes("    runs-on: ubuntu-24.04\n"));
   assert(
     browser.includes(

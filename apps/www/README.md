@@ -46,7 +46,7 @@ The root layout loads the [feedback toolbar](../toolbar/README.md) from `toolbar
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then start the development server:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root, then start the development server:
 
 ```sh
 bun install --frozen-lockfile
