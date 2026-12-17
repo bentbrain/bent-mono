@@ -12,7 +12,9 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value: "frame-ancestors 'none'",
           },
-          { key: "Referrer-Policy", value: "no-referrer" },
+          // "no-referrer" would make browsers send `Origin: null` on the
+          // consent form post, which the same-origin check rejects.
+          { key: "Referrer-Policy", value: "same-origin" },
         ],
       },
       {
