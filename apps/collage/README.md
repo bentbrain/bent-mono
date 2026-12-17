@@ -13,7 +13,7 @@ Open [maya-collage.bent.build](https://maya-collage.bent.build) to browse the pu
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root:
 
 ```sh
 bun install --frozen-lockfile

@@ -69,7 +69,7 @@ jobs:
       R2_ACCESS_KEY_ID: fixture-access
       R2_SECRET_ACCESS_KEY: fixture-secret
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -87,7 +87,7 @@ jobs:
       has_work: ${{ steps.scope.outputs.has_work }}
       tier: ${{ steps.scope.outputs.tier }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -103,7 +103,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.ci-scope.outputs.matrix) }}
     container:
-      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:ee15712262f017b8157421b212b12099146645f44b1bc5c0514cbbe6a229b1d0
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9
       options: --ipc=host --init
       volumes:
         - /usr/bin/gh:/usr/local/bin/gh:ro
@@ -117,7 +117,7 @@ jobs:
       - name: Trust the mounted checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
         working-directory: .
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
@@ -132,7 +132,7 @@ jobs:
           node scripts/ci-check.mjs browser "$BROWSER_APP" "$SHARD_PART" "$SHARD_TOTAL"
       - name: Upload synthetic Trackmap browser results
         if: always() && matrix.app == 'trackmap'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trackmap-browser-results
           path: apps/trackmap/test-results/
@@ -140,7 +140,7 @@ jobs:
           retention-days: 14
       - name: Upload synthetic browser coverage and timing
         if: always() && matrix.app == 'jp'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: blog-browser-coverage-and-timing-${{ matrix.part }}-of-${{ matrix.total }}
           path: apps/jp/artifacts/browser/
@@ -157,7 +157,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Require all selected browser suites
@@ -173,12 +173,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
       - run: node scripts/check-public-source.mjs
       - run: node --test scripts/*.test.mjs
   secrets:
@@ -186,7 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -209,12 +209,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun audit --audit-level=high
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
         if: github.event_name == 'pull_request'
         with:
           fail-on-severity: high
@@ -231,12 +231,12 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
       - name: Download verified CodeQL bundle
         timeout-minutes: 6
         env:
@@ -250,13 +250,13 @@ jobs:
             --header 'Accept: application/octet-stream' --output "$archive" \
             https://api.github.com/repos/github/codeql-action/releases/assets/692239234
           printf '%s  %s\n' '082e798c97831283a2a5f69e9198c51270e5767013d5333daeeab6520af9ce72' "$archive" | sha256sum --check
-      - uses: github/codeql-action/init@f3c49fd1ef3281abc41069b3dd22807a60c963f6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           tools: ${{ runner.temp }}/codeql-bundle-javascript-linux64.tar.zst
           languages: javascript-typescript
           build-mode: none
           queries: security-extended,security-and-quality
-      - uses: github/codeql-action/analyze@f3c49fd1ef3281abc41069b3dd22807a60c963f6
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           output: ${{ runner.temp }}/codeql-results
       - name: Require clean analysis
@@ -265,7 +265,7 @@ jobs:
         run: node scripts/check-sarif.mjs
       - name: Retain original CodeQL report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: codeql-original-sarif
           path: ${{ runner.temp }}/codeql-results/*.sarif

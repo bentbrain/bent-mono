@@ -48,7 +48,9 @@ export function parseActivityXml(source: string): XmlNode {
   } catch (cause) {
     if (cause instanceof Error && cause.message.includes("64 levels"))
       throw cause;
-    throw new Error("This XML file is damaged. Export the activity again.");
+    throw new Error("This XML file is damaged. Export the activity again.", {
+      cause,
+    });
   }
   return root;
 }

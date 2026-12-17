@@ -13,7 +13,7 @@ Open [stay.bent.build](https://stay.bent.build). Access is restricted to invited
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then copy [`.env.example`](.env.example) to `.env.local`:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root, then copy [`.env.example`](.env.example) to `.env.local`:
 
 ```sh
 bun install --frozen-lockfile

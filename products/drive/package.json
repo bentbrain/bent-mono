@@ -13,9 +13,9 @@
     "knip": "knip"
   },
   "devDependencies": {
-    "knip": "6.44.1",
-    "turbo": "2.11.10",
-    "typescript": "5.9.3",
-    "@types/node": "24.19.2"
+    "knip": "6.56.0",
+    "turbo": "2.11.15",
+    "typescript": "6.0.3",
+    "@types/node": "24.19.5"
   }
 }

@@ -22,7 +22,7 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then copy [`apps/web/.env.example`](apps/web/.env.example) to `apps/web/.env.local`:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root, then copy [`apps/web/.env.example`](apps/web/.env.example) to `apps/web/.env.local`:
 
 ```sh
 bun install --frozen-lockfile

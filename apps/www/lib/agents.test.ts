@@ -9,7 +9,7 @@ import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import { NextRequest } from "next/server";
 import config from "../next.config";
-import { middleware } from "../middleware";
+import { proxy } from "../proxy";
 import { descriptions, endpoints, linkHeader } from "./agents";
 import { person } from "./person";
 import { profile } from "./profile";
@@ -83,9 +83,7 @@ test("the smaller JSON responses match the professional profile", async () => {
 
 test("the homepage serves the agent guide to clients that ask for Markdown", () => {
   const visit = (accept: string) =>
-    middleware(
-      new NextRequest("https://www.bent.build/", { headers: { accept } }),
-    );
+    proxy(new NextRequest("https://www.bent.build/", { headers: { accept } }));
   const agent = visit("text/markdown, text/html;q=0.9");
   assert.equal(
     agent.headers.get("x-middleware-rewrite"),

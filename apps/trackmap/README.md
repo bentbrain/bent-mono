@@ -14,7 +14,7 @@ Open [trackmap.bent.build](https://trackmap.bent.build). No account is required,
 
 ## Development
 
-Use Node 24 and Bun 1.4.4. Install dependencies once from the monorepo root, then start the Vite dev server:
+Use Node 24 and Bun 1.4.5. Install dependencies once from the monorepo root, then start the Vite dev server:
 
 ```sh
 bun install --frozen-lockfile

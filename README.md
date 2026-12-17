@@ -18,7 +18,7 @@ A Bun monorepo for bent.build and its subdomains. The apps share design tokens, 
 
 ## Development
 
-Use Node.js 24 and Bun 1.4.4.
+Use Node.js 24 and Bun 1.4.5.
 
 ```sh
 bun install --frozen-lockfile
@@ -71,7 +71,7 @@ Before publishing, run the source policy check and Gitleaks, then review content
 
 Each release requires verified source, protected configuration and app-specific qualification. JP checks exact commits, Toolbar retains browser assets, and Home verifies compatibility between its public app and private card.
 
-The website, Stay, Collage, Drive and Trackmap use Vercel projects with their app directory as the project root and access to the workspace. Their Vercel configuration pins Bun 1.4.4 for installation and builds. The production Deployment Check requires GitHub's `Release qualification`, which passes after every root Quality job succeeds.
+The website, Stay, Collage, Drive and Trackmap use Vercel projects with their app directory as the project root and access to the workspace. Their Vercel configuration pins Bun 1.4.5 for installation and builds. The production Deployment Check requires GitHub's `Release qualification`, which passes after every root Quality job succeeds.
 
 Production builds come only from the release routes below. Each app's `vercel.json` turns off Git deployments of `main`, and staging and promotion refuse to run without that setting. Vercel's Git integration uses `scripts/vercel-ignore-build.mjs` to select the builds it still makes. GitHub Actions uses `scripts/release-scope.mjs` to compare each app with its live production source and supplies its build decision on the staged deployment request. Application, workspace-dependency and root build-input changes request builds. Missing Git history also requests a build.
 
