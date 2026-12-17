@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { auth } from "@clerk/nextjs/server";
-import { Data, Effect, Either } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import { revokeInvite } from "@/lib/db/store";
 import { requireAdminIdentity } from "@/lib/identity";
@@ -24,8 +24,8 @@ export async function POST(
 ): Promise<Response> {
   await auth.protect();
   const program = Effect.gen(function* () {
-    const identityResult = yield* Effect.either(requireAdminIdentity);
-    if (Either.isLeft(identityResult)) {
+    const identityResult = yield* Effect.result(requireAdminIdentity);
+    if (Result.isFailure(identityResult)) {
       return Response.json({ error: "forbidden" }, { status: 403 });
     }
     const params = yield* Effect.tryPromise({
@@ -40,7 +40,7 @@ export async function POST(
     const revoked = yield* revokeInvite(
       inviteId.data,
       randomUUID(),
-      identityResult.right.clerkUserId,
+      identityResult.success.clerkUserId,
     );
     if (!revoked) {
       return Response.json({ error: "invite_not_found" }, { status: 404 });

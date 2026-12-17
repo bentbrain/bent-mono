@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { Data, Effect } from "effect";
 
-import { runApp } from "../src/lib/runtime";
+import { AppRuntime, runApp } from "../src/lib/runtime";
 
 class MigrationFileError extends Data.TaggedError("MigrationFileError")<{
   path: string;
@@ -43,7 +43,9 @@ const program = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("database.migrate"));
 
-void runApp(program).catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+void runApp(program)
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => AppRuntime.dispose());

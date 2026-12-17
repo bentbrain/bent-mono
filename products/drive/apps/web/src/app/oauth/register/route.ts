@@ -1,4 +1,4 @@
-import { Data, Effect, Either } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { randomToken } from "@/lib/crypto";
@@ -26,7 +26,7 @@ export function POST(request: Request): Promise<Response> {
         413,
       );
     }
-    const bodyResult = yield* Effect.either(
+    const bodyResult = yield* Effect.result(
       Effect.tryPromise({
         try: async () => {
           const bodyText = await request.text();
@@ -45,14 +45,16 @@ export function POST(request: Request): Promise<Response> {
           }),
       }),
     );
-    if (Either.isLeft(bodyResult)) {
+    if (Result.isFailure(bodyResult)) {
       return oauthErrorResponse(
         "invalid_client_metadata",
-        bodyResult.left.message,
+        bodyResult.failure.message,
       );
     }
 
-    const parsed = dynamicClientRegistrationSchema.safeParse(bodyResult.right);
+    const parsed = dynamicClientRegistrationSchema.safeParse(
+      bodyResult.success,
+    );
     if (!parsed.success) {
       return oauthErrorResponse(
         "invalid_client_metadata",

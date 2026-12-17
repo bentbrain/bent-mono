@@ -1,6 +1,6 @@
 import { UserButton } from "@clerk/nextjs";
 import { auth } from "@clerk/nextjs/server";
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 import { redirect } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
@@ -30,8 +30,8 @@ import { RevokeInviteButton } from "./revoke-invite-button";
 
 export default async function InvitesPage() {
   await auth.protect();
-  const access = await runApp(Effect.either(requireAdminIdentity));
-  if (Either.isLeft(access)) {
+  const access = await runApp(Effect.result(requireAdminIdentity));
+  if (Result.isFailure(access)) {
     redirect("/");
   }
   const invites = await runApp(listInvites);
