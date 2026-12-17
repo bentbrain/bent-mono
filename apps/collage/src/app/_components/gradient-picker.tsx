@@ -189,7 +189,7 @@ export function GradientPicker({
             Background
             {background ? (
               <div
-                className="h-4 w-4 rounded border border-black !bg-cover !bg-center transition-all"
+                className="h-4 w-4 rounded border border-black bg-cover! bg-center! transition-all"
                 style={{ background: backgroundToCss(background) }}
               ></div>
             ) : (

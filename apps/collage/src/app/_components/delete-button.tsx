@@ -9,7 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./ui/dialog";
-import { Trash2, Loader2 } from "lucide-react";
+import { Trash, LoaderCircle } from "lucide-react";
 import { Button } from "./ui/button";
 import { api } from "@/trpc/react";
 import { useRouter } from "next/navigation";
@@ -45,7 +45,7 @@ function DeleteButton({ collageId, userId, ...props }: Props) {
           className="border-red-500 text-red-500 hover:text-red-600"
           variant={"outline"}
         >
-          Delete <Trash2 className="h-4 w-4" />
+          Delete <Trash className="h-4 w-4" />
         </Button>
       </DialogTrigger>
       <DialogContent className="text-black">
@@ -75,9 +75,9 @@ function DeleteButton({ collageId, userId, ...props }: Props) {
           >
             Delete
             {isDeleting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <LoaderCircle className="h-4 w-4 animate-spin" />
             ) : (
-              <Trash2 className="h-4 w-4" />
+              <Trash className="h-4 w-4" />
             )}
           </Button>
           {deleteError && (

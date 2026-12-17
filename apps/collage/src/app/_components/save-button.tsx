@@ -4,7 +4,7 @@ import { api } from "@/trpc/react";
 import { jsonValueSchema } from "@/types/json";
 import { useUploadThing } from "@/utils/uploadthing";
 import { type Canvas, type FabricObject } from "fabric";
-import { CheckCircle, Loader2, Save } from "lucide-react";
+import { CircleCheckBig, LoaderCircle, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   type Dispatch,
@@ -273,9 +273,9 @@ function SaveButton({
       >
         Save
         {isSaving ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <LoaderCircle className="h-4 w-4 animate-spin" />
         ) : isSaved ? (
-          <CheckCircle className="h-4 w-4" />
+          <CircleCheckBig className="h-4 w-4" />
         ) : (
           <Save className="h-4 w-4" />
         )}

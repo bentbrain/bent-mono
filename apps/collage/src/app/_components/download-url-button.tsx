@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, type ButtonProps } from "@/app/_components/ui/button";
-import { Download, Loader2 } from "lucide-react";
+import { Download, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { saveImageBlob } from "./download-utils";
 
@@ -60,7 +60,7 @@ function DownloadUrlButton({ url, ...props }: DownloadUrlButtonProps) {
       >
         Download
         {isDownloading ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <LoaderCircle className="h-4 w-4 animate-spin" />
         ) : (
           <Download className="h-4 w-4" />
         )}
