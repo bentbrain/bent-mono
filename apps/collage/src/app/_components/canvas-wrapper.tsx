@@ -6,14 +6,14 @@ import { FabricImage, type Canvas } from "fabric";
 import {
   CopyPlus,
   Download,
-  FlipHorizontal2,
-  FlipVertical2,
+  CaretsToAxisDashedHorizontal,
+  CaretsToAxisDashedVertical,
   Image as ImageIcon,
   Info,
-  Loader2,
+  LoaderCircle,
   Redo2,
   Settings,
-  Trash2,
+  Trash,
   Undo2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -353,7 +353,7 @@ function CanvasWrapper({ userId, collage, showTutorial }: Props) {
               }
               disabled={!isObjectSelected}
             >
-              <Trash2 />
+              <Trash />
             </Button>
             <Button
               variant={"outline"}
@@ -365,7 +365,7 @@ function CanvasWrapper({ userId, collage, showTutorial }: Props) {
               }
               disabled={!isObjectSelected}
             >
-              <FlipHorizontal2 />
+              <CaretsToAxisDashedVertical />
             </Button>
             <Button
               variant={"outline"}
@@ -377,7 +377,7 @@ function CanvasWrapper({ userId, collage, showTutorial }: Props) {
               }
               disabled={!isObjectSelected}
             >
-              <FlipVertical2 />
+              <CaretsToAxisDashedHorizontal />
             </Button>
           </div>
           {isMobile && (
@@ -589,7 +589,7 @@ const CanvasButtons = ({
       >
         Download
         {isDownloading ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <LoaderCircle className="h-4 w-4 animate-spin" />
         ) : (
           <Download className="h-4 w-4" />
         )}
@@ -610,7 +610,7 @@ const CanvasButtons = ({
         onClick={clearCanvas}
       >
         Clear
-        <Trash2 className="h-4 w-4" />
+        <Trash className="h-4 w-4" />
       </Button>
     </>
   );

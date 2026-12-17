@@ -104,7 +104,7 @@ function CanvasGalleries({
             role="combobox"
             id="category-select"
             aria-expanded={open}
-            className="h-auto w-full justify-between rounded-none border-0 border-b-4 border-black shadow-none hover:translate-x-[0px] hover:translate-y-[0px]"
+            className="h-auto w-full justify-between rounded-none border-0 border-b-4 border-black shadow-none hover:translate-x-0 hover:translate-y-0"
           >
             <div className="flex flex-col items-start">
               <span className="text-xs text-stone-500">Stickers:</span>

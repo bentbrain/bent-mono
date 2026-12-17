@@ -130,7 +130,7 @@ async function DynamicCollages({
           className="flex flex-col gap-2 border border-black bg-white p-3"
         >
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <p className="text-center text-sm uppercase text-gray-500">
+            <p className="text-center text-sm text-gray-500 uppercase">
               {new Date(collage.createdAt).toLocaleDateString()}
             </p>
             {isOwner ? (

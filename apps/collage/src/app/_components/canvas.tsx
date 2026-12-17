@@ -12,13 +12,13 @@ import {
 } from "fabric";
 import {
   BringToFront,
-  FlipHorizontal2,
-  FlipVertical2,
+  CaretsToAxisDashedHorizontal,
+  CaretsToAxisDashedVertical,
   Group as GroupIcon,
   MoveDown,
   MoveUp,
   SendToBack,
-  Trash2,
+  Trash,
   Ungroup,
 } from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
@@ -909,7 +909,7 @@ function CanvasComponent({
                   handleDelete(fabricCanvasRef.current, setObjects)
                 }
               >
-                <Trash2 className="mr-2 h-4 w-4" /> Delete
+                <Trash className="mr-2 h-4 w-4" /> Delete
               </ContextMenuItem>
               <ContextMenuItem
                 disabled={!hasSelection}
@@ -929,7 +929,8 @@ function CanvasComponent({
                   handleFlipX(fabricCanvasRef.current, setObjects)
                 }
               >
-                <FlipHorizontal2 className="mr-2 h-4 w-4" /> Flip Horizontally
+                <CaretsToAxisDashedVertical className="mr-2 h-4 w-4" /> Flip
+                Horizontally
               </ContextMenuItem>
               <ContextMenuItem
                 disabled={!hasSelection}
@@ -937,7 +938,8 @@ function CanvasComponent({
                   handleFlipY(fabricCanvasRef.current, setObjects)
                 }
               >
-                <FlipVertical2 className="mr-2 h-4 w-4" /> Flip Vertically
+                <CaretsToAxisDashedHorizontal className="mr-2 h-4 w-4" /> Flip
+                Vertically
               </ContextMenuItem>
               <ContextMenuItem
                 disabled={!hasSelection}

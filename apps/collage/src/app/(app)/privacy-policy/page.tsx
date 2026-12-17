@@ -2,9 +2,9 @@ import { Card, CardContent } from "@/app/_components/ui/card";
 
 function PrivacyPolicy() {
   return (
-    <main className="container mx-auto max-w-screen-lg px-4 py-8">
+    <main className="container mx-auto max-w-(--breakpoint-lg) px-4 py-8">
       <Card>
-        <CardContent className="prose mx-auto">
+        <CardContent className="mx-auto prose">
           <h1>Privacy Policy</h1>
           <p>
             <strong>Effective Date:</strong> 11th February 2025

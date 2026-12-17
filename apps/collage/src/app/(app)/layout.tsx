@@ -32,7 +32,7 @@ export default function RootLayout({
         <body className="bg-stone-100 font-mono">
           <SidebarProvider>
             <AppSidebar />
-            <div className="isolate grid min-h-dvh w-full grid-rows-[auto,1fr] overflow-hidden bg-pink-600 text-white">
+            <div className="isolate grid min-h-dvh w-full grid-rows-[auto_1fr] overflow-hidden bg-pink-600 text-white">
               <header className="grid grid-cols-3 place-items-center border-b-4 border-black bg-stone-100 p-4 text-black">
                 <Suspense fallback={null}>
                   <SidbarTriggerWrapper />
