@@ -1,6 +1,15 @@
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  createFetchHostTransport,
+  setDefaultHostTransport,
+} from 'emdash/internal/egress/testing';
 import { savedPostImage } from '../src/lib/saved-post-image';
+
+// Workers send EmDash egress through the Fetch API. Node would otherwise use
+// EmDash's address-pinned socket transport, which bypasses the fetch mocks.
+before(() => setDefaultHostTransport(createFetchHostTransport()));
+after(() => setDefaultHostTransport(null));
 
 const source = 'https://93.184.216.34/synthetic.png';
 const input = {

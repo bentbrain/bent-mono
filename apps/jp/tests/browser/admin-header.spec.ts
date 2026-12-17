@@ -19,11 +19,13 @@ for (const colorScheme of ['light', 'dark']) {
       await page.waitForURL((url) => url.pathname === '/owner/media');
       for (const path of ['/owner/media', '/categories', '/', '/gallery']) {
         const response = await page.goto(path);
+        // EmDash removes shared-cache overrides from signed-in responses, so
+        // shared caches follow the private, no-store Cache-Control.
         expect(response?.headers()['cache-control']).toBe('private, no-store');
-        expect(response?.headers()['cdn-cache-control']).toBe('no-store');
-        expect(response?.headers()['cloudflare-cdn-cache-control']).toBe(
-          'no-store',
-        );
+        expect(response?.headers()['cdn-cache-control']).toBeUndefined();
+        expect(
+          response?.headers()['cloudflare-cdn-cache-control'],
+        ).toBeUndefined();
         await expect(
           page.locator('[data-feedback-id="brand"]'),
         ).toHaveAttribute('href', '/');

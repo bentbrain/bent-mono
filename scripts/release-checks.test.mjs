@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   githubApi,
   needsReview,
@@ -11,7 +12,10 @@ import {
   requireReleaseChecks,
   validateReleaseEvent,
 } from "./require-release-checks.mjs";
-import { hasNoPendingMigrations } from "./require-no-pending-migrations.mjs";
+import {
+  configuredDatabaseId,
+  hasNoPendingMigrations,
+} from "./require-no-pending-migrations.mjs";
 import {
   requireBrowserSuites,
   withRetries,
@@ -353,21 +357,126 @@ test("browser validation retries a failed jobs read, then reports the last error
   assert.equal(reads, 3);
 });
 
-test("only the pinned Wrangler no-pending result permits the migration-free release route", () => {
-  assert.equal(
-    hasNoPendingMigrations(
-      "Resource location: remote\n\n✅ No migrations to apply!\n",
-    ),
-    true,
-  );
+test("only an empty cf pending-migration list permits the migration-free release route", () => {
+  assert.equal(hasNoPendingMigrations("[]\n"), true);
   for (const output of [
     "",
+    "[",
+    "{}",
+    "null",
     "No migrations to apply",
-    "│ No migrations to apply! │",
-    "0004_pending.sql",
-    "✅ No migrations to apply!\n✅ No migrations to apply!",
+    "✅ No migrations to apply!",
+    '[{"Name":"0004_pending.sql"}]',
+    '["0004_pending.sql"]',
   ]) {
-    assert.equal(hasNoPendingMigrations(output), false);
+    assert.equal(hasNoPendingMigrations(output), false, output);
+  }
+});
+test("the pending-migration guard resolves only a configured D1 database ID", () => {
+  const id = "494e1afb-5e5f-4268-b07d-f298abdc2a7d";
+  assert.equal(
+    configuredDatabaseId({ worker: { env: { DB: { type: "d1", id } } } }, "DB"),
+    id,
+  );
+  for (const config of [
+    undefined,
+    {},
+    { worker: { env: {} } },
+    { worker: { env: { DB: { type: "kv", id } } } },
+    { worker: { env: { DB: { type: "d1" } } } },
+    { worker: { env: { DB: { type: "d1", id: "jp-bent-build" } } } },
+    { worker: { env: { DB: { type: "d1", id: `${id} --local` } } } },
+  ]) {
+    assert.throws(
+      () => configuredDatabaseId(config, "DB"),
+      /D1 binding DB with a database ID is required/,
+    );
+  }
+});
+const pendingGuard = fileURLToPath(
+  new URL("./require-no-pending-migrations.mjs", import.meta.url),
+);
+async function runPendingGuard({
+  args = ["DB"],
+  config = 'export default { worker: { env: { DB: { type: "d1", id: "494e1afb-5e5f-4268-b07d-f298abdc2a7d" } } } };\n',
+  cf = 'process.stdout.write("[]\\n");',
+} = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "pending-migrations-"));
+  try {
+    if (config !== null)
+      await writeFile(join(directory, "cloudflare.config.ts"), config);
+    const calls = join(directory, "calls.json");
+    await writeFile(
+      join(directory, "bun"),
+      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)));\n${cf}\n`,
+    );
+    await chmod(join(directory, "bun"), 0o700);
+    const result = spawnSync(process.execPath, [pendingGuard, ...args], {
+      cwd: directory,
+      env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+    const argv = await readFile(calls, "utf8").then(JSON.parse, () => null);
+    return { ...result, argv };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+test("the pending-migration guard lists remote migrations for the configured database", async () => {
+  const result = await runPendingGuard();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "No pending D1 migrations.\n");
+  assert.deepEqual(result.argv, [
+    "x",
+    "cf",
+    "d1",
+    "migrations",
+    "list",
+    "494e1afb-5e5f-4268-b07d-f298abdc2a7d",
+  ]);
+});
+test("the pending-migration guard fails closed before or after listing", async () => {
+  const unable = /Unable to verify pending D1 migrations/;
+  for (const [options, message, listed] of [
+    [{ args: [] }, /Provide the configured D1 binding name/, false],
+    [{ args: ["db"] }, /Provide the configured D1 binding name/, false],
+    [
+      { args: ["DB", "--local"] },
+      /Provide the configured D1 binding name/,
+      false,
+    ],
+    [{ config: null }, unable, false],
+    [{ config: "export default {" }, unable, false],
+    [
+      { args: ["MEDIA"] },
+      /D1 binding MEDIA with a database ID is required/,
+      false,
+    ],
+    [{ cf: "process.exit(1);" }, unable, true],
+    [{ cf: 'process.kill(process.pid, "SIGTERM");' }, unable, true],
+    [
+      { cf: 'process.stdout.write("x".repeat(1024 * 1024 + 1));' },
+      unable,
+      true,
+    ],
+    [
+      {
+        cf: 'process.stdout.write(JSON.stringify([{ Name: "0004_pending.sql" }]));',
+      },
+      /Pending or unrecognized migrations/,
+      true,
+    ],
+    [
+      { cf: 'process.stdout.write("No migrations to apply!");' },
+      /Pending or unrecognized migrations/,
+      true,
+    ],
+  ]) {
+    const result = await runPendingGuard(options);
+    assert.notEqual(result.status, 0, JSON.stringify(options));
+    assert.match(result.stderr, message, JSON.stringify(options));
+    assert.equal(result.argv !== null, listed, JSON.stringify(options));
+    assert.equal(result.stdout.includes("No pending D1 migrations"), false);
   }
 });
 test("JP rejects untrusted workflow-run heads before checkout in the protected job", async () => {

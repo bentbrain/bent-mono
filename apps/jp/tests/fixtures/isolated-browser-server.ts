@@ -218,7 +218,7 @@ export function startIsolatedBrowserServer(
       'migrations',
       'astro.config.mjs',
       'tsconfig.json',
-      'wrangler.jsonc',
+      'cloudflare.config.ts',
     ];
     const paths = [
       ...applicationInputs,

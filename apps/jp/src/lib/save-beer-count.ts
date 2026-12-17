@@ -95,5 +95,11 @@ export async function saveBeerCount(
   if (!saved.success) return Response.json(saved, { status: 409 });
   const id = savedItemSchema.parse(saved.data).item.id;
   const published = await publishItem(emdash, 'beers', id, actor);
-  return Response.json(published, { status: published.success ? 200 : 400 });
+  // A concurrent save can change the entry between saving and publishing.
+  const status = published.success
+    ? 200
+    : published.error?.code === 'CONFLICT'
+      ? 409
+      : 400;
+  return Response.json(published, { status });
 }

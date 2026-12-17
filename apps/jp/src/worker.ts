@@ -12,8 +12,6 @@ declare const Response: typeof import('@cloudflare/workers-types').Response;
 
 export { PluginBridge };
 const cmsScheduled = createScheduledHandler();
-const cmsFetch = handler.fetch;
-if (!cmsFetch) throw new Error('CMS fetch handler required');
 
 export default {
   ...handler,
@@ -23,7 +21,14 @@ export default {
         status: 404,
         headers: { 'Cache-Control': 'no-store' },
       });
-    return deferPublicVideoMetadata(await cmsFetch(request, env, ctx));
+    // The CMS handler is typed with the global Fetch classes; workerd uses the
+    // same classes at runtime.
+    if (!(request instanceof globalThis.Request))
+      throw new Error('Fetch request required');
+    const response = await handler.fetch(request, env, ctx);
+    if (!(response instanceof Response))
+      throw new Error('Fetch response required');
+    return deferPublicVideoMetadata(response);
   },
   async scheduled(controller, env, ctx) {
     await cmsScheduled(controller, env, ctx);

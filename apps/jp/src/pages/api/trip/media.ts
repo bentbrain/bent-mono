@@ -28,8 +28,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
   });
   if (!saved.success) return Response.json(saved, { status: 409 });
   const current = await locals.emdash.handleContentGet('media_items', id);
-  if (!current.success || !current.data)
-    return Response.json(current, { status: 500 });
+  if (!current.success) return Response.json(current, { status: 500 });
   const result = publish
     ? await locals.emdash.handleContentPublish('media_items', id, {
         _rev: current.data._rev,

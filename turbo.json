@@ -181,5 +181,5 @@
     "R2_SECRET_ACCESS_KEY"
   ],
   "globalEnv": ["CI", "NODE_ENV", "NODE_OPTIONS"],
-  "globalDependencies": ["package.json", "apps/jp/patches/**"]
+  "globalDependencies": ["package.json"]
 }

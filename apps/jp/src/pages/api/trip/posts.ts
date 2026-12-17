@@ -43,7 +43,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const id = url.searchParams.get('id');
   if (!id) return Response.json({ error: 'Post required' }, { status: 400 });
   const result = await locals.emdash.handleContentGet('posts', id);
-  if (!result.success || !result.data)
+  if (!result.success)
     return Response.json({ error: 'Post not found' }, { status: 404 });
   const data = z
     .object({
@@ -129,7 +129,7 @@ export const POST: APIRoute = async ({ locals, request, url }) => {
   let previousImageProofs: Record<string, string> = {};
   if (id) {
     const previous = await locals.emdash.handleContentGet('posts', id);
-    if (!previous.success || !previous.data)
+    if (!previous.success)
       return Response.json({ error: 'Post not found' }, { status: 404 });
     if (previous.data._rev !== revision)
       return Response.json(
@@ -177,8 +177,7 @@ export const POST: APIRoute = async ({ locals, request, url }) => {
         result.error?.message || 'Post saved, publication rejected';
   }
   const current = await locals.emdash.handleContentGet('posts', postId);
-  if (!current.success || !current.data)
-    return Response.json(current, { status: 500 });
+  if (!current.success) return Response.json(current, { status: 500 });
   const currentImageState = postImageState.parse(current.data.item);
   return Response.json({
     post: {

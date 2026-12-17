@@ -13,6 +13,7 @@ export function sourceProblems(path, contents) {
         "private",
         ".vercel",
         ".wrangler",
+        ".cloudflare",
         ".clerk",
         ".terraform",
         "migration-artifacts",

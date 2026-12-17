@@ -15,6 +15,12 @@ import { ownerMedia } from '../src/lib/owner-media';
 // Real native revisions/publication, with only Vite's build-time config supplied.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    // The native runtime also reads Vite's dev-server flag.
+    if (specifier === 'virtual:emdash/build')
+      return {
+        url: 'data:text/javascript,export const devServer = false',
+        shortCircuit: true,
+      };
     return specifier === 'virtual:emdash/config'
       ? { url: 'data:text/javascript,export default {}', shortCircuit: true }
       : next(specifier, context);
@@ -103,11 +109,11 @@ async function published() {
 void test('a private save after bulk staging cannot be published by the bulk operation', async () => {
   const original = await published();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Applied to the native instance below and restored after fault injection.
-  const stage = ContentRepository.prototype.replaceDraftRevision;
+  const stage = ContentRepository.prototype.stageDraftRevision;
   let injected = false;
-  ContentRepository.prototype.replaceDraftRevision = async function (...args) {
+  ContentRepository.prototype.stageDraftRevision = async function (...args) {
     const staged = await stage.apply(this, args);
-    if (staged && args[1] === original.item.id && !injected) {
+    if (staged !== null && args[1] === original.item.id && !injected) {
       injected = true;
       const current = result.parse(
         await cms.handleContentGet('media_items', original.item.id),
@@ -135,7 +141,7 @@ void test('a private save after bulk staging cannot be published by the bulk ope
     assert.equal(after.data.title, 'sample private title');
     assert.deepEqual(after.liveData, original.item.data);
   } finally {
-    ContentRepository.prototype.replaceDraftRevision = stage;
+    ContentRepository.prototype.stageDraftRevision = stage;
   }
 });
 

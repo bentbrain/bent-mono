@@ -1002,6 +1002,12 @@ void test(
   async (t) => {
     const moduleHooks = registerHooks({
       resolve(specifier, context, next) {
+        // The native runtime also reads Vite's dev-server flag.
+        if (specifier === 'virtual:emdash/build')
+          return {
+            url: 'data:text/javascript,export const devServer = false',
+            shortCircuit: true,
+          };
         return specifier === 'virtual:emdash/config'
           ? {
               url: 'data:text/javascript,export default {}',
