@@ -7,10 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const wrangler = join(
-  dirname(require.resolve("wrangler/package.json")),
-  "bin/wrangler.js",
-);
+const vite = join(dirname(require.resolve("vite/package.json")), "bin/vite.js");
 const storage = await mkdtemp(join(tmpdir(), "bent-home-worker-"));
 const reservation = createServer();
 await new Promise((resolve, reject) =>
@@ -23,26 +20,25 @@ const port = address.port;
 await new Promise((resolve, reject) =>
   reservation.close((error) => (error ? reject(error) : resolve())),
 );
+// Preview serves the Cloudflare Build Output from `bun run build` in workerd.
 const worker = spawn(
   process.execPath,
   [
-    wrangler,
-    "dev",
-    "--local",
-    "--config",
-    "dist/server/wrangler.json",
-    "--ip",
+    vite,
+    "preview",
+    "--host",
     "127.0.0.1",
     "--port",
     String(port),
-    "--persist-to",
-    storage,
-    "--var",
-    "PUBLIC_SYNC_TOKEN:worker-smoke-only",
+    "--strictPort",
   ],
   {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    env: {
+      ...process.env,
+      HOME_WORKER_STATE_PATH: storage,
+      PUBLIC_SYNC_TOKEN: "worker-smoke-only",
+    },
   },
 );
 let output = "";
@@ -55,7 +51,7 @@ try {
     );
     const collect = (chunk) => {
       output = (output + chunk.toString()).slice(-12000);
-      if (output.includes("Ready on http://127.0.0.1:")) {
+      if (output.includes(`http://127.0.0.1:${port}/`)) {
         clearTimeout(timeout);
         resolve();
       }

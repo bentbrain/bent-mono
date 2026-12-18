@@ -54,7 +54,7 @@ Furniture positions and finishes sync automatically through the authenticated ou
 
 ## Deployment and paired releases
 
-The Worker keeps its existing `home-bent-build` name, `home.bent.build` custom domain and `home-bent-build-layout` R2 binding. Set `CLOUDFLARE_ACCOUNT_ID` through the deployment environment. Keep `PUBLIC_SYNC_TOKEN` in the Worker secret store and the private outbound publisher configuration. The public snapshot endpoint accepts only its existing geometry, finish and lighting-role allowlist. The private publisher remains in `custom_components/apartment_hotel`.
+The Worker keeps its existing `home-bent-build` name, `home.bent.build` custom domain and `home-bent-build-layout` R2 binding. [`cloudflare.config.ts`](cloudflare.config.ts) defines it. `bun run deploy:public` builds the app and uploads its Cloudflare Build Output with `cf deploy --prebuilt`. Sign in once with `cf auth login`, or set `CLOUDFLARE_API_TOKEN`, and set `CLOUDFLARE_ACCOUNT_ID` through the deployment environment. Keep `PUBLIC_SYNC_TOKEN` in the Worker secret store and the private outbound publisher configuration. Deploys keep the existing secret and stop before uploading if the Worker doesn't have it. The public snapshot endpoint accepts only its existing geometry, finish and lighting-role allowlist. The private publisher remains in `custom_components/apartment_hotel`.
 
 Configure the deployment app root as `apps/home`, install from the repository root and run the app's build. Preserve the existing Worker secrets and R2 bucket. Coordinate a private card release only when shared behavior changes.
 
