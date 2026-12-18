@@ -53,9 +53,9 @@ jobs:
         check: [lint, typecheck, test, knip, build, "test:integration"]
     services:
       postgres:
-        # Only the integration check uses the database. An empty image skips
-        # the container for the other checks.
-        image: ${{ matrix.check == 'test:integration' && 'postgres:16' || '' }}
+        # Only the test and integration checks use the database. An empty
+        # image skips the container for the other checks.
+        image: ${{ (matrix.check == 'test' || matrix.check == 'test:integration') && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test

@@ -10,11 +10,13 @@ const browserShardCounts = {
   home: 1,
 };
 
-// Playwright's --shard splits contiguous files by test count, so JP's slowest
-// files land on one shard. These suites instead give each shard a fixed file
-// list, balanced by recorded duration in browser-shard-weights.json.
+// Playwright's --shard splits contiguous files by test count, so the slowest
+// files can land on one shard. These suites instead give each shard a fixed file
+// list, balanced by browser-shard-weights.json: each file's median wall time in
+// seconds, hooks included, from the list reporter's timestamps in recent runs.
 const balancedSuites = {
   jp: "tests/browser",
+  toolbar: "e2e",
 };
 
 // These app-root files are repository and package documentation. JP and
