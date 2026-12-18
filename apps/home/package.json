@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vinext dev",
     "build": "vinext build && bun scripts/compress_public_models.ts",
-    "start": "vinext start",
+    "start": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "bun test --preload ./tests/environment.ts packages app",
     "check": "bun run typecheck && bun run lint && bun run test && bun run test:integration && bun run build",

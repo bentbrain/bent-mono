@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-const require = createRequire(import.meta.url);
-const vite = join(dirname(require.resolve("vite/package.json")), "bin/vite.js");
 const storage = await mkdtemp(join(tmpdir(), "bent-home-worker-"));
 const reservation = createServer();
 await new Promise((resolve, reject) =>
@@ -20,12 +17,13 @@ const port = address.port;
 await new Promise((resolve, reject) =>
   reservation.close((error) => (error ? reject(error) : resolve())),
 );
-// Preview serves the Cloudflare Build Output from `bun run build` in workerd.
+// `bun run start` serves the Cloudflare Build Output from `bun run build` in
+// workerd. It runs in its own process group so cleanup stops every child.
 const worker = spawn(
-  process.execPath,
+  "bun",
   [
-    vite,
-    "preview",
+    "run",
+    "start",
     "--host",
     "127.0.0.1",
     "--port",
@@ -33,6 +31,7 @@ const worker = spawn(
     "--strictPort",
   ],
   {
+    detached: true,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
@@ -116,7 +115,13 @@ try {
     "Worker HTTP and local R2 passed: GET 200, rejected PUT 401, subsequent authorized PUT 200, stored revision, ETag 304, stale PUT 409.",
   );
 } finally {
-  worker.kill("SIGTERM");
+  if (worker.pid !== undefined) {
+    try {
+      process.kill(-worker.pid, "SIGTERM");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
   await closed;
   await rm(storage, { recursive: true, force: true });
 }
