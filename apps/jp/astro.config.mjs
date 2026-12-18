@@ -23,10 +23,29 @@ export default defineConfig({
   output: 'server',
   vite: {
     plugins: [workerBuiltins, tailwindcss()],
-    // Keep the inline editor's view constructors shared and discover its HTML
-    // block before first use, so cold edit-mode visits do not trigger a reload.
+    // Keep the inline editor's view constructors shared and pre-bundle the
+    // editor's dependencies, so cold edit-mode visits mount without a reload.
+    // Two editor dependencies resolve only from emdash.
     optimizeDeps: {
-      include: ['@tiptap/pm/view', '@emdash-cms/admin/html-block'],
+      include: [
+        '@tiptap/pm/view',
+        '@emdash-cms/admin/html-block',
+        '@emdash-cms/admin/internal/editorial-editor',
+        '@emdash-cms/admin/internal/portable-text',
+        '@emdash-cms/internal-utils/api-path',
+        '@floating-ui/react',
+        '@phosphor-icons/react',
+        '@tiptap/extension-code-block-lowlight',
+        '@tiptap/extension-placeholder',
+        '@tiptap/pm/commands',
+        '@tiptap/pm/model',
+        '@tiptap/pm/schema-list',
+        '@tiptap/pm/transform',
+        '@tiptap/react/menus',
+        'highlight.js/lib/languages/dockerfile',
+        'emdash > @tiptap/extension-typography',
+        'emdash > @tiptap/suggestion',
+      ],
     },
   },
   adapter: cloudflare({
