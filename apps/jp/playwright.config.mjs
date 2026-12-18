@@ -7,6 +7,7 @@ if (!['critical', 'full'].includes(tier))
 export default defineConfig({
   testDir: 'tests/browser',
   forbidOnly: true,
+  globalSetup: './tests/fixtures/warm-dev-server.ts',
   grepInvert: tier === 'full' ? undefined : fullOnlyPattern,
   reporter: [['list'], ['./tests/fixtures/browser-reporter.ts']],
   fullyParallel: false,
