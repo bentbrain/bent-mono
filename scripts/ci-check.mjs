@@ -1,6 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
-import { browserMatrix, includesPath, workspaceScope } from "./ci-scope.mjs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  balancedSuiteDirectory,
+  browserMatrix,
+  includesPath,
+  shardFiles,
+  specFiles,
+  workspaceScope,
+} from "./ci-scope.mjs";
 
 const [task, app, part, total] = process.argv.slice(2);
 const allowed = [
@@ -73,16 +82,44 @@ function application(directory, script, overrides, args = []) {
     run("bun", ["run", script, ...args], resolve(directory), overrides);
 }
 
+// A balanced suite runs its planned spec files; other suites use Playwright's
+// own sharding.
+function shardArguments() {
+  if (!selectedBrowser || total === "1") return [];
+  const directory = balancedSuiteDirectory(app);
+  if (!directory) return [`--shard=${part}/${total}`];
+  const weights =
+    JSON.parse(
+      readFileSync(
+        new URL("./browser-shard-weights.json", import.meta.url),
+        "utf8",
+      ),
+    )[app]?.[process.env.E2E_TIER || "critical"] ?? {};
+  const files = shardFiles(
+    specFiles(resolve(directory)),
+    weights,
+    Number(part),
+    Number(total),
+  );
+  console.log(`CI: ${app} shard ${part}/${total} runs ${files.join(", ")}`);
+  const list = join(mkdtempSync(join(tmpdir(), "browser-shard-")), "tests.txt");
+  writeFileSync(list, `${files.join("\n")}\n`);
+  return [`--test-list=${list}`];
+}
+
 if (task === "browser") {
-  const shard =
-    selectedBrowser && total !== "1" ? [`--shard=${part}/${total}`] : [];
+  const shard = shardArguments();
   application("apps/trackmap", "build");
   application("apps/trackmap", "test:browser");
   if (!selectedBrowser || part === "1")
     application("apps/jp", "test:e2e:coverage");
   application("apps/jp", "test:e2e", undefined, shard);
   application("apps/toolbar", "build");
-  application("apps/toolbar", "test:e2e", undefined, shard);
+  // The list reporter records each test's duration for browser-shard-weights.json.
+  application("apps/toolbar", "test:e2e", undefined, [
+    "--reporter=github,list",
+    ...shard,
+  ]);
   application("apps/home", "build");
   application("apps/home", "test:worker");
 } else {

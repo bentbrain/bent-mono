@@ -10,7 +10,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: quality-${{ github.ref }}
+  # A newer push cancels a superseded branch or pull request run. Every run on
+  # main finishes, so each main commit keeps its own Quality result.
+  group: quality-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 # Time budget: every job stops within 15 minutes. The longest chain, CI scope (3)
 # then the browser shards (15), their gate (3) and Release qualification (3),
@@ -51,7 +53,9 @@ jobs:
         check: [lint, typecheck, test, knip, build, "test:integration"]
     services:
       postgres:
-        image: postgres:16
+        # Only the test and integration checks use the database. An empty
+        # image skips the container for the other checks.
+        image: ${{ (matrix.check == 'test' || matrix.check == 'test:integration') && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test

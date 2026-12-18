@@ -45,7 +45,10 @@ for (const width of [601, 1280]) {
     await expect(
       page.locator('astro-island[component-export="PostMedia"][ssr]'),
     ).toHaveCount(0);
-    const card = page.locator('article').first();
+    // Other files publish their own posts, so find the seeded carousel post.
+    const card = page.locator('article').filter({
+      has: page.locator('a[href="/posts/tokyo-after-dark"]'),
+    });
     const first = card.locator('[data-slot="carousel-item"]').first();
     const before = await first.evaluate(
       (element) => element.getBoundingClientRect().left,
