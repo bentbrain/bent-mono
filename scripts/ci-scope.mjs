@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, readFileSync, readdirSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const browserShardCounts = {
@@ -8,6 +8,13 @@ const browserShardCounts = {
   jp: 4,
   toolbar: 3,
   home: 1,
+};
+
+// Playwright's --shard splits contiguous files by test count, so JP's slowest
+// files land on one shard. These suites instead give each shard a fixed file
+// list, balanced by recorded duration in browser-shard-weights.json.
+const balancedSuites = {
+  jp: "tests/browser",
 };
 
 // These app-root files are repository and package documentation. JP and
@@ -170,6 +177,49 @@ export function browserMatrix(scope) {
         }))
       : [],
   );
+}
+
+export function balancedSuiteDirectory(app) {
+  return Object.hasOwn(balancedSuites, app)
+    ? `apps/${app}/${balancedSuites[app]}`
+    : null;
+}
+
+// Playwright's default testMatch, as paths relative to the test directory.
+export function specFiles(directory, read = readdirSync) {
+  return read(directory, { recursive: true, withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() && /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(entry.name),
+    )
+    .map((entry) => relative(directory, resolve(entry.parentPath, entry.name)))
+    .sort();
+}
+
+// Longest-first assignment to the least-loaded shard. Every shard computes the
+// same plan, so each file runs exactly once. Files without a recorded weight
+// count as an average file.
+export function shardFiles(files, weights, part, total) {
+  const recorded = files
+    .map((file) => weights[file])
+    .filter((value) => Number.isFinite(value));
+  const average = recorded.length
+    ? recorded.reduce((sum, value) => sum + value, 0) / recorded.length
+    : 1;
+  const weight = (file) =>
+    Number.isFinite(weights[file]) ? weights[file] : average;
+  const loads = Array.from({ length: total }, () => 0);
+  const shards = Array.from({ length: total }, () => []);
+  for (const file of [...files].sort(
+    (a, b) => weight(b) - weight(a) || a.localeCompare(b),
+  )) {
+    const index = loads.indexOf(Math.min(...loads));
+    shards[index].push(file);
+    loads[index] += weight(file);
+  }
+  if (shards.some((shard) => !shard.length))
+    throw new Error("Every browser shard needs at least one spec file.");
+  return shards[part - 1].sort();
 }
 
 if (

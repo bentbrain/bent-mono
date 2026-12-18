@@ -12,9 +12,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
+  balancedSuiteDirectory,
   browserMatrix,
   comparison,
   includesPath,
+  shardFiles,
+  specFiles,
   workspaceScope,
 } from "./ci-scope.mjs";
 
@@ -150,6 +153,75 @@ test("the browser matrix lists each selected suite and each shard once", () => {
     { app: "toolbar", part: 2, total: 3, name: "Browser toolbar (2/3)" },
     { app: "toolbar", part: 3, total: 3, name: "Browser toolbar (3/3)" },
   ]);
+});
+
+test("balanced shards run every file once, slowest files first", () => {
+  const files = [
+    "a.spec.ts",
+    "b.spec.ts",
+    "c.spec.ts",
+    "d.spec.ts",
+    "e.spec.ts",
+  ];
+  const weights = {
+    "a.spec.ts": 50,
+    "b.spec.ts": 10,
+    "c.spec.ts": 30,
+    "d.spec.ts": 20,
+  };
+  const plan = [1, 2, 3].map((part) => shardFiles(files, weights, part, 3));
+  // e.spec.ts has no recorded weight and counts as the average, 27.5.
+  assert.deepEqual(plan, [
+    ["a.spec.ts"],
+    ["b.spec.ts", "c.spec.ts"],
+    ["d.spec.ts", "e.spec.ts"],
+  ]);
+  assert.deepEqual(
+    plan,
+    [1, 2, 3].map((part) => shardFiles([...files].reverse(), weights, part, 3)),
+  );
+  assert.throws(
+    () => shardFiles(files.slice(0, 2), weights, 1, 3),
+    /at least one spec file/,
+  );
+});
+
+test("each balanced suite's shards cover its spec files exactly once", () => {
+  const weights = JSON.parse(
+    readFileSync(
+      new URL("./browser-shard-weights.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const { app, total } of browserMatrix({ packages: [blog, toolbar] })) {
+    const directory = balancedSuiteDirectory(app);
+    if (!directory) continue;
+    const files = specFiles(resolve(directory));
+    assert.ok(files.length >= total);
+    for (const tier of ["critical", "full"]) {
+      const planned = Array.from({ length: total }, (_, index) =>
+        shardFiles(files, weights[app]?.[tier] ?? {}, index + 1, total),
+      ).flat();
+      assert.deepEqual([...planned].sort(), files, `${app} ${tier}`);
+    }
+  }
+});
+
+test("spec discovery follows Playwright's default test file names", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spec-files-"));
+  try {
+    mkdirSync(join(directory, "nested"));
+    for (const file of [
+      "b.spec.ts",
+      "nested/a.test.mjs",
+      "fixtures.ts",
+      "notes.md",
+    ])
+      writeFileSync(join(directory, file), "");
+    assert.deepEqual(specFiles(directory), ["b.spec.ts", "nested/a.test.mjs"]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("PR, push and merge queue use explicit event bases; missing or zero history widens", () => {

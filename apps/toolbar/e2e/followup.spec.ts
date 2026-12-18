@@ -146,10 +146,16 @@ for (const submission of ['toolbar', 'dashboard']) {
       ).toBeInViewport();
       await dashboard.getByRole('button', { name: 'Send remaining feedback', exact: true }).click();
       await expect(dashboard.getByText('Queued. Waiting for the agent.')).toBeVisible();
+      // The toolbar sees dashboard changes on its next five-second poll, which
+      // can land at the end of a five-second assertion. Wait for that poll.
+      const poll = page.waitForRequest(
+        (request) => new URL(request.url()).pathname === `/api/threads/${thread.id}`,
+      );
       await expect(
         dashboard.getByText('New feedback not sent to agent', { exact: true }),
       ).toHaveCount(0);
       await dashboard.close();
+      await (await poll).response();
     } else {
       await send.click();
     }
