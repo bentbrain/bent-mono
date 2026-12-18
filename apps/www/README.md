@@ -70,6 +70,7 @@ Run the application checks from the repository root:
 ```sh
 bun run --cwd apps/www lint
 bun run --cwd apps/www typecheck
+bun run --cwd apps/www test
 bun run --cwd apps/www knip
 bun run --cwd apps/www build
 ```

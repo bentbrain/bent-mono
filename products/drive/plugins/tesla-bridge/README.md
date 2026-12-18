@@ -27,7 +27,7 @@ Use `src`, `dist`, and the package scripts in this directory for local prototype
 
 ## Authentication flow
 
-`.mcp.json` declares the hosted MCP resource as `https://drive.bent.build/mcp`. An OAuth MCP client discovers the protected-resource metadata, dynamically registers as a public OAuth client, and uses authorization code with S256 PKCE. The user signs in with an invited GitHub account and consents on Tesla's site. Tesla credentials and tokens are handled server-side and are never exposed to the model or stored by this plugin package.
+`.mcp.json` declares the hosted MCP resource as `https://drive.bent.build/mcp`. An OAuth MCP client discovers the protected-resource metadata, dynamically registers as a public OAuth client, and uses authorization code with S256 PKCE. The user signs in with an invited GitHub account, approves the client on Drive's consent page and consents on Tesla's site. Tesla credentials and tokens are handled server-side and are never exposed to the model or stored by this plugin package.
 
 Dynamic client registration on the hosted service allows ChatGPT connector callbacks only. Loopback callbacks for local clients such as Codex CLI require a development instance configured with `ALLOW_LOCAL_OAUTH_REDIRECTS=true`.
 
