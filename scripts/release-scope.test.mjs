@@ -168,6 +168,7 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "scripts/release-vercel.mjs",
     "scripts/release-vercel-ci.mjs",
     "scripts/release-scope.test.mjs",
+    "scripts/browser-shard-weights.json",
     // Removed with Fitness; earlier commits in a release range still touch it.
     "scripts/require-ios-native.mjs",
     "README.md",

@@ -29,6 +29,7 @@ const IGNORED_ROOT_FILES = new Set([
 const IGNORED_ROOT_PREFIXES = [".github/", ".agents/", "docs/", "assets/"];
 
 const IGNORED_SCRIPTS = new Set([
+  "scripts/browser-shard-weights.json",
   "scripts/check-public-source.mjs",
   "scripts/check-sarif.mjs",
   "scripts/ci-check.mjs",
