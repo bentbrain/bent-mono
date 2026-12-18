@@ -6,6 +6,7 @@ artifacts/
 
 .astro/
 .wrangler/
+.cloudflare/
 dist/
 .env
 .dev.vars

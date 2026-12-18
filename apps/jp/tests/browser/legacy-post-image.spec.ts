@@ -366,7 +366,8 @@ for (const scenario of ['distinct images', 'sole image']) {
     expect(result.status()).toBe(201);
     const id = created.parse(await result.json()).data.item.id;
     // Exercise both an existing native revision and a newly created saved draft
-    // whose initial content has not yet received a native revision ID.
+    // whose initial content has not yet received a native revision ID. EmDash
+    // stages a revision only when a save changes the entry.
     if (scenario === 'distinct images') {
       const current = z
         .object({ data: z.object({ _rev: z.string() }) })
@@ -379,7 +380,10 @@ for (const scenario of ['distinct images', 'sole image']) {
         (
           await page.request.put(`/_emdash/api/content/posts/${id}`, {
             headers,
-            data: { _rev: current.data._rev, data },
+            data: {
+              _rev: current.data._rev,
+              data: { ...data, title: `${data.title} revised` },
+            },
           })
         ).ok(),
       ).toBe(true);

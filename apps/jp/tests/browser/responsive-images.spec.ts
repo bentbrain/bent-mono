@@ -411,10 +411,16 @@ test('public photo call sites deliver bounded responsive images without losing p
       { headers, data: {} },
     );
     expect(unpublished.ok()).toBe(true);
-    for (const client of [page.request, request]) {
+    // EmDash removes shared-cache overrides from signed-in responses; the
+    // private, no-store Cache-Control then applies to shared caches.
+    for (const [client, override] of [
+      [page.request, 'no-store'],
+      [request, undefined],
+    ] as const) {
       const denied = await client.get(derivative);
       expect(denied.status()).toBe(404);
-      expect(denied.headers()['cloudflare-cdn-cache-control']).toBe('no-store');
+      expect(denied.headers()['cache-control']).toContain('no-store');
+      expect(denied.headers()['cloudflare-cdn-cache-control']).toBe(override);
     }
   }
   if (evidence)

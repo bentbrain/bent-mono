@@ -10,16 +10,14 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 const script = resolve('scripts/deploy-verified.mjs');
-const require = createRequire(import.meta.url);
-const wranglerExecutable = join(
-  dirname(require.resolve('wrangler/package.json')),
-  'bin/wrangler.js',
+const cfExecutable = fileURLToPath(
+  new URL('../bin/cf', import.meta.resolve('cf/config')),
 );
 const syntheticKey = 'synthetic-secret-fixture';
 const syntheticEncryptionKey =
@@ -45,28 +43,28 @@ const args = process.argv.slice(2);
 if (process.env.FIXTURE_PRESERVE) {
   assert.equal(Object.hasOwn(process.env, 'OPENAI_API_KEY'), false);
   assert.equal(Object.hasOwn(process.env, 'EMDASH_ENCRYPTION_KEY'), false);
-  if ((process.env.FIXTURE_PRESERVE_WAIT === 'list' && args[2] === 'secret') ||
+  if ((process.env.FIXTURE_PRESERVE_WAIT === 'list' && args[2] === 'workers') ||
       (process.env.FIXTURE_PRESERVE_WAIT === 'deploy' && args[2] === 'deploy')) {
     const descendant = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); process.send('ready')"], {stdio: ['ignore', 'ignore', 'ignore', 'ipc']});
     descendant.once('message', () => {
       fs.writeFileSync(process.env.FIXTURE_EVIDENCE, JSON.stringify({pid: process.pid, descendant: descendant.pid}));
       setInterval(() => {}, 1000);
     });
-  } else if (args[2] === 'secret') {
-    assert.deepEqual(args, ['x', 'wrangler', 'secret', 'list', '--format', 'json']);
+  } else if (args[2] === 'workers') {
+    assert.deepEqual(args, ['x', 'cf', 'workers', 'secrets', 'list']);
     fs.appendFileSync(process.env.FIXTURE_EVIDENCE, 'names\\n');
     if (process.env.FIXTURE_SECRET_OUTPUT) process.stdout.write(process.env.FIXTURE_SECRET_OUTPUT);
     else process.stdout.write(JSON.stringify(['EMDASH_ENCRYPTION_KEY', 'OPENAI_API_KEY', 'OWNER_EMAIL'].filter(name => name !== process.env.FIXTURE_MISSING_SECRET).map(name => ({name, type: 'secret_text'}))));
     process.stderr.write('synthetic-provider-private-diagnostic');
     process.exit(Number(process.env.FIXTURE_LIST_EXIT || 0));
   } else {
-    assert.deepEqual(args, ['x', 'wrangler', 'deploy']);
+    assert.deepEqual(args, ['x', 'cf', 'deploy', '--prebuilt']);
     fs.appendFileSync(process.env.FIXTURE_EVIDENCE, 'deploy\\n');
     process.exit(0);
   }
 } else {
 const file = args[args.indexOf('--secrets-file') + 1];
-// Reopen the path exactly as Wrangler does, including on the Linux CI runner.
+// Reopen the path exactly as cf does, including on the Linux CI runner.
 const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
 assert.equal(binding.OPENAI_API_KEY === 'synthetic-secret-fixture', true);
 assert.equal(binding.EMDASH_ENCRYPTION_KEY === ${JSON.stringify(syntheticEncryptionKey)}, true);
@@ -75,7 +73,7 @@ assert.equal(Object.hasOwn(process.env, 'OPENAI_API_KEY'), false);
 assert.equal(Object.hasOwn(process.env, 'EMDASH_ENCRYPTION_KEY'), false);
 assert.equal(process.env.CLOUDFLARE_API_TOKEN === 'synthetic-cloudflare-token', true);
 assert.equal(args.some(arg => arg.includes('synthetic-secret-fixture')), false);
-assert.deepEqual(args.slice(0, -1), ['x', 'wrangler', 'deploy', '--secrets-file']);
+assert.deepEqual(args.slice(0, -1), ['x', 'cf', 'deploy', '--prebuilt', '--secrets-file']);
 assert.equal(fs.lstatSync(file).isFile(), true);
 assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
@@ -95,9 +93,9 @@ function ready() {
     setInterval(() => {}, 1000);
   } else if (process.env.FIXTURE_MODE === 'signal') {
     process.kill(process.pid, 'SIGTERM');
-  } else if (process.env.FIXTURE_MODE === 'wrangler') {
-    const result = spawnSync(process.execPath, [process.env.FIXTURE_WRANGLER, 'deploy', '--config', process.env.FIXTURE_CONFIG, '--secrets-file', file, '--dry-run', '--outdir', process.env.FIXTURE_OUTPUT], { env: process.env, encoding: 'utf8' });
-    assert.equal((result.stdout + result.stderr).includes('synthetic-secret-fixture'), false);
+  } else if (process.env.FIXTURE_MODE === 'cf') {
+    const result = spawnSync(process.execPath, [process.env.FIXTURE_CF, 'deploy', '--prebuilt', '--secrets-file', file, '--dry-run'], { cwd: process.env.FIXTURE_PROJECT, env: process.env, encoding: 'utf8' });
+    fs.writeFileSync(process.env.FIXTURE_CF_OUTPUT, result.stdout + result.stderr);
     process.exitCode = result.status ?? 1;
   } else {
     process.exitCode = Number(process.env.FIXTURE_EXIT || 0);
@@ -367,46 +365,69 @@ for (const { signal, mode } of cancellations) {
   );
 }
 
-void test('Wrangler consumes the same file in an offline dry run with a synthetic binding', async () => {
+void test('cf consumes the same file in an offline dry run of prebuilt output', async () => {
   const setup = await fixture();
   try {
-    const config = join(setup.directory, 'wrangler.json');
-    const output = join(setup.directory, 'output');
+    const project = join(setup.directory, 'project');
+    const output = join(project, '.cloudflare/output/v1');
+    const bundle = join(output, 'workers/default/bundle');
+    const config = join(setup.directory, 'config');
+    const log = join(setup.directory, 'cf-output.txt');
+    await mkdir(bundle, { recursive: true });
     await writeFile(
-      config,
+      join(output, 'config.json'),
       JSON.stringify({
-        name: 'deployment-secret-fixture',
-        main: 'worker.mjs',
-        compatibility_date: '2026-10-15',
+        producer: { name: 'deployment-secret-fixture', version: '0.0.0' },
+        settings: { accountId: '0'.repeat(32) },
+        buildContext: { isPreview: false, mode: 'production' },
       }),
     );
     await writeFile(
-      join(setup.directory, 'worker.mjs'),
+      join(output, 'workers/default/worker.config.json'),
+      JSON.stringify({
+        name: 'deployment-secret-fixture',
+        compatibilityDate: '2026-10-15',
+        manifest: { type: 'partial', mainModule: 'entry.mjs', modules: {} },
+      }),
+    );
+    await writeFile(
+      join(bundle, 'entry.mjs'),
       "export default { fetch() { return new Response('fixture'); } };\n",
     );
     const result = await launch(
       {
         ...setup.env,
-        FIXTURE_MODE: 'wrangler',
-        FIXTURE_WRANGLER: wranglerExecutable,
-        FIXTURE_CONFIG: config,
-        FIXTURE_OUTPUT: output,
-        // Keep Wrangler logs and config in this disposable fixture as well.
-        WRANGLER_LOG_PATH: join(setup.directory, 'wrangler.log'),
-        XDG_CONFIG_HOME: join(setup.directory, 'config'),
+        FIXTURE_MODE: 'cf',
+        FIXTURE_CF: cfExecutable,
+        FIXTURE_PROJECT: project,
+        FIXTURE_CF_OUTPUT: log,
+        CF_TELEMETRY_DISABLED: '1',
+        // Keep cf configuration in this disposable fixture as well.
+        XDG_CONFIG_HOME: config,
       },
       setup.directory,
     ).completed;
+    const outputText = await readFile(log, 'utf8');
     assert.equal(result.stdout === '' && result.stderr === '', true);
-    assert.equal(result.code, 0);
+    assert.equal(result.code, 0, outputText);
     assert.equal(result.signal, null);
-    assert.ok((await readdir(output)).includes('worker.js'));
-    const outputText = await readFile(join(output, 'worker.js'), 'utf8');
+    assert.match(outputText, /env\.OPENAI_API_KEY \("\(hidden\)"\)/);
+    assert.match(outputText, /env\.EMDASH_ENCRYPTION_KEY \("\(hidden\)"\)/);
     assert.equal(outputText.includes(syntheticKey), false);
     assert.equal(outputText.includes(syntheticEncryptionKey), false);
-    const logs = await readFile(join(setup.directory, 'wrangler.log'), 'utf8');
-    assert.equal(logs.includes(syntheticKey), false);
-    assert.equal(logs.includes(syntheticEncryptionKey), false);
+    // cf may write configuration or state; none of it may hold the secrets.
+    for (const directory of [project, config]) {
+      const names = await readdir(directory, { recursive: true }).catch(
+        () => [],
+      );
+      for (const name of names) {
+        const contents = await readFile(join(directory, name), 'utf8').catch(
+          () => '',
+        );
+        assert.equal(contents.includes(syntheticKey), false, name);
+        assert.equal(contents.includes(syntheticEncryptionKey), false, name);
+      }
+    }
     assert.deepEqual(
       (await readdir(setup.temporary)).filter((name) =>
         name.startsWith('jp-deploy-secrets-'),

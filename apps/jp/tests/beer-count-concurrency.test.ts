@@ -14,6 +14,12 @@ import { saveBeerCount } from '../src/lib/save-beer-count';
 // Use the real CMS handlers and SQLite uniqueness, supplying only Vite's config.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    // The native runtime also reads Vite's dev-server flag.
+    if (specifier === 'virtual:emdash/build')
+      return {
+        url: 'data:text/javascript,export const devServer = false',
+        shortCircuit: true,
+      };
     return specifier === 'virtual:emdash/config'
       ? { url: 'data:text/javascript,export default {}', shortCircuit: true }
       : next(specifier, context);
@@ -174,3 +180,24 @@ for (const trashCount of [0, 2]) {
     }
   });
 }
+
+void test('a publication conflict asks the owner to save again', async () => {
+  const conflictCMS: Parameters<typeof saveBeerCount>[0] = {
+    handleContentGet: cms.handleContentGet.bind(cms),
+    handleContentGetIncludingTrashed:
+      cms.handleContentGetIncludingTrashed.bind(cms),
+    handleContentList: cms.handleContentList.bind(cms),
+    handleContentCreate: cms.handleContentCreate.bind(cms),
+    handleContentUpdate: cms.handleContentUpdate.bind(cms),
+    handleContentPublish: () =>
+      Promise.resolve({
+        success: false,
+        error: {
+          code: 'CONFLICT',
+          message: 'Content changed while the operation was in progress',
+        },
+      }),
+  };
+  const response = await saveBeerCount(conflictCMS, '2099-10-25', 3, actor);
+  assert.equal(response.status, 409);
+});

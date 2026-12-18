@@ -27,7 +27,7 @@ const processGroup = process.platform !== 'win32';
 function stopChild(signal) {
   if (!child?.pid) return;
   try {
-    // Bun starts Wrangler as a descendant. Cancel the entire deployment.
+    // Bun starts cf as a descendant. Cancel the entire deployment.
     if (processGroup) process.kill(-child.pid, signal);
     else child.kill(signal);
   } catch (error) {
@@ -106,8 +106,8 @@ async function writeSecrets() {
     );
   }
 
-  // A Node child pipe cannot be reopened as /dev/stdin on Linux. Wrangler
-  // requires a real path; keep it private and alive until the child finishes.
+  // A Node child pipe cannot be reopened as /dev/stdin on Linux. cf requires
+  // a real path; keep it private and alive until the child finishes.
   directory = mkdtempSync(join(temporary, 'jp-deploy-secrets-'));
   chmodSync(directory, 0o700);
   const file = join(directory, 'secrets.json');
@@ -127,10 +127,10 @@ async function writeSecrets() {
   return file;
 }
 
-async function runWrangler(args, capture = false) {
+async function runCf(args, capture = false) {
   if (interrupted) throw new Error('Deployment cancelled before startup');
   childClosed = false;
-  child = spawn('bun', ['x', 'wrangler', ...args], {
+  child = spawn('bun', ['x', 'cf', ...args], {
     stdio: [
       'ignore',
       capture ? 'pipe' : 'inherit',
@@ -175,10 +175,7 @@ async function verifyExistingSecrets() {
     throw new Error(
       'Existing-secret mode does not accept replacement secret values',
     );
-  const { output } = await runWrangler(
-    ['secret', 'list', '--format', 'json'],
-    true,
-  );
+  const { output } = await runCf(['workers', 'secrets', 'list'], true);
   let names;
   try {
     const entries = JSON.parse(output);
@@ -212,10 +209,11 @@ try {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--preserve-existing-secrets') {
     await verifyExistingSecrets();
-    outcome = await runWrangler(['deploy']);
+    // Deploy the Build Output that the release job built and checked.
+    outcome = await runCf(['deploy', '--prebuilt']);
   } else if (args.length === 0) {
     const file = await writeSecrets();
-    outcome = await runWrangler(['deploy', '--secrets-file', file]);
+    outcome = await runCf(['deploy', '--prebuilt', '--secrets-file', file]);
   } else {
     throw new Error('Use no arguments or --preserve-existing-secrets');
   }

@@ -10,6 +10,7 @@ export default tseslint.config(
       'artifacts/**',
       '.astro/**',
       '.wrangler/**',
+      '.cloudflare/**',
       '.agents/**',
       '.emdash/**',
       'worker-configuration.d.ts',

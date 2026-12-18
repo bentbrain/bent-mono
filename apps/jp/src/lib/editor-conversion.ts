@@ -111,6 +111,8 @@ function editorMeaning(node: ProseMirrorNode): unknown {
         !['emdashPortableTextKey', 'tripEmptySpanKey'].includes(key) &&
         value !== null &&
         value !== undefined &&
+        // A local provider is the default for stored media references.
+        !(key === 'provider' && value === 'local') &&
         !(value === '' && ['alt', 'title', 'caption'].includes(key)),
     ),
   );

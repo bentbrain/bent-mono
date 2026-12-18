@@ -11,7 +11,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "astro build && cf deploy --prebuilt",
     "typecheck": "astro check",
     "test": "tsx --tsconfig tests/tsconfig.json --test --test-concurrency=2 tests/*.test.ts",
     "check": "bun run lint && bun run typecheck && bun run test && bun run knip && bun run build",
@@ -25,10 +25,10 @@
     "test:e2e:coverage": "tsx scripts/verify-browser-coverage.ts"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.4",
-    "@astrojs/react": "^6.0.6",
+    "@astrojs/cloudflare": "^15.0.0",
+    "@astrojs/react": "^7.1.10",
     "@base-ui/react": "^1.9.0",
-    "@emdash-cms/cloudflare": "1.4.0",
+    "@emdash-cms/cloudflare": "1.8.0",
     "@fontsource/geist-mono": "^5.3.1",
     "@mapbox/vector-tile": "^3.0.0",
     "@react-email/render": "^2.3.2",
@@ -45,7 +45,7 @@
     "clsx": "^2.1.1",
     "d3-geo": "^3.1.2",
     "embla-carousel-react": "^8.6.0",
-    "emdash": "^1.0.1",
+    "emdash": "1.8.0",
     "exifr": "^7.1.3",
     "fast-png": "8.0.0",
     "heic-to": "1.6.7",
@@ -63,7 +63,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@cloudflare/workers-types": "^5.20261103.1",
+    "@cloudflare/workers-types": "^5.20261214.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.0",
     "@types/d3-geo": "^3.1.1",
@@ -71,8 +71,9 @@
     "@types/node": "^24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "cf": "^1.1.0",
     "eslint": "10.17.0",
-    "eslint-plugin-astro": "^3.2.1",
+    "eslint-plugin-astro": "^3.2.3",
     "globals": "^17.15.0",
     "jsdom": "^31.3.0",
     "knip": "^6.56.0",
@@ -81,7 +82,7 @@
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
-    "wrangler": "^4.156.2"
+    "wrangler": "^4.175.0"
   },
   "engines": {
     "node": ">=24"

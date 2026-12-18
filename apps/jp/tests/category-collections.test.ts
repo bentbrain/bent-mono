@@ -27,6 +27,12 @@ import {
 // are unchanged. These hooks live in this Node test process only.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    // The native runtime also reads Vite's dev-server flag.
+    if (specifier === 'virtual:emdash/build')
+      return {
+        url: 'data:text/javascript,export const devServer = false',
+        shortCircuit: true,
+      };
     return specifier === 'virtual:emdash/config'
       ? { url: 'data:text/javascript,export default {}', shortCircuit: true }
       : next(specifier, context);

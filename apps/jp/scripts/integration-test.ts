@@ -443,11 +443,13 @@ async function run() {
     );
   const providerStatus = await request(providerPath);
   assert.equal(providerStatus.status, 200);
-  assert.match(providerStatus.headers.get('Cache-Control') || '', /no-store/);
-  assert.match(
-    providerStatus.headers.get('CDN-Cache-Control') || '',
-    /no-store/,
+  // EmDash removes shared-cache overrides from signed-in responses, so shared
+  // caches follow the private, no-store Cache-Control.
+  assert.equal(
+    providerStatus.headers.get('Cache-Control'),
+    'private, no-store',
   );
+  assert.equal(providerStatus.headers.get('CDN-Cache-Control'), null);
   assert.deepEqual(await providerStatus.json(), {
     paused: false,
     canResume: false,
@@ -825,7 +827,7 @@ async function run() {
     );
     assert.equal(
       ownerMediaPreview.headers.get('Cloudflare-CDN-Cache-Control'),
-      'no-store',
+      null,
     );
   }
   const publicPhotoHtml = await (
