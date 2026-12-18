@@ -6,7 +6,7 @@ import modelManifest from "../public/models/manifest.json";
 import { FIXED_MODEL_IDS } from "../app/fixedFittings";
 
 // Build artifacts only. Preserve the source GLBs and the native HA asset format.
-const directory = "dist/client/models";
+const directory = ".cloudflare/output/v1/workers/default/assets/models";
 let rawBytes = 0,
   packedBytes = 0;
 const modelBuffers = new Map<string, Buffer>();

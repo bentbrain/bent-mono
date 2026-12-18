@@ -2,6 +2,7 @@ node_modules/
 .env*
 !.env.example
 .wrangler/
+.cloudflare/
 .vinext/
 .next/
 dist/
@@ -14,3 +15,4 @@ assets/work/
 *.blend1
 __pycache__/
 *.pyc
+next-env.d.ts

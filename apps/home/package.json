@@ -6,9 +6,9 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
-    "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build && bun scripts/compress_public_models.ts",
-    "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
+    "dev": "vinext dev",
+    "build": "vinext build && bun scripts/compress_public_models.ts",
+    "start": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "bun test --preload ./tests/environment.ts packages app",
     "check": "bun run typecheck && bun run lint && bun run test && bun run test:integration && bun run build",
@@ -16,7 +16,7 @@
     "asset:validate:furniture": "bun .agents/skills/design-pixel-furniture/scripts/validate_manifest.ts",
     "asset:validate:character": "bun .agents/skills/design-pixel-character/scripts/validate_manifest.ts",
     "build:card": "vite build --config vite.card.config.ts",
-    "deploy:public": "bun run build && wrangler deploy --config dist/server/wrangler.json",
+    "deploy:public": "bun run build && cf deploy --prebuilt",
     "release:both": "python3 scripts/release_both.py",
     "test:touch": "bun scripts/check_touch_performance.mjs",
     "test:sliders": "bun scripts/check_slider_performance.mjs",
@@ -40,22 +40,23 @@
     "@apartment-hotel/home-assistant": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
+    "@cloudflare/vite-plugin": "2.1.1",
     "@napi-rs/canvas": "^1.2.1",
     "@types/bun": "1.4.5",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
+    "@vitejs/plugin-rsc": "0.5.41",
+    "cf": "1.1.0",
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.2",
-    "playwright": "1.63.0",
+    "playwright": "1.66.0",
     "react-server-dom-webpack": "19.3.1",
     "typescript": "6.0.3",
-    "vinext": "0.0.50",
-    "vite": "8.1.7",
-    "wrangler": "4.92.0"
+    "vinext": "1.4.9",
+    "vite": "8.4.4",
+    "wrangler": "4.175.0"
   },
   "type": "module"
 }

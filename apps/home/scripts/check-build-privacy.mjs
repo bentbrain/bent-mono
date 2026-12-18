@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { containsText, publicOutputDirectories } from "./build-privacy.mjs";
 
 // This command only builds synthetic test artifacts. Production rebuilds from
 // its protected location configuration after the release gate passes.
@@ -21,26 +20,14 @@ for (const script of ["build", "build:card"]) {
   if (result.status !== 0 || result.signal)
     throw new Error(`Privacy fixture ${script} failed`);
 }
-async function contains(directory) {
-  let found = false;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) found = (await contains(path)) || found;
-    else if (
-      entry.isFile() &&
-      (await readFile(path)).includes(Buffer.from(canary))
-    )
-      found = true;
-  }
-  return found;
-}
+for (const directory of publicOutputDirectories)
+  assert.equal(
+    await containsText(directory, canary),
+    false,
+    `Private HA binding entered public build artifacts in ${directory}`,
+  );
 assert.equal(
-  await contains("dist"),
-  false,
-  "Private HA binding entered public build artifacts",
-);
-assert.equal(
-  await contains("dist-card"),
+  await containsText("dist-card", canary),
   true,
   "Private card lost its configured HA binding",
 );

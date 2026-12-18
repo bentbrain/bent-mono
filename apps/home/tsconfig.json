@@ -32,6 +32,7 @@
     "next-env.d.ts",
     "config/**/*.ts",
     "vite.config.ts",
+    "cloudflare.config.ts",
     "vite.card.config.ts",
     "app/**/*.ts",
     "app/**/*.tsx",

@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-const require = createRequire(import.meta.url);
-const wrangler = join(
-  dirname(require.resolve("wrangler/package.json")),
-  "bin/wrangler.js",
-);
 const storage = await mkdtemp(join(tmpdir(), "bent-home-worker-"));
 const reservation = createServer();
 await new Promise((resolve, reject) =>
@@ -23,26 +17,27 @@ const port = address.port;
 await new Promise((resolve, reject) =>
   reservation.close((error) => (error ? reject(error) : resolve())),
 );
+// `bun run start` serves the Cloudflare Build Output from `bun run build` in
+// workerd. It runs in its own process group so cleanup stops every child.
 const worker = spawn(
-  process.execPath,
+  "bun",
   [
-    wrangler,
-    "dev",
-    "--local",
-    "--config",
-    "dist/server/wrangler.json",
-    "--ip",
+    "run",
+    "start",
+    "--host",
     "127.0.0.1",
     "--port",
     String(port),
-    "--persist-to",
-    storage,
-    "--var",
-    "PUBLIC_SYNC_TOKEN:worker-smoke-only",
+    "--strictPort",
   ],
   {
+    detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    env: {
+      ...process.env,
+      HOME_WORKER_STATE_PATH: storage,
+      PUBLIC_SYNC_TOKEN: "worker-smoke-only",
+    },
   },
 );
 let output = "";
@@ -55,7 +50,9 @@ try {
     );
     const collect = (chunk) => {
       output = (output + chunk.toString()).slice(-12000);
-      if (output.includes("Ready on http://127.0.0.1:")) {
+      // CI forces colour, which splits the logged URL with ANSI codes.
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+      if (plain.includes(`http://127.0.0.1:${port}/`)) {
         clearTimeout(timeout);
         resolve();
       }
@@ -120,7 +117,13 @@ try {
     "Worker HTTP and local R2 passed: GET 200, rejected PUT 401, subsequent authorized PUT 200, stored revision, ETag 304, stale PUT 409.",
   );
 } finally {
-  worker.kill("SIGTERM");
+  if (worker.pid !== undefined) {
+    try {
+      process.kill(-worker.pid, "SIGTERM");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
   await closed;
   await rm(storage, { recursive: true, force: true });
 }
