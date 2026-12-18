@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { experimental_AstroContainer } from 'astro/container';
@@ -12,6 +12,9 @@ const { build } = wranglerRequire('esbuild');
 const budget = { dbAccesses: 0, bucketAccesses: 0 };
 const budgetKey = Symbol.for('synthetic-map-ssr-budget');
 globalThis[budgetKey] = budget;
+// A hoisted install may leave no app-level node_modules; packages resolve
+// from the workspace root either way.
+await mkdir(join(process.cwd(), 'node_modules'), { recursive: true });
 const directory = await mkdtemp(join(process.cwd(), 'node_modules/.map-ssr-'));
 try {
   const source = await readFile('src/components/JapanMap.astro', 'utf8');

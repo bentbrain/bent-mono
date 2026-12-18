@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import config from '../../astro.config.mjs';
 
@@ -10,6 +10,9 @@ const cmsRequire = createRequire(require.resolve('emdash'));
 const wranglerRequire = createRequire(require.resolve('wrangler'));
 const { build } = astroRequire('vite');
 const { Miniflare } = wranglerRequire('miniflare');
+// A hoisted install may leave no app-level node_modules; packages resolve
+// from the workspace root either way.
+await mkdir(join(process.cwd(), 'node_modules'), { recursive: true });
 const directory = await mkdtemp(
   join(process.cwd(), 'node_modules/.worker-content-'),
 );
