@@ -101,24 +101,70 @@ void test('a failed upload stops the batch and settles in-flight uploads before 
   assert.equal(settled, 1);
 });
 
-void test('Vercel failures report only the operation, status and a recognised code', () => {
+void test('Vercel failures report the status, code and a redacted message', () => {
   const secret = 'S3cr3t!value-with.punctuation#and spaces 0123456789';
+  const leaked = vercelFailure(
+    'environment update',
+    400,
+    JSON.stringify({ error: { code: 'bad_request', message: `Invalid value ${secret}` } }),
+  ).message;
   assert.equal(
-    vercelFailure(
-      'environment update',
-      400,
-      JSON.stringify({ error: { code: 'bad_request', message: `Invalid value ${secret}` } }),
-    ).message,
-    'Vercel environment update failed (400, bad_request).',
+    leaked,
+    'Vercel environment update failed (400, bad_request: Invalid value [redacted] spaces [redacted]).',
   );
-  for (const body of [
+  assert.ok(!leaked.includes('S3cr3t'));
+  assert.ok(!leaked.includes('0123456789'));
+
+  const reason = vercelFailure(
+    'deployment creation',
+    400,
+    JSON.stringify({
+      error: {
+        code: 'bad_request',
+        message: 'Invalid request: the deployment request body exceeds 10 MiB.',
+      },
+    }),
+  ).message;
+  assert.equal(
+    reason,
+    'Vercel deployment creation failed (400, bad_request: Invalid request: the deployment request body exceeds 10 MiB.).',
+  );
+
+  const secretCode = vercelFailure(
+    'deployment creation',
+    400,
     JSON.stringify({ error: { code: secret, message: secret } }),
-    JSON.stringify({ error: { code: 'prj_abcdef123456', message: 'x' } }),
-    secret,
-    '',
-  ]) {
-    const message = vercelFailure('deployment creation', 400, body).message;
-    assert.equal(message, 'Vercel deployment creation failed (400, unrecognised).');
-    assert.ok(!message.includes('S3cr3t'));
-  }
+  ).message;
+  assert.equal(
+    secretCode,
+    'Vercel deployment creation failed (400, unrecognised: [redacted] spaces [redacted]).',
+  );
+  assert.ok(!secretCode.includes('S3cr3t'));
+
+  const identifier = vercelFailure(
+    'deployment creation',
+    400,
+    JSON.stringify({
+      error: {
+        code: 'prj_abcdef123456',
+        message:
+          'See https://user:secret@example.com/path?token=abcdef0123456789 and prj_abcdef123456',
+      },
+    }),
+  ).message;
+  assert.equal(
+    identifier,
+    'Vercel deployment creation failed (400, unrecognised: See [url] and [id]).',
+  );
+  assert.ok(!identifier.includes('prj_'));
+  assert.ok(!identifier.includes('abcdef0123456789'));
+
+  assert.equal(
+    vercelFailure('deployment creation', 400, '').message,
+    'Vercel deployment creation failed (400, unrecognised).',
+  );
+  const raw = vercelFailure('file upload', 400, secret).message;
+  assert.equal(raw, 'Vercel file upload failed (400, unrecognised: [redacted] spaces [redacted]).');
+  assert.ok(!raw.includes('S3cr3t'));
+  assert.ok(!raw.includes('0123456789'));
 });
