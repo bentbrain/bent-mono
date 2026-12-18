@@ -57,7 +57,7 @@ bun run knip
 bun run build
 ```
 
-`bun run test` runs the Convex security (`test:security`), Clerk handshake (`test:auth`) and Payload storage schema (`test:storage-schema`) suites.
+`bun run test` runs the Convex security (`test:security`), Convex collage (`test:convex`), R2 render upload (`test:storage`), Clerk handshake (`test:auth`) and Payload storage schema (`test:storage-schema`) suites.
 
 `test:storage-schema` creates and alters `public.media`, so it requires a fresh disposable local PostgreSQL database named `payload_migration_test` on `localhost` or `127.0.0.1` alongside synthetic Payload and R2 fixture values (matching `.github/workflows/quality.yml` and `scripts/ci-check.mjs`). Use Docker Engine 28.0.0 or later so `-p 127.0.0.1:5433:5432` stays loopback-only:
 

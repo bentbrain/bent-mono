@@ -6,7 +6,7 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 
 <img src="../../apps/www/assets/screenshots/drive-desktop.webp" width="720" alt="Drive website on desktop with an overview and the three connection steps.">
 
-- Exposes an OAuth 2.1 MCP endpoint at `https://drive.bent.build/mcp` with dynamic client registration and S256 PKCE.
+- Exposes an OAuth 2.1 MCP endpoint at `https://drive.bent.build/mcp` with dynamic client registration and S256 PKCE. Before a client connects, a consent page shows its registered name, return address, registration time and requested scope, and the signed-in user approves or denies it.
 - Provides two read-only tools: `tesla_list_vehicles` and `tesla_get_vehicle_status` (battery, estimated range, charging, locks, cabin climate and Sentry state).
 - Requests only Tesla's read-only vehicle scope (`openid offline_access vehicle_device_data`); it never requests command scopes and cannot unlock, start or control a vehicle.
 - Encrypts rotating tokens per user in Postgres. Invited GitHub accounts bind to immutable provider user IDs after the first accepted login, and revoking an invitation disables access and active MCP tokens.

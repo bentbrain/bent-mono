@@ -33,7 +33,7 @@ bun run format:check
 
 Prettier formats the whole repository from the root. `bun run format` rewrites files and `bun run format:check` reports unformatted ones; the `lint` check in CI runs it on every pull request. The root `.prettierrc.json` uses Prettier's defaults, and apps with their own Prettier config keep it. The commands format the files Git manages: tracked files and new files Git doesn't ignore. Local files such as credentials and tool output stay untouched. `.prettierignore` adds generated output, lockfiles and files whose exact bytes tools check. Each file uses the nearest tracked Prettier config.
 
-Run app commands from their directories or use Bun workspace filters. Each app's example environment file describes its configuration. Store credentials and production content in the app's protected environment and storage.
+Run app commands from their directories or use Bun workspace filters. Each app's README describes its configuration, alongside its example environment file where the app has one. Store credentials and production content in the app's protected environment and storage.
 
 The root `bun.lock` manages workspace dependencies.
 
@@ -55,7 +55,7 @@ Trackmap uses the shared Vercel release route from `apps/trackmap`, with Node 24
 
 `packages/design-tokens` defines the bent font, cobalt accents, backgrounds, border width and square corners. Import `@bent/design-tokens/tokens.css` and map the tokens to the app's own styles and reset.
 
-`packages/ui` provides shared React controls. Buttons support `primary`, `outline` and `ghost` appearances through the `appearance` prop. App wrappers define their own variants. Import `@bent/ui/field` for labelled fields, inputs and selects, and `@bent/ui/controls.css` for control styles. Validate every consumer when changing a shared package.
+`packages/ui` provides shared React controls. Buttons support `primary`, `outline` and `ghost` appearances through the `appearance` prop. App wrappers define their own variants. Import `@bent/ui/field` for labelled fields, inputs and selects, and `@bent/ui/controls.css` for control styles. `@bent/ui/sdk/button`, `@bent/ui/sdk/field`, `@bent/ui/sdk/disclosure` and `@bent/ui/sdk/meter` provide buttons, fields, disclosures and meters built on Vercel UI SDK, styled with Tailwind classes and `cva` variants. Validate every consumer when changing a shared package.
 
 ## Public source and private data
 
