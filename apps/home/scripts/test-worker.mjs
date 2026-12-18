@@ -50,7 +50,9 @@ try {
     );
     const collect = (chunk) => {
       output = (output + chunk.toString()).slice(-12000);
-      if (output.includes(`http://127.0.0.1:${port}/`)) {
+      // CI forces colour, which splits the logged URL with ANSI codes.
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+      if (plain.includes(`http://127.0.0.1:${port}/`)) {
         clearTimeout(timeout);
         resolve();
       }
