@@ -676,15 +676,20 @@ function Toolbar() {
   );
   const mutationContext = JSON.stringify([page, auth?.user?.id]);
   const currentContext = useRef(mutationContext);
+  const userId = auth?.user?.id;
+  const currentUser = useRef(userId);
   const focusedThread = useRef(activeId);
   useEffect(() => {
     currentContext.current = mutationContext;
+    currentUser.current = userId;
     focusedThread.current = activeId;
-  }, [mutationContext, activeId]);
+  }, [mutationContext, userId, activeId]);
   const workKeys = useRef(new Map<string, string>());
   const acceptThread = (result: unknown, created = false) => {
-    if (currentContext.current !== mutationContext) return null;
+    if (currentUser.current !== userId) return null;
     const received = z.object({ thread: threadSchema }).parse(result).thread;
+    // The visitor moved to another page. Leave its list alone, but let a send finish.
+    if (currentContext.current !== mutationContext) return received;
     const thread = newestThread(received, [cachedDetail.current, ...cachedThreads.current]);
     version.current++;
     const exists = cachedThreads.current.some((item) => item.id === thread.id);
@@ -699,10 +704,11 @@ function Toolbar() {
     return thread;
   };
   const acceptJob = (result: unknown) => {
-    if (currentContext.current !== mutationContext) return null;
+    if (currentUser.current !== userId) return null;
     const response = z
       .object({ job: publicJobSchema, thread: threadSchema.optional() })
       .parse(result);
+    if (currentContext.current !== mutationContext) return response.job;
     if (response.thread) acceptThread({ thread: response.thread });
     const job = newestJob(response.job, cachedJobs.current);
     version.current++;
@@ -744,9 +750,11 @@ function Toolbar() {
       return;
     }
     if (!thread) return;
-    setActiveId(thread.id);
-    setScreen('thread');
-    setDraft('');
+    if (currentContext.current === mutationContext) {
+      setActiveId(thread.id);
+      setScreen('thread');
+      setDraft('');
+    }
     // The feedback is saved by now, so a failed request leaves it open and ready to send again.
     if (queue) await sendWork(thread).catch((failure: unknown) => toast.error(messageOf(failure)));
   };

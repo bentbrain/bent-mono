@@ -228,8 +228,7 @@ export function Conversation({
   const job = jobs.at(-1);
   const loaded = isLoaded(thread);
   const unsent = thread.unsubmittedMessageCount ?? 0;
-  const firstUnsent =
-    job && loaded ? firstUnsentMessage(thread, new Set(jobs.map(({ id }) => id))) : null;
+  const firstUnsent = loaded ? firstUnsentMessage(thread, new Set(jobs.map(({ id }) => id))) : null;
   const status = job ? agentStatus(job) : null;
   const cancellable =
     job &&
@@ -387,6 +386,8 @@ export function Conversation({
                 setDraft(event.target.value);
               }}
               onKeyDown={submitOnShortcut}
+              // This text is already on its way, so changing it could post part of it twice.
+              readOnly={pending === 'reply' || pending === 'send'}
               placeholder="Reply…"
               className={cn(composerField, 'min-h-10')}
               maxLength={8000}

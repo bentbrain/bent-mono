@@ -49,11 +49,7 @@ export async function postDraft<T>(
   key: string,
   post: (body: string) => Promise<T>,
 ): Promise<T> {
-  const body = drafts.get(key).text;
-  const posted = await post(body);
-  const latest = drafts.get(key);
-  // Keep anything typed while the reply was posting. The thread now has one more comment.
-  if (latest.text === body) drafts.update(key, { text: '' });
-  else if (latest.text) drafts.update(key, { seen: latest.seen + 1 });
+  const posted = await post(drafts.get(key).text);
+  drafts.update(key, { text: '' });
   return posted;
 }

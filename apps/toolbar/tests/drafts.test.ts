@@ -18,16 +18,6 @@ void test('a draft keeps its text and comment count until it posts', async () =>
   stop();
 });
 
-void test('text typed while a reply posts is kept and counts only that reply as read', async () => {
-  const drafts = createDrafts();
-  drafts.update('thread', { text: 'First', seen: 1 });
-  await postDraft(drafts, 'thread', () => {
-    drafts.update('thread', { text: 'Second' });
-    return Promise.resolve(null);
-  });
-  assert.deepEqual(drafts.get('thread'), { text: 'Second', seen: 2, pending: '' });
-});
-
 void test('clearing drafts while a reply posts does not bring the text back', async () => {
   const drafts = createDrafts();
   drafts.update('thread', { text: 'Private', seen: 1, pending: 'reply' });

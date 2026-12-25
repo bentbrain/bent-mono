@@ -329,3 +329,56 @@ test('drafts stay with their author and wait for comments the author has not rea
   await expect(reply).toHaveValue('');
   await other.dispose();
 });
+
+test('sending finishes when the visitor changes page, and the reply is locked while it posts', async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Missing fixture origin');
+  const website = new URL(baseURL);
+  website.port = String(Number(website.port) + 1);
+  await page.request.post('/api/auth/sign-up/email', {
+    data: { name: 'Owner', email: `${randomUUID()}@example.invalid`, password: randomUUID() },
+  });
+  const project = z.object({ project: projectSchema }).parse(
+    await (
+      await page.request.post('/api/projects', {
+        data: { name: 'Page change', origins: [website.origin] },
+      })
+    ).json(),
+  ).project;
+  await page.goto(`${website.origin}/?project=${project.id}`);
+  await expect(page.locator('[data-feedback-host]')).toBeVisible();
+  const frame = page.frames().find((frame) => frame.url().includes('/toolbar?'));
+  if (!frame) throw new Error('Toolbar missing.');
+  await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+  await frame.getByRole('button', { name: 'New feedback', exact: true }).click();
+  await page.locator('h1').click();
+  await frame.getByLabel('What would you like to change?').fill('Shorten this heading.');
+  await frame.getByRole('button', { name: 'Post feedback', exact: true }).click();
+  await expect(frame.getByText('Not sent to agent', { exact: true })).toBeVisible();
+  let release: () => void = () => {
+    throw new Error('Gate is not initialized');
+  };
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/threads/*/messages', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const reply = frame.getByRole('textbox', { name: 'Reply', exact: true });
+  await reply.fill('Keep it on one line.');
+  await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
+  await expect(reply).toHaveAttribute('readonly', '');
+  await page.evaluate(() => {
+    history.pushState({}, '', '/another-page');
+  });
+  await expect(frame.getByRole('button', { name: 'New feedback', exact: true })).toBeVisible();
+  release();
+  await expect(frame.getByText('Sent to agent.', { exact: true })).toBeVisible();
+  const { jobs } = z
+    .object({ jobs: z.array(publicJobSchema) })
+    .parse(await (await page.request.get(`/api/projects/${project.id}/work`)).json());
+  expect(jobs).toHaveLength(1);
+});
