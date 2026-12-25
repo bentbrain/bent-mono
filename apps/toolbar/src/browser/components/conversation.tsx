@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Bot, Check, Loader2, RotateCcw, Target } from 'lucide-react';
 import { toast } from 'sonner';
@@ -11,6 +11,7 @@ import {
   replyThenSend,
   commentCount,
 } from '../agent-status.js';
+import { postDraft, useDraft, type Drafts } from '../drafts.js';
 import type { Work } from '../agent-status.js';
 import { cn } from '../lib/utils.js';
 import { messageOf, relativeTime } from '../ui.js';
@@ -206,7 +207,7 @@ export function Conversation({
   role: string;
   actorId?: string | undefined;
   // Unsent text by thread, kept while the panel is closed or another thread is open.
-  drafts: Map<string, string>;
+  drafts: Drafts;
   onReply: (body: string) => Promise<Thread | null>;
   onReact: (messageId: string, emoji: string) => Promise<void>;
   onSend: (thread: Thread) => Promise<void>;
@@ -216,16 +217,10 @@ export function Conversation({
 }) {
   // Drafts belong to the person who wrote them.
   const draftKey = `${actorId ?? ''}:${thread.id}`;
-  const [draft, setDraftText] = useState(() => drafts.get(draftKey) ?? '');
-  const seen = useRef(commentCount(thread));
+  const { text: draft, pending } = useDraft(drafts, draftKey);
   const setDraft = (text: string) => {
-    if (!draft) seen.current = commentCount(thread);
-    if (text) drafts.set(draftKey, text);
-    else drafts.delete(draftKey);
-    setDraftText(text);
+    drafts.update(draftKey, draft ? { text } : { text, seen: commentCount(thread) });
   };
-  const [pending, setPending] = useState('');
-  const locked = useRef(false);
   const actionError = useRef<string | number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -249,35 +244,21 @@ export function Conversation({
   }, [thread.messages.length, unsent, job?.id, job?.status, job?.delivery?.reportedAt]);
 
   const work = async (label: string, action: () => Promise<void>) => {
-    if (locked.current) return;
-    locked.current = true;
+    if (drafts.get(draftKey).pending) return;
     if (actionError.current !== null) toast.dismiss(actionError.current);
     actionError.current = null;
-    setPending(label);
+    drafts.update(draftKey, { pending: label });
     try {
       await action();
     } catch (error) {
       actionError.current = toast.error(messageOf(error));
     } finally {
-      locked.current = false;
-      setPending('');
+      drafts.update(draftKey, { pending: '' });
     }
   };
-  const reply = async (body: string) => {
+  const reply = () => {
     atEnd.current = true;
-    // Reopening the thread while this posts must not offer the same text again.
-    drafts.delete(draftKey);
-    let posted: Thread | null;
-    try {
-      posted = await onReply(body);
-    } catch (error) {
-      if (!drafts.has(draftKey)) drafts.set(draftKey, body);
-      throw error;
-    }
-    // Keep anything typed while the reply was posting.
-    setDraftText((current) => (current === body ? '' : current));
-    if (posted) seen.current = commentCount(posted);
-    return posted;
+    return postDraft(drafts, draftKey, onReply);
   };
 
   return (
@@ -391,7 +372,7 @@ export function Conversation({
             event.preventDefault();
             if (draft.trim())
               void work('reply', async () => {
-                await reply(draft);
+                await reply();
               });
           }}
         >
@@ -428,7 +409,7 @@ export function Conversation({
                   disabled={busy || !canSend(thread, job, draft)}
                   onClick={() =>
                     void work('send', () =>
-                      replyThenSend(thread, seen.current, draft, reply, onSend),
+                      replyThenSend(thread, drafts.get(draftKey), reply, onSend),
                     )
                   }
                 >

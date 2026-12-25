@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Bot, Loader2 } from 'lucide-react';
 import type { Thread } from '../../shared/models.js';
 import { ComposerBox, composerField, ElementSummary, submitOnShortcut } from './conversation.js';
@@ -11,6 +10,7 @@ export function FeedbackComposer({
   anchor,
   draft,
   canSend,
+  pending,
   onDraft,
   onPost,
 }: {
@@ -18,22 +18,15 @@ export function FeedbackComposer({
   draft: string;
   canSend: boolean;
   onDraft: (text: string) => void;
-  onPost: (send: boolean) => Promise<void>;
+  pending: 'post' | 'send' | null;
+  onPost: (send: boolean) => void;
 }) {
-  const [pending, setPending] = useState<'post' | 'send' | null>(null);
-  const post = (send: boolean) => {
-    if (pending || !draft.trim()) return;
-    setPending(send ? 'send' : 'post');
-    void onPost(send).finally(() => {
-      setPending(null);
-    });
-  };
   return (
     <form
       className="grid flex-1 content-start gap-3 overflow-auto p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        post(false);
+        onPost(false);
       }}
     >
       <ElementSummary anchor={anchor} />
@@ -51,6 +44,7 @@ export function FeedbackComposer({
           placeholder="Describe the change…"
           maxLength={8000}
           required
+          readOnly={pending !== null}
           className={cn(composerField, 'max-h-64 min-h-28')}
           autoFocus
         />
@@ -71,7 +65,7 @@ export function FeedbackComposer({
               size="sm"
               disabled={pending !== null || !draft.trim()}
               onClick={() => {
-                post(true);
+                onPost(true);
               }}
             >
               {pending === 'send' ? <Loader2 className="animate-spin" /> : <Bot />}

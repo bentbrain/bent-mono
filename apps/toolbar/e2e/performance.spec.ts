@@ -425,8 +425,8 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
     await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
     await frame.getByText('Keep acknowledged feedback visible', { exact: true }).click();
     await expect(frame.getByText('Newer server revision', { exact: true })).toBeVisible();
-    // The reply is still posting, so the reopened thread must not offer it again.
-    await expect(frame.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('');
+    // The reply is still posting, so the reopened thread can't send it again.
+    await expect(frame.getByRole('button', { name: 'Replying…', exact: true })).toBeDisabled();
     const delivered = page.waitForResponse(
       (response) => response.request().method() === 'POST' && response.url().endsWith('/messages'),
     );
@@ -443,6 +443,7 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
         ),
     );
     await expect(frame.getByText('Newer server revision', { exact: true })).toBeVisible();
+    await expect(frame.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('');
   } finally {
     reply.release();
   }

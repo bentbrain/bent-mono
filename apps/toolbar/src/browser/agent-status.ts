@@ -92,16 +92,14 @@ export const commentCount = (thread: Thread) => thread.messageCount ?? thread.me
 // started typing, the owner reads that comment before it reaches an agent.
 export async function replyThenSend(
   reviewed: Thread,
-  // How many comments the thread had when the owner started this draft.
-  seen: number,
-  draft: string,
-  reply: (body: string) => Promise<Thread | null>,
+  draft: { text: string; seen: number },
+  reply: () => Promise<Thread | null>,
   send: (thread: Thread) => Promise<void>,
 ): Promise<void> {
-  if (!draft.trim()) return send(reviewed);
-  const posted = await reply(draft);
+  if (!draft.text.trim()) return send(reviewed);
+  const posted = await reply();
   if (!posted) return;
-  if (commentCount(posted) !== seen + 1)
+  if (commentCount(posted) !== draft.seen + 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
   return send(posted);
 }

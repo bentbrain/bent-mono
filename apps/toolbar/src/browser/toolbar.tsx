@@ -35,6 +35,7 @@ import { Conversation } from './components/conversation.js';
 import { FeedbackComposer } from './components/feedback-composer.js';
 import { PageThreads } from './components/page-threads.js';
 import type { Work } from './agent-status.js';
+import { createDrafts } from './drafts.js';
 import { ConnectionError, deviceConnectionSchema, exchangeConnection } from '../shared/oauth.js';
 import { boundedMessage, maxPins } from './pin-protocol.js';
 
@@ -119,7 +120,8 @@ function Toolbar() {
   const [selectionUnavailable, setSelectionUnavailable] = useState(false);
   const selecting = Boolean(auth && expanded && screen === 'selecting');
   const [draft, setDraft] = useState('');
-  const replyDrafts = useRef(new Map<string, string>());
+  const [replyDrafts] = useState(createDrafts);
+  const [posting, setPosting] = useState<'post' | 'send' | null>(null);
   const [pending, setPending] = useState<{
     id: string;
     clientId: string;
@@ -173,7 +175,7 @@ function Toolbar() {
   // Whoever signs in next must not see text the last person was writing.
   const lastUser = useRef<string | null>(null);
   const forgetDrafts = useEffectEvent(() => {
-    replyDrafts.current.clear();
+    replyDrafts.clear();
     back();
   });
   const refresh = useCallback(async () => {
@@ -592,7 +594,7 @@ function Toolbar() {
     setVerified(false);
     setThreads([]);
     setJobs([]);
-    replyDrafts.current.clear();
+    replyDrafts.clear();
     try {
       if (sessionUser) await request('/api/auth/sign-out', { method: 'POST', body: {} });
       await connectionStore.signOut();
@@ -718,7 +720,15 @@ function Toolbar() {
     if (job?.status === 'queued') toast.success('Sent to agent.');
     else if (job) toast.message(`Work ${job.status}.`);
   };
+  // Held here because minimizing closes the composer while feedback is still posting.
   const post = async (queue: boolean) => {
+    if (posting || !draft.trim()) return;
+    setPosting(queue ? 'send' : 'post');
+    await postFeedback(queue).finally(() => {
+      setPosting(null);
+    });
+  };
+  const postFeedback = async (queue: boolean) => {
     setError('');
     let thread: Thread | null;
     try {
@@ -924,7 +934,8 @@ function Toolbar() {
               draft={draft}
               canSend={role === 'owner'}
               onDraft={setDraft}
-              onPost={post}
+              pending={posting}
+              onPost={(queue) => void post(queue)}
             />
           ) : screen === 'thread' && active ? (
             <Conversation
@@ -933,7 +944,7 @@ function Toolbar() {
               jobs={jobs.filter((job) => job.threadId === active.id)}
               role={role}
               actorId={auth.user?.id}
-              drafts={replyDrafts.current}
+              drafts={replyDrafts}
               onReply={async (body) =>
                 acceptThread(
                   await api(`/api/threads/${active.id}/messages`, {

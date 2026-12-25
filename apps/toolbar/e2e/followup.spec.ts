@@ -203,7 +203,22 @@ test('an owner posts, sends and extends a request without leaving the composer',
   await frame.getByRole('button', { name: 'Minimize toolbar', exact: true }).click();
   await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
   await expect(compose).toHaveValue('Shorten this heading.');
+  // Minimizing while it sends does not offer to send it twice.
+  let release: () => void = () => {
+    throw new Error('Gate is not initialized');
+  };
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/projects/*/threads', async (route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.continue();
+  });
   await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
+  await frame.getByRole('button', { name: 'Minimize toolbar', exact: true }).click();
+  await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+  await expect(frame.getByRole('button', { name: 'Sending to agent…' })).toBeDisabled();
+  release();
   await expect(frame.getByText('Waiting for the agent.', { exact: true })).toBeVisible();
 
   const reply = frame.getByRole('textbox', { name: 'Reply', exact: true });
@@ -291,6 +306,9 @@ test('drafts stay with their author and wait for comments the author has not rea
   await reply.fill('Owner reply');
   await other.post(`/api/threads/${thread.id}/messages`, { data: { body: 'Member comment' } });
   await expect(frame.getByText('Member comment', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await frame.getByRole('button', { name: 'Minimize toolbar', exact: true }).click();
+  await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+  await expect(reply).toHaveValue('Owner reply');
   await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
   await expect(frame.getByText(/Read the newer comments, then send/)).toBeVisible();
   await expect(frame.getByText('Owner reply', { exact: true })).toBeVisible();

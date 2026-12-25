@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs.js';
 import { Empty, PageHeading, Person } from '../../components/common.js';
 import { AgentBadge, Conversation, UnsentNote } from '../../components/conversation.js';
 
+import { createDrafts } from '../../drafts.js';
 import { useProject } from '../project-layout.js';
 
 export default function FeedbackRoute() {
@@ -33,7 +34,7 @@ export default function FeedbackRoute() {
   } = useProject();
   const [activeId, setActiveId] = useState<string | null>(null);
   const workKeys = useRef(new Map<string, string>());
-  const drafts = useRef(new Map<string, string>());
+  const [drafts] = useState(createDrafts);
   const { feedback, detail, threads, jobs, acceptThread, acceptJob } = useFeedback(
     p.id,
     search,
@@ -232,7 +233,7 @@ export default function FeedbackRoute() {
               jobs={jobs.filter((job) => job.threadId === active.id)}
               role={p.role}
               actorId={user.id}
-              drafts={drafts.current}
+              drafts={drafts}
               onReply={async (body) =>
                 acceptThread(
                   await request(`/api/threads/${active.id}/messages`, {
