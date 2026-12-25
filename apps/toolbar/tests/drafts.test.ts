@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDrafts, postDraft } from '../src/browser/drafts.js';
 
+const seenMessages = new Set(['one', 'two']);
+
 void test('a draft keeps its text and comment count until it posts', async () => {
   const drafts = createDrafts();
   let changes = 0;
   const stop = drafts.subscribe(() => changes++);
-  drafts.update('thread', { text: 'Reply', seen: 2 });
+  drafts.update('thread', { text: 'Reply', seen: seenMessages });
   await assert.rejects(
     postDraft(drafts, 'thread', () => Promise.reject(new Error('Offline'))),
     /Offline/,
   );
-  assert.deepEqual(drafts.get('thread'), { text: 'Reply', seen: 2, pending: '' });
+  assert.deepEqual(drafts.get('thread'), { text: 'Reply', seen: seenMessages, pending: '' });
   assert.equal(await postDraft(drafts, 'thread', (body) => Promise.resolve(body)), 'Reply');
   assert.equal(drafts.get('thread').text, '');
   assert.equal(changes, 2);
@@ -20,7 +22,7 @@ void test('a draft keeps its text and comment count until it posts', async () =>
 
 void test('clearing drafts while a reply posts does not bring the text back', async () => {
   const drafts = createDrafts();
-  drafts.update('thread', { text: 'Private', seen: 1, pending: 'reply' });
+  drafts.update('thread', { text: 'Private', seen: seenMessages, pending: 'reply' });
   await assert.rejects(
     postDraft(drafts, 'thread', () => {
       drafts.clear();

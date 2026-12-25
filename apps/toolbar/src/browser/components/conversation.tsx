@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Bot, Check, Loader2, RotateCcw, Target } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,7 +9,7 @@ import {
   firstUnsentMessage,
   isLoaded,
   replyThenSend,
-  messageTotal,
+  messageIds,
 } from '../agent-status.js';
 import { postDraft, useDraft, type Drafts } from '../drafts.js';
 import type { Work } from '../agent-status.js';
@@ -217,16 +217,20 @@ export function Conversation({
 }) {
   // Drafts belong to the person who wrote them.
   const draftKey = `${actorId ?? ''}:${thread.id}`;
-  const { text: draft, pending } = useDraft(drafts, draftKey);
+  const { text: draft, seen, pending } = useDraft(drafts, draftKey);
+  const loaded = isLoaded(thread);
   const setDraft = (text: string) => {
-    drafts.update(draftKey, draft ? { text } : { text, seen: messageTotal(thread) });
+    drafts.update(draftKey, draft ? { text } : { text, seen: loaded ? messageIds(thread) : null });
   };
+  // Someone can start typing before the replies load. They have read what loads first.
+  useEffect(() => {
+    if (draft && !seen && loaded) drafts.update(draftKey, { seen: messageIds(thread) });
+  }, [draft, seen, loaded, drafts, draftKey, thread]);
   const actionError = useRef<string | number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const busy = Boolean(pending);
   const job = jobs.at(-1);
-  const loaded = isLoaded(thread);
   const unsent = thread.unsubmittedMessageCount ?? 0;
   const jobIds = new Set(jobs.map(({ id }) => id));
   const firstUnsent = loaded ? firstUnsentMessage(thread, jobIds) : null;

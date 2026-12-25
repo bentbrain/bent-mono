@@ -86,15 +86,16 @@ export function canSend(thread: Thread, job: Work | undefined, draft: string): b
   );
 }
 
-// Messages are only ever added, so this many of them had been posted when a draft began.
-export const messageTotal = (thread: Thread) => thread.messageCount ?? thread.messages.length;
+// Compared by ID, because a resumed run replaces its earlier result and changes the order.
+export const messageIds = (thread: Thread): ReadonlySet<string> =>
+  new Set(thread.messages.map(({ id }) => id));
 
 // Sending approves the comments the owner has read. If someone else commented after the owner
 // started typing, the owner reads that comment before it reaches an agent. Agent results don't
 // count, including those a connector posts under a person's name with the request's ID.
 export async function replyThenSend(
   reviewed: Thread,
-  draft: { text: string; seen: number },
+  draft: { text: string; seen: ReadonlySet<string> | null },
   jobIds: ReadonlySet<string>,
   reply: () => Promise<Thread | null>,
   send: (thread: Thread) => Promise<void>,
@@ -102,9 +103,10 @@ export async function replyThenSend(
   if (!draft.text.trim()) return send(reviewed);
   const posted = await reply();
   if (!posted) return;
-  const added = posted.messages
-    .slice(draft.seen)
-    .filter((message) => message.kind === 'human' && !jobIds.has(message.id));
+  const added = posted.messages.filter(
+    (message) =>
+      message.kind === 'human' && !jobIds.has(message.id) && !draft.seen?.has(message.id),
+  );
   if (added.length > 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
   return send(posted);

@@ -83,7 +83,7 @@ void test('sending needs the full thread, something to send and no active run', 
 
 void test('a comment that arrives while the owner replies is not sent unread', async () => {
   const reviewed = thread([message('one')]);
-  const draft = { text: 'mine', seen: 1 };
+  const draft = { text: 'mine', seen: new Set(['one', 'old']) };
   const jobs = new Set(['job']);
   const sent: Thread[] = [];
   const send = (value: Thread) => {
@@ -108,9 +108,21 @@ void test('a comment that arrives while the owner replies is not sent unread', a
     after(message('job'), message('theirs'), message('mine')),
     /Read the newer comments/,
   );
+  // A resumed run replaced its earlier result, so there are no more messages than before.
+  const reordered = thread([message('one'), message('theirs'), message('mine')]);
+  await assert.rejects(
+    replyThenSend(
+      reviewed,
+      { text: 'mine', seen: new Set(['one', 'old', 'older']) },
+      jobs,
+      () => Promise.resolve(reordered),
+      send,
+    ),
+    /Read the newer comments/,
+  );
   await replyThenSend(reviewed, draft, jobs, () => Promise.resolve(null), send);
   assert.equal(sent.length, 3);
-  const empty = { text: '  ', seen: 1 };
+  const empty = { text: '  ', seen: null };
   await replyThenSend(reviewed, empty, jobs, () => assert.fail('Nothing to post'), send);
   assert.deepEqual(sent.at(-1), reviewed);
 });
