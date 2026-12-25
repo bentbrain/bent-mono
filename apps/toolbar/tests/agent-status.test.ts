@@ -122,7 +122,7 @@ void test('a comment that arrives while the owner replies is not sent unread', a
   );
   await replyThenSend(reviewed, draft, jobs, () => Promise.resolve(null), send);
   assert.equal(sent.length, 3);
-  const empty = { text: '  ', seen: null };
+  const empty = { text: '  ', seen: new Set<string>() };
   await replyThenSend(reviewed, empty, jobs, () => assert.fail('Nothing to post'), send);
   assert.deepEqual(sent.at(-1), reviewed);
 });

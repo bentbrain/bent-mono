@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Bot, Check, Loader2, RotateCcw, Target } from 'lucide-react';
 import { toast } from 'sonner';
@@ -217,15 +217,11 @@ export function Conversation({
 }) {
   // Drafts belong to the person who wrote them.
   const draftKey = `${actorId ?? ''}:${thread.id}`;
-  const { text: draft, seen, pending } = useDraft(drafts, draftKey);
+  const { text: draft, pending } = useDraft(drafts, draftKey);
   const loaded = isLoaded(thread);
   const setDraft = (text: string) => {
-    drafts.update(draftKey, draft ? { text } : { text, seen: loaded ? messageIds(thread) : null });
+    drafts.update(draftKey, draft ? { text } : { text, seen: messageIds(thread) });
   };
-  // Someone can start typing before the replies load. They have read what loads first.
-  useEffect(() => {
-    if (draft && !seen && loaded) drafts.update(draftKey, { seen: messageIds(thread) });
-  }, [draft, seen, loaded, drafts, draftKey, thread]);
   const actionError = useRef<string | number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -391,8 +387,9 @@ export function Conversation({
                 setDraft(event.target.value);
               }}
               onKeyDown={submitOnShortcut}
-              // This text is already on its way, so changing it could post part of it twice.
-              readOnly={pending === 'reply' || pending === 'send'}
+              // Writing starts once every reply is on screen, so a draft knows what its author
+              // has read. Text that is already posting stays as it is.
+              readOnly={!loaded || pending === 'reply' || pending === 'send'}
               placeholder="Reply…"
               className={cn(composerField, 'min-h-10')}
               maxLength={8000}

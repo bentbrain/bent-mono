@@ -2,12 +2,12 @@ import { useSyncExternalStore } from 'react';
 
 export interface Draft {
   text: string;
-  // Messages the thread showed when this text was started, or null until it has loaded.
-  seen: ReadonlySet<string> | null;
+  // Messages the thread showed when this text was started.
+  seen: ReadonlySet<string>;
   // The action in progress, so a reopened thread can't repeat it.
   pending: string;
 }
-const empty: Draft = { text: '', seen: null, pending: '' };
+const empty: Draft = { text: '', seen: new Set(), pending: '' };
 
 // Unsent text and actions in progress outlive the panel showing them, which closes whenever
 // someone minimizes the toolbar or opens another thread.

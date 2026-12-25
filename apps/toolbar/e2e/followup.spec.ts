@@ -345,8 +345,23 @@ test('drafts stay with their author and wait for comments the author has not rea
   await expect(frame.getByRole('button', { name: 'New feedback', exact: true })).toBeVisible({
     timeout: 15_000,
   });
+  let release: () => void = () => {
+    throw new Error('Gate is not initialized');
+  };
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/threads/*', async (route) => {
+    await held;
+    await route.continue();
+  });
   await frame.getByText('Shorten this heading.', { exact: true }).click();
+  // Writing waits for the replies, so nobody answers comments they haven't seen.
+  await expect(frame.getByText('Loading replies…', { exact: true })).toBeVisible();
+  await expect(reply).toHaveAttribute('readonly', '');
+  release();
   await expect(frame.getByText('Member comment', { exact: true })).toBeVisible();
+  await expect(reply).toBeEditable();
   await expect(reply).toHaveValue('');
   await other.dispose();
 });

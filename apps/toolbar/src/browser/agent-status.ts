@@ -95,7 +95,7 @@ export const messageIds = (thread: Thread): ReadonlySet<string> =>
 // count, including those a connector posts under a person's name with the request's ID.
 export async function replyThenSend(
   reviewed: Thread,
-  draft: { text: string; seen: ReadonlySet<string> | null },
+  draft: { text: string; seen: ReadonlySet<string> },
   jobIds: ReadonlySet<string>,
   reply: () => Promise<Thread | null>,
   send: (thread: Thread) => Promise<void>,
@@ -104,8 +104,7 @@ export async function replyThenSend(
   const posted = await reply();
   if (!posted) return;
   const added = posted.messages.filter(
-    (message) =>
-      message.kind === 'human' && !jobIds.has(message.id) && !draft.seen?.has(message.id),
+    (message) => message.kind === 'human' && !jobIds.has(message.id) && !draft.seen.has(message.id),
   );
   if (added.length > 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
