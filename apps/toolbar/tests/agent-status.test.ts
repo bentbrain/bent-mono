@@ -82,37 +82,35 @@ void test('sending needs the full thread, something to send and no active run', 
 });
 
 void test('a comment that arrives while the owner replies is not sent unread', async () => {
-  const reviewed = thread([message('one')], 1);
+  const reviewed = thread([message('one')]);
+  const draft = { text: 'mine', seen: 1 };
+  const jobs = new Set(['job']);
   const sent: Thread[] = [];
   const send = (value: Thread) => {
     sent.push(value);
     return Promise.resolve();
   };
-  const own = thread([message('one'), message('mine')], 2);
-  await replyThenSend(reviewed, { text: 'mine', seen: 1 }, () => Promise.resolve(own), send);
-  assert.deepEqual(sent, [own]);
-  const raced = thread([message('one'), message('theirs'), message('mine')], 3);
+  const after = (...added: Thread['messages']) =>
+    replyThenSend(
+      reviewed,
+      draft,
+      jobs,
+      () => Promise.resolve(thread([message('one'), ...added])),
+      send,
+    );
+  await after(message('mine'));
+  // Agent results are not someone else's comment, whoever the connector signed in as.
+  await after(message('result', 'agent'), message('mine'));
+  await after(message('job'), message('mine'));
+  assert.equal(sent.length, 3);
+  await assert.rejects(after(message('theirs'), message('mine')), /Read the newer comments/);
   await assert.rejects(
-    replyThenSend(reviewed, { text: 'mine', seen: 1 }, () => Promise.resolve(raced), send),
+    after(message('job'), message('theirs'), message('mine')),
     /Read the newer comments/,
   );
-  // Polling showed the other comment after typing began, so it still counts as unread.
-  const polled = thread([message('one'), message('theirs')], 2);
-  await assert.rejects(
-    replyThenSend(polled, { text: 'mine', seen: 1 }, () => Promise.resolve(raced), send),
-    /Read the newer comments/,
-  );
-  await replyThenSend(reviewed, { text: 'mine', seen: 1 }, () => Promise.resolve(null), send);
-  assert.equal(sent.length, 1);
-  await replyThenSend(
-    reviewed,
-    { text: '  ', seen: 1 },
-    () => assert.fail('Nothing to post'),
-    send,
-  );
+  await replyThenSend(reviewed, draft, jobs, () => Promise.resolve(null), send);
+  assert.equal(sent.length, 3);
+  const empty = { text: '  ', seen: 1 };
+  await replyThenSend(reviewed, empty, jobs, () => assert.fail('Nothing to post'), send);
   assert.deepEqual(sent.at(-1), reviewed);
-  // An agent's result that arrives meanwhile is not someone else's comment.
-  const finished = thread([message('one'), message('result', 'agent'), message('mine')], 1);
-  await replyThenSend(reviewed, { text: 'mine', seen: 0 }, () => Promise.resolve(finished), send);
-  assert.deepEqual(sent.at(-1), finished);
 });

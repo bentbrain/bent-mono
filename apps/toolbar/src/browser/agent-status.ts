@@ -86,21 +86,26 @@ export function canSend(thread: Thread, job: Work | undefined, draft: string): b
   );
 }
 
-// Comments from people that no request covers yet. Agent results don't count.
-export const unsentCount = (thread: Thread) => thread.unsubmittedMessageCount ?? 0;
+// Messages are only ever added, so this many of them had been posted when a draft began.
+export const messageTotal = (thread: Thread) => thread.messageCount ?? thread.messages.length;
 
 // Sending approves the comments the owner has read. If someone else commented after the owner
-// started typing, the owner reads that comment before it reaches an agent.
+// started typing, the owner reads that comment before it reaches an agent. Agent results don't
+// count, including those a connector posts under a person's name with the request's ID.
 export async function replyThenSend(
   reviewed: Thread,
   draft: { text: string; seen: number },
+  jobIds: ReadonlySet<string>,
   reply: () => Promise<Thread | null>,
   send: (thread: Thread) => Promise<void>,
 ): Promise<void> {
   if (!draft.text.trim()) return send(reviewed);
   const posted = await reply();
   if (!posted) return;
-  if (unsentCount(posted) > draft.seen + 1)
+  const added = posted.messages
+    .slice(draft.seen)
+    .filter((message) => message.kind === 'human' && !jobIds.has(message.id));
+  if (added.length > 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
   return send(posted);
 }

@@ -320,18 +320,23 @@ test('drafts stay with their author and wait for comments the author has not rea
   const { thread } = z.object({ thread: threadSchema }).parse(await (await posted).json());
   const reply = frame.getByRole('textbox', { name: 'Reply', exact: true });
   await reply.fill('Owner reply');
+  // The owner sends the first comment from another tab, then a member comments.
+  const queued = await page.request.post(`/api/threads/${thread.id}/work`, {
+    data: { revision: thread.revision, idempotencyKey: randomUUID() },
+  });
+  expect(queued.status()).toBe(201);
   await other.post(`/api/threads/${thread.id}/messages`, { data: { body: 'Member comment' } });
   await expect(frame.getByText('Member comment', { exact: true })).toBeVisible({ timeout: 15_000 });
   await frame.getByRole('button', { name: 'Minimize toolbar', exact: true }).click();
   await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
   await expect(reply).toHaveValue('Owner reply');
-  await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
+  await frame.getByRole('button', { name: 'Add to request', exact: true }).click();
   await expect(frame.getByText(/Read the newer comments, then send/)).toBeVisible();
   await expect(frame.getByText('Owner reply', { exact: true })).toBeVisible();
   const { jobs } = z
     .object({ jobs: z.array(publicJobSchema) })
     .parse(await (await page.request.get(`/api/projects/${project.id}/work`)).json());
-  expect(jobs).toEqual([]);
+  expect(jobs.map((job) => job.revision)).toEqual([thread.revision]);
 
   // Someone else signs in on this page without reloading it.
   await reply.fill('Private owner draft');
