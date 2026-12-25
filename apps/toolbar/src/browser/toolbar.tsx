@@ -9,16 +9,7 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CSPProvider } from '@base-ui/react/csp-provider';
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  MessageCircle,
-  Plus,
-  Target,
-  X,
-  Loader2,
-  MapPin,
-} from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, MessageCircle, Target, X, MapPin } from 'lucide-react';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import {
@@ -34,21 +25,16 @@ import type { Theme, Thread } from '../shared/models.js';
 import { createConnectionStore } from './connection-store.js';
 import { latestRuns, pollWhileVisible, type Poller } from './polling.js';
 import { newestJob, newestThread, requestWork, useMutationState } from './mutations.js';
-import { ApiError, applyTheme, messageOf, relativeTime, request, rootElement } from './ui.js';
+import { ApiError, applyTheme, messageOf, request, rootElement } from './ui.js';
 import { Button } from './components/ui/button.js';
 import { Badge } from './components/ui/badge.js';
-import { Textarea } from './components/ui/textarea.js';
-import { Label } from './components/ui/label.js';
 import { TooltipProvider } from './components/ui/tooltip.js';
 import { Toaster } from './components/ui/sonner.js';
-import {
-  Conversation,
-  Empty,
-  IconAction,
-  JobBadge,
-  UnsubmittedFeedback,
-} from './components/common.js';
-import type { Work } from './components/common.js';
+import { Empty, IconAction } from './components/common.js';
+import { Conversation } from './components/conversation.js';
+import { FeedbackComposer } from './components/feedback-composer.js';
+import { PageThreads } from './components/page-threads.js';
+import type { Work } from './agent-status.js';
 import { ConnectionError, deviceConnectionSchema, exchangeConnection } from '../shared/oauth.js';
 import { boundedMessage, maxPins } from './pin-protocol.js';
 
@@ -131,9 +117,9 @@ function Toolbar() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [selectionUnavailable, setSelectionUnavailable] = useState(false);
-  const [busy, setBusy] = useState(false);
   const selecting = Boolean(auth && expanded && screen === 'selecting');
   const [draft, setDraft] = useState('');
+  const replyDrafts = useRef(new Map<string, string>());
   const [pending, setPending] = useState<{
     id: string;
     clientId: string;
@@ -581,9 +567,11 @@ function Toolbar() {
     setError('');
     send({ type: 'feedback:clear' });
   };
+  // Minimizing keeps the open thread and any unsent text for when the toolbar reopens.
   const collapse = () => {
     setExpanded(false);
-    back();
+    if (screen === 'selecting') back();
+    else send({ type: 'feedback:clear' });
   };
   const signOut = async () => {
     signingOut.current = true;
@@ -592,6 +580,7 @@ function Toolbar() {
     setVerified(false);
     setThreads([]);
     setJobs([]);
+    replyDrafts.current.clear();
     try {
       if (sessionUser) await request('/api/auth/sign-out', { method: 'POST', body: {} });
       await connectionStore.signOut();
@@ -714,8 +703,51 @@ function Toolbar() {
   const sendWork = async (thread: Thread) => {
     setError('');
     const job = acceptJob(await requestWork(thread, workKeys.current, api));
-    if (job?.status === 'queued') toast.success('Queued.');
+    if (job?.status === 'queued') toast.success('Sent to agent.');
     else if (job) toast.message(`Work ${job.status}.`);
+  };
+  const post = async (queue: boolean) => {
+    setError('');
+    let thread: Thread | null;
+    try {
+      thread = acceptThread(
+        await api(`/api/projects/${projectId}/threads`, {
+          method: 'POST',
+          body: { context, body: draft },
+        }),
+        true,
+      );
+    } catch (failure) {
+      setError(messageOf(failure));
+      return;
+    }
+    if (!thread) return;
+    setActiveId(thread.id);
+    setScreen('thread');
+    setDraft('');
+    // The feedback is saved by now, so a failed request leaves it open and ready to send again.
+    if (queue) await sendWork(thread).catch((failure: unknown) => toast.error(messageOf(failure)));
+  };
+  const loadEarlier = () => {
+    const current = ++version.current;
+    void api(
+      `/api/projects/${projectId}/threads?status=open&before=${nextBefore}&origin=${encodeURIComponent(parentOrigin)}`,
+    )
+      .then((result) => {
+        if (current !== version.current) return;
+        const page = z
+          .object({ threads: z.array(threadSchema), nextBefore: z.number().nullable() })
+          .parse(result);
+        loadedPages.current = true;
+        setNextBefore(page.nextBefore);
+        setThreads((previous) => [
+          ...previous,
+          ...page.threads.filter((thread) => !previous.some((current) => current.id === thread.id)),
+        ]);
+      })
+      .catch((failure: unknown) => {
+        setError(messageOf(failure));
+      });
   };
   const displayedError =
     error ||
@@ -875,83 +907,29 @@ function Toolbar() {
               </Empty>
             </div>
           ) : screen === 'compose' && context ? (
-            <div className="flex-1 overflow-auto p-4 sm:p-5">
-              <div className="mb-4 rounded-lg border border-border bg-muted/50 p-3">
-                <code className="block break-all font-mono text-[11px] font-medium text-foreground">
-                  {context.anchor.selector}
-                </code>
-                <p className="mt-1.5 line-clamp-3 text-xs leading-5 text-muted-foreground">
-                  {context.anchor.text || context.anchor.tag}
-                </p>
-              </div>
-              <form
-                className="grid gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (busy) return;
-                  setError('');
-                  setBusy(true);
-                  void api(`/api/projects/${projectId}/threads`, {
-                    method: 'POST',
-                    body: { context, body: draft },
-                  })
-                    .then((result) => {
-                      const thread = acceptThread(result, true);
-                      if (!thread) return;
-                      setActiveId(thread.id);
-                      setScreen('thread');
-                      setDraft('');
-                    })
-                    .catch((failure: unknown) => {
-                      setError(messageOf(failure));
-                    })
-                    .finally(() => {
-                      setBusy(false);
-                    });
-                }}
-              >
-                <Label htmlFor="comment" className="text-[13px] font-medium">
-                  What would you like to change?
-                </Label>
-                <Textarea
-                  id="comment"
-                  value={draft}
-                  onChange={(event) => {
-                    setDraft(event.target.value);
-                  }}
-                  placeholder="Describe the change…"
-                  maxLength={8000}
-                  required
-                  className="min-h-32 text-[13px] leading-6"
-                  autoFocus
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-muted-foreground">
-                    Visible to project members
-                  </span>
-                  <Button type="submit" disabled={busy || !draft.trim()} size="sm">
-                    {busy ? <Loader2 className="animate-spin" /> : null}
-                    {busy ? 'Posting…' : 'Post feedback'} <ArrowUpRight />
-                  </Button>
-                </div>
-              </form>
-            </div>
+            <FeedbackComposer
+              anchor={context.anchor}
+              draft={draft}
+              canSend={role === 'owner'}
+              onDraft={setDraft}
+              onPost={post}
+            />
           ) : screen === 'thread' && active ? (
             <Conversation
               key={active.id}
-              compact
               thread={active}
-              job={jobs.filter((job) => job.threadId === active.id).at(-1)}
+              jobs={jobs.filter((job) => job.threadId === active.id)}
               role={role}
               actorId={auth.user?.id}
-              onReply={async (body) => {
+              drafts={replyDrafts.current}
+              onReply={async (body) =>
                 acceptThread(
                   await api(`/api/threads/${active.id}/messages`, {
                     method: 'POST',
                     body: { body },
                   }),
-                );
-              }}
+                )
+              }
               onReact={async (messageId, emoji) => {
                 acceptThread(
                   await api(`/api/threads/${active.id}/reactions`, {
@@ -960,7 +938,7 @@ function Toolbar() {
                   }),
                 );
               }}
-              onSend={() => sendWork(active)}
+              onSend={sendWork}
               onResolve={async () => {
                 acceptThread(
                   await api(`/api/threads/${active.id}`, {
@@ -972,135 +950,52 @@ function Toolbar() {
               onHighlight={() => {
                 send({ type: 'feedback:highlight', selector: active.context.anchor.selector });
               }}
-              onCancel={async () => {
-                const job = jobs.filter((job) => job.threadId === active.id).at(-1);
-                if (job) {
-                  acceptJob(await api(`/api/work/${job.id}/cancel`, { method: 'POST', body: {} }));
-                }
+              onCancel={async (job) => {
+                acceptJob(await api(`/api/work/${job.id}/cancel`, { method: 'POST', body: {} }));
               }}
             />
           ) : (
-            <>
-              <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-2.5">
-                <span className="eyebrow">On this page</span>
-                {role !== 'viewer' ? (
-                  <Button variant="outline" size="xs" onClick={select}>
-                    <Plus className="size-3" />
-                    New feedback
-                  </Button>
-                ) : null}
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border">
-                {pageThreads.length ? (
-                  pageThreads.map((thread) => {
-                    const job = jobs.filter((job) => job.threadId === thread.id).at(-1);
-                    const count = thread.messageCount ?? thread.messages.length;
-                    return (
-                      <Button
-                        key={thread.id}
-                        variant="ghost"
-                        className="h-auto w-full flex-col items-start gap-2 whitespace-normal rounded-none px-4 py-3.5 text-left font-normal hover:bg-muted/50"
-                        onClick={() => {
-                          setActiveId(thread.id);
-                          setScreen('thread');
-                          setError('');
-                        }}
-                      >
-                        <span
-                          data-feedback-content
-                          className="line-clamp-2 text-[13px] leading-5 font-medium text-foreground"
-                        >
-                          {thread.messages[0]?.body}
-                        </span>
-                        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <span data-feedback-content>{thread.messages[0]?.author}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{relativeTime(thread.updatedAt)}</span>
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
-                            {count} {count === 1 ? 'message' : 'messages'}
-                          </Badge>
-                          {job ? <JobBadge job={job} /> : null}
-                          <UnsubmittedFeedback thread={thread} job={job} />
-                        </span>
-                      </Button>
-                    );
-                  })
-                ) : (
-                  <Empty
-                    title="No feedback yet"
-                    description="Select any element on this page to start a conversation."
-                    symbol={<Target className="size-5" />}
-                  >
-                    {role !== 'viewer' ? (
-                      <Button size="sm" onClick={select}>
-                        <Plus />
-                        Leave feedback
-                      </Button>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">You have view-only access.</p>
-                    )}
-                  </Empty>
-                )}
-                {nextBefore ? (
-                  <Button
-                    variant="ghost"
-                    className="m-4"
-                    size="sm"
-                    onClick={() => {
-                      const current = ++version.current;
-                      void api(
-                        `/api/projects/${projectId}/threads?status=open&before=${nextBefore}&origin=${encodeURIComponent(parentOrigin)}`,
-                      )
-                        .then((result) => {
-                          if (current !== version.current) return;
-                          const page = z
-                            .object({
-                              threads: z.array(threadSchema),
-                              nextBefore: z.number().nullable(),
-                            })
-                            .parse(result);
-                          loadedPages.current = true;
-                          setNextBefore(page.nextBefore);
-                          setThreads((previous) => [
-                            ...previous,
-                            ...page.threads.filter(
-                              (thread) => !previous.some((current) => current.id === thread.id),
-                            ),
-                          ]);
-                        })
-                        .catch((failure: unknown) => {
-                          setError(messageOf(failure));
-                        });
-                    }}
-                  >
-                    Load earlier feedback
-                  </Button>
-                ) : null}
-              </div>
-            </>
+            <PageThreads
+              threads={pageThreads}
+              jobs={jobs}
+              canPost={role !== 'viewer'}
+              onOpen={(thread) => {
+                setActiveId(thread.id);
+                setScreen('thread');
+                setError('');
+              }}
+              onSelect={select}
+              onLoadEarlier={nextBefore ? loadEarlier : null}
+            />
           )}
-          <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-              <span className="truncate font-medium" data-feedback-content title={auth?.user?.name}>
-                {auth?.user?.name ?? ''}
+          {screen === 'list' ? (
+            <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+                <span
+                  className="truncate font-medium"
+                  data-feedback-content
+                  title={auth?.user?.name}
+                >
+                  {auth?.user?.name ?? ''}
+                </span>
               </span>
-            </span>
-            {auth ? (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="h-6 text-[11px] text-muted-foreground hover:text-foreground"
-                onClick={() =>
-                  void signOut().catch((failure: unknown) => {
-                    setError(messageOf(failure));
-                  })
-                }
-              >
-                Sign out
-              </Button>
-            ) : null}
-          </footer>
+              {auth ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 text-[11px] text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    void signOut().catch((failure: unknown) => {
+                      setError(messageOf(failure));
+                    })
+                  }
+                >
+                  Sign out
+                </Button>
+              ) : null}
+            </footer>
+          ) : null}
         </section>
       )}
     </TooltipProvider>

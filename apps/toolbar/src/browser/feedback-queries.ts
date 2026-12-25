@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import type { InfiniteData } from '@tanstack/react-query';
 import { z } from 'zod';
 import { publicJobSchema, threadSchema } from '../shared/models.js';
+import type { Thread } from '../shared/models.js';
 import { newestJob, newestThread } from './mutations.js';
 import { request } from './ui.js';
 
@@ -89,9 +90,9 @@ export function useFeedback(
     ...(detail.data?.jobs ?? []),
     ...(feedback.data?.pages.flatMap((page) => page.jobs) ?? []),
   ]);
-  const acceptThread = async (result: unknown) => {
+  const acceptThread = async (result: unknown): Promise<Thread | null> => {
     const received = z.object({ thread: threadSchema }).parse(result).thread;
-    if (received.projectId !== projectId) return;
+    if (received.projectId !== projectId) return null;
     await Promise.all([
       client.cancelQueries({ queryKey: ['feedback', projectId] }),
       client.cancelQueries({ queryKey: ['thread', projectId, received.id] }),
@@ -120,6 +121,7 @@ export function useFeedback(
     if (known.some((item) => item.id === thread.id && item.revision > thread.revision))
       void client.invalidateQueries({ queryKey: key });
     void client.invalidateQueries({ queryKey: ['feedback', projectId] });
+    return thread;
   };
   const acceptJob = async (result: unknown) => {
     const response = z

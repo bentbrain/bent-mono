@@ -66,7 +66,7 @@ test('element selection leaves the mobile page exposed and restores the composer
     }
     await page.locator('#mobile-selection-target').tap({ timeout: 3000 });
     await expect(frame.getByLabel('What would you like to change?')).toBeVisible();
-    await expect(frame.getByText('#mobile-selection-target', { exact: true })).toBeVisible();
+    await expect(frame.getByTitle('#mobile-selection-target', { exact: true })).toBeVisible();
     await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
     await frame.getByRole('button', { name: 'New feedback', exact: true }).click();
     await cancel.click();

@@ -331,7 +331,7 @@ test('isolated toolbar shares the service session and completes the feedback-to-
   await frame.getByRole('textbox', { name: 'Search emojis', exact: true }).fill('thumbs up');
   await frame.getByRole('gridcell', { name: 'Thumbs up', exact: true }).click();
   await frame.getByRole('button', { name: 'Send to agent' }).click();
-  await expect(frame.getByText('Queued. Waiting for the agent.')).toBeVisible();
+  await expect(frame.getByText('Waiting for the agent.')).toBeVisible();
   const data = z
     .object({ threads: z.array(threadSchema) })
     .parse(await (await page.request.get(`/api/projects/${project.id}/threads`)).json());
@@ -407,6 +407,7 @@ test('isolated toolbar shares the service session and completes the feedback-to-
     () => document.querySelector('[data-feedback-host]')?.shadowRoot === null,
   );
   expect(inaccessible).toBe(true);
+  await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
   await frame.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.locator('[data-feedback-host]')).toBeHidden();
   expect((await page.request.get('/api/me')).status()).toBe(401);

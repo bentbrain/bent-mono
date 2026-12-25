@@ -196,6 +196,21 @@ export function createApp(options: Options) {
       throw new HttpError(403, 'This website is no longer allowed.');
     return project;
   };
+  // A toolbar connection covers one website, even when its project has several.
+  const onWebsite = (principal: Credential, thread: Pick<Thread, 'context'>) =>
+    principal.kind !== 'embed' || new URL(thread.context.url).origin === principal.parentOrigin;
+  const threadAccess = async (
+    principal: Credential,
+    threadId: string,
+    write = false,
+    owner = false,
+  ) => {
+    const thread = requireValue(await store.get('threads', threadId, threadSchema));
+    const project = await access(principal, thread.projectId, write, owner);
+    if (!onWebsite(principal, thread))
+      throw new HttpError(403, 'This feedback belongs to another website.');
+    return { thread, project };
+  };
   const requireHuman = (principal: Credential) => {
     if (principal.kind === 'agent')
       throw new HttpError(403, 'Agents cannot start work or change project permissions.');
@@ -348,6 +363,16 @@ export function createApp(options: Options) {
       'Content-Security-Policy',
       `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
     );
+    // Browsers label every request. Only this origin's own pages may call the API; the one
+    // navigation from another site is GitHub returning a sign-in.
+    const site = c.req.header('Sec-Fetch-Site');
+    if (
+      site &&
+      !['same-origin', 'none'].includes(site) &&
+      c.req.path.startsWith('/api/') &&
+      c.req.path !== '/api/auth/callback/github'
+    )
+      throw new HttpError(403, 'Cross-site API requests are not allowed.');
     if (['POST', 'PATCH', 'DELETE', 'PUT'].includes(c.req.method)) {
       const origin = c.req.header('Origin');
       if (origin && origin !== url)
@@ -752,6 +777,8 @@ export function createApp(options: Options) {
     return c.json({ project: updated });
   });
   app.get('/api/projects/:id/members', async (c) => {
+    if (c.get('principal').kind === 'agent')
+      throw new HttpError(403, 'Agents cannot read project members.');
     const project = await access(c.get('principal'), c.req.param('id'));
     const members = await store.query('members', memberSchema, { projectId: project.id });
     return c.json({
@@ -899,8 +926,9 @@ export function createApp(options: Options) {
       .min(1)
       .default(Number.MAX_SAFE_INTEGER)
       .parse(c.req.query('before'));
+    const principal = c.get('principal');
     const pageUrl = c.req.query('url');
-    const origin = c.req.query('origin');
+    const origin = c.req.query('origin') ?? principal.parentOrigin ?? undefined;
     if (origin !== undefined) {
       originSchema.parse(origin);
       if (
@@ -933,7 +961,9 @@ export function createApp(options: Options) {
     };
     const page = await store.page('threads', project.id, threadSchema, before, filters);
     const threads = await store.withFeedbackState(page.items);
-    const jobs = (await projectJobs(project.id)).map(publicJob);
+    const jobs = (await projectJobs(project.id))
+      .filter((job) => onWebsite(principal, job.snapshot))
+      .map(publicJob);
     return c.json({
       threads,
       jobs,
@@ -972,8 +1002,7 @@ export function createApp(options: Options) {
     return c.json({ thread: await publicThread(created) }, 201);
   });
   app.get('/api/threads/:id', async (c) => {
-    const thread = requireValue(await store.get('threads', c.req.param('id'), threadSchema));
-    await access(c.get('principal'), thread.projectId);
+    const { thread } = await threadAccess(c.get('principal'), c.req.param('id'));
     return c.json({
       thread: await publicThread(thread),
       jobs: (
@@ -991,15 +1020,13 @@ export function createApp(options: Options) {
     });
   });
   app.post('/api/threads/:id/messages', async (c) => {
-    const thread = requireValue(await store.get('threads', c.req.param('id'), threadSchema));
-    await access(c.get('principal'), thread.projectId, true);
+    const { thread } = await threadAccess(c.get('principal'), c.req.param('id'), true);
     const input = messageInput.parse(await c.req.json());
     const updated = await addMessage(thread, c.get('principal'), c.get('user'), input.body);
     return c.json({ thread: await publicThread(updated) }, 201);
   });
   app.post('/api/threads/:id/reactions', async (c) => {
-    const thread = requireValue(await store.get('threads', c.req.param('id'), threadSchema));
-    await access(c.get('principal'), thread.projectId, true);
+    const { thread } = await threadAccess(c.get('principal'), c.req.param('id'), true);
     const input = z
       .object({ messageId: z.string(), emoji: emojiSchema })
       .strict()
@@ -1029,8 +1056,7 @@ export function createApp(options: Options) {
   });
   app.patch('/api/threads/:id', async (c) => {
     requireHuman(c.get('principal'));
-    const thread = requireValue(await store.get('threads', c.req.param('id'), threadSchema));
-    const project = await access(c.get('principal'), thread.projectId, true);
+    const { thread, project } = await threadAccess(c.get('principal'), c.req.param('id'), true);
     const input = z
       .object({ status: z.enum(['open', 'resolved']) })
       .strict()
@@ -1071,8 +1097,7 @@ export function createApp(options: Options) {
   app.post('/api/threads/:id/work', async (c) => {
     const principal = c.get('principal');
     requireHuman(principal);
-    const thread = requireValue(await store.get('threads', c.req.param('id'), threadSchema));
-    const project = await access(principal, thread.projectId, true, true);
+    const { thread, project } = await threadAccess(principal, c.req.param('id'), true, true);
     const input = z
       .object({ revision: z.number().int(), idempotencyKey: z.string().min(1).max(150) })
       .strict()
@@ -1098,6 +1123,28 @@ export function createApp(options: Options) {
     if (thread.revision !== input.revision)
       throw new HttpError(409, 'Feedback changed. Refresh it before sending.');
     const prior = (await store.query('jobs', jobSchema, { threadId: thread.id }, 1, 0, true))[0];
+    // No runner has read a queued request yet, so the owner can add newer comments to it.
+    if (prior?.status === 'queued' && prior.revision !== thread.revision) {
+      const updated = jobSchema.parse({
+        ...prior,
+        requestedBy: principal.userId,
+        revision: thread.revision,
+        snapshot: thread,
+        idempotencyKey: input.idempotencyKey,
+        updatedAt: now(),
+      });
+      if (
+        !(await store.atomicCompare(
+          [
+            { kind: 'jobs', id: prior.id, before: prior, after: updated },
+            { kind: 'threads', id: thread.id, before: thread, after: thread },
+          ],
+          [store.auditStatement(thread.projectId, principal.userId, 'work.updated', prior.id)],
+        ))
+      )
+        throw new HttpError(409, 'Feedback or work changed. Refresh before sending.');
+      return c.json({ job: publicJob(updated), thread: await publicThread(thread) }, 201);
+    }
     const job = jobSchema.parse({
       id: randomUUID(),
       projectId: thread.projectId,
@@ -1165,8 +1212,11 @@ export function createApp(options: Options) {
     return c.json({ job: publicJob(job), thread: await publicThread(thread) }, 201);
   });
   app.get('/api/projects/:id/work', async (c) => {
-    await access(c.get('principal'), c.req.param('id'));
-    const jobs = (await projectJobs(c.req.param('id'))).map(publicJob);
+    const principal = c.get('principal');
+    await access(principal, c.req.param('id'));
+    const jobs = (await projectJobs(c.req.param('id')))
+      .filter((job) => onWebsite(principal, job.snapshot))
+      .map(publicJob);
     return c.json({ jobs });
   });
   app.post('/api/projects/:id/work/claim', async (c) => {
@@ -1429,6 +1479,8 @@ export function createApp(options: Options) {
   app.post('/api/work/:id/cancel', async (c) => {
     const job = requireValue(await store.get('jobs', c.req.param('id'), jobSchema));
     await access(c.get('principal'), job.projectId, true, true);
+    if (!onWebsite(c.get('principal'), job.snapshot))
+      throw new HttpError(403, 'This feedback belongs to another website.');
     if (!['queued', 'running'].includes(job.status) && !job.delivery?.details.remaining.length)
       throw new HttpError(409, 'This work is already finished.');
     const cancelled = jobSchema.parse({
