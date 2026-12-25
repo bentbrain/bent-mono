@@ -247,3 +247,67 @@ test('an owner posts, sends and extends a request without leaving the composer',
     'Sent with one click.',
   ]);
 });
+
+test('drafts stay with their author and wait for comments the author has not read', async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Missing fixture origin');
+  const website = new URL(baseURL);
+  website.port = String(Number(website.port) + 1);
+  const signUp = (name: string) => ({
+    data: { name, email: `${randomUUID()}@example.invalid`, password: randomUUID() },
+  });
+  const other = await playwright.request.newContext({ baseURL });
+  const member = signUp('Member');
+  await other.post('/api/auth/sign-up/email', member);
+  await page.request.post('/api/auth/sign-up/email', signUp('Owner'));
+  const project = z.object({ project: projectSchema }).parse(
+    await (
+      await page.request.post('/api/projects', {
+        data: { name: 'Shared drafts', origins: [website.origin] },
+      })
+    ).json(),
+  ).project;
+  const added = await page.request.post(`/api/projects/${project.id}/members`, {
+    data: { email: member.data.email, role: 'member' },
+  });
+  expect(added.ok()).toBe(true);
+  await page.goto(`${website.origin}/?project=${project.id}`);
+  await expect(page.locator('[data-feedback-host]')).toBeVisible();
+  const frame = page.frames().find((frame) => frame.url().includes('/toolbar?'));
+  if (!frame) throw new Error('Toolbar missing.');
+  await frame.getByRole('button', { name: 'Feedback', exact: false }).click();
+  await frame.getByRole('button', { name: 'New feedback', exact: true }).click();
+  await page.locator('h1').click();
+  await frame.getByLabel('What would you like to change?').fill('Shorten this heading.');
+  const posted = page.waitForResponse(
+    (response) => response.url().endsWith('/threads') && response.request().method() === 'POST',
+  );
+  await frame.getByRole('button', { name: 'Post feedback', exact: true }).click();
+  const { thread } = z.object({ thread: threadSchema }).parse(await (await posted).json());
+  const reply = frame.getByRole('textbox', { name: 'Reply', exact: true });
+  await reply.fill('Owner reply');
+  await other.post(`/api/threads/${thread.id}/messages`, { data: { body: 'Member comment' } });
+  await expect(frame.getByText('Member comment', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
+  await expect(frame.getByText(/Read the newer comments, then send/)).toBeVisible();
+  await expect(frame.getByText('Owner reply', { exact: true })).toBeVisible();
+  const { jobs } = z
+    .object({ jobs: z.array(publicJobSchema) })
+    .parse(await (await page.request.get(`/api/projects/${project.id}/work`)).json());
+  expect(jobs).toEqual([]);
+
+  // Someone else signs in on this page without reloading it.
+  await reply.fill('Private owner draft');
+  await page.context().clearCookies();
+  await page.context().addCookies((await other.storageState()).cookies);
+  await expect(frame.getByRole('button', { name: 'New feedback', exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await frame.getByText('Shorten this heading.', { exact: true }).click();
+  await expect(frame.getByText('Member comment', { exact: true })).toBeVisible();
+  await expect(reply).toHaveValue('');
+  await other.dispose();
+});

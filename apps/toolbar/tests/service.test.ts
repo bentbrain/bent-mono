@@ -996,8 +996,13 @@ void test('a toolbar connection cannot read or change feedback from another webs
     headers: { 'x-feedback-project': project.id, 'x-feedback-origin': website },
   };
   const list = z
-    .object({ threads: z.array(threadSchema), jobs: z.array(publicJobSchema) })
+    .object({
+      threads: z.array(threadSchema),
+      jobs: z.array(publicJobSchema),
+      events: z.array(z.unknown()),
+    })
     .parse(await (await f.call(`/api/projects/${project.id}/threads`, scoped)).json());
+  assert.deepEqual(list.events, []);
   assert.deepEqual(
     list.threads.map((thread) => thread.id),
     [local.id],
@@ -1083,7 +1088,12 @@ void test('sending again updates a queued request until a runner claims it', asy
   assert.equal((await send(thread.revision, 'duplicate')).status, 409);
   const newer = await reply('Also on mobile.');
   assert.equal((await send(thread.revision, 'stale')).status, 409);
-  const updated = response.parse(await (await send(newer.revision, 'second')).json());
+  const [once, twice] = await Promise.all([
+    send(newer.revision, 'second'),
+    send(newer.revision, 'second'),
+  ]);
+  assert.deepEqual([once.status, twice.status], [201, 201]);
+  const updated = response.parse(await once.json());
   assert.equal(updated.job.id, first.id);
   assert.equal(updated.job.revision, newer.revision);
   assert.equal(updated.thread.unsubmittedMessageCount, 0);

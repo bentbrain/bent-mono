@@ -919,7 +919,6 @@ export function createApp(options: Options) {
   app.get('/api/projects/:id/threads', async (c) => {
     const project = await access(c.get('principal'), c.req.param('id'));
     const cursor = z.coerce.number().int().min(0).default(0).parse(c.req.query('cursor'));
-    const events = await store.events(project.id, cursor);
     const before = z.coerce
       .number()
       .int()
@@ -927,6 +926,8 @@ export function createApp(options: Options) {
       .default(Number.MAX_SAFE_INTEGER)
       .parse(c.req.query('before'));
     const principal = c.get('principal');
+    // Events cover the whole project, so a toolbar connection to one website gets none.
+    const events = principal.kind === 'embed' ? [] : await store.events(project.id, cursor);
     const pageUrl = c.req.query('url');
     const origin = c.req.query('origin') ?? principal.parentOrigin ?? undefined;
     if (origin !== undefined) {
@@ -1141,8 +1142,13 @@ export function createApp(options: Options) {
           ],
           [store.auditStatement(thread.projectId, principal.userId, 'work.updated', prior.id)],
         ))
-      )
+      ) {
+        const saved = await store.get('jobs', prior.id, jobSchema);
+        // The same request, sent twice at once, already saved this update.
+        if (saved?.idempotencyKey === input.idempotencyKey && saved.revision === input.revision)
+          return c.json({ job: publicJob(saved), thread: await publicThread(thread) }, 201);
         throw new HttpError(409, 'Feedback or work changed. Refresh before sending.');
+      }
       return c.json({ job: publicJob(updated), thread: await publicThread(thread) }, 201);
     }
     const job = jobSchema.parse({

@@ -89,15 +89,21 @@ void test('a comment that arrives while the owner replies is not sent unread', a
     return Promise.resolve();
   };
   const own = thread([message('one'), message('mine')]);
-  await replyThenSend(reviewed, 'mine', () => Promise.resolve(own), send);
+  await replyThenSend(reviewed, 1, 'mine', () => Promise.resolve(own), send);
   assert.deepEqual(sent, [own]);
   const raced = thread([message('one'), message('theirs'), message('mine')]);
   await assert.rejects(
-    replyThenSend(reviewed, 'mine', () => Promise.resolve(raced), send),
+    replyThenSend(reviewed, 1, 'mine', () => Promise.resolve(raced), send),
     /Read the newer comments/,
   );
-  await replyThenSend(reviewed, 'mine', () => Promise.resolve(null), send);
+  // Polling showed the other comment after typing began, so it still counts as unread.
+  const polled = thread([message('one'), message('theirs')]);
+  await assert.rejects(
+    replyThenSend(polled, 1, 'mine', () => Promise.resolve(raced), send),
+    /Read the newer comments/,
+  );
+  await replyThenSend(reviewed, 1, 'mine', () => Promise.resolve(null), send);
   assert.equal(sent.length, 1);
-  await replyThenSend(reviewed, '  ', () => assert.fail('Nothing to post'), send);
+  await replyThenSend(reviewed, 1, '  ', () => assert.fail('Nothing to post'), send);
   assert.deepEqual(sent.at(-1), reviewed);
 });

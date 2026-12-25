@@ -9,6 +9,7 @@ import {
   firstUnsentMessage,
   isLoaded,
   replyThenSend,
+  commentCount,
 } from '../agent-status.js';
 import type { Work } from '../agent-status.js';
 import { cn } from '../lib/utils.js';
@@ -213,10 +214,14 @@ export function Conversation({
   onHighlight?: (() => void) | undefined;
   onCancel: (job: Work) => Promise<void>;
 }) {
-  const [draft, setDraftText] = useState(() => drafts.get(thread.id) ?? '');
+  // Drafts belong to the person who wrote them.
+  const draftKey = `${actorId ?? ''}:${thread.id}`;
+  const [draft, setDraftText] = useState(() => drafts.get(draftKey) ?? '');
+  const seen = useRef(commentCount(thread));
   const setDraft = (text: string) => {
-    if (text) drafts.set(thread.id, text);
-    else drafts.delete(thread.id);
+    if (!draft) seen.current = commentCount(thread);
+    if (text) drafts.set(draftKey, text);
+    else drafts.delete(draftKey);
     setDraftText(text);
   };
   const [pending, setPending] = useState('');
@@ -260,9 +265,18 @@ export function Conversation({
   };
   const reply = async (body: string) => {
     atEnd.current = true;
-    const posted = await onReply(body);
+    // Reopening the thread while this posts must not offer the same text again.
+    drafts.delete(draftKey);
+    let posted: Thread | null;
+    try {
+      posted = await onReply(body);
+    } catch (error) {
+      if (!drafts.has(draftKey)) drafts.set(draftKey, body);
+      throw error;
+    }
     // Keep anything typed while the reply was posting.
-    if (drafts.get(thread.id) === body) setDraft('');
+    setDraftText((current) => (current === body ? '' : current));
+    if (posted) seen.current = commentCount(posted);
     return posted;
   };
 
@@ -413,7 +427,9 @@ export function Conversation({
                   type="button"
                   disabled={busy || !canSend(thread, job, draft)}
                   onClick={() =>
-                    void work('send', () => replyThenSend(thread, draft, reply, onSend))
+                    void work('send', () =>
+                      replyThenSend(thread, seen.current, draft, reply, onSend),
+                    )
                   }
                 >
                   {pending === 'send' ? <Loader2 className="animate-spin" /> : <Bot />}

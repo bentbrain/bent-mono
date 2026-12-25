@@ -170,6 +170,12 @@ function Toolbar() {
     },
     [],
   );
+  // Whoever signs in next must not see text the last person was writing.
+  const lastUser = useRef<string | null>(null);
+  const forgetDrafts = useEffectEvent(() => {
+    replyDrafts.current.clear();
+    back();
+  });
   const refresh = useCallback(async () => {
     if (!auth || signingOut.current) return;
     const current = ++version.current;
@@ -249,6 +255,8 @@ function Toolbar() {
           .object({ user: publicUserSchema, kind: z.literal('embed') })
           .parse(await request('/api/me', { headers: embedHeaders }));
         if (!cancelled) {
+          if (lastUser.current && lastUser.current !== response.user.id) forgetDrafts();
+          lastUser.current = response.user.id;
           setCookieStatus('available');
           setSessionUser((previous) =>
             previous?.id === response.user.id && previous.name === response.user.name
@@ -258,10 +266,13 @@ function Toolbar() {
         }
       } catch (failure) {
         if (!cancelled) {
+          const signedOut = failure instanceof ApiError && failure.status === 401;
+          if (signedOut && lastUser.current) {
+            forgetDrafts();
+            lastUser.current = null;
+          }
           setSessionUser(null);
-          setCookieStatus(
-            failure instanceof ApiError && failure.status === 401 ? 'unavailable' : 'blocked',
-          );
+          setCookieStatus(signedOut ? 'unavailable' : 'blocked');
         }
       } finally {
         checking = false;
@@ -347,6 +358,7 @@ function Toolbar() {
         setAuth(null);
         setThreads([]);
         setJobs([]);
+        forgetDrafts();
       }
       setError(messageOf(failure));
     };

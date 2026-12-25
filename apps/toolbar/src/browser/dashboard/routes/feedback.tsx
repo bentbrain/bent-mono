@@ -227,7 +227,7 @@ export default function FeedbackRoute() {
           </SheetHeader>
           {active ? (
             <Conversation
-              key={active.id}
+              key={`${user.id}:${active.id}`}
               thread={active}
               jobs={jobs.filter((job) => job.threadId === active.id)}
               role={p.role}

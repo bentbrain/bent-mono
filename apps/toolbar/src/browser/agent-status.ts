@@ -86,10 +86,14 @@ export function canSend(thread: Thread, job: Work | undefined, draft: string): b
   );
 }
 
-// Sending approves the comments on screen. If someone else commented while the owner was
-// typing, the owner reads that comment before it reaches an agent.
+export const commentCount = (thread: Thread) => thread.messageCount ?? thread.messages.length;
+
+// Sending approves the comments the owner has read. If someone else commented after the owner
+// started typing, the owner reads that comment before it reaches an agent.
 export async function replyThenSend(
   reviewed: Thread,
+  // How many comments the thread had when the owner started this draft.
+  seen: number,
   draft: string,
   reply: (body: string) => Promise<Thread | null>,
   send: (thread: Thread) => Promise<void>,
@@ -97,7 +101,7 @@ export async function replyThenSend(
   if (!draft.trim()) return send(reviewed);
   const posted = await reply(draft);
   if (!posted) return;
-  if (posted.messages.length !== reviewed.messages.length + 1)
+  if (commentCount(posted) !== seen + 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
   return send(posted);
 }
