@@ -82,22 +82,22 @@ void test('sending needs the full thread, something to send and no active run', 
 });
 
 void test('a comment that arrives while the owner replies is not sent unread', async () => {
-  const reviewed = thread([message('one')]);
+  const reviewed = thread([message('one')], 1);
   const sent: Thread[] = [];
   const send = (value: Thread) => {
     sent.push(value);
     return Promise.resolve();
   };
-  const own = thread([message('one'), message('mine')]);
+  const own = thread([message('one'), message('mine')], 2);
   await replyThenSend(reviewed, { text: 'mine', seen: 1 }, () => Promise.resolve(own), send);
   assert.deepEqual(sent, [own]);
-  const raced = thread([message('one'), message('theirs'), message('mine')]);
+  const raced = thread([message('one'), message('theirs'), message('mine')], 3);
   await assert.rejects(
     replyThenSend(reviewed, { text: 'mine', seen: 1 }, () => Promise.resolve(raced), send),
     /Read the newer comments/,
   );
   // Polling showed the other comment after typing began, so it still counts as unread.
-  const polled = thread([message('one'), message('theirs')]);
+  const polled = thread([message('one'), message('theirs')], 2);
   await assert.rejects(
     replyThenSend(polled, { text: 'mine', seen: 1 }, () => Promise.resolve(raced), send),
     /Read the newer comments/,
@@ -111,4 +111,8 @@ void test('a comment that arrives while the owner replies is not sent unread', a
     send,
   );
   assert.deepEqual(sent.at(-1), reviewed);
+  // An agent's result that arrives meanwhile is not someone else's comment.
+  const finished = thread([message('one'), message('result', 'agent'), message('mine')], 1);
+  await replyThenSend(reviewed, { text: 'mine', seen: 0 }, () => Promise.resolve(finished), send);
+  assert.deepEqual(sent.at(-1), finished);
 });

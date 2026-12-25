@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 export interface Draft {
   text: string;
-  // How many comments the thread had when this text was started.
+  // How many comments were unsent when this text was started.
   seen: number;
   // The action in progress, so a reopened thread can't repeat it.
   pending: string;

@@ -248,19 +248,35 @@ test('an owner posts, sends and extends a request without leaving the composer',
       })
     ).json(),
   );
-  const claim = z.object({ job: publicJobSchema.extend({ snapshot: threadSchema }) }).parse(
-    await (
-      await page.request.post(`/api/projects/${project.id}/work/claim`, {
-        headers: { Authorization: `Bearer ${credential.token}` },
-        data: {},
-      })
-    ).json(),
-  );
+  const claim = z
+    .object({ lease: z.string(), job: publicJobSchema.extend({ snapshot: threadSchema }) })
+    .parse(
+      await (
+        await page.request.post(`/api/projects/${project.id}/work/claim`, {
+          headers: { Authorization: `Bearer ${credential.token}` },
+          data: {},
+        })
+      ).json(),
+    );
   expect(claim.job.snapshot.messages.map((message) => message.body)).toEqual([
     'Shorten this heading.',
     'Posted with the keyboard.',
     'Sent with one click.',
   ]);
+
+  // The agent finishing while the owner writes a follow-up doesn't hold it back.
+  await expect(frame.getByText('Agent working', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await reply.fill('Now try it in bold.');
+  const complete = await page.request.post(`/api/work/${claim.job.id}/complete`, {
+    headers: { Authorization: `Bearer ${credential.token}` },
+    data: { lease: claim.lease, status: 'review', body: 'Heading shortened.' },
+  });
+  expect(complete.status()).toBe(200);
+  await expect(frame.getByText('Heading shortened.', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
+  await expect(frame.getByText('Waiting for the agent.', { exact: true })).toBeVisible();
 });
 
 test('drafts stay with their author and wait for comments the author has not read', async ({

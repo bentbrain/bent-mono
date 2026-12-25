@@ -9,7 +9,7 @@ import {
   firstUnsentMessage,
   isLoaded,
   replyThenSend,
-  commentCount,
+  unsentCount,
 } from '../agent-status.js';
 import { postDraft, useDraft, type Drafts } from '../drafts.js';
 import type { Work } from '../agent-status.js';
@@ -219,7 +219,7 @@ export function Conversation({
   const draftKey = `${actorId ?? ''}:${thread.id}`;
   const { text: draft, pending } = useDraft(drafts, draftKey);
   const setDraft = (text: string) => {
-    drafts.update(draftKey, draft ? { text } : { text, seen: commentCount(thread) });
+    drafts.update(draftKey, draft ? { text } : { text, seen: unsentCount(thread) });
   };
   const actionError = useRef<string | number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -227,7 +227,7 @@ export function Conversation({
   const busy = Boolean(pending);
   const job = jobs.at(-1);
   const loaded = isLoaded(thread);
-  const unsent = thread.unsubmittedMessageCount ?? 0;
+  const unsent = unsentCount(thread);
   const firstUnsent = loaded ? firstUnsentMessage(thread, new Set(jobs.map(({ id }) => id))) : null;
   const status = job ? agentStatus(job) : null;
   const cancellable =

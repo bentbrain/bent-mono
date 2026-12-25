@@ -86,7 +86,8 @@ export function canSend(thread: Thread, job: Work | undefined, draft: string): b
   );
 }
 
-export const commentCount = (thread: Thread) => thread.messageCount ?? thread.messages.length;
+// Comments from people that no request covers yet. Agent results don't count.
+export const unsentCount = (thread: Thread) => thread.unsubmittedMessageCount ?? 0;
 
 // Sending approves the comments the owner has read. If someone else commented after the owner
 // started typing, the owner reads that comment before it reaches an agent.
@@ -99,7 +100,7 @@ export async function replyThenSend(
   if (!draft.text.trim()) return send(reviewed);
   const posted = await reply();
   if (!posted) return;
-  if (commentCount(posted) !== draft.seen + 1)
+  if (unsentCount(posted) > draft.seen + 1)
     throw new Error('Your reply is posted. Read the newer comments, then send to the agent.');
   return send(posted);
 }
