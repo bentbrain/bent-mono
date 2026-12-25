@@ -330,7 +330,9 @@ test('selection keeps an Astro table header cell granular through hover and comp
   });
   await cell.click();
   await expect(
-    frame.getByText('astro-island > div > table > thead > tr > th:nth-of-type(2)', { exact: true }),
+    frame.getByTitle('astro-island > div > table > thead > tr > th:nth-of-type(2)', {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(frame.getByText('[Private element]', { exact: true })).toBeVisible();
   await expect(frame.getByText('Published', { exact: true })).toBeHidden();
@@ -483,7 +485,7 @@ for (const target of ['#editor-title', '#editor-paragraph']) {
     const element = page.locator(target);
     await frame.getByRole('button', { name: 'Select an element', exact: true }).click();
     await element.click();
-    await expect(frame.getByText(target, { exact: true })).toBeVisible();
+    await expect(frame.getByTitle(target, { exact: true })).toBeVisible();
     await expect(frame.getByText('[Private element]', { exact: true })).toBeVisible();
     await frame.getByLabel('What would you like to change?').fill('Adjust this editor element');
     const posted = page.waitForResponse(
@@ -572,6 +574,7 @@ test('toggle renders isolated accessible pins and click or keyboard opens the ma
   await frame.getByRole('button', { name: 'Minimize toolbar' }).click();
   await clickPin(page, 2);
   await expect(frame.getByText('First button feedback', { exact: true })).toBeVisible();
+  await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
   // The last iframe control precedes the native pin controls in tab order.
   await frame.getByRole('button', { name: 'Sign out', exact: true }).focus();
   await page.keyboard.press('Tab');
@@ -952,6 +955,7 @@ test('forged and oversized messages cannot render pins or open another thread; s
   });
   await clickPin(page, 1);
   await expect(frame.getByText('Authorized feedback body', { exact: true })).toBeVisible();
+  await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
   await frame.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.locator('[data-feedback-host]')).toBeHidden();
   await expect.poll(async () => (await pins(page)).length).toBe(0);

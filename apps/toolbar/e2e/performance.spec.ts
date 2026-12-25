@@ -100,10 +100,10 @@ test('queue request signals pending immediately and confirms only after acknowle
     await frame.getByRole('button', { name: 'Send to agent', exact: true }).click();
     const pending = frame.getByRole('button', { name: 'Sending to agent…', exact: true });
     await expect(pending).toBeDisabled({ timeout: 1000 });
-    await expect(frame.getByText('Queued. Waiting for the agent.', { exact: true })).toHaveCount(0);
+    await expect(frame.getByText('Waiting for the agent.', { exact: true })).toHaveCount(0);
     expect(requests).toBe(1);
     queue.release();
-    await expect(frame.getByText('Queued. Waiting for the agent.', { exact: true })).toBeVisible();
+    await expect(frame.getByText('Waiting for the agent.', { exact: true })).toBeVisible();
     expect(requests).toBe(1);
   } finally {
     queue.release();
@@ -193,9 +193,12 @@ for (const status of ['queued', 'cancelled']) {
       await send.click();
       await expect(
         frame
-          .getByText(status === 'queued' ? 'Queued. Waiting for the agent.' : 'Work cancelled.', {
-            exact: true,
-          })
+          .getByText(
+            status === 'queued' ? 'Waiting for the agent.' : 'The agent request was cancelled.',
+            {
+              exact: true,
+            },
+          )
           .first(),
       ).toBeVisible();
       if (status === 'cancelled')
@@ -422,6 +425,8 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
     await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
     await frame.getByText('Keep acknowledged feedback visible', { exact: true }).click();
     await expect(frame.getByText('Newer server revision', { exact: true })).toBeVisible();
+    // The reply is still posting, so the reopened thread can't send it again.
+    await expect(frame.getByRole('button', { name: 'Replying…', exact: true })).toBeDisabled();
     const delivered = page.waitForResponse(
       (response) => response.request().method() === 'POST' && response.url().endsWith('/messages'),
     );
@@ -438,6 +443,7 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
         ),
     );
     await expect(frame.getByText('Newer server revision', { exact: true })).toBeVisible();
+    await expect(frame.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('');
   } finally {
     reply.release();
   }
@@ -458,7 +464,9 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
     expect(cancelled.status()).toBe(200);
     await frame.getByRole('button', { name: 'Back to feedback', exact: true }).click();
     await frame.getByText('Keep acknowledged feedback visible', { exact: true }).click();
-    await expect(frame.getByText('Work cancelled.', { exact: true })).toBeVisible();
+    await expect(
+      frame.getByText('The agent request was cancelled.', { exact: true }),
+    ).toBeVisible();
     const delivered = page.waitForResponse(
       (response) => response.request().method() === 'POST' && response.url().endsWith('/work'),
     );
@@ -474,7 +482,9 @@ test('newer refresh state survives delayed thread and queue acknowledgements', a
           ),
         ),
     );
-    await expect(frame.getByText('Work cancelled.', { exact: true }).first()).toBeVisible();
+    await expect(
+      frame.getByText('The agent request was cancelled.', { exact: true }).first(),
+    ).toBeVisible();
     await expect(frame.getByRole('button', { name: 'Send to agent', exact: true })).toBeEnabled();
     await expect(frame.locator('[data-sonner-toast][data-type="success"]')).toHaveCount(0);
   } finally {

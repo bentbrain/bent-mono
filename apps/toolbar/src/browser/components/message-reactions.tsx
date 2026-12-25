@@ -5,6 +5,7 @@ import type { EmojiDataResolver } from 'frimousse';
 import { Loader2, SmilePlus } from 'lucide-react';
 import type { Thread } from '../../shared/models.js';
 import { getEmojiFavourites, recordEmojiChoice } from '../emoji-favourites.js';
+import { cn } from '../lib/utils.js';
 import { Button } from './ui/button.js';
 import {
   EmojiPicker,
@@ -165,7 +166,11 @@ export function MessageReactions({
   return (
     <div
       role="group"
-      className="mt-2 flex flex-wrap items-center gap-1"
+      // Without reactions, the control sits beside the author so it takes no extra row.
+      className={cn(
+        'flex flex-wrap items-center gap-1',
+        emojis.length ? 'mt-1.5' : 'absolute top-0 right-0',
+      )}
       aria-label="Reactions"
       aria-busy={pending !== null}
     >
@@ -205,9 +210,12 @@ export function MessageReactions({
           render={
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="icon-sm"
-              className="w-9"
+              className={cn(
+                'text-muted-foreground opacity-0 disabled:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100',
+                pending !== null && 'opacity-100 disabled:opacity-100',
+              )}
               aria-label="Add reaction"
               disabled={disabled || pending !== null}
             />

@@ -962,6 +962,169 @@ void test('website-scoped feedback includes nested routes before pagination and 
   );
 });
 
+void test('a toolbar connection cannot read or change feedback from another website in its project', async (t) => {
+  const f = fixture();
+  t.after(async () => {
+    await f.ready;
+    f.store.close();
+  });
+  const owner = await f.account();
+  const project = await f.project(owner.cookie);
+  const other = 'https://other.example';
+  await f.store.put('projects', project.id, { ...project, origins: [website, other] });
+  const local = await f.thread(owner.cookie, project.id);
+  const created = await f.call(`/api/projects/${project.id}/threads`, {
+    method: 'POST',
+    cookie: owner.cookie,
+    body: { context: { ...f.context, url: `${other}/page` }, body: 'Other website' },
+  });
+  const foreign = z.object({ thread: threadSchema }).parse(await created.json()).thread;
+  const request = async (thread: typeof foreign) =>
+    z.object({ job: publicJobSchema }).parse(
+      await (
+        await f.call(`/api/threads/${thread.id}/work`, {
+          method: 'POST',
+          cookie: owner.cookie,
+          body: { revision: thread.revision, idempotencyKey: thread.id },
+        })
+      ).json(),
+    ).job;
+  const localJob = await request(local);
+  const foreignJob = await request(foreign);
+  const scoped = {
+    cookie: owner.cookie,
+    headers: { 'x-feedback-project': project.id, 'x-feedback-origin': website },
+  };
+  const list = z
+    .object({
+      threads: z.array(threadSchema),
+      jobs: z.array(publicJobSchema),
+      events: z.array(z.unknown()),
+    })
+    .parse(await (await f.call(`/api/projects/${project.id}/threads`, scoped)).json());
+  assert.deepEqual(list.events, []);
+  assert.deepEqual(
+    list.threads.map((thread) => thread.id),
+    [local.id],
+  );
+  assert.deepEqual(
+    list.jobs.map((job) => job.id),
+    [localJob.id],
+  );
+  const work = z
+    .object({ jobs: z.array(publicJobSchema) })
+    .parse(await (await f.call(`/api/projects/${project.id}/work`, scoped)).json());
+  assert.deepEqual(
+    work.jobs.map((job) => job.id),
+    [localJob.id],
+  );
+  assert.equal((await f.call(`/api/threads/${local.id}`, scoped)).status, 200);
+  const messageId = foreign.messages[0]?.id;
+  for (const [path, method, body] of [
+    [`/api/threads/${foreign.id}`, 'GET', undefined],
+    [`/api/threads/${foreign.id}`, 'PATCH', { status: 'resolved' }],
+    [`/api/threads/${foreign.id}/messages`, 'POST', { body: 'Reply' }],
+    [`/api/threads/${foreign.id}/reactions`, 'POST', { messageId, emoji: '👍' }],
+    [`/api/threads/${foreign.id}/work`, 'POST', { revision: 1, idempotencyKey: 'other' }],
+    [`/api/work/${foreignJob.id}/cancel`, 'POST', {}],
+  ] as const)
+    assert.equal(
+      (await f.call(path, { ...scoped, method, body })).status,
+      403,
+      `${method} ${path}`,
+    );
+  // The dashboard still covers the whole project.
+  assert.equal((await f.call(`/api/threads/${foreign.id}`, { cookie: owner.cookie })).status, 200);
+});
+
+void test('browser requests from other sites cannot reach the API', async (t) => {
+  const f = fixture();
+  t.after(async () => {
+    await f.ready;
+    f.store.close();
+  });
+  const owner = await f.account();
+  const status = async (path: string, site: string) =>
+    (await f.call(path, { cookie: owner.cookie, headers: { 'Sec-Fetch-Site': site } })).status;
+  assert.equal(await status('/api/me', 'same-origin'), 200);
+  assert.equal(await status('/api/me', 'none'), 200);
+  for (const site of ['same-site', 'cross-site']) {
+    assert.equal(await status('/api/me', site), 403);
+    assert.equal(await status('/api/connections/approval?code=ABCDEFGH', site), 403);
+    // GitHub returns the visitor through this one navigation.
+    assert.notEqual(await status('/api/auth/callback/github', site), 403);
+    assert.equal(await status('/health', site), 200);
+  }
+});
+
+void test('sending again updates a queued request until a runner claims it', async (t) => {
+  const f = fixture();
+  t.after(async () => {
+    await f.ready;
+    f.store.close();
+  });
+  const owner = await f.account();
+  const project = await f.project(owner.cookie);
+  const thread = await f.thread(owner.cookie, project.id);
+  const agent = await f.agent(owner.cookie, project.id);
+  const response = z.object({ job: publicJobSchema, thread: threadSchema });
+  const send = (revision: number, idempotencyKey: string) =>
+    f.call(`/api/threads/${thread.id}/work`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { revision, idempotencyKey },
+    });
+  const reply = async (body: string) =>
+    z.object({ thread: threadSchema }).parse(
+      await (
+        await f.call(`/api/threads/${thread.id}/messages`, {
+          method: 'POST',
+          cookie: owner.cookie,
+          body: { body },
+        })
+      ).json(),
+    ).thread;
+  const first = response.parse(await (await send(thread.revision, 'first')).json()).job;
+  assert.equal((await send(thread.revision, 'duplicate')).status, 409);
+  const newer = await reply('Also on mobile.');
+  assert.equal((await send(thread.revision, 'stale')).status, 409);
+  const [once, twice] = await Promise.all([
+    send(newer.revision, 'second'),
+    send(newer.revision, 'second'),
+  ]);
+  assert.deepEqual([once.status, twice.status], [201, 201]);
+  const updated = response.parse(await once.json());
+  assert.equal(updated.job.id, first.id);
+  assert.equal(updated.job.revision, newer.revision);
+  assert.equal(updated.thread.unsubmittedMessageCount, 0);
+  // A retry after a lost response finds the same request.
+  assert.equal(
+    response.parse(await (await send(newer.revision, 'second')).json()).job.id,
+    first.id,
+  );
+  const claim = z.object({ job: publicJobSchema.extend({ snapshot: threadSchema }) }).parse(
+    await (
+      await f.call(`/api/projects/${project.id}/work/claim`, {
+        method: 'POST',
+        bearer: agent,
+        body: {},
+      })
+    ).json(),
+  ).job;
+  assert.equal(claim.id, first.id);
+  assert.deepEqual(
+    claim.snapshot.messages.map((message) => message.body),
+    ['Please increase the spacing.', 'Also on mobile.'],
+  );
+  const late = await reply('One more thing.');
+  assert.equal((await send(late.revision, 'third')).status, 409);
+  assert.equal((await f.store.get('jobs', first.id, jobSchema))?.snapshot.messages.length, 2);
+  assert.equal(
+    (await f.call(`/api/projects/${project.id}/members`, { bearer: agent })).status,
+    403,
+  );
+});
+
 void test('account recovery revokes lost OAuth grants and agent keys while retaining this browser', async (t) => {
   const f = fixture();
   t.after(async () => {
