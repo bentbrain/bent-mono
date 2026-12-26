@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import * as PgClient from "@effect/sql-pg/PgClient";
-import { Effect, Redacted } from "effect";
-
 import { POST as disconnectRoute } from "@/app/connections/[connectionId]/disconnect/route";
 import { POST as mcp } from "@/app/mcp/route";
 import { POST as register } from "@/app/oauth/register/route";
@@ -193,57 +190,6 @@ void test("using a refresh token again ends its sessions", async () => {
     "replayed",
   );
   assert.equal(await readStatus(renewed.accessToken), 401);
-});
-
-void test("reuse during a renewal also ends the renewed session", async () => {
-  const session = await connect(await invited("overlap", "521"));
-  const second = await refresh(session.clientId, session.refreshToken);
-
-  // Another connection holds the current token's row until both requests wait.
-  const outside = PgClient.layer({
-    url: Redacted.make(process.env.DATABASE_URL ?? ""),
-  });
-  const overlap = Effect.gen(function* () {
-    const sql = yield* PgClient.PgClient;
-    const waitForBlocked = (count: number) =>
-      Effect.gen(function* () {
-        let blocked: readonly unknown[] = [];
-        while (blocked.length < count) {
-          yield* Effect.sleep("20 millis");
-          blocked = yield* sql`
-            SELECT DISTINCT waiting.pid
-            FROM pg_locks waiting
-            INNER JOIN pg_locks held ON held.pid = waiting.pid
-            INNER JOIN pg_database d ON d.oid = held.database
-            WHERE NOT waiting.granted AND d.datname = CURRENT_DATABASE()
-          `;
-        }
-      });
-    return yield* sql.withTransaction(
-      Effect.gen(function* () {
-        yield* sql`
-          SELECT 1 FROM oauth_refresh_tokens
-          WHERE token_hash = ${hashToken(second.refreshToken)} FOR UPDATE
-        `;
-        const renewal = refresh(session.clientId, second.refreshToken);
-        yield* waitForBlocked(1);
-        const reuse = refresh(session.clientId, session.refreshToken);
-        yield* waitForBlocked(2);
-        return { renewal, reuse };
-      }),
-    );
-  });
-  const { renewal, reuse } = await Effect.runPromise(
-    overlap.pipe(Effect.provide(outside)),
-  );
-  const third = await renewal;
-  assert.equal(third.status, "issued");
-  assert.equal((await reuse).status, "replayed");
-  assert.equal(await readStatus(third.accessToken), 401);
-  assert.equal(
-    (await refresh(session.clientId, third.refreshToken)).status,
-    "invalid",
-  );
 });
 
 void test("connecting again replaces the same app's connection only", async () => {

@@ -231,7 +231,10 @@ export default async function InvitesPage({ searchParams }: InvitesPageProps) {
                         {invite.status === "revoked" ? null : (
                           <ConfirmActionButton
                             {...revokeAccess(
-                              describeGithubAccount(invite.githubAccount),
+                              describeGithubAccount(
+                                invite.githubAccount,
+                                "This person",
+                              ),
                             )}
                             action={`/admin/invites/${invite.id}/revoke`}
                           />

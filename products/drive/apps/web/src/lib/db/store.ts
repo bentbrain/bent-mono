@@ -38,7 +38,7 @@ const appUserRowSchema = z.object({
 
 const inviteRowSchema = z.object({
   id: z.string().uuid(),
-  github_username: z.string().min(1),
+  github_username: z.string().min(1).nullable(),
   status: z.enum(["pending", "accepted", "revoked"]),
   expires_at_epoch: epochSchema,
   accepted_at_epoch: epochSchema.nullable(),
@@ -48,10 +48,11 @@ const inviteRowSchema = z.object({
 
 const inviteAuthorizationRowSchema = z.object({
   id: z.string().uuid(),
+  status: z.enum(["pending", "revoked"]),
 });
 
 const inviteTargetRowSchema = z.object({
-  github_username: z.string().min(1),
+  github_username: z.string().min(1).nullable(),
   accepted_by_user_id: z.string().uuid().nullable(),
 });
 
@@ -94,8 +95,11 @@ export type RevocationOutcome =
 
 export interface Invite {
   id: string;
-  /** A GitHub username, or a GitHub account ID when it is all digits. */
-  githubAccount: string;
+  /**
+   * A GitHub username, or a GitHub account ID when it is all digits. Null on
+   * invites from before GitHub accounts were recorded.
+   */
+  githubAccount: string | null;
   status: "pending" | "accepted" | "revoked";
   expiresAtEpoch: number;
   acceptedAtEpoch: number | null;
@@ -221,50 +225,51 @@ export const authorizeGithubIdentity = (
           currentUsername === null || isGithubUserId(currentUsername)
             ? githubUserId
             : currentUsername;
+        // Locks every invite for this person, so withdrawing one of them happens
+        // entirely before or entirely after this sign-in.
         const inviteRows =
           isAdmin || existing?.status === "active"
             ? []
             : yield* sql<Record<string, unknown>>`
-                SELECT id
-                FROM invites
-                WHERE (
-                    github_username IN (${githubUserId}, ${inviteName})
+                WITH matching AS (
+                  SELECT id, status, revoked_at, expires_at, created_at, updated_at
+                  FROM invites
+                  WHERE github_username IN (${githubUserId}, ${inviteName})
                     OR accepted_by_user_id = ${existing?.id ?? null}
+                  ORDER BY id
+                  FOR UPDATE
+                )
+                SELECT id, status
+                FROM matching
+                WHERE status = 'revoked'
+                  OR (
+                    status = 'pending'
+                    AND revoked_at IS NULL
+                    AND expires_at > NOW()
+                    AND updated_at > ALL (
+                      SELECT updated_at FROM matching WHERE status = 'revoked'
+                      UNION ALL
+                      SELECT updated_at FROM app_users WHERE id = ${existing?.id ?? null}
+                    )
                   )
-                  AND status = 'pending'
-                  AND revoked_at IS NULL
-                  AND expires_at > NOW()
-                  AND ${
-                    existing
-                      ? sql`updated_at > (SELECT updated_at FROM app_users WHERE id = ${existing.id})`
-                      : sql`TRUE`
-                  }
                 ORDER BY created_at
-                LIMIT 1
-                FOR UPDATE
               `;
-        // A revoked member needs an invite saved after the revocation.
-        const invite = yield* decodeOptional(
-          inviteAuthorizationRowSchema,
-          inviteRows[0],
-          "invite_authorization",
+        const invites = yield* Effect.forEach(inviteRows, (row) =>
+          decodeRequired(
+            inviteAuthorizationRowSchema,
+            row,
+            "invite_authorization",
+          ),
         );
-        // Revoked access returns only through a new invite, even for someone
-        // on the allowlist.
-        const revokedInvites =
-          isAdmin || existing || invite || !isAllowlisted
-            ? []
-            : yield* sql<Record<string, unknown>>`
-                SELECT id
-                FROM invites
-                WHERE github_username IN (${githubUserId}, ${inviteName})
-                  AND status = 'revoked'
-              `;
+        // Revoked access returns only through an invite saved after the latest
+        // revocation, even for someone on the allowlist.
+        const invite = invites.find(({ status }) => status === "pending");
+        const isWithdrawn = invites.some(({ status }) => status === "revoked");
         const isAuthorized =
           isAdmin ||
           existing?.status === "active" ||
-          invite !== null ||
-          (!existing && isAllowlisted && revokedInvites.length === 0);
+          invite !== undefined ||
+          (!existing && isAllowlisted && !isWithdrawn);
         if (!isAuthorized) {
           return { status: "not_invited" } satisfies MemberAuthorization;
         }
@@ -275,7 +280,7 @@ export const authorizeGithubIdentity = (
           // The same GitHub account arrives with a new sign-in account. That
           // needs a deliberate step: an administrator entry in the settings,
           // or a new invite after a revocation.
-          if (!isAdmin && invite === null) {
+          if (!isAdmin && !invite) {
             return {
               status: "identity_conflict",
             } satisfies MemberAuthorization;
@@ -413,8 +418,8 @@ export const createInvite = (
           previous?.accepted_by_user_id ?? null,
         );
         const status = member?.status === "active" ? "accepted" : "pending";
-        // The time after the member lock, so that an invite which waited for a
-        // revocation counts as the later one.
+        // Invites and revocations record the current time, because NOW() is when
+        // this transaction started and it may have waited since.
         const rows = yield* sql<Record<string, unknown>>`
           INSERT INTO invites (
             id, github_username, status, expires_at, accepted_by_user_id, accepted_at,
@@ -423,8 +428,7 @@ export const createInvite = (
           VALUES (
             ${inviteId}, ${githubAccount}, ${status}, TO_TIMESTAMP(${expiresAtEpoch}),
             ${member?.id ?? null},
-            CASE WHEN ${status} = 'accepted' THEN NOW() END,
-            CLOCK_TIMESTAMP()
+            CASE WHEN ${status} = 'accepted' THEN NOW() END, CLOCK_TIMESTAMP()
           )
           ON CONFLICT (github_username) WHERE github_username IS NOT NULL DO UPDATE
           SET
@@ -489,7 +493,7 @@ export const revokeInvite = (
         }
         const inviteRows = yield* sql<Record<string, unknown>>`
           UPDATE invites
-          SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+          SET status = 'revoked', revoked_at = NOW(), updated_at = CLOCK_TIMESTAMP()
           WHERE id = ${inviteId}
           RETURNING github_username, accepted_by_user_id
         `;
@@ -568,12 +572,15 @@ const lockMember = (userId: string) =>
  * ID or username when the invite has no link.
  */
 const lockInvitedMember = (
-  githubAccount: string,
+  githubAccount: string | null,
   acceptedByUserId: string | null,
 ) =>
   Effect.gen(function* () {
     if (acceptedByUserId !== null) {
       return yield* lockMember(acceptedByUserId);
+    }
+    if (githubAccount === null) {
+      return null;
     }
     const sql = yield* PgClient.PgClient;
     const rows = yield* sql<Record<string, unknown>>`
@@ -600,8 +607,6 @@ const revokeLockedMember = (
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
     if (member) {
-      // The current time, because NOW() is when this transaction started and an
-      // invite may have been saved while it waited for the member.
       yield* sql`
         UPDATE app_users
         SET status = 'revoked', updated_at = CLOCK_TIMESTAMP()
@@ -609,7 +614,7 @@ const revokeLockedMember = (
       `;
       yield* sql`
         UPDATE invites
-        SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+        SET status = 'revoked', revoked_at = NOW(), updated_at = CLOCK_TIMESTAMP()
         WHERE status <> 'revoked'
           AND (
             accepted_by_user_id = ${member.id}
