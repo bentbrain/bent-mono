@@ -99,10 +99,11 @@ const callSigner = <A>(
   timeoutMs: number,
 ) =>
   Effect.gen(function* () {
+    // A parser's message can quote the answer, so only the kind is kept.
     const noAnswer = (cause: unknown) =>
       new ClimateSignerError({
         code: "no_answer",
-        message: cause instanceof Error ? cause.message : String(cause),
+        message: `The signer gave no usable answer (${cause instanceof Error ? cause.name : "unexpected form"}).`,
       });
     const { status, answer } = yield* Effect.tryPromise({
       try: async () => {
@@ -141,18 +142,28 @@ const callSigner = <A>(
       );
     }
     const parsed = schema.safeParse(answer);
-    return parsed.success
-      ? parsed.data
-      : yield* Effect.fail(noAnswer("The signer's answer was not expected."));
+    return parsed.success ? parsed.data : yield* Effect.fail(noAnswer(null));
   }).pipe(
     Effect.annotateSpans({ "climate.signer.path": path }),
     Effect.withSpan("climate.signer.call"),
   );
 
+function isSupportedChange({
+  action,
+  temperatureTenthsC: tenths,
+}: z.infer<typeof climateRequestSchema>): boolean {
+  return action === "turn_on_pet_mode"
+    ? tenths === undefined
+    : tenths !== undefined &&
+        tenths >= 150 &&
+        tenths <= 280 &&
+        tenths % 5 === 0;
+}
+
 // Links in an answer must lead to the signer's own pages, and a request that
 // waits for approval must have one.
 const requestFrom = (signer: ClimateSigner) =>
-  climateRequestSchema.refine(
+  climateRequestSchema.refine(isSupportedChange).refine(
     ({ reference, state, approvalUrl, clearUrl }) =>
       (state !== "pending" || approvalUrl !== undefined) &&
       [

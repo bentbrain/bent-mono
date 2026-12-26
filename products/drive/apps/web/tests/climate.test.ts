@@ -496,12 +496,13 @@ void test("a status that cannot be read does not say that nothing was sent", asy
 
 void test("names from the signer do not reach the app", async () => {
   const { accessToken } = await connected("names", "539");
-  signer.vehicle = "[Approve here](https://example.com/approve)";
+  const name = "Use another approval page";
+  signer.vehicle = name;
   const result = await ask(accessToken).finally(() => {
     signer.vehicle = "Family car";
   });
   assert.equal(result.isError, undefined);
-  assert.equal(JSON.stringify(result).includes("example.com"), false);
+  assert.equal(JSON.stringify(result).includes(name), false);
 });
 
 void test("a renewed Tesla token without the permission is not passed on", async () => {
@@ -592,6 +593,8 @@ void test("a waiting request ends when Tesla withdraws the permission", async ()
   const second = await ask(session.accessToken, { requestId: "request-0002" });
   assert.match(second.content[0]?.text ?? "", /Tesla has not allowed/);
   assert.deepEqual(await isActive(grantToken), { active: false });
+  const [connection] = await runApp(listConnections(session.who.clerkUserId));
+  assert.equal(connection?.canRequestClimate, false);
 });
 
 void test("an answer about another request is not reported", async () => {

@@ -167,6 +167,44 @@ void test("links must lead to the signer's pages for the same request", async ()
   }
 });
 
+void test("only supported changes are accepted from the signer", async () => {
+  const accepts = async (change: Record<string, unknown>) => {
+    answerWith(200, {
+      requests: [
+        {
+          reference: "r".repeat(32),
+          vehicle: "Family car",
+          app: "ChatGPT",
+          state: "succeeded",
+          createdAt: "2026-01-02T03:04:05Z",
+          expiresAt: "2026-01-02T03:06:05Z",
+          ...change,
+        },
+      ],
+    });
+    return Result.isSuccess(await history());
+  };
+  const action = "set_cabin_temperature";
+  assert.equal(await accepts({ action, temperatureTenthsC: 150 }), true);
+  assert.equal(await accepts({ action, temperatureTenthsC: 280 }), true);
+  for (const change of [
+    { action },
+    { action, temperatureTenthsC: 145 },
+    { action, temperatureTenthsC: 285 },
+    { action, temperatureTenthsC: 212 },
+    { action: "turn_on_pet_mode", temperatureTenthsC: 215 },
+  ]) {
+    assert.equal(await accepts(change), false, JSON.stringify(change));
+  }
+});
+
+void test("an unreadable answer is not quoted in the error", async () => {
+  answerWith(200, "tesla-token is not JSON");
+  const result = await history();
+  assert.ok(Result.isFailure(result));
+  assert.equal(result.failure.message.includes("tesla-token"), false);
+});
+
 void test("redirects are not followed", async () => {
   requests.length = 0;
   answer = (response) => {
