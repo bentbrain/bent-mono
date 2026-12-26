@@ -214,6 +214,16 @@ void test("two sign-ins in one browser finish independently", async () => {
   assertCookieCleared(completed, second.cookie);
 });
 
+void test("a return without a code reports a failure to the client", async () => {
+  const browser = await approve(await member("no-code", "208"));
+  const response = await returnFromTesla(
+    { state: browser.state },
+    browser.cookie,
+  );
+  assert.equal(locationOf(response).searchParams.get("error"), "server_error");
+  assertCookieCleared(response, browser.cookie);
+});
+
 void test("an unreadable state stays on this site", async () => {
   const response = await returnFromTesla(
     { state: "not-a-state", code: "tesla-code" },

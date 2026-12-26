@@ -32,6 +32,10 @@ class MemberInactiveError extends Data.TaggedError("MemberInactiveError")<{
   message: string;
 }> {}
 
+class MissingTeslaCodeError extends Data.TaggedError("MissingTeslaCodeError")<{
+  message: string;
+}> {}
+
 class AuthorizationCodeGenerationError extends Data.TaggedError(
   "AuthorizationCodeGenerationError",
 )<{ message: string }> {}
@@ -92,20 +96,20 @@ export async function GET(request: Request): Promise<Response> {
         description: "Tesla did not grant access.",
       });
     }
-    const code = searchParams.get("code");
-    if (!code) {
-      return redirectWithOAuthResult(state.redirectUri, state.clientState, {
-        error: "server_error",
-        description: "Tesla did not return an authorization code.",
-      });
-    }
-
     const completion = Effect.gen(function* () {
       const memberInactive = new MemberInactiveError({
         message: "The member no longer has access.",
       });
       if (!(yield* isActiveMember(state.userId, state.clerkUserId))) {
         return yield* Effect.fail(memberInactive);
+      }
+      const code = searchParams.get("code");
+      if (!code) {
+        return yield* Effect.fail(
+          new MissingTeslaCodeError({
+            message: "Tesla did not return an authorization code.",
+          }),
+        );
       }
       const connection = yield* exchangeTeslaAuthorizationCode(code);
       const authorizationCode = yield* Effect.try({
