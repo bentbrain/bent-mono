@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { POST as checkGrant } from "@/app/api/commands/grant/route";
 import { GET as health } from "@/app/api/health/route";
 import { POST as mcp } from "@/app/mcp/route";
 import { POST as register } from "@/app/oauth/register/route";
 import { POST as token } from "@/app/oauth/token/route";
+import {
+  authorizationServerMetadataResponse,
+  mcpProtectedResourceMetadataResponse,
+  rootProtectedResourceMetadataResponse,
+} from "@/lib/metadata";
+import { runApp } from "@/lib/runtime";
 
 import {
   appUrl,
@@ -193,4 +200,31 @@ void test("health reports the schema version", async () => {
     schemaVersion: 2,
     requiredSchemaVersion: 2,
   });
+});
+
+void test("without a climate signer Drive only reads", async () => {
+  await invite("reader");
+  // Even a session that somehow holds the scope has no climate tools.
+  const { accessToken } = await connect(person("reader", "412"), {
+    scopes: "tesla.read tesla.climate",
+    teslaScopes: "vehicle_device_data vehicle_cmds",
+  });
+  const list = await mcp(
+    mcpRequest(accessToken, { jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  );
+  assert.doesNotMatch(await list.text(), /tesla\.climate|climate_change/);
+  for (const metadata of [
+    authorizationServerMetadataResponse,
+    mcpProtectedResourceMetadataResponse,
+    rootProtectedResourceMetadataResponse,
+  ]) {
+    assert.doesNotMatch(await (await runApp(metadata)).text(), /climate/);
+  }
+  const grant = await checkGrant(
+    new Request(`${appUrl}/api/commands/grant`, {
+      method: "POST",
+      body: JSON.stringify({ grantToken: "grant" }),
+    }),
+  );
+  assert.equal(grant.status, 404);
 });

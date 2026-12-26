@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 
 import { AppConfigService } from "../config";
+import { climateScope, teslaCommandScope } from "../scopes";
 
 import { recordAuditEvent } from "./audit";
 import { decodeOptional, decodeRequired } from "./decode";
@@ -30,6 +31,7 @@ const connectionSummaryRowSchema = z.object({
   client_name: z.string().nullable(),
   created_at: z.coerce.date(),
   session_expires_at: z.coerce.date(),
+  can_request_climate: z.boolean(),
 });
 
 const endedConnectionRowSchema = z.object({
@@ -337,7 +339,11 @@ export const listConnections = (clerkUserId: string) =>
         tc.id,
         oc.client_name,
         tc.created_at,
-        MAX(rt.session_expires_at) AS session_expires_at
+        MAX(rt.session_expires_at) AS session_expires_at,
+        BOOL_OR(
+          ${climateScope} = ANY(STRING_TO_ARRAY(rt.scopes, ' '))
+          AND ${teslaCommandScope} = ANY(STRING_TO_ARRAY(tc.scopes, ' '))
+        ) AS can_request_climate
       FROM tesla_connections tc
       INNER JOIN app_users au ON au.id = tc.user_id AND au.status = 'active'
       INNER JOIN oauth_clients oc ON oc.client_id = tc.client_id
@@ -358,6 +364,7 @@ export const listConnections = (clerkUserId: string) =>
       clientName: row.client_name,
       connectedAt: row.created_at,
       expiresAt: row.session_expires_at,
+      canRequestClimate: row.can_request_climate,
     }));
   }).pipe(inTransaction, Effect.withSpan("db.connection.list"));
 

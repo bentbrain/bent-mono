@@ -2,7 +2,7 @@
 
 Tesla Bridge packages the Bent Drive Copilot skill instructions, plugin manifest, remote MCP metadata and local stdio/HTTP server tooling.
 
-The Drive MCP service is read-only. After authenticating, it provides:
+After authenticating, the Drive MCP service provides:
 
 - `tesla_list_vehicles`
 - `tesla_get_vehicle_status`
@@ -31,7 +31,7 @@ Use `src`, `dist`, and the package scripts in this directory for local prototype
 
 Dynamic client registration on the hosted service allows ChatGPT connector callbacks only. Loopback callbacks for local clients such as Codex CLI require a development instance configured with `ALLOW_LOCAL_OAUTH_REDIRECTS=true`.
 
-The public MCP scope is `tesla.read`. The upstream Tesla scopes are `openid offline_access vehicle_device_data`. For vehicle-action requests, explain that this connection supports reading vehicle data only.
+This package requests the `tesla.read` scope. The upstream Tesla scopes are `openid offline_access vehicle_device_data`. Explain that this connection supports reading vehicle data only when the server lists no tool for a requested action.
 
 ## Connecting
 

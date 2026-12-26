@@ -17,7 +17,6 @@ export interface IssuedOAuthTokens {
   refresh_token: string;
   token_type: "Bearer";
   expires_in: number;
-  scope: string;
 }
 
 interface PreparedOAuthTokens {
@@ -25,7 +24,7 @@ interface PreparedOAuthTokens {
   response: IssuedOAuthTokens;
 }
 
-export const prepareOAuthTokens = (scopes: string, nowEpoch?: number) =>
+export const prepareOAuthTokens = (nowEpoch?: number) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
     const issuedAtEpoch = nowEpoch ?? (yield* currentEpochSeconds);
@@ -56,13 +55,9 @@ export const prepareOAuthTokens = (scopes: string, nowEpoch?: number) =>
         refresh_token: tokens.refreshToken,
         token_type: "Bearer",
         expires_in: config.mcpAccessTokenTtlSeconds,
-        scope: scopes,
       },
     } satisfies PreparedOAuthTokens;
-  }).pipe(
-    Effect.annotateSpans({ "oauth.scopes": scopes }),
-    Effect.withSpan("oauth.tokens.prepare"),
-  );
+  }).pipe(Effect.withSpan("oauth.tokens.prepare"));
 
 export const logOAuthTokensIssued = (record: SessionGrant) =>
   Effect.logInfo("oauth.tokens.issued").pipe(

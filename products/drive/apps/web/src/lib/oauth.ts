@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { constantTimeEqual, hashToken, randomToken } from "./crypto";
+import { climateScope, readScope, teslaScopesFor } from "./scopes";
 
 import type { AppConfig } from "./config";
 
@@ -64,19 +65,26 @@ export const consentDecisionSchema = z.object({
   ticket: z.string().min(1).max(16_384),
   csrf_token: z.string().min(1).max(256),
   decision: z.enum(["approve", "deny"]),
+  /** The checkbox for climate changes, which starts empty. */
+  climate: z.literal("on").optional(),
 });
 
-const supportedScopes: readonly string[] = ["tesla.read"];
+const supportedScopes: readonly string[] = [readScope, climateScope];
 
+/**
+ * Checks the scopes an app asked for. Those that are not offered to this
+ * person now are left out.
+ */
 export function normalizeRequestedScopes(
   requested: string | undefined,
+  offered: readonly string[],
 ): string {
   const scopes = requested
     ? requested
         .split(/\s+/)
         .map((scope) => scope.trim())
         .filter(Boolean)
-    : ["tesla.read"];
+    : [readScope];
   const uniqueScopes = [...new Set(scopes)];
   if (
     uniqueScopes.length === 0 ||
@@ -84,10 +92,10 @@ export function normalizeRequestedScopes(
   ) {
     throw new Error("The request includes an unsupported scope.");
   }
-  if (!uniqueScopes.includes("tesla.read")) {
+  if (!uniqueScopes.includes(readScope)) {
     throw new Error("The tesla.read scope is required.");
   }
-  return uniqueScopes.join(" ");
+  return uniqueScopes.filter((scope) => offered.includes(scope)).join(" ");
 }
 
 export function hasDuplicateParameters(
@@ -300,7 +308,7 @@ export function buildTeslaAuthorizationUrl(
     response_type: "code",
     client_id: config.teslaClientId,
     redirect_uri: config.teslaRedirectUri,
-    scope: config.teslaScopes,
+    scope: teslaScopesFor(state.scopes, config),
     state: teslaState,
     nonce: randomToken("nonce_"),
     locale: "en-AU",

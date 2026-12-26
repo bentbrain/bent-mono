@@ -1,9 +1,11 @@
 import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 
 import { parseGithubAccounts } from "./access";
+import { parseClimateSigner } from "./climate/settings";
 import { KeyRing } from "./crypto";
 
 import type { AccessPolicy } from "./access";
+import type { ClimateSigner } from "./climate/settings";
 
 export interface AppConfig {
   appUrl: string;
@@ -24,6 +26,8 @@ export interface AppConfig {
   mcpRefreshTokenTtlSeconds: number;
   /** Longest time one connection lasts before the person must reconnect. */
   mcpSessionTtlSeconds: number;
+  /** Null unless its settings are complete. Drive then only reads. */
+  climateSigner: ClimateSigner | null;
 }
 
 export class AppConfigService extends Context.Service<
@@ -77,9 +81,21 @@ const rawConfig = Config.all({
   mcpSessionTtlDays: Config.schema(TrimmedInt, "MCP_SESSION_TTL_DAYS").pipe(
     Config.withDefault(90),
   ),
+  climateSignerUrl: Config.String("CLIMATE_SIGNER_URL").pipe(
+    Config.withDefault(""),
+  ),
+  climateSignerSigningKey: Config.Redacted("CLIMATE_SIGNER_SIGNING_KEY").pipe(
+    Config.withDefault(Redacted.make("")),
+  ),
 });
 
 const loadAppConfig = rawConfig.pipe(
+  Effect.tap((config) =>
+    (config.climateSignerUrl || reveal(config.climateSignerSigningKey)) &&
+    !climateSignerFrom(config)
+      ? Effect.logWarning("climate.signer.settings_invalid")
+      : Effect.void,
+  ),
   Effect.map((config) => {
     const appUrl = config.appUrl.replace(/\/$/, "");
     return {
@@ -109,10 +125,23 @@ const loadAppConfig = rawConfig.pipe(
       mcpAccessTokenTtlSeconds: config.mcpAccessTokenTtlSeconds,
       mcpRefreshTokenTtlSeconds: config.mcpRefreshTokenTtlDays * 24 * 60 * 60,
       mcpSessionTtlSeconds: config.mcpSessionTtlDays * 24 * 60 * 60,
+      climateSigner: climateSignerFrom(config),
     };
   }),
   Effect.withSpan("config.load"),
 );
+
+function climateSignerFrom(config: {
+  appUrl: string;
+  climateSignerUrl: string;
+  climateSignerSigningKey: Redacted.Redacted<string>;
+}): ClimateSigner | null {
+  return parseClimateSigner(
+    config.climateSignerUrl,
+    reveal(config.climateSignerSigningKey),
+    config.appUrl,
+  );
+}
 
 export const AppConfigLive = Layer.effect(AppConfigService, loadAppConfig);
 
@@ -127,7 +156,8 @@ const supportedTeslaScopes: readonly string[] = [
 ];
 
 // Configuration can narrow the Tesla permissions Drive requests but never
-// widen them. A new permission needs a code change and its own consent text.
+// widen them. A new permission needs a code change and its own consent text,
+// as for the one that climate changes add in scopes.ts.
 function readOnlyTeslaScopes(value: string): string {
   return value
     .split(/\s+/)

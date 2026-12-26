@@ -19,6 +19,14 @@ import {
   withCookie,
 } from "@/lib/oauth";
 import { runAppResponse } from "@/lib/runtime";
+import {
+  climateScope,
+  climateSessionTtlSeconds,
+  hasScope,
+  teslaCommandScope,
+  teslaScopesFor,
+  withoutScope,
+} from "@/lib/scopes";
 import { exchangeTeslaAuthorizationCode } from "@/lib/tesla";
 
 export const runtime = "nodejs";
@@ -130,7 +138,15 @@ export async function GET(request: Request): Promise<Response> {
       const connection = yield* exchangeTeslaAuthorizationCode(
         code,
         state.userId,
+        teslaScopesFor(state.scopes, config),
       );
+      // Tesla lets the person leave out a permission on its own page.
+      const scopes = hasScope(connection.scopes, teslaCommandScope)
+        ? state.scopes
+        : withoutScope(state.scopes, climateScope);
+      const sessionTtlSeconds = hasScope(scopes, climateScope)
+        ? Math.min(config.mcpSessionTtlSeconds, climateSessionTtlSeconds)
+        : config.mcpSessionTtlSeconds;
       const authorizationCode = yield* Effect.try({
         try: () => randomToken("tbc_code_"),
         catch: (error) =>
@@ -150,11 +166,11 @@ export async function GET(request: Request): Promise<Response> {
           clientId: state.clientId,
           redirectUri: state.redirectUri,
           resource: state.resource,
-          scopes: state.scopes,
+          scopes,
           codeChallenge: state.codeChallenge,
           familyId: randomUUID(),
           expiresAtEpoch: nowEpoch + 5 * 60,
-          sessionExpiresAtEpoch: nowEpoch + config.mcpSessionTtlSeconds,
+          sessionExpiresAtEpoch: nowEpoch + sessionTtlSeconds,
         },
       );
       if (!completed) {

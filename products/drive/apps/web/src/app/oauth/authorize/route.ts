@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 import { Data, Effect, Result } from "effect";
 
+import type { ClimateSigner } from "@/lib/climate/settings";
+import { getClimateEligibility } from "@/lib/climate/signer";
 import { AppConfigService } from "@/lib/config";
 import { startTeslaSignIn } from "@/lib/db/connections";
 import { authorizeGithubIdentity, getOAuthClient } from "@/lib/db/store";
@@ -27,6 +29,12 @@ import {
 } from "@/lib/oauth";
 import { readRequestForm } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
+import {
+  climateScope,
+  hasScope,
+  offeredScopes,
+  withoutScope,
+} from "@/lib/scopes";
 
 export const runtime = "nodejs";
 
@@ -37,6 +45,18 @@ class ScopeValidationError extends Data.TaggedError("ScopeValidationError")<{
 class ConsentTicketError extends Data.TaggedError("ConsentTicketError")<{
   message: string;
 }> {}
+
+// Without a clear answer from the signer, the person connects read-only.
+const isClimatePermitted = (signer: ClimateSigner, userId: string) =>
+  getClimateEligibility(signer, userId).pipe(
+    Effect.map(({ permitted }) => permitted),
+    Effect.catch((error) =>
+      Effect.logWarning("oauth.authorization.climate_unavailable").pipe(
+        Effect.annotateLogs({ errorCode: error.code }),
+        Effect.as(false),
+      ),
+    ),
+  );
 
 export async function GET(request: Request): Promise<Response> {
   const protectedAuth = await auth.protect();
@@ -88,7 +108,8 @@ export async function GET(request: Request): Promise<Response> {
 
     const scopeResult = yield* Effect.result(
       Effect.try({
-        try: () => normalizeRequestedScopes(parsed.data.scope),
+        try: () =>
+          normalizeRequestedScopes(parsed.data.scope, offeredScopes(config)),
         catch: (error) =>
           new ScopeValidationError({
             message:
@@ -151,6 +172,12 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
     const appUser = authorization.user;
+    const scopes =
+      config.climateSigner &&
+      hasScope(scopeResult.success, climateScope) &&
+      !(yield* isClimatePermitted(config.climateSigner, appUser.id))
+        ? withoutScope(scopeResult.success, climateScope)
+        : scopeResult.success;
 
     const ticket = sealConsentTicket(
       {
@@ -163,7 +190,7 @@ export async function GET(request: Request): Promise<Response> {
           clientState: parsed.data.state,
           codeChallenge: parsed.data.code_challenge,
           resource: parsed.data.resource,
-          scopes: scopeResult.success,
+          scopes,
           userId: appUser.id,
           userGeneration: appUser.authorizationGeneration,
         },
@@ -173,7 +200,7 @@ export async function GET(request: Request): Promise<Response> {
     yield* Effect.logInfo("oauth.authorization.consent_required").pipe(
       Effect.annotateLogs({
         clientId: parsed.data.client_id,
-        scopes: scopeResult.success,
+        scopes,
         userId: appUser.id,
       }),
     );
@@ -272,6 +299,11 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
+    // Climate changes need their own tick on the consent page.
+    const scopes =
+      config.climateSigner && parsed.data.climate === "on"
+        ? ticket.request.scopes
+        : withoutScope(ticket.request.scopes, climateScope);
     const browser = createBrowserBinding();
     const signInId = randomUUID();
     const expiresAtEpoch =
@@ -285,6 +317,7 @@ export async function POST(request: Request): Promise<Response> {
     const teslaUrl = buildTeslaAuthorizationUrl(
       {
         ...ticket.request,
+        scopes,
         clerkUserId: ticket.clerkUserId,
         clerkSessionId: protectedAuth.sessionId,
         browserSecretHash: browser.browserSecretHash,
@@ -296,7 +329,7 @@ export async function POST(request: Request): Promise<Response> {
     yield* Effect.logInfo("oauth.authorization.redirect_to_tesla").pipe(
       Effect.annotateLogs({
         clientId: ticket.request.clientId,
-        scopes: ticket.request.scopes,
+        scopes,
         userId: ticket.request.userId,
       }),
     );

@@ -10,6 +10,7 @@ import {
   openConsentTicket,
 } from "@/lib/oauth";
 import { runApp } from "@/lib/runtime";
+import { climateScope, offeredScopes } from "@/lib/scopes";
 
 import { ConsentCard, ConsentUnavailableCard } from "./consent-card";
 
@@ -46,6 +47,11 @@ export default async function ConsentPage({ searchParams }: ConsentPageProps) {
         if (consent.clerkUserId !== userId) {
           return null;
         }
+        const scopes = consent.request.scopes.split(" ");
+        const offered = offeredScopes(config);
+        if (!scopes.every((scope) => offered.includes(scope))) {
+          return null;
+        }
         const client = yield* getOAuthClient(consent.request.clientId);
         if (
           !client?.redirectUris.includes(consent.request.redirectUri) ||
@@ -59,7 +65,11 @@ export default async function ConsentPage({ searchParams }: ConsentPageProps) {
         return {
           client,
           redirectUrl: new URL(consent.request.redirectUri),
-          scopes: consent.request.scopes.split(" "),
+          scopes: scopes.filter((scope) => scope !== climateScope),
+          signerHost:
+            config.climateSigner && scopes.includes(climateScope)
+              ? new URL(config.climateSigner.origin).host
+              : null,
           csrfToken: consentCsrfToken(ticket, sessionId, config),
         };
       }),
@@ -72,7 +82,7 @@ export default async function ConsentPage({ searchParams }: ConsentPageProps) {
       </ConsentShell>
     );
   }
-  const { client, redirectUrl, scopes, csrfToken } = result.success;
+  const { client, redirectUrl, scopes, signerHost, csrfToken } = result.success;
 
   return (
     <ConsentShell>
@@ -82,6 +92,7 @@ export default async function ConsentPage({ searchParams }: ConsentPageProps) {
         redirectUrl={redirectUrl}
         registeredAt={client.createdAt}
         scopes={scopes}
+        signerHost={signerHost}
         ticket={ticket}
       />
     </ConsentShell>

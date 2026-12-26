@@ -13,8 +13,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Tesla Bridge",
-    "shortDescription": "Read-only Tesla vehicle status in your AI tools.",
-    "longDescription": "Connect through Tesla OAuth for read-only access to battery, range, charging, locks, climate and Sentry state.",
+    "shortDescription": "Tesla vehicle status in your AI tools.",
+    "longDescription": "Connect through Tesla OAuth to read battery, range, charging, locks, climate and Sentry state.",
     "developerName": "Bent Build",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "OAuth"],

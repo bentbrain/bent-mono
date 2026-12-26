@@ -43,6 +43,7 @@ export function constantTimeEqual(left: string, right: string): boolean {
 
 /** What a sealed or signed value is for. Each purpose has its own subkey. */
 export type KeyPurpose =
+  | "command-grant"
   | "consent-csrf"
   | "consent-ticket"
   | "session-access-token"
@@ -152,7 +153,7 @@ export class KeyRing {
    * hashing guesses.
    */
   fingerprint(
-    kind: "github-account" | "ip-address" | "vehicle",
+    kind: "climate-request" | "github-account" | "ip-address" | "vehicle",
     value: string,
   ): string {
     return createHmac("sha256", this.#subkey(this.#currentId, `log/${kind}`))

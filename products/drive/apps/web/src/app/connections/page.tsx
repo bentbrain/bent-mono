@@ -1,7 +1,10 @@
 import { UserButton } from "@clerk/nextjs";
 import { auth } from "@clerk/nextjs/server";
+import { Effect } from "effect";
+import Link from "next/link";
 
 import { ConfirmActionButton } from "@/components/confirm-action-button";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -9,6 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { AppConfigService } from "@/lib/config";
 import { listConnections } from "@/lib/db/connections";
 import { runApp } from "@/lib/runtime";
 
@@ -35,7 +39,15 @@ export default async function ConnectionsPage({
   searchParams,
 }: ConnectionsPageProps) {
   const { userId } = await auth.protect();
-  const connections = await runApp(listConnections(userId));
+  const { connections, hasClimate } = await runApp(
+    Effect.gen(function* () {
+      const { climateSigner } = yield* AppConfigService;
+      return {
+        connections: yield* listConnections(userId),
+        hasClimate: climateSigner !== null,
+      };
+    }),
+  );
   const { result } = await searchParams;
   const message =
     typeof result === "string" ? resultMessages.get(result) : undefined;
@@ -54,6 +66,12 @@ export default async function ConnectionsPage({
           </div>
           <UserButton />
         </header>
+
+        {hasClimate ? (
+          <Button asChild variant="outline">
+            <Link href="/commands">Climate changes</Link>
+          </Button>
+        ) : null}
 
         {message ? (
           <p
@@ -93,6 +111,13 @@ export default async function ConnectionsPage({
                         Connected {formatDate(connection.connectedAt)}. Ends{" "}
                         {formatDate(connection.expiresAt)}.
                       </p>
+                      {hasClimate ? (
+                        <p className="text-sm text-muted-foreground">
+                          {connection.canRequestClimate
+                            ? "Can read your vehicles and ask for climate changes."
+                            : "Can read your vehicles."}
+                        </p>
+                      ) : null}
                     </div>
                     <ConfirmActionButton
                       action={`/connections/${connection.id}/disconnect`}

@@ -19,6 +19,7 @@ void test("session pages move to the canonical host with their query", () => {
   );
   for (const path of [
     "/admin/invites",
+    "/commands",
     "/connections",
     "/oauth/authorize",
     "/sign-in",

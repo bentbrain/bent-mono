@@ -5,6 +5,7 @@ import { Effect } from "effect";
 
 interface AuditEvent {
   type:
+    | "climate.requested"
     | "connection.disconnected"
     | "connection.replaced"
     | "invite.created"

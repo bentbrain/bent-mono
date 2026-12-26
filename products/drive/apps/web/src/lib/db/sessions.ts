@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { AppConfigService } from "../config";
 import { identifiesOneConnector } from "../oauth";
+import { climateAccessTtlSeconds, climateScope, hasScope } from "../scopes";
 
 import { recordAuditEvent } from "./audit";
 import { endConnections } from "./connections";
@@ -297,6 +298,9 @@ const issueTokens = (previous: SessionGrant, tokens: OAuthTokenMaterial) =>
       expiresAtEpoch: Math.min(
         tokens.accessExpiresAtEpoch,
         previous.sessionExpiresAtEpoch,
+        hasScope(previous.scopes, climateScope)
+          ? Math.floor(Date.now() / 1_000) + climateAccessTtlSeconds
+          : Infinity,
       ),
     };
     const refresh: SessionGrant = {

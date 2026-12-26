@@ -34,12 +34,21 @@ export const vin = "TESTV1N0000000001";
 const encryptionKey = Buffer.alloc(32, 7).toString("base64url");
 
 /** A local stand-in for Tesla's token service and Fleet API. */
-export const tesla = {
-  requests: new Array<{ path: string; authorization: string | undefined }>(),
+export const tesla: {
+  requests: { path: string; authorization: string | undefined }[];
+  vehicleName: string;
+  chargingState: string;
+  stallTokenRequests: boolean;
+  tokenDelayMs: number;
+  /** The permissions Tesla says it granted. */
+  grantedScopes: string | undefined;
+} = {
+  requests: [],
   vehicleName: "Nova",
   chargingState: "Charging",
   stallTokenRequests: false,
   tokenDelayMs: 0,
+  grantedScopes: undefined,
 };
 
 const teslaServer = createServer((request, response) => {
@@ -58,6 +67,7 @@ const teslaServer = createServer((request, response) => {
           access_token: `tesla-access-${randomUUID()}`,
           refresh_token: `tesla-refresh-${randomUUID()}`,
           expires_in: 28_800,
+          scope: tesla.grantedScopes,
         });
       }, tesla.tokenDelayMs);
     }
@@ -298,6 +308,8 @@ export async function linkTesla(
     clientRedirectUri = redirectUri,
     sessionExpiresAtEpoch = epoch() + 90 * day,
     teslaExpiresAtEpoch = epoch() + day,
+    scopes = "tesla.read",
+    teslaScopes = "vehicle_device_data",
   }: ConnectOptions = {},
 ) {
   const user = await authorizedUser(who);
@@ -318,7 +330,7 @@ export async function linkTesla(
           "refresh",
         ),
         tokenVersion: 1,
-        scopes: "vehicle_device_data",
+        scopes: teslaScopes,
         expiresAtEpoch: teslaExpiresAtEpoch,
       },
       {
@@ -331,7 +343,7 @@ export async function linkTesla(
         clientId: connectingClientId,
         redirectUri: clientRedirectUri,
         resource: mcpResource,
-        scopes: "tesla.read",
+        scopes,
         codeChallenge: "challenge",
         familyId: randomUUID(),
         expiresAtEpoch: epoch() + 300,
@@ -379,6 +391,8 @@ interface ConnectOptions {
   clientRedirectUri?: string;
   sessionExpiresAtEpoch?: number;
   teslaExpiresAtEpoch?: number;
+  scopes?: string;
+  teslaScopes?: string;
 }
 
 export async function connect(who: Person, options: ConnectOptions = {}) {

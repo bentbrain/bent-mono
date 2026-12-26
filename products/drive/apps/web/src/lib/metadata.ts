@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import { AppConfigService } from "./config";
+import { offeredScopes } from "./scopes";
 
 export const mcpProtectedResourceMetadataResponse = AppConfigService.pipe(
   Effect.map((config) =>
@@ -8,7 +9,7 @@ export const mcpProtectedResourceMetadataResponse = AppConfigService.pipe(
       {
         resource: config.mcpResource,
         authorization_servers: [config.appUrl],
-        scopes_supported: ["tesla.read"],
+        scopes_supported: offeredScopes(config),
         bearer_methods_supported: ["header"],
         resource_documentation: `${config.appUrl}/docs`,
       },
@@ -24,7 +25,7 @@ export const rootProtectedResourceMetadataResponse = AppConfigService.pipe(
       {
         resource: config.appUrl,
         authorization_servers: [config.appUrl],
-        scopes_supported: ["tesla.read"],
+        scopes_supported: offeredScopes(config),
         bearer_methods_supported: ["header"],
         resource_documentation: `${config.appUrl}/docs`,
       },
@@ -46,7 +47,7 @@ export const authorizationServerMetadataResponse = AppConfigService.pipe(
         grant_types_supported: ["authorization_code", "refresh_token"],
         token_endpoint_auth_methods_supported: ["none"],
         code_challenge_methods_supported: ["S256"],
-        scopes_supported: ["tesla.read"],
+        scopes_supported: offeredScopes(config),
       },
       { headers: { "cache-control": "public, max-age=300" } },
     ),

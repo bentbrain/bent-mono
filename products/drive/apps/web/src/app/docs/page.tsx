@@ -4,15 +4,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { isClimateConfigured } from "@/lib/climate/settings";
 
 export default function DocsPage() {
+  const hasClimate = isClimateConfigured();
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-16 text-foreground sm:px-10">
       <Button asChild className="-ml-2" variant="ghost">
         <Link href="/">← Bent Drive Copilot</Link>
       </Button>
       <Badge className="mt-10 block w-fit" variant="outline">
-        Read-only pilot
+        {hasClimate ? "Pilot" : "Read-only pilot"}
       </Badge>
       <h1 className="mt-4 text-4xl font-semibold tracking-[-0.04em]">
         Connection guide
@@ -49,10 +51,10 @@ export default function DocsPage() {
             <p>
               Sign in with an invited GitHub account, confirm the app name and
               return address on the Bent Drive Copilot consent page, then
-              authorize read-only vehicle access on Tesla&apos;s site. The
-              service uses OAuth 2.1 authorization-code flow with PKCE and
-              dynamic client registration. Bent Drive Copilot issues separate,
-              short-lived tokens to the MCP client.
+              authorize {hasClimate ? "that" : "read-only vehicle"} access on
+              Tesla&apos;s site. The service uses OAuth 2.1 authorization-code
+              flow with PKCE and dynamic client registration. Bent Drive Copilot
+              issues separate, short-lived tokens to the MCP client.
             </p>
           </CardContent>
         </Card>
@@ -74,6 +76,9 @@ export default function DocsPage() {
               </Link>
               . A connection lasts up to 90 days, then you connect the app
               again.
+              {hasClimate
+                ? " It lasts up to 7 days if the app can ask for climate changes."
+                : ""}
             </p>
           </CardContent>
         </Card>
@@ -96,9 +101,27 @@ export default function DocsPage() {
                 </code>{" "}
                 reads battery, range, charging, locks, climate and Sentry state.
               </li>
+              {hasClimate ? (
+                <>
+                  <li>
+                    <code className="text-foreground">
+                      tesla_request_climate_change
+                    </code>{" "}
+                    asks you to approve a cabin temperature or Pet Mode.
+                  </li>
+                  <li>
+                    <code className="text-foreground">
+                      tesla_get_climate_request
+                    </code>{" "}
+                    reads what happened to a request from the same connection.
+                  </li>
+                </>
+              ) : null}
             </ul>
           </CardContent>
         </Card>
+
+        {hasClimate ? <ClimateCard /> : null}
 
         <Card>
           <CardHeader>
@@ -107,14 +130,65 @@ export default function DocsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="leading-7 text-muted-foreground">
-            <p>
-              The service requests only Tesla&apos;s vehicle-information scope.
-              It does not request command scopes and cannot unlock, start, move
-              or otherwise control a vehicle.
-            </p>
+            {hasClimate ? (
+              <p>
+                The service requests Tesla&apos;s vehicle-information scope, and
+                its command scope only if you allow climate changes for an app.
+                The only changes it sends are a cabin temperature and turning
+                Pet Mode on, each approved with your passkey. It cannot unlock,
+                start or move a vehicle.
+              </p>
+            ) : (
+              <p>
+                The service requests only Tesla&apos;s vehicle-information
+                scope. It does not request command scopes and cannot unlock,
+                start, move or otherwise control a vehicle.
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
     </main>
+  );
+}
+
+function ClimateCard() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Climate changes</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 leading-7 text-muted-foreground">
+        <p>
+          An app can ask to set the cabin from 15 to 28 °C or to turn Pet Mode
+          on, if you allowed it on the consent page. Open the link it gives you,
+          check the car and the exact change, then approve with your passkey
+          within two minutes. Each approval sends one change, once.
+        </p>
+        <p>
+          A change that the car accepts does not prove the cabin temperature or
+          that Pet Mode is running. Check Pet Mode in the Tesla app before you
+          leave a pet in the car. Turn Pet Mode, Camp Mode and Keep Climate On
+          off in the Tesla app or on the car&apos;s screen.
+        </p>
+        <p>
+          Setting a temperature does not turn the climate system on, and is
+          refused while Pet Mode or Camp Mode is on. A sleeping car is not woken
+          for a request.
+        </p>
+        <p>
+          See your requests and their results on the{" "}
+          <Link
+            className="text-foreground underline underline-offset-4"
+            href="/commands"
+          >
+            climate changes page
+          </Link>
+          .
+        </p>
+      </CardContent>
+    </Card>
   );
 }
