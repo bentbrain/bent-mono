@@ -183,6 +183,12 @@ interface NewClimateRequest extends ClimateRequester {
   teslaTokenExpiresAt: number;
 }
 
+// An answer about any other request must not be reported as this one's.
+const requestMatching = (
+  signer: ClimateSigner,
+  matches: (request: ClimateRequest) => boolean,
+) => z.object({ request: requestFrom(signer).refine(matches) });
+
 /** Asks the signer to offer a change for approval. It sends nothing itself. */
 export const createClimateRequest = (
   signer: ClimateSigner,
@@ -192,7 +198,12 @@ export const createClimateRequest = (
     signer,
     "/v1/requests",
     { ...input },
-    z.object({ request: requestFrom(signer) }),
+    requestMatching(
+      signer,
+      ({ action, temperatureTenthsC }) =>
+        action === input.action &&
+        temperatureTenthsC === input.temperatureTenthsC,
+    ),
     15_000,
   ).pipe(Effect.map(({ request }) => request));
 
@@ -204,7 +215,7 @@ export const getClimateRequest = (
     signer,
     "/v1/requests/status",
     { ...input },
-    z.object({ request: requestFrom(signer) }),
+    requestMatching(signer, ({ reference }) => reference === input.reference),
     8_000,
   ).pipe(Effect.map(({ request }) => request));
 

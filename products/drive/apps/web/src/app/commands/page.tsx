@@ -18,6 +18,7 @@ import {
   describeClimateRequest,
   describeClimateState,
 } from "@/lib/climate/messages";
+import { isClimateConfigured } from "@/lib/climate/settings";
 import type { ClimateRequest } from "@/lib/climate/signer";
 import {
   getClimateEligibility,
@@ -29,12 +30,21 @@ import { runApp } from "@/lib/runtime";
 
 import type { Metadata } from "next";
 
-export const metadata: Metadata = {
-  title: "Climate changes · Bent Drive Copilot",
-  robots: { index: false, follow: false },
-};
+export const dynamic = "force-dynamic";
+
+export function generateMetadata(): Metadata {
+  return isClimateConfigured()
+    ? {
+        title: "Climate changes · Bent Drive Copilot",
+        robots: { index: false, follow: false },
+      }
+    : {};
+}
 
 export default async function CommandsPage() {
+  if (!isClimateConfigured()) {
+    notFound();
+  }
   const { userId } = await auth.protect();
   const { climateSigner, memberId } = await runApp(
     Effect.gen(function* () {

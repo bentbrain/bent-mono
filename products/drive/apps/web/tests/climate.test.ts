@@ -61,6 +61,7 @@ const signer = {
   status: 200,
   error: "",
   vehicle: "Family car",
+  reference,
   requests: new Array<{ path: string; body: Record<string, unknown> }>(),
 };
 const signerServer = createServer((request, response) => {
@@ -90,7 +91,7 @@ const signerServer = createServer((request, response) => {
     const body = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
     signer.requests.push({ path, body });
     const view: Record<string, unknown> = {
-      reference,
+      reference: signer.reference,
       action: body.action ?? "set_cabin_temperature",
       temperatureTenthsC: body.action === "turn_on_pet_mode" ? undefined : 215,
       vehicle: signer.vehicle,
@@ -98,7 +99,7 @@ const signerServer = createServer((request, response) => {
       state: "pending",
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 120_000).toISOString(),
-      approvalUrl: `${signer.origin}/approve/${reference}`,
+      approvalUrl: `${signer.origin}/approve/${signer.reference}`,
     };
     const answer = signer.error
       ? { error: signer.error }
@@ -578,6 +579,31 @@ void test("a grant ends with the session behind it", async () => {
     await end(session);
     assert.deepEqual(await isActive(grantToken), { active: false }, name);
   }
+});
+
+void test("a waiting request ends when Tesla withdraws the permission", async () => {
+  const session = await connected("withdrawn", "571");
+  const grantToken = await grantTokenOf(session.accessToken);
+  await query(
+    "UPDATE tesla_connections SET expires_at = NOW() + INTERVAL '200 seconds' WHERE id = $1",
+    [session.connectionId],
+  );
+  tesla.grantedScopes = "vehicle_device_data";
+  const second = await ask(session.accessToken, { requestId: "request-0002" });
+  assert.match(second.content[0]?.text ?? "", /Tesla has not allowed/);
+  assert.deepEqual(await isActive(grantToken), { active: false });
+});
+
+void test("an answer about another request is not reported", async () => {
+  const { accessToken } = await connected("mismatch", "572");
+  signer.reference = "s".repeat(32);
+  const result = await call(accessToken, "tesla_get_climate_request", {
+    reference,
+  }).finally(() => {
+    signer.reference = reference;
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0]?.text ?? "", /could not be read/);
 });
 
 void test("a grant stays active when the session is renewed", async () => {

@@ -112,6 +112,7 @@ export function registerClimateTools(
         ) {
           return failure(describeClimateRefusal("limit_reached", commandsPage));
         }
+        const tesla = yield* getTeslaCommandToken(session.connectionId);
         const grant = commandGrantOf(session, Math.floor(Date.now() / 1_000));
         const isRecorded = yield* recordClimateRequest(grant, {
           action,
@@ -123,7 +124,6 @@ export function registerClimateTools(
           return failure("This connection has ended. Connect the app again.");
         }
         const client = yield* getOAuthClient(session.clientId);
-        const tesla = yield* getTeslaCommandToken(session.connectionId);
         const request = yield* createClimateRequest(signer, {
           ...requester,
           clientName: client?.clientName ?? "Unnamed app",

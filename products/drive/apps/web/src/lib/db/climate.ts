@@ -2,14 +2,19 @@ import * as PgClient from "@effect/sql-pg/PgClient";
 import { Effect } from "effect";
 import { z } from "zod";
 
+import { hasScope, teslaCommandScope } from "../scopes";
+
 import { recordAuditEvent } from "./audit";
 import { decodeOptional } from "./decode";
 import { inTransaction } from "./transaction";
 
 import type { CommandGrant } from "../climate/grant";
 
-// Locks the member before reading anything else. A revocation or disconnect
-// that has started therefore finishes first and is seen here.
+const connectionRowSchema = z.object({ scopes: z.string() });
+
+// Locks the member and then the connection before reading them. A revocation, a
+// disconnect or a loss of Tesla's permission that has started therefore
+// finishes first and is seen here.
 const isActive = (grant: CommandGrant) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
@@ -25,7 +30,7 @@ const isActive = (grant: CommandGrant) =>
       return false;
     }
     const connections = yield* sql<Record<string, unknown>>`
-      SELECT tc.id
+      SELECT tc.scopes
       FROM tesla_connections tc
       WHERE tc.id = ${grant.connectionId}
         AND tc.user_id = ${grant.userId}
@@ -40,8 +45,16 @@ const isActive = (grant: CommandGrant) =>
             AND rt.revoked_at IS NULL
             AND rt.expires_at > NOW()
         )
+      FOR UPDATE OF tc
     `;
-    return connections.length === 1;
+    const connection = yield* decodeOptional(
+      connectionRowSchema,
+      connections[0],
+      "tesla_connection",
+    );
+    return (
+      connection !== null && hasScope(connection.scopes, teslaCommandScope)
+    );
   });
 
 /** Whether the session behind a climate request still has access. */
