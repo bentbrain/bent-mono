@@ -215,11 +215,14 @@ for (const viewport of [
           await message.click();
           const conversation = page.getByRole('dialog');
           await expect(conversation).toBeVisible();
-          const conversationBounds = await box(conversation);
-          expect(conversationBounds.x).toBeGreaterThanOrEqual(0);
-          expect(conversationBounds.x + conversationBounds.width).toBeLessThanOrEqual(
-            viewport.width,
-          );
+          // The panel slides in from the right.
+          await expect
+            .poll(async () => {
+              const bounds = await box(conversation);
+              return bounds.x + bounds.width;
+            })
+            .toBeLessThanOrEqual(viewport.width);
+          expect((await box(conversation)).x).toBeGreaterThanOrEqual(0);
           expect(
             await conversation.evaluate((element) => element.scrollWidth <= element.clientWidth),
           ).toBe(true);

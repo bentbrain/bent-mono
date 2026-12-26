@@ -9,22 +9,17 @@ import { Input } from '../../components/ui/input.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Card } from '../../components/ui/card.js';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '../../components/ui/dialog.js';
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '../../components/ui/sheet.js';
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs.js';
-import {
-  Conversation,
-  Empty,
-  JobBadge,
-  PageHeading,
-  Person,
-  UnsubmittedFeedback,
-} from '../../components/common.js';
+import { Empty, PageHeading, Person } from '../../components/common.js';
+import { AgentBadge, Conversation, UnsentNote } from '../../components/conversation.js';
 
+import { createDrafts } from '../../drafts.js';
 import { useProject } from '../project-layout.js';
 
 export default function FeedbackRoute() {
@@ -39,6 +34,7 @@ export default function FeedbackRoute() {
   } = useProject();
   const [activeId, setActiveId] = useState<string | null>(null);
   const workKeys = useRef(new Map<string, string>());
+  const [drafts] = useState(createDrafts);
   const { feedback, detail, threads, jobs, acceptThread, acceptJob } = useFeedback(
     p.id,
     search,
@@ -151,11 +147,13 @@ export default function FeedbackRoute() {
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono text-[11px]">{thread.context.anchor.tag}</span>
-                      <Badge variant="secondary" className="h-5 px-2 text-[11px] capitalize">
-                        {thread.status}
-                      </Badge>
-                      {job ? <JobBadge job={job} /> : null}
-                      <UnsubmittedFeedback thread={thread} job={job} />
+                      {thread.status === 'resolved' ? (
+                        <Badge variant="secondary" className="h-5 px-2 text-[11px]">
+                          Resolved
+                        </Badge>
+                      ) : null}
+                      {job ? <AgentBadge job={job} /> : null}
+                      <UnsentNote thread={thread} job={job} />
                     </div>
                   </div>
                   <div className="ml-3 hidden shrink-0 items-center gap-3 text-xs text-muted-foreground sm:flex">
@@ -213,34 +211,37 @@ export default function FeedbackRoute() {
         </Button>
       ) : null}
 
-      <Dialog
+      <Sheet
         open={!!active}
         onOpenChange={(open) => {
           if (!open) setActiveId(null);
         }}
       >
-        <DialogContent className="flex max-h-[min(85dvh,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[620px]">
-          <DialogHeader className="border-b px-5 py-5">
-            <DialogTitle className="text-lg">Thread</DialogTitle>
-            <DialogDescription className="sr-only">
-              Feedback attached to a website element, with replies and agent work.
-            </DialogDescription>
-          </DialogHeader>
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+          <SheetHeader className="shrink-0 border-b px-4 py-3 pr-12">
+            <SheetTitle>Thread</SheetTitle>
+            <SheetDescription data-feedback-content className="truncate font-mono text-[11px]">
+              {active
+                ? `${active.context.url} · ${active.context.viewport.width} × ${active.context.viewport.height}`
+                : null}
+            </SheetDescription>
+          </SheetHeader>
           {active ? (
             <Conversation
-              key={active.id}
+              key={`${user.id}:${active.id}`}
               thread={active}
-              job={jobs.filter((job) => job.threadId === active.id).at(-1)}
+              jobs={jobs.filter((job) => job.threadId === active.id)}
               role={p.role}
               actorId={user.id}
-              onReply={async (body) => {
-                await acceptThread(
+              drafts={drafts}
+              onReply={async (body) =>
+                acceptThread(
                   await request(`/api/threads/${active.id}/messages`, {
                     method: 'POST',
                     body: { body },
                   }),
-                );
-              }}
+                )
+              }
               onReact={async (messageId, emoji) => {
                 await acceptThread(
                   await request(`/api/threads/${active.id}/reactions`, {
@@ -249,9 +250,9 @@ export default function FeedbackRoute() {
                   }),
                 );
               }}
-              onSend={async () => {
-                const job = await acceptJob(await requestWork(active, workKeys.current, request));
-                if (job.status === 'queued') toast.success('Queued.');
+              onSend={async (thread) => {
+                const job = await acceptJob(await requestWork(thread, workKeys.current, request));
+                if (job.status === 'queued') toast.success('Sent to agent.');
                 else toast.message(`Work ${job.status}.`);
               }}
               onResolve={async () => {
@@ -262,17 +263,15 @@ export default function FeedbackRoute() {
                   }),
                 );
               }}
-              onCancel={async () => {
-                const job = jobs.filter((job) => job.threadId === active.id).at(-1);
-                if (job)
-                  await acceptJob(
-                    await request(`/api/work/${job.id}/cancel`, { method: 'POST', body: {} }),
-                  );
+              onCancel={async (job) => {
+                await acceptJob(
+                  await request(`/api/work/${job.id}/cancel`, { method: 'POST', body: {} }),
+                );
               }}
             />
           ) : null}
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
     </>
   );
 }

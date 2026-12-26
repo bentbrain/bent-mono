@@ -4,7 +4,9 @@
     ".": {
       "project": []
     },
-    "apps/web": {},
+    "apps/web": {
+      "entry": ["tests/support/clerk.ts"]
+    },
     "packages/*": {},
     "plugins/tesla-bridge": {
       "entry": ["src/{http,stdio,setup}.ts"]

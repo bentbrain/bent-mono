@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Effect, Result } from "effect";
 import { z } from "zod";
 
 import { AppConfigService } from "@/lib/config";
@@ -8,6 +8,7 @@ import {
   rotateRefreshToken,
 } from "@/lib/db/store";
 import { hasDuplicateParameters, oauthErrorResponse } from "@/lib/oauth";
+import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
 import type { IssuedOAuthTokens } from "@/lib/token-service";
 import { logOAuthTokensIssued, prepareOAuthTokens } from "@/lib/token-service";
@@ -30,10 +31,6 @@ const refreshTokenGrantSchema = z.object({
   resource: z.string().url(),
 });
 
-class TokenRequestReadError extends Data.TaggedError("TokenRequestReadError")<{
-  message: string;
-}> {}
-
 export function POST(request: Request): Promise<Response> {
   const program = Effect.gen(function* () {
     const contentType = request.headers.get("content-type") ?? "";
@@ -43,17 +40,15 @@ export function POST(request: Request): Promise<Response> {
         "The token endpoint requires form-encoded input.",
       );
     }
-    const requestText = yield* Effect.tryPromise({
-      try: () => request.text(),
-      catch: (error) =>
-        new TokenRequestReadError({
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not read the token request.",
-        }),
-    });
-    const parameters = new URLSearchParams(requestText);
+    const bodyResult = yield* Effect.result(readRequestText(request, 16_384));
+    if (Result.isFailure(bodyResult)) {
+      return oauthErrorResponse(
+        "invalid_request",
+        "The token request could not be read.",
+        bodyResult.failure.reason === "too_large" ? 413 : 400,
+      );
+    }
+    const parameters = new URLSearchParams(bodyResult.success);
     if (hasDuplicateParameters(parameters, ["resource"])) {
       return oauthErrorResponse(
         "invalid_request",

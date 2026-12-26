@@ -8,7 +8,8 @@ import {
   vinSchema,
 } from "@bent-build/tesla-contracts";
 
-import { hashToken } from "../crypto";
+import { reveal } from "../config";
+import { fingerprint } from "../crypto";
 import { AppRuntime } from "../runtime";
 import { getTeslaVehicleStatus, listTeslaVehicles } from "../tesla";
 
@@ -116,7 +117,11 @@ export function createHostedMcpServer(config: AppConfig): McpServer {
         ),
         Effect.annotateLogs({
           connectionId,
-          vinFingerprint: hashToken(vin).slice(0, 16),
+          vinFingerprint: fingerprint(
+            "vehicle",
+            vin,
+            reveal(config.tokenEncryptionKey),
+          ),
           toolName: "tesla_get_vehicle_status",
         }),
         Effect.withSpan("mcp.tool.tesla_get_vehicle_status"),
@@ -178,20 +183,30 @@ function reportToolFailure(
 
 const genericToolError = "Bent Drive Copilot could not read the vehicle.";
 
+// Only these fixed messages reach the model. The logs keep the details.
 function userFacingToolError(
   details: z.infer<typeof toolErrorDetailsSchema>,
 ): string {
-  if (details._tag === "TeslaHttpError" && details.status === 408) {
+  switch (details._tag) {
+    case "TeslaHttpError":
+      return teslaStatusMessage(details.status);
+    case "TeslaRequestError":
+      return "Tesla did not answer in time. Try again in a minute.";
+    case "TeslaResponseDecodeError":
+      return "Tesla returned an unreadable response while the vehicle status was being retrieved.";
+    case "TeslaConnectionNotFoundError":
+      return "The Tesla connection was not found. Reconnect Bent Drive Copilot.";
+    case undefined:
+    default:
+      return genericToolError;
+  }
+}
+
+function teslaStatusMessage(status: number | undefined): string {
+  if (status === 408) {
     return "The Tesla is asleep or offline, so detailed live status is unavailable until it wakes.";
   }
-  if (details._tag === "TeslaHttpError" && details.status) {
-    return `Tesla Fleet API returned HTTP ${details.status} while reading the vehicle.`;
-  }
-  if (details._tag === "TeslaResponseDecodeError") {
-    return "Tesla returned an unreadable response while the vehicle status was being retrieved.";
-  }
-  const message = details.message?.trim();
-  return message === undefined || message.length === 0
+  return status === undefined
     ? genericToolError
-    : message;
+    : `Tesla Fleet API returned HTTP ${status} while reading the vehicle.`;
 }

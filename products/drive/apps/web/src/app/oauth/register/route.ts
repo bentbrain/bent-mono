@@ -8,6 +8,7 @@ import {
   isAllowedOAuthRedirect,
   oauthErrorResponse,
 } from "@/lib/oauth";
+import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
 
 export const runtime = "nodejs";
@@ -18,37 +19,29 @@ class RequestJsonError extends Data.TaggedError("RequestJsonError")<{
 
 export function POST(request: Request): Promise<Response> {
   const program = Effect.gen(function* () {
-    const declaredLength = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(declaredLength) && declaredLength > 16_384) {
-      return oauthErrorResponse(
-        "invalid_client_metadata",
-        "The client metadata is too large.",
-        413,
-      );
-    }
     const bodyResult = yield* Effect.result(
-      Effect.tryPromise({
-        try: async () => {
-          const bodyText = await request.text();
-          if (bodyText.length > 16_384) {
-            throw new Error("The client metadata is too large.");
-          }
-          const body: unknown = JSON.parse(bodyText);
-          return body;
-        },
-        catch: (error) =>
-          new RequestJsonError({
-            message:
-              error instanceof Error && error.message.includes("too large")
-                ? error.message
-                : "The request body must be valid JSON.",
+      readRequestText(request, 16_384).pipe(
+        Effect.flatMap((text) =>
+          Effect.try({
+            try: (): unknown => JSON.parse(text),
+            catch: () =>
+              new RequestJsonError({
+                message: "The request body must be valid JSON.",
+              }),
           }),
-      }),
+        ),
+      ),
     );
     if (Result.isFailure(bodyResult)) {
+      const tooLarge =
+        bodyResult.failure._tag === "RequestBodyError" &&
+        bodyResult.failure.reason === "too_large";
       return oauthErrorResponse(
         "invalid_client_metadata",
-        bodyResult.failure.message,
+        tooLarge
+          ? "The client metadata is too large."
+          : "The request body must be valid JSON.",
+        tooLarge ? 413 : 400,
       );
     }
 

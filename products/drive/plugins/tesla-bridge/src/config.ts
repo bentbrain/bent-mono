@@ -5,35 +5,29 @@ import { parseEnv } from "node:util";
 
 import { z } from "zod";
 
-const booleanStringSchema = z.enum(["true", "false"]);
+import { endpointSchema } from "./request.js";
 
 const environmentSchema = z.object({
   TESLA_MODE: z.enum(["auto", "mock", "live"]).default("auto"),
-  TESLA_ACTIONS_ENABLED: booleanStringSchema.optional(),
   TESLA_ACCESS_TOKEN: z.string().min(1).optional(),
   TESLA_CLIENT_ID: z.string().min(1).optional(),
   TESLA_TOKEN_FILE: z.string().min(1).optional(),
-  TESLA_TOKEN_ENDPOINT: z
-    .string()
-    .url()
-    .default("https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"),
-  TESLA_FLEET_API_BASE_URL: z
-    .string()
-    .url()
-    .default("https://fleet-api.prd.na.vn.cloud.tesla.com"),
-  TESLA_COMMAND_PROXY_URL: z.string().url().optional(),
+  TESLA_TOKEN_ENDPOINT: endpointSchema.default(
+    "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
+  ),
+  TESLA_FLEET_API_BASE_URL: endpointSchema.default(
+    "https://fleet-api.prd.na.vn.cloud.tesla.com",
+  ),
   TESLA_BRIDGE_PORT: z.coerce.number().int().min(1).max(65535).default(8787),
 });
 
 export type TeslaBridgeConfig = {
   mode: "mock" | "live";
-  actionsEnabled: boolean;
   accessToken: string | undefined;
   clientId: string | undefined;
   tokenFile: string;
   tokenEndpoint: string;
   fleetApiBaseUrl: string;
-  commandProxyUrl: string | undefined;
   port: number;
 };
 
@@ -53,19 +47,14 @@ export function loadConfig(
         ? "live"
         : "mock"
       : parsed.TESLA_MODE;
-  const actionsEnabled = parsed.TESLA_ACTIONS_ENABLED
-    ? parsed.TESLA_ACTIONS_ENABLED === "true"
-    : mode === "mock";
 
   return {
     mode,
-    actionsEnabled,
     accessToken: parsed.TESLA_ACCESS_TOKEN,
     clientId: parsed.TESLA_CLIENT_ID,
     tokenFile,
     tokenEndpoint: parsed.TESLA_TOKEN_ENDPOINT,
     fleetApiBaseUrl: parsed.TESLA_FLEET_API_BASE_URL,
-    commandProxyUrl: parsed.TESLA_COMMAND_PROXY_URL,
     port: parsed.TESLA_BRIDGE_PORT,
   };
 }

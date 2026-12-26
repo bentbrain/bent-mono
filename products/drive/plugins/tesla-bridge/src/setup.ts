@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { z } from "zod";
@@ -9,20 +9,22 @@ import {
   defaultTeslaTokenFile,
   loadTeslaEnvironment,
 } from "./config.js";
+import { normalizeVehicleState, vehicleDisplayName } from "./domain.js";
+import { requirePrivateDirectory, writePrivateJson } from "./private-files.js";
+import { endpointSchema, fetchTesla } from "./request.js";
 import { TeslaTokenStore } from "./token-store.js";
 
 const setupEnvironmentSchema = z.object({
   TESLA_APP_DOMAIN: z.string().min(1),
   TESLA_REDIRECT_URI: z.string().url(),
-  TESLA_FLEET_API_BASE_URL: z.string().url(),
+  TESLA_FLEET_API_BASE_URL: endpointSchema,
   TESLA_SCOPES: z.string().min(1),
   TESLA_CLIENT_ID: z.string().min(1),
   TESLA_CLIENT_SECRET: z.string().min(1),
   TESLA_TOKEN_FILE: z.string().min(1).optional(),
-  TESLA_TOKEN_ENDPOINT: z
-    .string()
-    .url()
-    .default("https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"),
+  TESLA_TOKEN_ENDPOINT: endpointSchema.default(
+    "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
+  ),
 });
 
 const partnerTokenSchema = z.object({ access_token: z.string().min(1) });
@@ -47,6 +49,9 @@ const vehiclesResponseSchema = z.object({
 });
 
 type SetupConfig = z.infer<typeof setupEnvironmentSchema>;
+
+// The same time that Drive allows for a Tesla sign-in.
+const signInTtlMs = 10 * 60 * 1_000;
 
 const command = process.argv[2];
 
@@ -90,7 +95,7 @@ async function registerPartner(config: SetupConfig): Promise<void> {
     return;
   }
 
-  const response = await fetch(
+  const response = await fetchTesla(
     new URL("/api/1/partner_accounts", config.TESLA_FLEET_API_BASE_URL),
     {
       method: "POST",
@@ -122,7 +127,7 @@ async function createPartnerToken(config: SetupConfig): Promise<string> {
     audience: config.TESLA_FLEET_API_BASE_URL,
     scope: "openid vehicle_device_data",
   });
-  const response = await fetch(config.TESLA_TOKEN_ENDPOINT, {
+  const response = await fetchTesla(config.TESLA_TOKEN_ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
@@ -145,7 +150,7 @@ async function publicKeyIsRegistered(
     config.TESLA_FLEET_API_BASE_URL,
   );
   url.searchParams.set("domain", config.TESLA_APP_DOMAIN);
-  const response = await fetch(url, {
+  const response = await fetchTesla(url, {
     headers: { authorization: `Bearer ${partnerToken}` },
   });
   return response.ok;
@@ -189,13 +194,26 @@ async function exchangeAuthorizationCode(
   const callback = callbackFileSchema.parse(
     JSON.parse(await readFile(codeFile, "utf8")),
   );
-  if (callback.state !== pending.state) {
+  const age = Date.now() - Date.parse(pending.createdAt);
+  const isExpired = age < 0 || age > signInTtlMs;
+  if (!isExpired && callback.state !== pending.state) {
     throw new Error(
       "Tesla OAuth state did not match the pending authorization request.",
     );
   }
 
+  // Check that the tokens can be stored before using up the sign-in.
+  const tokenFile = config.TESLA_TOKEN_FILE ?? defaultTeslaTokenFile();
+  await requirePrivateDirectory(dirname(tokenFile));
+
   try {
+    // Each sign-in works once, whether or not the exchange succeeds.
+    await rm(oauthStateFile());
+    if (isExpired) {
+      throw new Error(
+        "The Tesla sign-in expired. Run authorize-url again and finish within 10 minutes.",
+      );
+    }
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: config.TESLA_CLIENT_ID,
@@ -205,7 +223,7 @@ async function exchangeAuthorizationCode(
       redirect_uri: pending.redirectUri,
       scope: pending.scopes,
     });
-    const response = await fetch(config.TESLA_TOKEN_ENDPOINT, {
+    const response = await fetchTesla(config.TESLA_TOKEN_ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,
@@ -216,14 +234,13 @@ async function exchangeAuthorizationCode(
         `Tesla authorization-code exchange failed with HTTP ${response.status}.`,
       );
     }
-    const tokenFile = config.TESLA_TOKEN_FILE ?? defaultTeslaTokenFile();
     await new TeslaTokenStore(
       tokenFile,
       config.TESLA_TOKEN_ENDPOINT,
     ).saveResponse(responseBody);
     console.log(`Tesla OAuth tokens stored securely at ${tokenFile}.`);
   } finally {
-    await unlink(codeFile).catch(() => undefined);
+    await rm(codeFile, { force: true });
   }
 }
 
@@ -233,7 +250,7 @@ async function checkConnection(config: SetupConfig): Promise<void> {
     tokenFile,
     config.TESLA_TOKEN_ENDPOINT,
   ).getAccessToken(config.TESLA_CLIENT_ID);
-  const response = await fetch(
+  const response = await fetchTesla(
     new URL("/api/1/vehicles", config.TESLA_FLEET_API_BASE_URL),
     {
       headers: { authorization: `Bearer ${accessToken}` },
@@ -247,15 +264,9 @@ async function checkConnection(config: SetupConfig): Promise<void> {
   console.log(`Connected to ${vehicles.length} vehicle(s).`);
   for (const vehicle of vehicles) {
     console.log(
-      `- ${vehicle.display_name ?? "Unnamed vehicle"}: ${vehicle.state ?? "unknown"}`,
+      `- ${vehicleDisplayName(vehicle.display_name, "Unnamed vehicle")}: ${normalizeVehicleState(vehicle.state)}`,
     );
   }
-}
-
-async function writePrivateJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  await chmod(path, 0o600);
 }
 
 function oauthStateFile(): string {
