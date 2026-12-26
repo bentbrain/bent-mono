@@ -198,12 +198,14 @@ export const authorizeGithubIdentity = (
           FROM app_users
           WHERE LOWER(github_username) = ${githubUsername}
             AND github_user_id IS DISTINCT FROM ${githubUserId}
+            AND id IS DISTINCT FROM ${existing?.id ?? null}
           UNION
           SELECT au.id
           FROM invites i
           INNER JOIN app_users au ON au.id = i.accepted_by_user_id
           WHERE i.github_username = ${githubUsername}
             AND au.github_user_id IS DISTINCT FROM ${githubUserId}
+            AND au.id IS DISTINCT FROM ${existing?.id ?? null}
         `;
         const currentUsername =
           otherHolders.length === 0 ? githubUsername : null;
@@ -612,7 +614,10 @@ const revokeLockedMember = (
         WHERE status <> 'revoked'
           AND (
             accepted_by_user_id = ${member.id}
-            OR github_username IN (${member.githubUserId}, ${inviteName})
+            OR (
+              accepted_by_user_id IS NULL
+              AND github_username IN (${member.githubUserId}, ${inviteName})
+            )
           )
       `;
       yield* endMemberAccess(member.id);
