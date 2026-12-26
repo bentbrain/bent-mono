@@ -281,9 +281,17 @@ func (tx *transaction) readSwitch(ctx context.Context) (Switch, error) {
 	}, nil
 }
 
+// SwitchChange tells what a change of the switch met.
+type SwitchChange struct {
+	// Cancelled counts the commands that were ended before they were sent.
+	Cancelled int
+	// Leaving counts the commands that were already marked as being sent.
+	Leaving int
+}
+
 // SetSwitch turns commands on or off. Turning them off ends every command that has not been sent,
 // and either change starts a new generation, so an earlier approval can never be used again.
-func (s *Store) SetSwitch(ctx context.Context, on bool) (cancelled int, err error) {
+func (s *Store) SetSwitch(ctx context.Context, on bool) (change SwitchChange, err error) {
 	err = s.transaction(ctx, func(tx *transaction) error {
 		if _, err := tx.ExecContext(
 			ctx, "UPDATE command_switch SET enabled = ?, generation = generation + 1, changed_at = ? WHERE id = 1",
@@ -298,8 +306,13 @@ func (s *Store) SetSwitch(ctx context.Context, on bool) (cancelled int, err erro
 		if err := tx.log(ctx, entry{event: event}); err != nil {
 			return err
 		}
-		cancelled, err = tx.endUnsent(ctx)
-		return err
+		change.Cancelled, err = tx.endUnsent(ctx)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRowContext(
+			ctx, "SELECT count(*) FROM commands WHERE state = 'sending'",
+		).Scan(&change.Leaving)
 	})
-	return cancelled, err
+	return change, err
 }

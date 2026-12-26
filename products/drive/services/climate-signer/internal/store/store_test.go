@@ -268,3 +268,26 @@ func TestDatabaseIsPrivateAndNotMadeByAccident(t *testing.T) {
 		t.Fatalf("mode is %v", info.Mode())
 	}
 }
+
+func TestSwitchingOffTellsWhatItMet(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]SwitchChange{
+		"waiting": {Cancelled: 1}, "leaving": {Leaving: 1}, "ended": {},
+	} {
+		data := open(t, t.TempDir())
+		item := approved(t, data)
+		if name != "waiting" {
+			if _, err := data.Claim(t.Context(), item.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if name == "ended" {
+			if _, err := data.Finish(t.Context(), item.ID, climate.Unknown, climate.NoClearAnswer); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := data.SetSwitch(t.Context(), false); err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", name, got, err)
+		}
+	}
+}

@@ -152,15 +152,15 @@ func becomeOwner(path string) error {
 func commands(ctx context.Context, data *store.Store, action string, out io.Writer) error {
 	switch action {
 	case "on", "off":
-		cancelled, err := data.SetSwitch(ctx, action == "on")
+		change, err := data.SetSwitch(ctx, action == "on")
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "Commands are %s. Waiting requests cancelled: %d.\n", action, cancelled)
-		if err != nil || action == "on" {
+		_, err = fmt.Fprintf(out, "Commands are %s. Waiting requests cancelled: %d.\n", action, change.Cancelled)
+		if err != nil || action == "on" || change.Leaving == 0 {
 			return err
 		}
-		return settleOff(ctx, data, out)
+		return settleOff(ctx, out)
 	case "status":
 		state, err := data.ReadSwitch(ctx)
 		if err != nil {
@@ -177,13 +177,9 @@ func commands(ctx context.Context, data *store.Store, action string, out io.Writ
 	}
 }
 
-// settleOff returns once no change can leave the signer any more. One that was already marked as
-// being sent leaves within a short, fixed time or not at all.
-func settleOff(ctx context.Context, data *store.Store, out io.Writer) error {
-	sending, err := data.Sending(ctx)
-	if err != nil || len(sending) == 0 {
-		return err
-	}
+// settleOff returns once a change that was already marked as being sent can no longer leave the signer.
+// It leaves within a short, fixed time or not at all.
+func settleOff(ctx context.Context, out io.Writer) error {
 	if _, err := fmt.Fprintln(out, "A change was already on its way. Check the car in the Tesla app."); err != nil {
 		return err
 	}
@@ -192,7 +188,7 @@ func settleOff(ctx context.Context, data *store.Store, out io.Writer) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	_, err = fmt.Fprintln(out, "Nothing else will be sent.")
+	_, err := fmt.Fprintln(out, "Nothing else will be sent.")
 	return err
 }
 
