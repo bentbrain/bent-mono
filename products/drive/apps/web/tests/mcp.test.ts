@@ -190,6 +190,7 @@ void test("health reports the schema version", async () => {
     status: "ok",
     mode: "read-only",
     database: "connected",
-    schemaVersion: 1,
+    schemaVersion: 2,
+    requiredSchemaVersion: 2,
   });
 });

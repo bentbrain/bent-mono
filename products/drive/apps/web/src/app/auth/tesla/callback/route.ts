@@ -5,7 +5,10 @@ import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { hashToken, randomToken } from "@/lib/crypto";
-import { completeTeslaAuthorization, isActiveMember } from "@/lib/db/store";
+import {
+  completeTeslaAuthorization,
+  redeemTeslaSignIn,
+} from "@/lib/db/connections";
 import {
   expiredBrowserCookie,
   hasDuplicateParameters,
@@ -90,6 +93,19 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
 
+    const member = {
+      userId: state.userId,
+      clerkUserId: state.clerkUserId,
+      userGeneration: state.userGeneration,
+    };
+    const signIn = yield* redeemTeslaSignIn(state.signInId, member);
+    if (signIn === "used") {
+      return oauthErrorResponse(
+        "invalid_state",
+        "This Tesla sign-in was already used. Start the connection again.",
+      );
+    }
+
     if (searchParams.has("error")) {
       return redirectWithOAuthResult(state.redirectUri, state.clientState, {
         error: "access_denied",
@@ -100,7 +116,7 @@ export async function GET(request: Request): Promise<Response> {
       const memberInactive = new MemberInactiveError({
         message: "The member no longer has access.",
       });
-      if (!(yield* isActiveMember(state.userId, state.clerkUserId))) {
+      if (signIn === "inactive") {
         return yield* Effect.fail(memberInactive);
       }
       const code = searchParams.get("code");
@@ -111,7 +127,10 @@ export async function GET(request: Request): Promise<Response> {
           }),
         );
       }
-      const connection = yield* exchangeTeslaAuthorizationCode(code);
+      const connection = yield* exchangeTeslaAuthorizationCode(
+        code,
+        state.userId,
+      );
       const authorizationCode = yield* Effect.try({
         try: () => randomToken("tbc_code_"),
         catch: (error) =>
@@ -122,21 +141,21 @@ export async function GET(request: Request): Promise<Response> {
                 : "Could not generate an OAuth code.",
           }),
       }).pipe(Effect.withSpan("oauth.callback.generate_code"));
+      const nowEpoch = Math.floor(Date.now() / 1000);
       const completed = yield* completeTeslaAuthorization(
         connection,
-        state.userId,
-        state.clerkUserId,
+        member,
         hashToken(authorizationCode),
         {
           clientId: state.clientId,
-          connectionId: connection.id,
           redirectUri: state.redirectUri,
           resource: state.resource,
           scopes: state.scopes,
           codeChallenge: state.codeChallenge,
+          familyId: randomUUID(),
+          expiresAtEpoch: nowEpoch + 5 * 60,
+          sessionExpiresAtEpoch: nowEpoch + config.mcpSessionTtlSeconds,
         },
-        Math.floor(Date.now() / 1000) + 5 * 60,
-        randomUUID(),
       );
       if (!completed) {
         return yield* Effect.fail(memberInactive);

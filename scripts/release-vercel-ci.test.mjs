@@ -497,6 +497,55 @@ test("stages, qualifies the smoke check, promotes, and verifies the live deploym
   );
 });
 
+test("promotes an app with a health path only when the staged build reports ok", async () => {
+  const app = { ...trackmapApp, healthPath: "/api/health" };
+  const release = async (respond) => {
+    const h = mockReleaseHarness({ app, affected: true });
+    let healthCalls = 0;
+    const fetchImpl = async (url, init) => {
+      const page = await h.fetchImpl(url, init);
+      const { hostname, pathname } = new URL(url);
+      if (!hostname.endsWith(".vercel.app") || pathname !== "/api/health")
+        return page;
+      healthCalls++;
+      return respond(healthCalls);
+    };
+    const outcome = await releaseVercelInCi(
+      { app, sha, projectConfig },
+      { ...h, fetchImpl, retryDelayMs: 0 },
+    ).then(
+      (result) => result.status,
+      (error) => error.code,
+    );
+    return { outcome, promoted: h.wasPromoted(), healthCalls };
+  };
+  const ok = () => Response.json({ status: "ok" });
+  const behind = () =>
+    Response.json({ status: "schema_behind" }, { status: 503 });
+
+  assert.deepEqual(await release(ok), {
+    outcome: "promoted",
+    promoted: true,
+    healthCalls: 1,
+  });
+  assert.deepEqual(await release((call) => (call === 1 ? behind() : ok())), {
+    outcome: "promoted",
+    promoted: true,
+    healthCalls: 2,
+  });
+  for (const respond of [
+    behind,
+    () => Response.json({ status: "schema_behind" }),
+    () => new Response("<!doctype html><html></html>"),
+    () => new Response(null, { status: 307, headers: { location: "/" } }),
+  ])
+    assert.deepEqual(await release(respond), {
+      outcome: "SMOKE_CHECK_FAILED",
+      promoted: false,
+      healthCalls: 3,
+    });
+});
+
 test("waits for pending Vercel alias assignment (rollbackInfo=true, jobStatus=succeeded) before deciding skip or deploy", async () => {
   const h = mockReleaseHarness({
     app: wwwApp,

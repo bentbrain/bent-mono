@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { Redacted } from "effect";
 
+import { KeyRing } from "./crypto";
 import {
   buildTeslaAuthorizationUrl,
   consentCsrfToken,
@@ -100,7 +101,7 @@ const testConfig: AppConfig = {
   protectedResourceMetadataUrl:
     "https://drive.example.test/.well-known/oauth-protected-resource/mcp",
   databaseUrl: Redacted.make("postgres://synthetic@localhost/drive"),
-  tokenEncryptionKey: Redacted.make(Buffer.alloc(32, 9).toString("base64url")),
+  keys: new KeyRing(Buffer.alloc(32, 9).toString("base64url")),
   teslaClientId: "synthetic-tesla-client",
   teslaClientSecret: Redacted.make("synthetic-tesla-secret"),
   teslaRedirectUri: "https://drive.example.test/auth/tesla/callback",
@@ -115,6 +116,7 @@ const testConfig: AppConfig = {
   allowLocalOAuthRedirects: false,
   mcpAccessTokenTtlSeconds: 3_600,
   mcpRefreshTokenTtlSeconds: 86_400,
+  mcpSessionTtlSeconds: 86_400,
 };
 
 const nowEpoch = 1_800_000_000;
@@ -131,6 +133,7 @@ const consentTicket: ConsentTicket = {
     resource: "https://drive.example.test/mcp",
     scopes: "tesla.read",
     userId: "6f1c2b8e-4a0d-4c1e-9f7a-2b3c4d5e6f70",
+    userGeneration: 1,
   },
 };
 
@@ -139,12 +142,13 @@ const authorizeState: AuthorizeState = {
   clerkUserId: consentTicket.clerkUserId,
   clerkSessionId: "sess_synthetic",
   browserSecretHash: "hash",
+  signInId: "sign-in",
   expiresAtEpoch: nowEpoch + 600,
 };
 
 void test("consent tickets round-trip and expire", () => {
   const sealed = sealConsentTicket(consentTicket, testConfig);
-  assert.match(sealed, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+  assert.match(sealed, /^v2(?:\.[\w-]+){4}$/);
   assert.equal(sealed.includes(consentTicket.request.clientState), false);
   assert.deepEqual(
     openConsentTicket(sealed, testConfig, nowEpoch),

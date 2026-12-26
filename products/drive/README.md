@@ -9,7 +9,7 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 - Exposes an OAuth 2.1 MCP endpoint at `https://drive.bent.build/mcp` with dynamic client registration and S256 PKCE. Before a client connects, a consent page shows its registered name when it gave one, its return address, registration time and requested scope, and the signed-in user approves or denies it.
 - Provides two read-only tools: `tesla_list_vehicles` and `tesla_get_vehicle_status` (battery, estimated range, charging, locks, cabin climate and Sentry state).
 - Requests only Tesla's read-only vehicle scope (`openid offline_access vehicle_device_data`); it never requests command scopes and cannot unlock, start or control a vehicle.
-- Encrypts rotating tokens per user in Postgres. Members are identified by their numeric GitHub account ID. Revoking a member or an invite ends their MCP sessions, and access returns only with a new invite.
+- Encrypts rotating Tesla tokens per connection in Postgres, and deletes them when the connection ends. Members can end a connection at `/connections`. Members are identified by their numeric GitHub account ID. Revoking a member or an invite ends their MCP sessions, and access returns only with a new invite.
 
 ## Workspace layout
 
@@ -65,3 +65,5 @@ The integration tests need a disposable local Postgres server. Each test file cr
 ## Deployment
 
 The web service deploys to Vercel from `products/drive/apps/web` using Node 24, the pinned Bun bootstrap and the root lockfile. Preserve the existing Vercel project environment, database, public Tesla verification key and OAuth callbacks. Production releases use the root `bun run release:vercel` workflow with `Release qualification`. Git branches and pull requests do not get preview deployments.
+
+The release workflow promotes a build only when its `/api/health` reports `ok`. That needs the current database schema, so run a pending migration before merging the change that needs it. [Database changes](apps/web/README.md#database-changes) has the steps.

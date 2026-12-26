@@ -60,6 +60,27 @@ export default function DocsPage() {
         <Card>
           <CardHeader>
             <CardTitle>
+              <h2>Your connections</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="leading-7 text-muted-foreground">
+            <p>
+              See the apps you connected and disconnect them on the{" "}
+              <Link
+                className="text-foreground underline underline-offset-4"
+                href="/connections"
+              >
+                connections page
+              </Link>
+              . A connection lasts up to 90 days, then you connect the app
+              again.
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>
               <h2>Available tools</h2>
             </CardTitle>
           </CardHeader>

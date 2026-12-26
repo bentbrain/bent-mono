@@ -8,8 +8,6 @@ import {
   vinSchema,
 } from "@bent-build/tesla-contracts";
 
-import { reveal } from "../config";
-import { fingerprint } from "../crypto";
 import { AppRuntime } from "../runtime";
 import { getTeslaVehicleStatus, listTeslaVehicles } from "../tesla";
 
@@ -23,6 +21,7 @@ const toolErrorDetailsSchema = z.object({
   message: z.string().optional(),
   operation: z.string().optional(),
   status: z.number().int().optional(),
+  windowSeconds: z.number().int().optional(),
 });
 
 const vehicleSummaryOutput = z.object({
@@ -117,11 +116,7 @@ export function createHostedMcpServer(config: AppConfig): McpServer {
         ),
         Effect.annotateLogs({
           connectionId,
-          vinFingerprint: fingerprint(
-            "vehicle",
-            vin,
-            reveal(config.tokenEncryptionKey),
-          ),
+          vinFingerprint: config.keys.fingerprint("vehicle", vin),
           toolName: "tesla_get_vehicle_status",
         }),
         Effect.withSpan("mcp.tool.tesla_get_vehicle_status"),
@@ -194,6 +189,10 @@ function userFacingToolError(
       return "Tesla did not answer in time. Try again in a minute.";
     case "TeslaResponseDecodeError":
       return "Tesla returned an unreadable response while the vehicle status was being retrieved.";
+    case "VehicleRateLimitError":
+      return details.windowSeconds === 86_400
+        ? "The daily limit for vehicle requests is used up. Try again after midnight UTC."
+        : "Too many vehicle requests. Try again in a minute.";
     case "TeslaConnectionNotFoundError":
       return "The Tesla connection was not found. Reconnect Bent Drive Copilot.";
     case undefined:
