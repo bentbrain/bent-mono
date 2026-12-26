@@ -290,12 +290,6 @@ const getTeslaAccessToken = (connectionId: string) =>
       if (current !== null) {
         return current;
       }
-      const refreshed = yield* tokenRefreshes.withPermitsIfAvailable(1)(
-        refreshTeslaAccessToken(connectionId),
-      );
-      if (Option.isSome(refreshed)) {
-        return refreshed.value;
-      }
       if (Date.now() >= deadline) {
         return yield* Effect.fail(
           new TeslaRequestError({
@@ -303,6 +297,12 @@ const getTeslaAccessToken = (connectionId: string) =>
             message: "Other token refreshes are still running.",
           }),
         );
+      }
+      const refreshed = yield* tokenRefreshes.withPermitsIfAvailable(1)(
+        refreshTeslaAccessToken(connectionId),
+      );
+      if (Option.isSome(refreshed)) {
+        return refreshed.value;
       }
       yield* Effect.sleep("250 millis");
     }

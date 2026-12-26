@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import * as PgClient from "@effect/sql-pg/PgClient";
+import { Effect } from "effect";
+
 import { POST as mcp } from "@/app/mcp/route";
 import { hashToken } from "@/lib/crypto";
 import {
@@ -283,4 +286,44 @@ void test("an invite from before a revocation does not restore access", async ()
 
   await invite("pinned-renamed");
   assert.equal(await authorizedUserId(renamed, policy), userId);
+});
+
+void test("an invite saved while a revocation waits does not restore access", async () => {
+  const policy = {
+    ...settings,
+    allowed: { ids: [], usernames: ["steady"] },
+  };
+  const userId = await authorizedUserId(person("steady", "125"), policy);
+  const renamed = person("steady-renamed", "125");
+  await authorizedUserId(renamed, policy);
+
+  let revocation: Promise<string> | undefined;
+  await runApp(
+    Effect.gen(function* () {
+      const sql = yield* PgClient.PgClient;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`SELECT id FROM app_users WHERE id = ${userId} FOR UPDATE`;
+          revocation = revokeByMember(userId, policy);
+          let waiting: readonly unknown[] = [];
+          while (waiting.length === 0) {
+            yield* Effect.sleep("20 millis");
+            waiting = yield* sql`
+              SELECT pid FROM pg_locks WHERE NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            `;
+          }
+          yield* sql`
+            INSERT INTO invites (id, github_username, expires_at, updated_at)
+            VALUES (
+              ${randomUUID()}, 'steady-renamed', NOW() + INTERVAL '1 day',
+              CLOCK_TIMESTAMP()
+            )
+          `;
+        }),
+      );
+    }),
+  );
+  assert.equal(await revocation, "revoked");
+  assert.equal((await authorize(renamed, policy)).status, "not_invited");
 });

@@ -1042,9 +1042,11 @@ const revokeLockedMember = (
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
     if (member) {
+      // The current time, because NOW() is when this transaction started and an
+      // invite may have been saved while it waited for the member.
       yield* sql`
         UPDATE app_users
-        SET status = 'revoked', updated_at = NOW()
+        SET status = 'revoked', updated_at = CLOCK_TIMESTAMP()
         WHERE id = ${member.id}
       `;
       yield* sql`
