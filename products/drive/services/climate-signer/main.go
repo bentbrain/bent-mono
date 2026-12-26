@@ -157,7 +157,10 @@ func commands(ctx context.Context, data *store.Store, action string, out io.Writ
 			return err
 		}
 		_, err = fmt.Fprintf(out, "Commands are %s. Waiting requests cancelled: %d.\n", action, cancelled)
-		return err
+		if err != nil || action == "on" {
+			return err
+		}
+		return settleOff(ctx, data, out)
 	case "status":
 		state, err := data.ReadSwitch(ctx)
 		if err != nil {
@@ -172,6 +175,25 @@ func commands(ctx context.Context, data *store.Store, action string, out io.Writ
 	default:
 		return errUsage
 	}
+}
+
+// settleOff returns once no change can leave the signer any more. One that was already marked as
+// being sent leaves within a short, fixed time or not at all.
+func settleOff(ctx context.Context, data *store.Store, out io.Writer) error {
+	sending, err := data.Sending(ctx)
+	if err != nil || len(sending) == 0 {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "A change was already on its way. Check the car in the Tesla app."); err != nil {
+		return err
+	}
+	select {
+	case <-time.After(signer.AccessHolds):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	_, err = fmt.Fprintln(out, "Nothing else will be sent.")
+	return err
 }
 
 func passkeys(

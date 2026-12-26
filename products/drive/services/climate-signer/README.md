@@ -79,6 +79,8 @@ climate-signer log verify
 climate-signer new-web-key
 ```
 
+`commands off` cancels every request that has not been sent. If a change was already on its way, the command says so and returns once nothing else can leave.
+
 `passkeys enroll` prints a code that adds one passkey within 10 minutes.
 
 ## Data

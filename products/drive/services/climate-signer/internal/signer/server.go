@@ -38,6 +38,10 @@ type Server struct {
 	handler                http.Handler
 }
 
+// AccessHolds is how long Drive's answer about an app's access holds. A command that is marked as being
+// sent has to leave within this time.
+const AccessHolds = 2 * time.Second
+
 // New returns a server. It settles any command left behind by an earlier run.
 func New(
 	ctx context.Context, config *Config, data *store.Store, client *tesla.Client, log *slog.Logger,
@@ -61,7 +65,7 @@ func New(
 	server := &Server{
 		config: config, store: data, tesla: client, webauthn: passkeys, held: newHeldTokens(),
 		grants: newGrantChecker(config.GrantCheckURL), sends: newSends(), enrol: newLimiter(20, time.Minute),
-		modeHolds: 5 * time.Second, accessHolds: 2 * time.Second, now: time.Now, log: log,
+		modeHolds: 5 * time.Second, accessHolds: AccessHolds, now: time.Now, log: log,
 	}
 	server.handler = server.routes()
 	return server, nil

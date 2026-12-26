@@ -10,7 +10,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/climate"
+	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/signer"
 	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/store"
 )
 
@@ -70,6 +73,50 @@ func TestOperatorCommands(t *testing.T) {
 		if _, err := command(t, strings.Fields(arguments)...); !errors.Is(err, errUsage) {
 			t.Errorf("%q: %v", arguments, err)
 		}
+	}
+}
+
+// A change that was claimed before the switch turned off can only leave while its access answer holds.
+func TestSwitchingOffWaitsForAChangeThatIsLeaving(t *testing.T) {
+	directory, ctx := t.TempDir(), t.Context()
+	t.Setenv("SIGNER_DATA_DIR", directory)
+	data, err := store.Open(ctx, directory, store.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = data.Close() }()
+	if _, err := data.SetSwitch(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	code, err := data.NewEnrolment(ctx, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	passkey := store.Passkey{ID: "passkey", UserID: "user-1", Name: "Phone", Credential: []byte("{}")}
+	if err := data.AddPasskey(ctx, code, passkey); err != nil {
+		t.Fatal(err)
+	}
+	item, _, err := data.Begin(ctx, store.Origin{UserID: "user-1", RequestID: "1"}, "TESTV1N0000000001",
+		climate.Command{Action: climate.TurnOnPetMode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.Offer(ctx, item.ID, climate.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.Approve(ctx, item.ID, passkey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.Claim(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	out, err := command(t, "commands", "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) < signer.AccessHolds || !strings.HasSuffix(out, "Nothing else will be sent.\n") {
+		t.Fatalf("returned after %s with %q", time.Since(started), out)
 	}
 }
 
