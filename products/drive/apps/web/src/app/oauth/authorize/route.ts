@@ -11,7 +11,9 @@ import {
   buildTeslaAuthorizationUrl,
   consentDecisionSchema,
   consentTicketTtlSeconds,
+  createBrowserBinding,
   hasDuplicateParameters,
+  isAllowedOAuthRedirect,
   isSameOriginFormPost,
   isValidConsentCsrfToken,
   normalizeRequestedScopes,
@@ -19,7 +21,10 @@ import {
   openConsentTicket,
   redirectWithOAuthResult,
   sealConsentTicket,
+  teslaSignInTtlSeconds,
+  withCookie,
 } from "@/lib/oauth";
+import { readRequestForm } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
 
 export const runtime = "nodejs";
@@ -59,14 +64,20 @@ export async function GET(request: Request): Promise<Response> {
         "The OAuth client is not registered.",
       );
     }
-    if (!client.redirectUris.includes(parsed.data.redirect_uri)) {
+    const config = yield* AppConfigService;
+    if (
+      !client.redirectUris.includes(parsed.data.redirect_uri) ||
+      !isAllowedOAuthRedirect(
+        parsed.data.redirect_uri,
+        config.allowLocalOAuthRedirects,
+      )
+    ) {
       return oauthErrorResponse(
         "invalid_request",
         "The redirect URI is not registered for this client.",
       );
     }
 
-    const config = yield* AppConfigService;
     if (parsed.data.resource !== config.mcpResource) {
       return oauthErrorResponse(
         "invalid_target",
@@ -105,30 +116,25 @@ export async function GET(request: Request): Promise<Response> {
         parsed.data.state,
         {
           error: "access_denied",
-          description: "Sign in with an invited GitHub account to continue.",
+          description:
+            "Sign in with one verified, invited GitHub account to continue.",
         },
       );
     }
     const identity = identityResult.success;
-    const isAdmin = config.adminGithubUsers.includes(identity.githubUsername);
-    const isAllowlisted = config.allowedGithubUsers.includes(
-      identity.githubUsername,
-    );
     const userId = yield* Effect.sync(() => randomUUID()).pipe(
       Effect.withSpan("identity.user_id.generate"),
     );
-    const appUser = yield* authorizeGithubIdentity(
+    const authorization = yield* authorizeGithubIdentity(
       userId,
-      identity.clerkUserId,
-      identity.githubUsername,
-      identity.githubUserId,
-      isAdmin,
-      isAllowlisted,
+      identity,
+      config.accessPolicy,
     );
-    if (!appUser) {
-      yield* Effect.logWarning("oauth.authorization.invite_required").pipe(
+    if (authorization.status !== "authorized") {
+      yield* Effect.logWarning("oauth.authorization.member_denied").pipe(
         Effect.annotateLogs({
-          githubUsernameFingerprint: identity.githubUsernameFingerprint,
+          githubAccountFingerprint: identity.githubAccountFingerprint,
+          reason: authorization.status,
         }),
       );
       return redirectWithOAuthResult(
@@ -137,10 +143,13 @@ export async function GET(request: Request): Promise<Response> {
         {
           error: "access_denied",
           description:
-            "This GitHub user has not been invited to Bent Drive Copilot.",
+            authorization.status === "identity_conflict"
+              ? "This sign-in does not match the GitHub account on record. Ask the administrator to revoke and re-invite you."
+              : "This GitHub user has not been invited to Bent Drive Copilot.",
         },
       );
     }
+    const appUser = authorization.user;
 
     const ticket = sealConsentTicket(
       {
@@ -166,7 +175,7 @@ export async function GET(request: Request): Promise<Response> {
         userId: appUser.id,
       }),
     );
-    const consentUrl = new URL("/oauth/consent", request.url);
+    const consentUrl = new URL("/oauth/consent", config.appUrl);
     consentUrl.searchParams.set("ticket", ticket);
     return Response.redirect(consentUrl, 303);
   });
@@ -187,21 +196,15 @@ export async function POST(request: Request): Promise<Response> {
         403,
       );
     }
-    const formResult = yield* Effect.result(
-      Effect.tryPromise({
-        try: () => request.formData(),
-        catch: () =>
-          new ConsentTicketError({
-            message: "The authorization decision could not be read.",
-          }),
-      }),
-    );
+    const formResult = yield* Effect.result(readRequestForm(request, 32_768));
     if (Result.isFailure(formResult)) {
-      return oauthErrorResponse("invalid_request", formResult.failure.message);
+      return oauthErrorResponse(
+        "invalid_request",
+        "The authorization decision could not be read.",
+        formResult.failure.reason === "too_large" ? 413 : 400,
+      );
     }
-    const parsed = consentDecisionSchema.safeParse(
-      Object.fromEntries(formResult.success),
-    );
+    const parsed = consentDecisionSchema.safeParse(formResult.success);
     if (!parsed.success) {
       return oauthErrorResponse(
         "invalid_request",
@@ -267,10 +270,14 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
+    const browser = createBrowserBinding();
     const teslaUrl = buildTeslaAuthorizationUrl(
       {
         ...ticket.request,
-        expiresAtEpoch: Math.floor(Date.now() / 1000) + 10 * 60,
+        clerkUserId: ticket.clerkUserId,
+        clerkSessionId: protectedAuth.sessionId,
+        browserSecretHash: browser.browserSecretHash,
+        expiresAtEpoch: Math.floor(Date.now() / 1000) + teslaSignInTtlSeconds,
       },
       config,
     );
@@ -281,7 +288,7 @@ export async function POST(request: Request): Promise<Response> {
         userId: ticket.request.userId,
       }),
     );
-    return Response.redirect(teslaUrl, 303);
+    return withCookie(Response.redirect(teslaUrl, 303), browser.cookie);
   });
 
   return await runAppResponse("route.oauth.authorize.decision", program, {

@@ -9,6 +9,7 @@
     "lint": "eslint . --cache --cache-strategy content --cache-location .cache/.eslintcache --max-warnings=0",
     "check": "tsc --noEmit",
     "test": "tsx --test src/**/*.test.ts",
+    "test:integration": "tsx --tsconfig tests/tsconfig.json --test --test-concurrency=4 tests/*.test.ts",
     "db:migrate": "dotenv -e .env.local -- tsx scripts/migrate.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -9,6 +9,8 @@ import {
 } from "node:crypto";
 
 const encryptionAlgorithm = "aes-256-gcm";
+const ivLength = 12;
+const authTagLength = 16;
 
 export function randomToken(prefix: string): string {
   return `${prefix}${randomBytes(32).toString("base64url")}`;
@@ -51,10 +53,37 @@ export function constantTimeEqual(left: string, right: string): boolean {
   );
 }
 
-export function seal(plaintext: string, encodedKey: string): string {
+/**
+ * Identifies a value in logs and traces without revealing it. The key keeps
+ * short, guessable values such as VINs from being recovered by hashing guesses.
+ */
+export function fingerprint(
+  kind: "github-account" | "vehicle",
+  value: string,
+  encodedKey: string,
+): string {
+  return keyedDigest(
+    value,
+    encodedKey,
+    `bent-drive/fingerprint/${kind}/v1`,
+  ).slice(0, 16);
+}
+
+/**
+ * Encrypts a value. `purpose` is authenticated with the ciphertext, so a value
+ * sealed for one purpose does not open as another.
+ */
+export function seal(
+  plaintext: string,
+  encodedKey: string,
+  purpose = "",
+): string {
   const key = decodeEncryptionKey(encodedKey);
-  const iv = randomBytes(12);
-  const cipher = createCipheriv(encryptionAlgorithm, key, iv);
+  const iv = randomBytes(ivLength);
+  const cipher = createCipheriv(encryptionAlgorithm, key, iv, {
+    authTagLength,
+  });
+  cipher.setAAD(Buffer.from(purpose));
   const ciphertext = Buffer.concat([
     cipher.update(plaintext, "utf8"),
     cipher.final(),
@@ -65,7 +94,11 @@ export function seal(plaintext: string, encodedKey: string): string {
     .join(".");
 }
 
-export function open(sealedValue: string, encodedKey: string): string {
+export function open(
+  sealedValue: string,
+  encodedKey: string,
+  purpose = "",
+): string {
   const parts = sealedValue.split(".");
   if (parts.length !== 3) {
     throw new Error("Encrypted value has an invalid format.");
@@ -75,12 +108,19 @@ export function open(sealedValue: string, encodedKey: string): string {
     throw new Error("Encrypted value is incomplete.");
   }
 
+  const iv = Buffer.from(encodedIv, "base64url");
+  const tag = Buffer.from(encodedTag, "base64url");
+  if (iv.length !== ivLength || tag.length !== authTagLength) {
+    throw new Error("Encrypted value has an invalid format.");
+  }
   const decipher = createDecipheriv(
     encryptionAlgorithm,
     decodeEncryptionKey(encodedKey),
-    Buffer.from(encodedIv, "base64url"),
+    iv,
+    { authTagLength },
   );
-  decipher.setAuthTag(Buffer.from(encodedTag, "base64url"));
+  decipher.setAAD(Buffer.from(purpose));
+  decipher.setAuthTag(tag);
   return Buffer.concat([
     decipher.update(Buffer.from(encodedCiphertext, "base64url")),
     decipher.final(),

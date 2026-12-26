@@ -1,11 +1,12 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { Data, Effect } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import type { AppConfig } from "@/lib/config";
 import { AppConfigService } from "@/lib/config";
 import { hashToken } from "@/lib/crypto";
 import { getAccessSession } from "@/lib/db/store";
 import { createHostedMcpServer } from "@/lib/mcp/server";
+import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
 
 export const runtime = "nodejs";
@@ -15,6 +16,57 @@ class McpTransportError extends Data.TaggedError("McpTransportError")<{
   operation: "connect" | "handle" | "close";
   message: string;
 }> {}
+
+class McpMessageError extends Data.TaggedError("McpMessageError")<{
+  code: number;
+  message: string;
+  status: number;
+}> {}
+
+const maxMcpMessageBytes = 262_144;
+
+// Each POST carries one JSON-RPC message, so one request leads to at most one
+// tool call.
+const readMcpMessage = (request: Request) =>
+  Effect.gen(function* () {
+    if (request.method !== "POST") {
+      return undefined;
+    }
+    const text = yield* readRequestText(request, maxMcpMessageBytes).pipe(
+      Effect.mapError(({ reason }) =>
+        reason === "too_large"
+          ? new McpMessageError({
+              code: -32_600,
+              message: "The request body is too large.",
+              status: 413,
+            })
+          : new McpMessageError({
+              code: -32_700,
+              message: "The request body could not be read.",
+              status: 400,
+            }),
+      ),
+    );
+    const message = yield* Effect.try({
+      try: (): unknown => JSON.parse(text),
+      catch: () =>
+        new McpMessageError({
+          code: -32_700,
+          message: "The request body must be valid JSON.",
+          status: 400,
+        }),
+    });
+    if (Array.isArray(message)) {
+      return yield* Effect.fail(
+        new McpMessageError({
+          code: -32_600,
+          message: "Send one JSON-RPC message per request.",
+          status: 400,
+        }),
+      );
+    }
+    return message;
+  }).pipe(Effect.withSpan("mcp.request.read_message"));
 
 export function OPTIONS(request: Request): Promise<Response> {
   const program = AppConfigService.pipe(
@@ -84,6 +136,19 @@ function handleMcpRequest(request: Request): Promise<Response> {
       );
     }
 
+    const messageResult = yield* Effect.result(readMcpMessage(request));
+    if (Result.isFailure(messageResult)) {
+      const { code, message, status } = messageResult.failure;
+      return withCors(
+        Response.json(
+          { jsonrpc: "2.0", error: { code, message }, id: null },
+          { status, headers: { "cache-control": "no-store" } },
+        ),
+        origin,
+      );
+    }
+    const parsedBody = messageResult.success;
+
     const response = yield* Effect.acquireUseRelease(
       Effect.gen(function* () {
         const server = createHostedMcpServer(config);
@@ -107,6 +172,7 @@ function handleMcpRequest(request: Request): Promise<Response> {
         Effect.tryPromise({
           try: () =>
             transport.handleRequest(request, {
+              ...(parsedBody === undefined ? {} : { parsedBody }),
               authInfo: {
                 token: accessToken,
                 clientId: session.clientId,

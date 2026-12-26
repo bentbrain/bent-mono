@@ -1,20 +1,20 @@
-import * as PgClient from "@effect/sql-pg/PgClient";
 import { Effect } from "effect";
 
+import { getSchemaVersion } from "@/lib/db/schema-version";
 import { runAppResponse } from "@/lib/runtime";
 
 export const runtime = "nodejs";
 
 export function GET(request: Request): Promise<Response> {
   const program = Effect.gen(function* () {
-    const sql = yield* PgClient.PgClient;
-    yield* sql<Record<string, unknown>>`SELECT 1 AS ready`;
+    const schemaVersion = yield* getSchemaVersion;
     return Response.json(
       {
         name: "bent-drive-copilot",
         status: "ok",
         mode: "read-only",
         database: "connected",
+        schemaVersion,
       },
       { headers: { "cache-control": "no-store" } },
     );

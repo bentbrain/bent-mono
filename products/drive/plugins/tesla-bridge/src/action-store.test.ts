@@ -6,7 +6,7 @@ import { ActionStore } from "./action-store.js";
 void test("prepared actions are single-use", () => {
   const store = new ActionStore();
   const pending = store.prepare(
-    "MOCKVIN0000000001",
+    "TESTV1N0000000001",
     { type: "lock" },
     "User requested lock",
   );
@@ -19,7 +19,7 @@ void test("expired actions cannot execute", () => {
   const store = new ActionStore(1_000);
   const preparedAt = new Date("2026-07-10T00:00:00.000Z");
   const pending = store.prepare(
-    "MOCKVIN0000000001",
+    "TESTV1N0000000001",
     { type: "start_climate" },
     "User requested climate",
     preparedAt,

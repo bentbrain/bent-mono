@@ -1,6 +1,18 @@
+import { randomUUID } from "node:crypto";
+
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { Data, Effect } from "effect";
 import { z } from "zod";
+
+import {
+  includesGithubAccount,
+  isGithubUserId,
+  normalizeGithubUsername,
+} from "../access";
+
+import { inMembershipTransaction, inTransaction } from "./transaction";
+
+import type { AccessPolicy } from "../access";
 
 const epochSchema = z.coerce.number().finite();
 
@@ -41,15 +53,15 @@ const accessSessionRowSchema = refreshTokenRowSchema.extend({
 const appUserRowSchema = z.object({
   id: z.string().uuid(),
   clerk_user_id: z.string().min(1),
-  github_username: z.string().min(1),
-  github_user_id: z.string().min(1),
+  github_username: z.string().min(1).nullable(),
+  github_user_id: z.string().min(1).nullable(),
   role: z.enum(["admin", "member"]),
   status: z.enum(["active", "revoked"]),
 });
 
 const inviteRowSchema = z.object({
   id: z.string().uuid(),
-  github_username: z.string().min(1),
+  github_username: z.string().min(1).nullable(),
   status: z.enum(["pending", "accepted", "revoked"]),
   expires_at_epoch: epochSchema,
   accepted_at_epoch: epochSchema.nullable(),
@@ -58,10 +70,12 @@ const inviteRowSchema = z.object({
 });
 
 const inviteAuthorizationRowSchema = z.object({
-  id: z.string().uuid(),
+  is_usable: z.boolean(),
+  is_withdrawn: z.boolean(),
 });
 
-const revokedInviteRowSchema = z.object({
+const inviteTargetRowSchema = z.object({
+  github_username: z.string().min(1).nullable(),
   accepted_by_user_id: z.string().uuid().nullable(),
 });
 
@@ -109,18 +123,43 @@ interface AccessSession extends OAuthTokenRecord {
 export interface AppUser {
   id: string;
   clerkUserId: string;
-  githubUsername: string;
-  githubUserId: string;
+  /** Null while another account ID holds this person's current username. */
+  githubUsername: string | null;
+  githubUserId: string | null;
   role: "admin" | "member";
   status: "active" | "revoked";
 }
 
+interface GithubIdentity {
+  clerkUserId: string;
+  githubUserId: string;
+  githubUsername: string;
+}
+
+type MemberAuthorization =
+  | { status: "authorized"; user: AppUser }
+  | { status: "not_invited" }
+  | { status: "identity_conflict" };
+
+/**
+ * `revoked`: an active member lost access. `inactive`: no active member
+ * matched, so only invites and leftover sessions changed. `protected`: the
+ * member is an administrator in the current settings and nothing changed.
+ */
+export type RevocationOutcome =
+  "revoked" | "inactive" | "protected" | "not_found";
+
 export interface Invite {
   id: string;
-  githubUsername: string;
+  /**
+   * A GitHub username, or a GitHub account ID when it is all digits. Null on
+   * invites from before GitHub accounts were recorded.
+   */
+  githubAccount: string | null;
   status: "pending" | "accepted" | "revoked";
   expiresAtEpoch: number;
   acceptedAtEpoch: number | null;
+  /** The latest withdrawal, also after the invite is saved again. */
   revokedAtEpoch: number | null;
   createdAtEpoch: number;
 }
@@ -158,6 +197,7 @@ export const registerOAuthClient = (
       VALUES (${clientId}, ${JSON.stringify(redirectUris)}::jsonb, ${clientName})
     `;
   }).pipe(
+    inTransaction,
     Effect.withSpan("db.oauth_client.register", {
       attributes: { "oauth.client_id": clientId },
     }),
@@ -187,14 +227,33 @@ export const getOAuthClient = (clientId: string) =>
       createdAt: row.created_at,
     } satisfies OAuthClient;
   }).pipe(
+    inTransaction,
     Effect.withSpan("db.oauth_client.get", {
       attributes: { "oauth.client_id": clientId },
     }),
   );
 
+/** Whether this person is still the active member behind a pending connection. */
+export const isActiveMember = (userId: string, clerkUserId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    const rows = yield* sql<Record<string, unknown>>`
+      SELECT id
+      FROM app_users
+      WHERE id = ${userId} AND clerk_user_id = ${clerkUserId} AND status = 'active'
+      FOR SHARE
+    `;
+    return rows.length === 1;
+  }).pipe(inTransaction, Effect.withSpan("db.identity.is_active_member"));
+
+/**
+ * Stores a Tesla connection and its authorization code. Returns false without
+ * storing anything when the member lost access in the meantime.
+ */
 export const completeTeslaAuthorization = (
   connection: TeslaConnection,
   userId: string,
+  clerkUserId: string,
   codeHash: string,
   record: AuthorizationCodeRecord,
   codeExpiresAtEpoch: number,
@@ -202,8 +261,11 @@ export const completeTeslaAuthorization = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    yield* sql.withTransaction(
+    return yield* inTransaction(
       Effect.gen(function* () {
+        if (!(yield* isActiveMember(userId, clerkUserId))) {
+          return false;
+        }
         yield* sql`
           INSERT INTO tesla_connections (
             id, user_id, access_token_encrypted, refresh_token_encrypted, token_version, scopes,
@@ -231,6 +293,7 @@ export const completeTeslaAuthorization = (
             ${JSON.stringify({ clientId: record.clientId, scopes: record.scopes })}::jsonb
           )
         `;
+        return true;
       }),
     );
   }).pipe(
@@ -274,6 +337,7 @@ export const getTeslaConnection = (connectionId: string) =>
       expiresAtEpoch: row.expires_at_epoch,
     } satisfies TeslaConnection;
   }).pipe(
+    inTransaction,
     Effect.withSpan("db.tesla_connection.get", {
       attributes: { "tesla.connection_id": connectionId },
     }),
@@ -303,6 +367,7 @@ export const updateTeslaConnectionTokens = (
     `;
     return rows.length === 1;
   }).pipe(
+    inTransaction,
     Effect.withSpan("db.tesla_connection.rotate_tokens", {
       attributes: {
         "tesla.connection_id": connectionId,
@@ -321,8 +386,21 @@ export const exchangeAuthorizationCodeForTokens = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inTransaction(
       Effect.gen(function* () {
+        // Locking the member before the code makes a concurrent revocation
+        // finish entirely before or entirely after this exchange.
+        const members = yield* sql<Record<string, unknown>>`
+          SELECT au.id
+          FROM oauth_authorization_codes oac
+          INNER JOIN tesla_connections tc ON tc.id = oac.connection_id
+          INNER JOIN app_users au ON au.id = tc.user_id AND au.status = 'active'
+          WHERE oac.code_hash = ${codeHash}
+          FOR SHARE OF au
+        `;
+        if (members.length === 0) {
+          return null;
+        }
         const rows = yield* sql<Record<string, unknown>>`
           UPDATE oauth_authorization_codes
           SET used_at = NOW()
@@ -384,8 +462,21 @@ export const rotateRefreshToken = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inTransaction(
       Effect.gen(function* () {
+        // One renewal per member at a time. Handling a reused token ends its
+        // whole family, so no other renewal may be adding to that family.
+        const members = yield* sql<Record<string, unknown>>`
+          SELECT au.id
+          FROM oauth_refresh_tokens rt
+          INNER JOIN tesla_connections tc ON tc.id = rt.connection_id
+          INNER JOIN app_users au ON au.id = tc.user_id AND au.status = 'active'
+          WHERE rt.token_hash = ${refreshTokenHash}
+          FOR NO KEY UPDATE OF au
+        `;
+        if (members.length === 0) {
+          return { status: "invalid" } satisfies RefreshTokenRotation;
+        }
         const rows = yield* sql<Record<string, unknown>>`
           SELECT
             rt.client_id,
@@ -397,8 +488,6 @@ export const rotateRefreshToken = (
             rt.revoked_at IS NOT NULL AS is_revoked,
             rt.expires_at <= NOW() AS is_expired
           FROM oauth_refresh_tokens rt
-          INNER JOIN tesla_connections tc ON tc.id = rt.connection_id
-          INNER JOIN app_users au ON au.id = tc.user_id AND au.status = 'active'
           WHERE rt.token_hash = ${refreshTokenHash}
             AND rt.client_id = ${clientId}
             AND rt.resource = ${resource}
@@ -504,108 +593,224 @@ export const getAccessSession = (accessTokenHash: string) =>
       scopes: row.scopes,
       expiresAtEpoch: row.expires_at_epoch,
     } satisfies AccessSession;
-  }).pipe(Effect.withSpan("db.oauth_access_token.get"));
+  }).pipe(inTransaction, Effect.withSpan("db.oauth_access_token.get"));
 
+/**
+ * Decides whether a signed-in GitHub account may use Drive and records the
+ * member. Accounts are matched by GitHub account ID. A username in the
+ * settings or in an invite counts only while no other account ID holds it.
+ */
 export const authorizeGithubIdentity = (
   newUserId: string,
-  clerkUserId: string,
-  githubUsername: string,
-  githubUserId: string,
-  isAdmin: boolean,
-  isAllowlisted: boolean,
+  identity: GithubIdentity,
+  policy: AccessPolicy,
+  { adminOnly = false }: { adminOnly?: boolean } = {},
 ) =>
   Effect.gen(function* () {
+    const { clerkUserId, githubUserId, githubUsername } = identity;
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inMembershipTransaction(
       Effect.gen(function* () {
-        const existingRows = yield* sql<Record<string, unknown>>`
+        const memberRows = yield* sql<Record<string, unknown>>`
           SELECT id, clerk_user_id, github_username, github_user_id, role, status
           FROM app_users
           WHERE clerk_user_id = ${clerkUserId} OR github_user_id = ${githubUserId}
-          ORDER BY (clerk_user_id = ${clerkUserId}) DESC
-          LIMIT 1
+          ORDER BY id
           FOR UPDATE
         `;
-        const existing = yield* decodeOptional(
-          appUserRowSchema,
-          existingRows[0],
-          "app_user",
+        const members = yield* Effect.forEach(memberRows, decodeAppUser);
+        if (
+          members.length > 1 ||
+          members.some(
+            (member) =>
+              member.githubUserId !== null &&
+              member.githubUserId !== githubUserId,
+          )
+        ) {
+          return { status: "identity_conflict" } satisfies MemberAuthorization;
+        }
+        const existing = members[0];
+
+        const otherHolders = yield* sql<Record<string, unknown>>`
+          SELECT id
+          FROM app_users
+          WHERE LOWER(github_username) = ${githubUsername}
+            AND github_user_id IS DISTINCT FROM ${githubUserId}
+            AND id IS DISTINCT FROM ${existing?.id ?? null}
+          UNION
+          SELECT au.id
+          FROM invites i
+          INNER JOIN app_users au ON au.id = i.accepted_by_user_id
+          WHERE i.github_username = ${githubUsername}
+            AND au.github_user_id IS DISTINCT FROM ${githubUserId}
+            AND au.id IS DISTINCT FROM ${existing?.id ?? null}
+        `;
+        const currentUsername =
+          otherHolders.length === 0 ? githubUsername : null;
+        const usernames = [currentUsername, existing?.githubUsername ?? null];
+        const isAdmin = includesGithubAccount(
+          policy.admins,
+          githubUserId,
+          usernames,
         );
-        const existingIsAuthorized = existing?.status === "active";
+        if (adminOnly && !isAdmin) {
+          return { status: "not_invited" } satisfies MemberAuthorization;
+        }
+        const isAllowlisted = includesGithubAccount(
+          policy.allowed,
+          githubUserId,
+          usernames,
+        );
+
+        const inviteName =
+          currentUsername === null || isGithubUserId(currentUsername)
+            ? githubUserId
+            : currentUsername;
         const inviteRows =
-          isAdmin || isAllowlisted || existingIsAuthorized
+          isAdmin || existing?.status === "active"
             ? []
             : yield* sql<Record<string, unknown>>`
-              SELECT id
-              FROM invites
-              WHERE github_username = ${githubUsername}
-                AND status = 'pending'
-                AND revoked_at IS NULL
-                AND expires_at > NOW()
-              LIMIT 1
-              FOR UPDATE
-            `;
-        const invite = yield* decodeOptional(
-          inviteAuthorizationRowSchema,
-          inviteRows[0],
-          "invite_authorization",
+                WITH matching AS (
+                  SELECT status, expires_at, updated_at,
+                    CASE WHEN status = 'revoked' THEN updated_at ELSE revoked_at END
+                      AS withdrawn_at
+                  FROM invites
+                  WHERE github_username IN (${githubUserId}, ${inviteName})
+                    OR accepted_by_user_id = ${existing?.id ?? null}
+                )
+                SELECT
+                  withdrawn_at IS NOT NULL AS is_withdrawn,
+                  status = 'pending' AND expires_at > CLOCK_TIMESTAMP() AND updated_at > ALL (
+                    SELECT withdrawn_at FROM matching WHERE withdrawn_at IS NOT NULL
+                    UNION ALL
+                    SELECT updated_at FROM app_users WHERE id = ${existing?.id ?? null}
+                  ) AS is_usable
+                FROM matching
+              `;
+        const invites = yield* Effect.forEach(inviteRows, (row) =>
+          decodeRequired(
+            inviteAuthorizationRowSchema,
+            row,
+            "invite_authorization",
+          ),
         );
-        if (!isAdmin && !isAllowlisted && !existingIsAuthorized && !invite) {
-          return null;
+        // Revoked access returns only through an invite saved after the latest
+        // revocation, even for someone on the allowlist.
+        const isInvited = invites.some((row) => row.is_usable);
+        const isWithdrawn = invites.some((row) => row.is_withdrawn);
+        const isAuthorized =
+          isAdmin ||
+          existing?.status === "active" ||
+          isInvited ||
+          (!existing && isAllowlisted && !isWithdrawn);
+        if (!isAuthorized) {
+          return { status: "not_invited" } satisfies MemberAuthorization;
         }
 
-        const role = isAdmin ? "admin" : "member";
-        const userRows = existing
-          ? yield* sql<Record<string, unknown>>`
-              UPDATE app_users
-              SET
-                clerk_user_id = ${clerkUserId},
-                github_username = ${githubUsername},
-                github_user_id = ${githubUserId},
-                role = ${role},
-                status = 'active',
-                updated_at = NOW()
-              WHERE id = ${existing.id}
-              RETURNING id, clerk_user_id, github_username, github_user_id, role, status
-            `
-          : yield* sql<Record<string, unknown>>`
-              INSERT INTO app_users (
-                id, clerk_user_id, github_username, github_user_id, role, status
-              )
-              VALUES (
-                ${newUserId}, ${clerkUserId}, ${githubUsername}, ${githubUserId}, ${role}, 'active'
-              )
-              RETURNING id, clerk_user_id, github_username, github_user_id, role, status
-            `;
-        const user = yield* decodeRequired(
-          appUserRowSchema,
-          userRows[0],
-          "app_user",
-        );
+        const signInChanged =
+          existing !== undefined && existing.clerkUserId !== clerkUserId;
+        if (signInChanged) {
+          // The same GitHub account arrives with a new sign-in account. That
+          // needs a deliberate step: an administrator entry in the settings,
+          // or a new invite after a revocation.
+          if (!isAdmin && !isInvited) {
+            return {
+              status: "identity_conflict",
+            } satisfies MemberAuthorization;
+          }
+          yield* revokeMemberSessions(existing.id);
+        }
 
-        if (invite) {
+        // A username used in the settings stays bound to the account ID that
+        // first used it, even after a rename on GitHub. The member row keeps
+        // the one that grants the most, and an accepted invite keeps another.
+        const heldUsername = existing?.githubUsername ?? null;
+        const knownUsernames = [heldUsername, currentUsername].filter(
+          (username) => username !== null,
+        );
+        const configuredUsernames = [
+          ...policy.admins.usernames,
+          ...policy.allowed.usernames,
+        ].filter((username) => knownUsernames.includes(username));
+        const storedUsername =
+          configuredUsernames[0] ?? currentUsername ?? heldUsername;
+        const otherUsername = configuredUsernames.find(
+          (username) => username !== storedUsername,
+        );
+        const role = isAdmin ? "admin" : "member";
+        const userRows = yield* sql<Record<string, unknown>>`
+          INSERT INTO app_users (
+            id, clerk_user_id, github_username, github_user_id, role, status
+          )
+          VALUES (
+            ${existing?.id ?? newUserId}, ${clerkUserId}, ${storedUsername},
+            ${githubUserId}, ${role}, 'active'
+          )
+          ON CONFLICT (id) DO UPDATE
+          SET
+            clerk_user_id = EXCLUDED.clerk_user_id,
+            github_username = EXCLUDED.github_username,
+            github_user_id = EXCLUDED.github_user_id,
+            role = EXCLUDED.role,
+            status = EXCLUDED.status,
+            updated_at = NOW()
+          RETURNING id, clerk_user_id, github_username, github_user_id, role, status
+        `;
+        const user = yield* decodeAppUser(userRows[0]);
+
+        if (otherUsername !== undefined) {
           yield* sql`
-            UPDATE invites
-            SET
-              status = 'accepted',
-              accepted_by_user_id = ${user.id},
-              accepted_at = COALESCE(accepted_at, NOW()),
-              updated_at = NOW()
-            WHERE id = ${invite.id}
+            INSERT INTO invites (
+              id, github_username, status, expires_at, accepted_by_user_id, accepted_at
+            )
+            VALUES (
+              ${randomUUID()}, ${otherUsername}, 'accepted', NOW(), ${user.id}, NOW()
+            )
+            ON CONFLICT (github_username) WHERE github_username IS NOT NULL DO UPDATE
+            SET accepted_by_user_id = EXCLUDED.accepted_by_user_id
           `;
         }
-        return toAppUser(user);
+        // Every open invite for this person becomes theirs and stays with them
+        // after a rename.
+        yield* sql`
+          UPDATE invites
+          SET
+            status = 'accepted',
+            accepted_by_user_id = ${user.id},
+            accepted_at = COALESCE(accepted_at, NOW()),
+            updated_at = NOW()
+          WHERE status = 'pending'
+            AND (
+              github_username IN (${githubUserId}, ${inviteName})
+              OR accepted_by_user_id = ${user.id}
+            )
+        `;
+        return { status: "authorized", user } satisfies MemberAuthorization;
       }),
     );
   }).pipe(
     Effect.annotateSpans({
-      "identity.clerk_user_id": clerkUserId,
-      "identity.github_user_id": githubUserId,
-      "identity.is_admin": isAdmin,
-      "identity.is_allowlisted": isAllowlisted,
+      "identity.clerk_user_id": identity.clerkUserId,
+      "identity.github_user_id": identity.githubUserId,
+      "identity.admin_only": adminOnly,
     }),
     Effect.withSpan("db.identity.authorize"),
   );
+
+export const listMembers = (policy: AccessPolicy) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    const rows = yield* sql<Record<string, unknown>>`
+      SELECT id, clerk_user_id, github_username, github_user_id, role, status
+      FROM app_users
+      ORDER BY status, created_at DESC
+    `;
+    const members = yield* Effect.forEach(rows, decodeAppUser);
+    return members.map((member) => ({
+      ...member,
+      isAdmin: isConfiguredAdmin(member, policy),
+    }));
+  }).pipe(inTransaction, Effect.withSpan("db.member.list"));
 
 export const listInvites = Effect.gen(function* () {
   const sql = yield* PgClient.PgClient;
@@ -624,31 +829,52 @@ export const listInvites = Effect.gen(function* () {
   return yield* Effect.forEach(rows, (row) =>
     decodeRequired(inviteRowSchema, row, "invite").pipe(Effect.map(toInvite)),
   );
-}).pipe(Effect.withSpan("db.invite.list"));
+}).pipe(inTransaction, Effect.withSpan("db.invite.list"));
 
+/**
+ * Invites a GitHub username or account ID. Inviting an active member again
+ * only moves the expiry date. A revoked member regains access at the next
+ * sign-in. An earlier withdrawal stays recorded, so that older invites for the
+ * same person never work again.
+ */
 export const createInvite = (
   inviteId: string,
-  githubUsername: string,
+  githubAccount: string,
   expiresAtEpoch: number,
   auditEventId: string,
   createdByClerkUserId: string,
-  githubUsernameFingerprint: string,
+  githubAccountFingerprint: string,
 ) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inMembershipTransaction(
       Effect.gen(function* () {
+        const previous = yield* getInviteTarget(inviteId, githubAccount);
+        const member = yield* lockInvitedMember(
+          githubAccount,
+          previous?.accepted_by_user_id ?? null,
+        );
+        const status = member?.status === "active" ? "accepted" : "pending";
         const rows = yield* sql<Record<string, unknown>>`
-          INSERT INTO invites (id, github_username, status, expires_at)
-          VALUES (${inviteId}, ${githubUsername}, 'pending', TO_TIMESTAMP(${expiresAtEpoch}))
+          INSERT INTO invites (
+            id, github_username, status, expires_at, accepted_by_user_id, accepted_at,
+            updated_at
+          )
+          VALUES (
+            ${inviteId}, ${githubAccount}, ${status}, TO_TIMESTAMP(${expiresAtEpoch}),
+            ${member?.id ?? null},
+            CASE WHEN ${status} = 'accepted' THEN NOW() END, CLOCK_TIMESTAMP()
+          )
           ON CONFLICT (github_username) WHERE github_username IS NOT NULL DO UPDATE
           SET
-            status = 'pending',
+            status = EXCLUDED.status,
             expires_at = EXCLUDED.expires_at,
-            accepted_by_user_id = NULL,
-            accepted_at = NULL,
-            revoked_at = NULL,
-            updated_at = NOW()
+            accepted_by_user_id = EXCLUDED.accepted_by_user_id,
+            accepted_at = CASE
+              WHEN EXCLUDED.status = 'accepted'
+                THEN COALESCE(invites.accepted_at, EXCLUDED.accepted_at)
+            END,
+            updated_at = EXCLUDED.updated_at
           RETURNING
             id,
             github_username,
@@ -669,7 +895,11 @@ export const createInvite = (
             ${auditEventId},
             NULL,
             'invite.created',
-            ${JSON.stringify({ createdByClerkUserId, githubUsernameFingerprint })}::jsonb
+            ${JSON.stringify({
+              createdByClerkUserId,
+              githubAccountFingerprint,
+              userId: member?.id ?? null,
+            })}::jsonb
           )
         `;
         return toInvite(invite);
@@ -677,82 +907,221 @@ export const createInvite = (
     );
   }).pipe(
     Effect.annotateSpans({
-      "invite.github_username_fingerprint": githubUsernameFingerprint,
+      "invite.github_account_fingerprint": githubAccountFingerprint,
     }),
     Effect.withSpan("db.invite.create"),
   );
 
+/** Withdraws an invite and revokes the member it belongs to. */
 export const revokeInvite = (
   inviteId: string,
   auditEventId: string,
   revokedByClerkUserId: string,
+  policy: AccessPolicy,
 ) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inMembershipTransaction(
       Effect.gen(function* () {
-        const inviteRows = yield* sql<Record<string, unknown>>`
-          UPDATE invites
-          SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
-          WHERE id = ${inviteId}
-          RETURNING accepted_by_user_id
-        `;
-        const invite = yield* decodeOptional(
-          revokedInviteRowSchema,
-          inviteRows[0],
-          "invite",
-        );
-        if (!invite) {
-          return false;
+        const target = yield* getInviteTarget(inviteId, null);
+        if (!target) {
+          return "not_found" satisfies RevocationOutcome;
         }
-        if (invite.accepted_by_user_id) {
-          yield* sql`
-            UPDATE app_users
-            SET status = 'revoked', updated_at = NOW()
-            WHERE id = ${invite.accepted_by_user_id} AND role <> 'admin'
-          `;
-        }
-        yield* Effect.all(
-          [
-            sql`
-              UPDATE oauth_access_tokens
-              SET revoked_at = COALESCE(revoked_at, NOW())
-              WHERE connection_id IN (
-                SELECT tc.id
-                FROM tesla_connections tc
-                INNER JOIN app_users au ON au.id = tc.user_id
-                WHERE au.id = ${invite.accepted_by_user_id} AND au.role <> 'admin'
-              )
-            `,
-            sql`
-              UPDATE oauth_refresh_tokens
-              SET revoked_at = COALESCE(revoked_at, NOW())
-              WHERE connection_id IN (
-                SELECT tc.id
-                FROM tesla_connections tc
-                INNER JOIN app_users au ON au.id = tc.user_id
-                WHERE au.id = ${invite.accepted_by_user_id} AND au.role <> 'admin'
-              )
-            `,
-          ],
-          { discard: true },
+        const member = yield* lockInvitedMember(
+          target.github_username,
+          target.accepted_by_user_id,
         );
+        if (member && isConfiguredAdmin(member, policy)) {
+          return "protected" satisfies RevocationOutcome;
+        }
         yield* sql`
-          INSERT INTO audit_events (id, connection_id, event_type, details)
-          VALUES (
-            ${auditEventId},
-            NULL,
-            'invite.revoked',
-            ${JSON.stringify({ inviteId, revokedByClerkUserId })}::jsonb
-          )
+          UPDATE invites
+          SET
+            status = 'revoked',
+            revoked_at = CLOCK_TIMESTAMP(),
+            updated_at = CLOCK_TIMESTAMP()
+          WHERE id = ${inviteId}
         `;
-        return true;
+        return yield* revokeLockedMember(member, {
+          auditEventId,
+          inviteId,
+          revokedByClerkUserId,
+        });
       }),
     );
   }).pipe(
     Effect.annotateSpans({ "invite.id": inviteId }),
     Effect.withSpan("db.invite.revoke"),
   );
+
+export const revokeMember = (
+  userId: string,
+  auditEventId: string,
+  revokedByClerkUserId: string,
+  policy: AccessPolicy,
+) =>
+  inMembershipTransaction(
+    Effect.gen(function* () {
+      const member = yield* lockMember(userId);
+      if (!member) {
+        return "not_found" satisfies RevocationOutcome;
+      }
+      if (isConfiguredAdmin(member, policy)) {
+        return "protected" satisfies RevocationOutcome;
+      }
+      return yield* revokeLockedMember(member, {
+        auditEventId,
+        inviteId: null,
+        revokedByClerkUserId,
+      });
+    }),
+  ).pipe(
+    Effect.annotateSpans({ "identity.user_id": userId }),
+    Effect.withSpan("db.member.revoke"),
+  );
+
+const getInviteTarget = (inviteId: string, githubAccount: string | null) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    const rows = yield* sql<Record<string, unknown>>`
+      SELECT github_username, accepted_by_user_id
+      FROM invites
+      WHERE id = ${inviteId} OR github_username = ${githubAccount}
+      LIMIT 1
+    `;
+    return yield* decodeOptional(inviteTargetRowSchema, rows[0], "invite");
+  });
+
+const lockMember = (userId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    const rows = yield* sql<Record<string, unknown>>`
+      SELECT id, clerk_user_id, github_username, github_user_id, role, status
+      FROM app_users
+      WHERE id = ${userId}
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : yield* decodeAppUser(rows[0]);
+  });
+
+/**
+ * Finds the member behind an invite by the recorded link, or by GitHub account
+ * ID or username when the invite has no link.
+ */
+const lockInvitedMember = (
+  githubAccount: string | null,
+  acceptedByUserId: string | null,
+) =>
+  Effect.gen(function* () {
+    if (acceptedByUserId !== null) {
+      return yield* lockMember(acceptedByUserId);
+    }
+    if (githubAccount === null) {
+      return null;
+    }
+    const sql = yield* PgClient.PgClient;
+    const rows = yield* sql<Record<string, unknown>>`
+      SELECT id, clerk_user_id, github_username, github_user_id, role, status
+      FROM app_users
+      WHERE ${
+        isGithubUserId(githubAccount)
+          ? sql`github_user_id = ${githubAccount}`
+          : sql`LOWER(github_username) = ${normalizeGithubUsername(githubAccount)}`
+      }
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : yield* decodeAppUser(rows[0]);
+  });
+
+const revokeLockedMember = (
+  member: AppUser | null,
+  event: {
+    auditEventId: string;
+    inviteId: string | null;
+    revokedByClerkUserId: string;
+  },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    if (member) {
+      // An invite made only of digits is for an account ID, not a username.
+      const username = member.githubUsername?.toLowerCase() ?? null;
+      const inviteName =
+        username === null || isGithubUserId(username) ? null : username;
+      yield* sql`
+        UPDATE app_users
+        SET status = 'revoked', updated_at = CLOCK_TIMESTAMP()
+        WHERE id = ${member.id}
+      `;
+      yield* sql`
+        UPDATE invites
+        SET
+          status = 'revoked',
+          revoked_at = CLOCK_TIMESTAMP(),
+          updated_at = CLOCK_TIMESTAMP()
+        WHERE status <> 'revoked'
+          AND (
+            accepted_by_user_id = ${member.id}
+            OR (
+              accepted_by_user_id IS NULL
+              AND github_username IN (${member.githubUserId}, ${inviteName})
+            )
+          )
+      `;
+      yield* revokeMemberSessions(member.id);
+    }
+    const outcome =
+      member?.status === "active"
+        ? ("revoked" satisfies RevocationOutcome)
+        : ("inactive" satisfies RevocationOutcome);
+    yield* sql`
+      INSERT INTO audit_events (id, connection_id, event_type, details)
+      VALUES (
+        ${event.auditEventId},
+        NULL,
+        ${event.inviteId === null ? "member.revoked" : "invite.revoked"},
+        ${JSON.stringify({
+          inviteId: event.inviteId,
+          outcome,
+          revokedByClerkUserId: event.revokedByClerkUserId,
+          userId: member?.id ?? null,
+        })}::jsonb
+      )
+    `;
+    return outcome;
+  });
+
+/** Ends every MCP session of a member and spends their unused codes. */
+const revokeMemberSessions = (userId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    yield* sql`
+      UPDATE oauth_authorization_codes
+      SET used_at = NOW()
+      WHERE used_at IS NULL
+        AND connection_id IN (SELECT id FROM tesla_connections WHERE user_id = ${userId})
+    `;
+    yield* sql`
+      UPDATE oauth_refresh_tokens
+      SET revoked_at = NOW()
+      WHERE revoked_at IS NULL
+        AND connection_id IN (SELECT id FROM tesla_connections WHERE user_id = ${userId})
+    `;
+    yield* sql`
+      UPDATE oauth_access_tokens
+      SET revoked_at = NOW()
+      WHERE revoked_at IS NULL
+        AND connection_id IN (SELECT id FROM tesla_connections WHERE user_id = ${userId})
+    `;
+  });
+
+// The stored role only records the last sign-in. Current settings decide who
+// is an administrator.
+function isConfiguredAdmin(member: AppUser, policy: AccessPolicy): boolean {
+  return includesGithubAccount(policy.admins, member.githubUserId, [
+    member.githubUsername,
+  ]);
+}
 
 function decodeOptional<A>(
   schema: z.ZodType<A>,
@@ -799,6 +1168,12 @@ function decodeRequired<A>(
   return Effect.succeed(parsed.data);
 }
 
+function decodeAppUser(row: unknown) {
+  return decodeRequired(appUserRowSchema, row, "app_user").pipe(
+    Effect.map(toAppUser),
+  );
+}
+
 function toAppUser(row: z.infer<typeof appUserRowSchema>): AppUser {
   return {
     id: row.id,
@@ -813,7 +1188,7 @@ function toAppUser(row: z.infer<typeof appUserRowSchema>): AppUser {
 function toInvite(row: z.infer<typeof inviteRowSchema>): Invite {
   return {
     id: row.id,
-    githubUsername: row.github_username,
+    githubAccount: row.github_username,
     status: row.status,
     expiresAtEpoch: row.expires_at_epoch,
     acceptedAtEpoch: row.accepted_at_epoch,
