@@ -193,7 +193,7 @@ void test("the Tesla sign-in is bound to one browser's cookie", () => {
   for (const header of [
     undefined,
     otherCookie,
-    `${cookie}; ${otherCookie}`,
+    `${cookie}; ${cookie}`,
     cookie.replace("__Host-", ""),
   ]) {
     assert.equal(isBoundToBrowser(returned(header), state), false);

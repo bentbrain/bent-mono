@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { Data, Effect } from "effect";
 import { z } from "zod";
@@ -668,10 +670,16 @@ export const authorizeGithubIdentity = (
                   AND status = 'pending'
                   AND revoked_at IS NULL
                   AND expires_at > NOW()
+                  AND ${
+                    existing
+                      ? sql`updated_at > (SELECT updated_at FROM app_users WHERE id = ${existing.id})`
+                      : sql`TRUE`
+                  }
                 ORDER BY created_at
                 LIMIT 1
                 FOR UPDATE
               `;
+        // A revoked member needs an invite saved after the revocation.
         const invite = yield* decodeOptional(
           inviteAuthorizationRowSchema,
           inviteRows[0],
@@ -712,16 +720,21 @@ export const authorizeGithubIdentity = (
         }
 
         // A username used in the settings stays bound to the account ID that
-        // first used it, even after a rename on GitHub.
+        // first used it, even after a rename on GitHub. The member row keeps
+        // the one that grants the most, and an accepted invite keeps another.
         const heldUsername = existing?.githubUsername ?? null;
-        const keepsHeldUsername =
-          heldUsername !== null &&
-          [...policy.admins.usernames, ...policy.allowed.usernames].includes(
-            heldUsername,
-          );
-        const storedUsername = keepsHeldUsername
-          ? heldUsername
-          : (currentUsername ?? heldUsername);
+        const knownUsernames = [heldUsername, currentUsername].filter(
+          (username) => username !== null,
+        );
+        const configuredUsernames = [
+          ...policy.admins.usernames,
+          ...policy.allowed.usernames,
+        ].filter((username) => knownUsernames.includes(username));
+        const storedUsername =
+          configuredUsernames[0] ?? currentUsername ?? heldUsername;
+        const otherUsername = configuredUsernames.find(
+          (username) => username !== storedUsername,
+        );
         const role = isAdmin ? "admin" : "member";
         const userRows = yield* sql<Record<string, unknown>>`
           INSERT INTO app_users (
@@ -743,6 +756,18 @@ export const authorizeGithubIdentity = (
         `;
         const user = yield* decodeAppUser(userRows[0]);
 
+        if (otherUsername !== undefined) {
+          yield* sql`
+            INSERT INTO invites (
+              id, github_username, status, expires_at, accepted_by_user_id, accepted_at
+            )
+            VALUES (
+              ${randomUUID()}, ${otherUsername}, 'accepted', NOW(), ${user.id}, NOW()
+            )
+            ON CONFLICT (github_username) WHERE github_username IS NOT NULL DO UPDATE
+            SET accepted_by_user_id = EXCLUDED.accepted_by_user_id
+          `;
+        }
         if (invite) {
           yield* sql`
             UPDATE invites

@@ -7,6 +7,8 @@ interface GithubAccount {
 interface SignedInUser {
   clerkUserId: string;
   github: GithubAccount;
+  /** Set to sign in again as the same person with another session. */
+  sessionId?: string;
 }
 
 let current: SignedInUser | null = null;
@@ -16,7 +18,7 @@ export function signInAs(user: SignedInUser | null): void {
 }
 
 export function sessionIdOf(user: SignedInUser): string {
-  return `sess_${user.clerkUserId}`;
+  return user.sessionId ?? `sess_${user.clerkUserId}`;
 }
 
 function clerkUser(user: SignedInUser) {

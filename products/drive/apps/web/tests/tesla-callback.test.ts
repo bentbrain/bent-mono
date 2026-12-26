@@ -31,8 +31,6 @@ import type { Person } from "./support/drive";
 
 setupDrive();
 
-const cookieName = "__Host-bent-drive-tesla-sign-in";
-
 function locationOf(response: Response): URL {
   return new URL(response.headers.get("location") ?? "missing:");
 }
@@ -89,10 +87,10 @@ async function member(username: string, id: string): Promise<Person> {
 const connections = async () =>
   (await query("SELECT id FROM tesla_connections")).length;
 
-function assertCookieCleared(response: Response): void {
-  assert.match(
-    response.headers.get("set-cookie") ?? "",
-    new RegExp(`^${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly`),
+function assertCookieCleared(response: Response, cookie: string): void {
+  assert.equal(
+    response.headers.get("set-cookie"),
+    `${cookie.split("=")[0]}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax`,
   );
 }
 
@@ -100,9 +98,7 @@ void test("the approving browser completes the connection", async () => {
   const browser = await approve(await member("connects", "201"));
   assert.match(
     browser.setCookie,
-    new RegExp(
-      `^${cookieName}=[\\w-]{43}; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$`,
-    ),
+    /^__Host-bent-drive-tesla-[\da-f]{16}=[\w-]{43}; Max-Age=600; Path=\/; Secure; HttpOnly; SameSite=Lax$/,
   );
   const before = await connections();
   const response = await returnFromTesla(
@@ -114,7 +110,7 @@ void test("the approving browser completes the connection", async () => {
   assert.equal(location.searchParams.get("state"), "client-state");
   assert.match(location.searchParams.get("code") ?? "", /^tbc_code_/);
   assert.equal(await connections(), before + 1);
-  assertCookieCleared(response);
+  assertCookieCleared(response, browser.cookie);
 });
 
 void test("a callback needs the cookie of the approving browser", async () => {
@@ -124,9 +120,9 @@ void test("a callback needs the cookie of the approving browser", async () => {
   tesla.requests.length = 0;
   for (const cookie of [
     null,
-    `${cookieName}=`,
+    `${browser.cookie.split("=")[0]}=`,
     other.cookie,
-    `${browser.cookie}; ${other.cookie}`,
+    `${browser.cookie}; ${browser.cookie}`,
   ]) {
     const response = await returnFromTesla(
       { state: browser.state, code: "tesla-code" },
@@ -134,7 +130,7 @@ void test("a callback needs the cookie of the approving browser", async () => {
     );
     assert.equal(response.status, 403);
     assert.equal(response.headers.get("location"), null);
-    assertCookieCleared(response);
+    assertCookieCleared(response, browser.cookie);
   }
   assert.equal(await connections(), before);
   assert.equal(tesla.requests.length, 0);
@@ -144,14 +140,18 @@ void test("a callback needs the account and session that approved it", async () 
   const who = await member("sessions", "203");
   const browser = await approve(who);
   const before = await connections();
-  for (const signedIn of [null, person("someone-else", "204")]) {
+  for (const signedIn of [
+    null,
+    person("someone-else", "204"),
+    { ...who, sessionId: "sess_another" },
+  ]) {
     signInAs(signedIn);
     const response = await returnFromTesla(
       { state: browser.state, code: "tesla-code" },
       browser.cookie,
     );
     assert.equal(response.status, 403);
-    assertCookieCleared(response);
+    assertCookieCleared(response, browser.cookie);
   }
   assert.equal(await connections(), before);
 });
@@ -174,7 +174,7 @@ void test("a member revoked during the Tesla sign-in is not connected", async ()
   assert.equal(searchParams.get("error"), "access_denied");
   assert.equal(searchParams.has("code"), false);
   assert.equal(tesla.requests.length, 0);
-  assertCookieCleared(response);
+  assertCookieCleared(response, browser.cookie);
 });
 
 void test("Tesla's error text is replaced with a fixed message", async () => {
@@ -193,15 +193,32 @@ void test("Tesla's error text is replaced with a fixed message", async () => {
     searchParams.get("error_description"),
     "Tesla did not grant access.",
   );
-  assertCookieCleared(response);
+  assertCookieCleared(response, browser.cookie);
 });
 
-void test("an unreadable state clears the cookie and stays on this site", async () => {
+void test("two sign-ins in one browser finish independently", async () => {
+  const who = await member("two-tabs", "207");
+  const first = await approve(who);
+  const second = await approve(who);
+  const failed = await returnFromTesla(
+    { state: first.state, code: "tesla-code" },
+    second.cookie,
+  );
+  assert.equal(failed.status, 403);
+  assertCookieCleared(failed, first.cookie);
+  const completed = await returnFromTesla(
+    { state: second.state, code: "tesla-code" },
+    `${first.cookie}; ${second.cookie}`,
+  );
+  assert.ok(locationOf(completed).searchParams.has("code"));
+  assertCookieCleared(completed, second.cookie);
+});
+
+void test("an unreadable state stays on this site", async () => {
   const response = await returnFromTesla(
     { state: "not-a-state", code: "tesla-code" },
-    `${cookieName}=anything`,
+    null,
   );
   assert.equal(response.status, 400);
   assert.equal(response.headers.get("location"), null);
-  assertCookieCleared(response);
 });

@@ -249,3 +249,38 @@ void test("an administrator can return with a recreated sign-in account", async 
   const recreated = { ...admin, clerkUserId: "user_lead_recreated" };
   assert.equal(await authorizedUserId(recreated, policy), userId);
 });
+
+void test("a rename between two configured usernames keeps both bound", async () => {
+  const policy = {
+    admins: { ids: [], usernames: ["chief"] },
+    allowed: { ids: [], usernames: ["first-name"] },
+  };
+  const member = person("first-name", "122");
+  const userId = await authorizedUserId(member, policy);
+  const renamed = person("chief", "122");
+  assert.equal((await authorize(renamed, policy)).user?.role, "admin");
+  assert.equal(await revokeByMember(userId, policy), "protected");
+
+  for (const username of ["chief", "first-name"]) {
+    assert.equal(
+      (await authorize(person(username, "123"), policy)).status,
+      "not_invited",
+    );
+  }
+});
+
+void test("an invite from before a revocation does not restore access", async () => {
+  const policy = {
+    ...settings,
+    allowed: { ids: [], usernames: ["pinned"] },
+  };
+  const userId = await authorizedUserId(person("pinned", "124"), policy);
+  const renamed = person("pinned-renamed", "124");
+  await authorizedUserId(renamed, policy);
+  await invite("pinned-renamed");
+  assert.equal(await revokeByMember(userId, policy), "revoked");
+  assert.equal((await authorize(renamed, policy)).status, "not_invited");
+
+  await invite("pinned-renamed");
+  assert.equal(await authorizedUserId(renamed, policy), userId);
+});

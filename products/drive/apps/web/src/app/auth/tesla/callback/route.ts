@@ -7,7 +7,7 @@ import { AppConfigService } from "@/lib/config";
 import { hashToken, randomToken } from "@/lib/crypto";
 import { completeTeslaAuthorization, isActiveMember } from "@/lib/db/store";
 import {
-  expiredBrowserBindingCookie,
+  expiredBrowserCookie,
   hasDuplicateParameters,
   isBoundToBrowser,
   oauthErrorResponse,
@@ -38,6 +38,7 @@ class AuthorizationCodeGenerationError extends Data.TaggedError(
 
 export async function GET(request: Request): Promise<Response> {
   const { searchParams } = new URL(request.url);
+  const expiredCookies: string[] = [];
   const program = Effect.gen(function* () {
     const config = yield* AppConfigService;
     const stateResult = yield* Effect.result(
@@ -61,6 +62,7 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
     const state = stateResult.success;
+    expiredCookies.push(expiredBrowserCookie(state));
 
     // The browser and session that approved the consent page must also be the
     // ones that return from Tesla.
@@ -176,5 +178,5 @@ export async function GET(request: Request): Promise<Response> {
   const response = await runAppResponse("route.tesla.callback", program, {
     "http.request.method": request.method,
   });
-  return withCookie(response, expiredBrowserBindingCookie);
+  return expiredCookies.reduce(withCookie, response);
 }

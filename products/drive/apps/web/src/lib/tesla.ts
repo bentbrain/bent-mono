@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { Data, Effect, Semaphore } from "effect";
+import { Data, Effect, Option, Semaphore } from "effect";
 import { z } from "zod";
 
 import {
@@ -28,6 +28,9 @@ const teslaRequestTimeoutMs = 8_000;
 // A token refresh holds a database connection while Tesla answers. One at a
 // time leaves the rest of this instance's connections free.
 const tokenRefreshes = Semaphore.makeUnsafe(1);
+
+// How long a request waits for other refreshes before it reports a failure.
+const refreshWaitMs = 9_000;
 
 const teslaTokenResponseSchema = z.object({
   access_token: z.string().min(1),
@@ -280,12 +283,29 @@ const readTeslaConnection = (connectionId: string) =>
 
 const getTeslaAccessToken = (connectionId: string) =>
   Effect.gen(function* () {
-    const connection = yield* readTeslaConnection(connectionId);
-    const current = yield* unexpiredAccessToken(connection);
-    return (
-      current ??
-      (yield* tokenRefreshes.withPermit(refreshTeslaAccessToken(connectionId)))
-    );
+    const deadline = Date.now() + refreshWaitMs;
+    for (;;) {
+      const connection = yield* readTeslaConnection(connectionId);
+      const current = yield* unexpiredAccessToken(connection);
+      if (current !== null) {
+        return current;
+      }
+      const refreshed = yield* tokenRefreshes.withPermitsIfAvailable(1)(
+        refreshTeslaAccessToken(connectionId),
+      );
+      if (Option.isSome(refreshed)) {
+        return refreshed.value;
+      }
+      if (Date.now() >= deadline) {
+        return yield* Effect.fail(
+          new TeslaRequestError({
+            operation: "oauth.refresh_token",
+            message: "Other token refreshes are still running.",
+          }),
+        );
+      }
+      yield* Effect.sleep("250 millis");
+    }
   }).pipe(
     Effect.annotateLogs({ connectionId }),
     Effect.annotateSpans({ "tesla.connection_id": connectionId }),

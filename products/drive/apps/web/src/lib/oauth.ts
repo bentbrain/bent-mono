@@ -66,7 +66,6 @@ export const teslaSignInTtlSeconds = 10 * 60;
 const consentCsrfPurpose = "bent-drive/oauth-consent-csrf/v1";
 const consentTicketPurpose = "bent-drive/oauth-consent-ticket/v1";
 const authorizeStatePurpose = "bent-drive/tesla-authorize-state/v1";
-const browserCookieName = "__Host-bent-drive-tesla-sign-in";
 
 export const consentDecisionSchema = z.object({
   ticket: z.string().min(1).max(16_384),
@@ -245,6 +244,13 @@ export function isSameOriginFormPost(
   );
 }
 
+const browserCookieAttributes = "Path=/; Secure; HttpOnly; SameSite=Lax";
+
+// Each sign-in has its own cookie, so two open tabs do not affect each other.
+function browserCookieName(browserSecretHash: string): string {
+  return `__Host-bent-drive-tesla-${browserSecretHash.slice(0, 16)}`;
+}
+
 /**
  * Ties the Tesla sign-in to one browser. The browser keeps the secret in a
  * cookie, and the sealed state carries only its hash.
@@ -254,23 +260,27 @@ export function createBrowserBinding(): {
   cookie: string;
 } {
   const secret = randomToken("");
+  const browserSecretHash = hashToken(secret);
   return {
-    browserSecretHash: hashToken(secret),
-    cookie: `${browserCookieName}=${secret}; Path=/; Max-Age=${teslaSignInTtlSeconds}; Secure; HttpOnly; SameSite=Lax`,
+    browserSecretHash,
+    cookie: `${browserCookieName(browserSecretHash)}=${secret}; Max-Age=${teslaSignInTtlSeconds}; ${browserCookieAttributes}`,
   };
 }
 
-export const expiredBrowserBindingCookie = `${browserCookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`;
+export function expiredBrowserCookie(state: AuthorizeState): string {
+  return `${browserCookieName(state.browserSecretHash)}=; Max-Age=0; ${browserCookieAttributes}`;
+}
 
 export function isBoundToBrowser(
   request: Request,
   state: AuthorizeState,
 ): boolean {
+  const prefix = `${browserCookieName(state.browserSecretHash)}=`;
   const secrets = (request.headers.get("cookie") ?? "")
     .split(";")
     .map((cookie) => cookie.trim())
-    .filter((cookie) => cookie.startsWith(`${browserCookieName}=`))
-    .map((cookie) => cookie.slice(browserCookieName.length + 1));
+    .filter((cookie) => cookie.startsWith(prefix))
+    .map((cookie) => cookie.slice(prefix.length));
   const [secret] = secrets;
   return (
     secrets.length === 1 &&

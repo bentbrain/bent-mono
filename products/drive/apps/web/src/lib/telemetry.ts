@@ -17,8 +17,8 @@ function withoutQuery(url: string): string {
 }
 
 /**
- * Framework and fetch spans record full URLs. This processor cleans each span
- * as it ends and must come before the processors that export it.
+ * Keeps query strings and VINs out of exported spans. It must come before the
+ * processors that export them.
  */
 export const urlRedactingSpanProcessor: SpanProcessor = {
   onStart: () => undefined,
