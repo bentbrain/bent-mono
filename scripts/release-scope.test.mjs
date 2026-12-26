@@ -174,6 +174,7 @@ test("isolates app-specific and package-specific changes accurately", () => {
     "README.md",
     "AGENTS.md",
     "deployments.json",
+    ".gitleaksignore",
   ];
   for (const app of ["trackmap", "www", "jp", "toolbar"]) {
     assert.equal(
