@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import {
   actionResultSchema,
+  normalizeChargingState,
   normalizeVehicleState,
+  vehicleDisplayName,
   vehicleStatusSchema,
   vehicleSummarySchema,
 } from "./domain.js";
@@ -22,7 +24,7 @@ export interface TeslaAdapter {
   executeAction(vin: string, action: VehicleAction): Promise<ActionResult>;
 }
 
-const mockVin = "MOCKVIN0000000001";
+const mockVin = "TESTV1N0000000001";
 
 export class MockTeslaAdapter implements TeslaAdapter {
   #status: VehicleStatus = vehicleStatusSchema.parse({
@@ -193,7 +195,7 @@ class FleetApiTeslaAdapter implements TeslaAdapter {
     return parsed.response.map((vehicle) =>
       vehicleSummarySchema.parse({
         vin: vehicle.vin,
-        displayName: vehicle.display_name ?? vehicle.vin,
+        displayName: vehicleDisplayName(vehicle.display_name, vehicle.vin),
         state: normalizeVehicleState(vehicle.state),
       }),
     );
@@ -208,14 +210,16 @@ class FleetApiTeslaAdapter implements TeslaAdapter {
     const parsed = fleetVehicleDataResponseSchema.parse(body).response;
     return vehicleStatusSchema.parse({
       vin: parsed.vin,
-      displayName: parsed.display_name ?? parsed.vin,
+      displayName: vehicleDisplayName(parsed.display_name, parsed.vin),
       state: normalizeVehicleState(parsed.state),
       batteryLevel: parsed.charge_state?.battery_level ?? null,
       estimatedRangeKm:
         parsed.charge_state?.battery_range === undefined
           ? null
           : Math.round(parsed.charge_state.battery_range * 1.60934),
-      chargingState: parsed.charge_state?.charging_state ?? null,
+      chargingState: normalizeChargingState(
+        parsed.charge_state?.charging_state,
+      ),
       chargeLimitPercent: parsed.charge_state?.charge_limit_soc ?? null,
       locked: parsed.vehicle_state?.locked ?? null,
       cabinTempC: parsed.climate_state?.inside_temp ?? null,

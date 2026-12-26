@@ -22,19 +22,35 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { listInvites } from "@/lib/db/store";
+import { AppConfigService } from "@/lib/config";
+import { listInvites, listMembers } from "@/lib/db/store";
 import { requireAdminIdentity } from "@/lib/identity";
+import { describeGithubAccount } from "@/lib/invites";
 import { runApp } from "@/lib/runtime";
 
-import { RevokeInviteButton } from "./revoke-invite-button";
+import { adminResultMessage } from "./result";
+import { RevokeAccessButton } from "./revoke-access-button";
 
-export default async function InvitesPage() {
+interface InvitesPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function InvitesPage({ searchParams }: InvitesPageProps) {
   await auth.protect();
   const access = await runApp(Effect.result(requireAdminIdentity));
   if (Result.isFailure(access)) {
     redirect("/");
   }
-  const invites = await runApp(listInvites);
+  const { invites, members } = await runApp(
+    Effect.gen(function* () {
+      const config = yield* AppConfigService;
+      return {
+        invites: yield* listInvites,
+        members: yield* listMembers(config.accessPolicy),
+      };
+    }),
+  );
+  const message = adminResultMessage((await searchParams).result);
 
   return (
     <main className="min-h-screen bg-background px-6 py-10 text-foreground">
@@ -45,21 +61,31 @@ export default async function InvitesPage() {
               Bent Drive Copilot
             </p>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-              Invite access
+              Access
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Only GitHub users on this list can connect a Tesla account.
+              Invited GitHub accounts can connect their own Tesla account.
             </p>
           </div>
           <UserButton />
         </header>
 
+        {message ? (
+          <p
+            className="rounded-lg border bg-card px-4 py-3 text-sm"
+            role="status"
+          >
+            {message}
+          </p>
+        ) : null}
+
         <Card>
           <CardHeader>
             <CardTitle>Invite a tester</CardTitle>
             <CardDescription>
-              Re-inviting a GitHub username reactivates it and replaces its
-              expiry date.
+              Use a GitHub account ID when you know it, because usernames can
+              change hands. Inviting a revoked person again restores their
+              access.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -69,12 +95,12 @@ export default async function InvitesPage() {
               method="post"
             >
               <div className="grid gap-2">
-                <Label htmlFor="githubUsername">GitHub username</Label>
+                <Label htmlFor="githubAccount">GitHub username or ID</Label>
                 <Input
                   autoCapitalize="none"
-                  autoComplete="username"
-                  id="githubUsername"
-                  name="githubUsername"
+                  autoComplete="off"
+                  id="githubAccount"
+                  name="githubAccount"
                   placeholder="octocat"
                   required
                   type="text"
@@ -101,9 +127,66 @@ export default async function InvitesPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Invited accounts</CardTitle>
+            <CardTitle>Members</CardTitle>
             <CardDescription>
-              Revoking access also revokes active MCP sessions for that account.
+              Everyone who has signed in with access. Revoking a member ends
+              their MCP sessions.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>GitHub user</TableHead>
+                  <TableHead>GitHub ID</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {members.map((member) => (
+                  <TableRow key={member.id}>
+                    <TableCell className="font-medium">
+                      {member.githubUsername === null
+                        ? "Unknown"
+                        : `@${member.githubUsername}`}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {member.githubUserId ?? "Unknown"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          member.status === "revoked" ? "outline" : "secondary"
+                        }
+                      >
+                        {member.isAdmin ? "administrator" : member.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {member.isAdmin || member.status === "revoked" ? null : (
+                        <RevokeAccessButton
+                          account={
+                            member.githubUsername === null
+                              ? "This member"
+                              : `@${member.githubUsername}`
+                          }
+                          action={`/admin/members/${member.id}/revoke`}
+                        />
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Invites</CardTitle>
+            <CardDescription>
+              Revoking an invite also revokes the member who accepted it.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -130,7 +213,7 @@ export default async function InvitesPage() {
                   invites.map((invite) => (
                     <TableRow key={invite.id}>
                       <TableCell className="font-medium">
-                        @{invite.githubUsername}
+                        {describeGithubAccount(invite.githubAccount)}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -146,9 +229,11 @@ export default async function InvitesPage() {
                       <TableCell>{formatDate(invite.expiresAtEpoch)}</TableCell>
                       <TableCell className="text-right">
                         {invite.status === "revoked" ? null : (
-                          <RevokeInviteButton
-                            githubUsername={invite.githubUsername}
-                            inviteId={invite.id}
+                          <RevokeAccessButton
+                            account={describeGithubAccount(
+                              invite.githubAccount,
+                            )}
+                            action={`/admin/invites/${invite.id}/revoke`}
                           />
                         )}
                       </TableCell>

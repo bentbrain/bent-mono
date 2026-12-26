@@ -9,7 +9,7 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 - Exposes an OAuth 2.1 MCP endpoint at `https://drive.bent.build/mcp` with dynamic client registration and S256 PKCE. Before a client connects, a consent page shows its registered name when it gave one, its return address, registration time and requested scope, and the signed-in user approves or denies it.
 - Provides two read-only tools: `tesla_list_vehicles` and `tesla_get_vehicle_status` (battery, estimated range, charging, locks, cabin climate and Sentry state).
 - Requests only Tesla's read-only vehicle scope (`openid offline_access vehicle_device_data`); it never requests command scopes and cannot unlock, start or control a vehicle.
-- Encrypts rotating tokens per user in Postgres. Invited GitHub accounts bind to immutable provider user IDs after the first accepted login, and revoking an invitation disables access and active MCP tokens.
+- Encrypts rotating tokens per user in Postgres. Members are identified by their numeric GitHub account ID. Revoking a member or an invite ends their MCP sessions, and access returns only with a new invite.
 
 ## Workspace layout
 
@@ -34,7 +34,7 @@ Configure `apps/web/.env.local` before migrating or starting the server:
 
 - Replace the example production URLs (`APP_URL` and `TESLA_REDIRECT_URI` default to `https://drive.bent.build`) with your local or development origin and matching registered Tesla callback (`<APP_URL>/auth/tesla/callback`). Set `ALLOW_LOCAL_OAUTH_REDIRECTS=true` when testing loopback OAuth redirects locally.
 - Point `DATABASE_URL` at a dedicated development Postgres database and set `TOKEN_ENCRYPTION_KEY`.
-- Set Clerk development keys, Tesla Fleet API credentials and both `BENT_DRIVE_ADMIN_GITHUB_USERS` and `BENT_DRIVE_ALLOWED_GITHUB_USERS` explicitly.
+- Set Clerk development keys, Tesla Fleet API credentials and both `BENT_DRIVE_ADMIN_GITHUB_USERS` and `BENT_DRIVE_ALLOWED_GITHUB_USERS` explicitly. Both take comma-separated GitHub account IDs or usernames.
 
 Then run the migrations and start the development server:
 
@@ -53,12 +53,15 @@ Run checks for the web service and its supporting packages from their directorie
 bun run --cwd products/drive/apps/web lint
 bun run --cwd products/drive/apps/web typecheck
 bun run --cwd products/drive/apps/web test
+TEST_DATABASE_URL=postgres://localhost/postgres bun run --cwd products/drive/apps/web test:integration
 bun run --cwd products/drive/apps/web build
 bun run --cwd products/drive/packages/tesla-contracts test
 bun run --cwd products/drive/plugins/tesla-bridge test
 bun run --cwd products/drive knip
 ```
 
+The integration tests need a disposable local Postgres server. Each test file creates its own database and removes it afterwards.
+
 ## Deployment
 
-The web service deploys to Vercel from `products/drive/apps/web` using Node 24, the pinned Bun bootstrap and the root lockfile. Preserve the existing Vercel project environment, database, public Tesla verification key and OAuth callbacks. Production releases use the root `bun run release:vercel` workflow with `Release qualification`.
+The web service deploys to Vercel from `products/drive/apps/web` using Node 24, the pinned Bun bootstrap and the root lockfile. Preserve the existing Vercel project environment, database, public Tesla verification key and OAuth callbacks. Production releases use the root `bun run release:vercel` workflow with `Release qualification`. Git branches and pull requests do not get preview deployments.

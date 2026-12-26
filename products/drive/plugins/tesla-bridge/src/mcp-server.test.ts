@@ -64,7 +64,7 @@ void test("MCP exposes reads and enforces prepare-before-execute", async () => {
     const preparedResponse = await client.callTool({
       name: "tesla_prepare_action",
       arguments: {
-        vin: "MOCKVIN0000000001",
+        vin: "TESTV1N0000000001",
         action: { type: "start_climate" },
         reason: "User asked to warm the car",
       },

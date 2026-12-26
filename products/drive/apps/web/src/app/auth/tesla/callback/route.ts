@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
 
+import { auth } from "@clerk/nextjs/server";
 import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { hashToken, randomToken } from "@/lib/crypto";
-import { completeTeslaAuthorization } from "@/lib/db/store";
-import { openAuthorizeState, redirectWithOAuthResult } from "@/lib/oauth";
+import { completeTeslaAuthorization, isActiveMember } from "@/lib/db/store";
+import {
+  expiredBrowserBindingCookie,
+  hasDuplicateParameters,
+  isBoundToBrowser,
+  oauthErrorResponse,
+  openAuthorizeState,
+  redirectWithOAuthResult,
+  withCookie,
+} from "@/lib/oauth";
 import { runAppResponse } from "@/lib/runtime";
 import { exchangeTeslaAuthorizationCode } from "@/lib/tesla";
 
@@ -15,50 +24,73 @@ class CallbackStateError extends Data.TaggedError("CallbackStateError")<{
   message: string;
 }> {}
 
+class CallbackSessionError extends Data.TaggedError("CallbackSessionError")<{
+  message: string;
+}> {}
+
+class MemberInactiveError extends Data.TaggedError("MemberInactiveError")<{
+  message: string;
+}> {}
+
 class AuthorizationCodeGenerationError extends Data.TaggedError(
   "AuthorizationCodeGenerationError",
 )<{ message: string }> {}
 
-export function GET(request: Request): Promise<Response> {
-  const url = new URL(request.url);
+export async function GET(request: Request): Promise<Response> {
+  const { searchParams } = new URL(request.url);
   const program = Effect.gen(function* () {
-    const sealedState = url.searchParams.get("state");
-    if (!sealedState) {
-      return Response.json({ error: "missing_state" }, { status: 400 });
-    }
-
     const config = yield* AppConfigService;
     const stateResult = yield* Effect.result(
       Effect.try({
-        try: () => openAuthorizeState(sealedState, config),
+        try: () => {
+          if (hasDuplicateParameters(searchParams)) {
+            throw new Error("Callback parameters must not be repeated.");
+          }
+          return openAuthorizeState(searchParams.get("state") ?? "", config);
+        },
         catch: (error) =>
           new CallbackStateError({
-            message:
-              error instanceof Error
-                ? error.message
-                : "Invalid authorization state.",
+            message: error instanceof Error ? error.message : String(error),
           }),
       }).pipe(Effect.withSpan("oauth.callback.open_state")),
     );
     if (Result.isFailure(stateResult)) {
-      return Response.json(
-        {
-          error: "invalid_state",
-          error_description: stateResult.failure.message,
-        },
-        { status: 400 },
+      return oauthErrorResponse(
+        "invalid_state",
+        "The Tesla sign-in response is invalid or expired. Start the connection again.",
       );
     }
     const state = stateResult.success;
 
-    const upstreamError = url.searchParams.get("error");
-    if (upstreamError) {
+    // The browser and session that approved the consent page must also be the
+    // ones that return from Tesla.
+    const session = yield* Effect.tryPromise({
+      try: () => auth(),
+      catch: () =>
+        new CallbackSessionError({ message: "Could not read the session." }),
+    });
+    if (
+      !isBoundToBrowser(request, state) ||
+      session.userId !== state.clerkUserId ||
+      session.sessionId !== state.clerkSessionId
+    ) {
+      yield* Effect.logWarning("oauth.callback.browser_mismatch").pipe(
+        Effect.annotateLogs({ clientId: state.clientId }),
+      );
+      return oauthErrorResponse(
+        "invalid_state",
+        "Finish the Tesla sign-in in the browser and account that started it. Start the connection again.",
+        403,
+      );
+    }
+
+    if (searchParams.has("error")) {
       return redirectWithOAuthResult(state.redirectUri, state.clientState, {
         error: "access_denied",
-        description: url.searchParams.get("error_description") ?? upstreamError,
+        description: "Tesla did not grant access.",
       });
     }
-    const code = url.searchParams.get("code");
+    const code = searchParams.get("code");
     if (!code) {
       return redirectWithOAuthResult(state.redirectUri, state.clientState, {
         error: "server_error",
@@ -67,6 +99,12 @@ export function GET(request: Request): Promise<Response> {
     }
 
     const completion = Effect.gen(function* () {
+      const memberInactive = new MemberInactiveError({
+        message: "The member no longer has access.",
+      });
+      if (!(yield* isActiveMember(state.userId, state.clerkUserId))) {
+        return yield* Effect.fail(memberInactive);
+      }
       const connection = yield* exchangeTeslaAuthorizationCode(code);
       const authorizationCode = yield* Effect.try({
         try: () => randomToken("tbc_code_"),
@@ -78,9 +116,10 @@ export function GET(request: Request): Promise<Response> {
                 : "Could not generate an OAuth code.",
           }),
       }).pipe(Effect.withSpan("oauth.callback.generate_code"));
-      yield* completeTeslaAuthorization(
+      const completed = yield* completeTeslaAuthorization(
         connection,
         state.userId,
+        state.clerkUserId,
         hashToken(authorizationCode),
         {
           clientId: state.clientId,
@@ -93,19 +132,34 @@ export function GET(request: Request): Promise<Response> {
         Math.floor(Date.now() / 1000) + 5 * 60,
         randomUUID(),
       );
+      if (!completed) {
+        return yield* Effect.fail(memberInactive);
+      }
       return { connectionId: connection.id, authorizationCode };
     });
 
     const completionResult = yield* Effect.result(completion);
     if (Result.isFailure(completionResult)) {
       yield* Effect.logError("oauth.callback.failed").pipe(
-        Effect.annotateLogs({ clientId: state.clientId }),
+        Effect.annotateLogs({
+          clientId: state.clientId,
+          errorTag: completionResult.failure._tag,
+        }),
       );
-      return redirectWithOAuthResult(state.redirectUri, state.clientState, {
-        error: "server_error",
-        description:
-          "Bent Drive Copilot could not complete the Tesla connection.",
-      });
+      return redirectWithOAuthResult(
+        state.redirectUri,
+        state.clientState,
+        completionResult.failure._tag === "MemberInactiveError"
+          ? {
+              error: "access_denied",
+              description: "This account no longer has access.",
+            }
+          : {
+              error: "server_error",
+              description:
+                "Bent Drive Copilot could not complete the Tesla connection.",
+            },
+      );
     }
 
     yield* Effect.logInfo("oauth.callback.completed").pipe(
@@ -119,7 +173,8 @@ export function GET(request: Request): Promise<Response> {
     });
   });
 
-  return runAppResponse("route.tesla.callback", program, {
+  const response = await runAppResponse("route.tesla.callback", program, {
     "http.request.method": request.method,
   });
+  return withCookie(response, expiredBrowserBindingCookie);
 }

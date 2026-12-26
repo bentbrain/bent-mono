@@ -12,7 +12,7 @@ import {
 
 import type { AppConfig } from "./config";
 
-const authorizeStateSchema = z.object({
+const authorizationDetailsSchema = z.object({
   clientId: z.string().min(1),
   redirectUri: z.string().url(),
   clientState: z.string().min(1),
@@ -20,6 +20,14 @@ const authorizeStateSchema = z.object({
   resource: z.string().url(),
   scopes: z.string().min(1),
   userId: z.string().uuid(),
+});
+
+const authorizeStateSchema = authorizationDetailsSchema.extend({
+  /** The Clerk user and session that approved the consent page. */
+  clerkUserId: z.string().min(1),
+  clerkSessionId: z.string().min(1),
+  /** Hash of the secret held in the approving browser's cookie. */
+  browserSecretHash: z.string().min(1),
   expiresAtEpoch: z.number().int().positive(),
 });
 
@@ -48,13 +56,17 @@ const consentTicketSchema = z.object({
   kind: z.literal("oauth_consent"),
   clerkUserId: z.string().min(1),
   expiresAtEpoch: z.number().int().positive(),
-  request: authorizeStateSchema.omit({ expiresAtEpoch: true }),
+  request: authorizationDetailsSchema,
 });
 
 export type ConsentTicket = z.infer<typeof consentTicketSchema>;
 
 export const consentTicketTtlSeconds = 10 * 60;
+export const teslaSignInTtlSeconds = 10 * 60;
 const consentCsrfPurpose = "bent-drive/oauth-consent-csrf/v1";
+const consentTicketPurpose = "bent-drive/oauth-consent-ticket/v1";
+const authorizeStatePurpose = "bent-drive/tesla-authorize-state/v1";
+const browserCookieName = "__Host-bent-drive-tesla-sign-in";
 
 export const consentDecisionSchema = z.object({
   ticket: z.string().min(1).max(16_384),
@@ -136,6 +148,7 @@ function sealAuthorizeState(state: AuthorizeState, config: AppConfig): string {
   return seal(
     JSON.stringify(authorizeStateSchema.parse(state)),
     reveal(config.tokenEncryptionKey),
+    authorizeStatePurpose,
   );
 }
 
@@ -144,7 +157,11 @@ export function openAuthorizeState(
   config: AppConfig,
   nowEpoch = Date.now() / 1000,
 ): AuthorizeState {
-  const plaintext = open(value, reveal(config.tokenEncryptionKey));
+  const plaintext = open(
+    value,
+    reveal(config.tokenEncryptionKey),
+    authorizeStatePurpose,
+  );
   const parsedJson: unknown = JSON.parse(plaintext);
   const state = authorizeStateSchema.parse(parsedJson);
   if (state.expiresAtEpoch <= nowEpoch) {
@@ -162,6 +179,7 @@ export function sealConsentTicket(
   return seal(
     JSON.stringify(consentTicketSchema.parse(ticket)),
     reveal(config.tokenEncryptionKey),
+    consentTicketPurpose,
   );
 }
 
@@ -170,7 +188,11 @@ export function openConsentTicket(
   config: AppConfig,
   nowEpoch = Date.now() / 1000,
 ): ConsentTicket {
-  const plaintext = open(value, reveal(config.tokenEncryptionKey));
+  const plaintext = open(
+    value,
+    reveal(config.tokenEncryptionKey),
+    consentTicketPurpose,
+  );
   const parsedJson: unknown = JSON.parse(plaintext);
   const ticket = consentTicketSchema.parse(parsedJson);
   if (ticket.expiresAtEpoch <= nowEpoch) {
@@ -221,6 +243,50 @@ export function isSameOriginFormPost(
     origin === new URL(request.url).origin ||
     origin === new URL(config.appUrl).origin
   );
+}
+
+/**
+ * Ties the Tesla sign-in to one browser. The browser keeps the secret in a
+ * cookie, and the sealed state carries only its hash.
+ */
+export function createBrowserBinding(): {
+  browserSecretHash: string;
+  cookie: string;
+} {
+  const secret = randomToken("");
+  return {
+    browserSecretHash: hashToken(secret),
+    cookie: `${browserCookieName}=${secret}; Path=/; Max-Age=${teslaSignInTtlSeconds}; Secure; HttpOnly; SameSite=Lax`,
+  };
+}
+
+export const expiredBrowserBindingCookie = `${browserCookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`;
+
+export function isBoundToBrowser(
+  request: Request,
+  state: AuthorizeState,
+): boolean {
+  const secrets = (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map((cookie) => cookie.trim())
+    .filter((cookie) => cookie.startsWith(`${browserCookieName}=`))
+    .map((cookie) => cookie.slice(browserCookieName.length + 1));
+  const [secret] = secrets;
+  return (
+    secrets.length === 1 &&
+    secret !== undefined &&
+    constantTimeEqual(hashToken(secret), state.browserSecretHash)
+  );
+}
+
+export function withCookie(response: Response, cookie: string): Response {
+  const headers = new Headers(response.headers);
+  headers.append("set-cookie", cookie);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export function buildTeslaAuthorizationUrl(

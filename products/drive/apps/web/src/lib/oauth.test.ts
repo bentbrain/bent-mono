@@ -6,8 +6,10 @@ import { Redacted } from "effect";
 import {
   buildTeslaAuthorizationUrl,
   consentCsrfToken,
+  createBrowserBinding,
   hasDuplicateParameters,
   isAllowedOAuthRedirect,
+  isBoundToBrowser,
   isSameOriginFormPost,
   isValidConsentCsrfToken,
   normalizeRequestedScopes,
@@ -17,7 +19,7 @@ import {
 } from "./oauth";
 
 import type { AppConfig } from "./config";
-import type { ConsentTicket } from "./oauth";
+import type { AuthorizeState, ConsentTicket } from "./oauth";
 
 void test("OAuth redirect allowlist accepts ChatGPT callbacks", () => {
   assert.equal(
@@ -106,8 +108,10 @@ const testConfig: AppConfig = {
   teslaTokenEndpoint: "https://auth.example.test/oauth2/v3/token",
   teslaFleetApiBaseUrl: "https://fleet.example.test",
   teslaScopes: "openid offline_access vehicle_device_data",
-  adminGithubUsers: [],
-  allowedGithubUsers: [],
+  accessPolicy: {
+    admins: { ids: [], usernames: [] },
+    allowed: { ids: [], usernames: [] },
+  },
   allowLocalOAuthRedirects: false,
   mcpAccessTokenTtlSeconds: 3_600,
   mcpRefreshTokenTtlSeconds: 86_400,
@@ -130,6 +134,14 @@ const consentTicket: ConsentTicket = {
   },
 };
 
+const authorizeState: AuthorizeState = {
+  ...consentTicket.request,
+  clerkUserId: consentTicket.clerkUserId,
+  clerkSessionId: "sess_synthetic",
+  browserSecretHash: "hash",
+  expiresAtEpoch: nowEpoch + 600,
+};
+
 void test("consent tickets round-trip and expire", () => {
   const sealed = sealConsentTicket(consentTicket, testConfig);
   assert.match(sealed, /^[\w-]+\.[\w-]+\.[\w-]+$/);
@@ -148,12 +160,44 @@ void test("consent tickets and Tesla callback states are not interchangeable", (
   const sealedTicket = sealConsentTicket(consentTicket, testConfig);
   assert.throws(() => openAuthorizeState(sealedTicket, testConfig, nowEpoch));
 
-  const teslaUrl = buildTeslaAuthorizationUrl(
-    { ...consentTicket.request, expiresAtEpoch: nowEpoch + 600 },
-    testConfig,
-  );
+  const teslaUrl = buildTeslaAuthorizationUrl(authorizeState, testConfig);
   const teslaState = teslaUrl.searchParams.get("state") ?? "";
+  assert.deepEqual(
+    openAuthorizeState(teslaState, testConfig, nowEpoch),
+    authorizeState,
+  );
+  assert.throws(
+    () => openAuthorizeState(teslaState, testConfig, nowEpoch + 600),
+    /expired/,
+  );
   assert.throws(() => openConsentTicket(teslaState, testConfig, nowEpoch));
+});
+
+void test("the Tesla sign-in is bound to one browser's cookie", () => {
+  const binding = createBrowserBinding();
+  const state = {
+    ...authorizeState,
+    browserSecretHash: binding.browserSecretHash,
+  };
+  const [cookie = ""] = binding.cookie.split(";");
+  const [otherCookie = ""] = createBrowserBinding().cookie.split(";");
+  const returned = (header?: string) =>
+    new Request("https://drive.example.test/auth/tesla/callback", {
+      headers: header === undefined ? {} : { cookie: header },
+    });
+  assert.equal(isBoundToBrowser(returned(cookie), state), true);
+  assert.equal(
+    isBoundToBrowser(returned(`first=1; ${cookie}; last=2`), state),
+    true,
+  );
+  for (const header of [
+    undefined,
+    otherCookie,
+    `${cookie}; ${otherCookie}`,
+    cookie.replace("__Host-", ""),
+  ]) {
+    assert.equal(isBoundToBrowser(returned(header), state), false);
+  }
 });
 
 void test("consent CSRF tokens are bound to the session and the request", () => {

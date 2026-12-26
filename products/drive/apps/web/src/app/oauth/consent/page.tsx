@@ -4,7 +4,11 @@ import { Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
 import { getOAuthClient } from "@/lib/db/store";
-import { consentCsrfToken, openConsentTicket } from "@/lib/oauth";
+import {
+  consentCsrfToken,
+  isAllowedOAuthRedirect,
+  openConsentTicket,
+} from "@/lib/oauth";
 import { runApp } from "@/lib/runtime";
 
 import { ConsentCard, ConsentUnavailableCard } from "./consent-card";
@@ -43,7 +47,13 @@ export default async function ConsentPage({ searchParams }: ConsentPageProps) {
           return null;
         }
         const client = yield* getOAuthClient(consent.request.clientId);
-        if (!client?.redirectUris.includes(consent.request.redirectUri)) {
+        if (
+          !client?.redirectUris.includes(consent.request.redirectUri) ||
+          !isAllowedOAuthRedirect(
+            consent.request.redirectUri,
+            config.allowLocalOAuthRedirects,
+          )
+        ) {
           return null;
         }
         return {

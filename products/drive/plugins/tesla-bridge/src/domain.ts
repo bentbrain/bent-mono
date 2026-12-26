@@ -3,7 +3,9 @@ import { z } from "zod";
 import { vehicleStatusSchema as baseVehicleStatusSchema } from "@bent-build/tesla-contracts";
 
 export {
+  normalizeChargingState,
   normalizeVehicleState,
+  vehicleDisplayName,
   vehicleSummarySchema,
   vinSchema,
 } from "@bent-build/tesla-contracts";

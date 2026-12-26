@@ -1,5 +1,9 @@
 import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 
+import { parseGithubAccounts } from "./access";
+
+import type { AccessPolicy } from "./access";
+
 export interface AppConfig {
   appUrl: string;
   mcpResource: string;
@@ -13,8 +17,7 @@ export interface AppConfig {
   teslaTokenEndpoint: string;
   teslaFleetApiBaseUrl: string;
   teslaScopes: string;
-  adminGithubUsers: readonly string[];
-  allowedGithubUsers: readonly string[];
+  accessPolicy: AccessPolicy;
   allowLocalOAuthRedirects: boolean;
   mcpAccessTokenTtlSeconds: number;
   mcpRefreshTokenTtlSeconds: number;
@@ -70,13 +73,6 @@ const rawConfig = Config.all({
 const loadAppConfig = rawConfig.pipe(
   Effect.map((config) => {
     const appUrl = config.appUrl.replace(/\/$/, "");
-    const adminGithubUsers = parseGithubUserList(config.adminGithubUsers);
-    const allowedGithubUsers = Array.from(
-      new Set([
-        ...parseGithubUserList(config.allowedGithubUsers),
-        ...adminGithubUsers,
-      ]),
-    );
     return {
       appUrl,
       mcpResource: `${appUrl}/mcp`,
@@ -89,9 +85,11 @@ const loadAppConfig = rawConfig.pipe(
       teslaAuthorizationEndpoint: config.teslaAuthorizationEndpoint,
       teslaTokenEndpoint: config.teslaTokenEndpoint,
       teslaFleetApiBaseUrl: config.teslaFleetApiBaseUrl,
-      teslaScopes: config.teslaScopes,
-      adminGithubUsers,
-      allowedGithubUsers,
+      teslaScopes: readOnlyTeslaScopes(config.teslaScopes),
+      accessPolicy: {
+        admins: parseGithubAccounts(config.adminGithubUsers),
+        allowed: parseGithubAccounts(config.allowedGithubUsers),
+      },
       allowLocalOAuthRedirects: config.allowLocalOAuthRedirects,
       mcpAccessTokenTtlSeconds: config.mcpAccessTokenTtlSeconds,
       mcpRefreshTokenTtlSeconds: config.mcpRefreshTokenTtlDays * 24 * 60 * 60,
@@ -106,30 +104,39 @@ export function reveal(value: Redacted.Redacted<string>): string {
   return Redacted.value(value);
 }
 
+const supportedTeslaScopes: readonly string[] = [
+  "openid",
+  "offline_access",
+  "vehicle_device_data",
+];
+
+// Configuration can narrow the Tesla permissions Drive requests but never
+// widen them. A new permission needs a code change and its own consent text.
+function readOnlyTeslaScopes(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter((scope) => supportedTeslaScopes.includes(scope))
+    .join(" ");
+}
+
+// Every database outside this machine must present a certificate that matches
+// its host name, whatever the URL asks for.
 function strictTlsDatabaseUrl(
   value: Redacted.Redacted<string>,
 ): Redacted.Redacted<string> {
   const url = new URL(Redacted.value(value));
-  const sslMode = url.searchParams.get("sslmode");
-  const ssl = url.searchParams.get("ssl");
-  if (
-    sslMode === "prefer" ||
-    sslMode === "require" ||
-    sslMode === "verify-ca" ||
-    (sslMode === null && (ssl === "true" || ssl === "1"))
-  ) {
+  const hosts = [url.hostname, ...url.searchParams.getAll("host")].filter(
+    (host) => host.length > 0,
+  );
+  if (!hosts.every(isLocalDatabaseHost)) {
     url.searchParams.set("sslmode", "verify-full");
   }
   return Redacted.make(url.toString());
 }
 
-function normalizeGithubUsername(username: string): string {
-  return username.trim().replace(/^@/, "").toLowerCase();
-}
-
-function parseGithubUserList(value: string): string[] {
-  return value
-    .split(",")
-    .map((username) => normalizeGithubUsername(username))
-    .filter((username) => username.length > 0);
+function isLocalDatabaseHost(host: string): boolean {
+  return (
+    host.startsWith("/") ||
+    ["localhost", "127.0.0.1", "[::1]", "::1"].includes(host)
+  );
 }

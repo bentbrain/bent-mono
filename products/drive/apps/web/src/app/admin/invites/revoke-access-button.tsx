@@ -13,15 +13,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-interface RevokeInviteButtonProps {
-  githubUsername: string;
-  inviteId: string;
+interface RevokeAccessButtonProps {
+  account: string;
+  action: string;
 }
 
-export function RevokeInviteButton({
-  githubUsername,
-  inviteId,
-}: RevokeInviteButtonProps) {
+export function RevokeAccessButton({
+  account,
+  action,
+}: RevokeAccessButtonProps) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
@@ -31,15 +31,15 @@ export function RevokeInviteButton({
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Revoke Tesla Bridge access?</AlertDialogTitle>
+          <AlertDialogTitle>Revoke access?</AlertDialogTitle>
           <AlertDialogDescription>
-            @{githubUsername} will no longer be able to connect, and their
-            active MCP sessions will be revoked.
+            {account} can no longer connect, and their MCP sessions end now. To
+            restore access, invite them again.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <form action={`/admin/invites/${inviteId}/revoke`} method="post">
+          <form action={action} method="post">
             <AlertDialogAction type="submit" variant="destructive">
               Revoke access
             </AlertDialogAction>

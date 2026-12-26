@@ -1,20 +1,33 @@
 import { randomUUID } from "node:crypto";
 
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { Data, Effect } from "effect";
+import { Data, Effect, Semaphore } from "effect";
 import { z } from "zod";
 
-import { normalizeVehicleState, vinSchema } from "@bent-build/tesla-contracts";
+import {
+  normalizeChargingState,
+  normalizeVehicleState,
+  vehicleDisplayName,
+  vinSchema,
+} from "@bent-build/tesla-contracts";
 import type {
   VehicleStatus as TeslaVehicleStatus,
   VehicleSummary as TeslaVehicleSummary,
 } from "@bent-build/tesla-contracts";
 
 import { AppConfigService, reveal } from "./config";
-import { hashToken, open, seal } from "./crypto";
+import { open, seal } from "./crypto";
 import { getTeslaConnection, updateTeslaConnectionTokens } from "./db/store";
+import { inTransaction } from "./db/transaction";
 
 import type { TeslaConnection } from "./db/store";
+
+// Covers connecting, waiting and reading the whole response.
+const teslaRequestTimeoutMs = 8_000;
+
+// A token refresh holds a database connection while Tesla answers. One at a
+// time leaves the rest of this instance's connections free.
+const tokenRefreshes = Semaphore.makeUnsafe(1);
 
 const teslaTokenResponseSchema = z.object({
   access_token: z.string().min(1),
@@ -42,7 +55,7 @@ const vehicleDataResponseSchema = z.object({
       .object({
         battery_level: z.number().optional(),
         battery_range: z.number().optional(),
-        charging_state: z.string().optional(),
+        charging_state: z.string().nullable().optional(),
         charge_limit_soc: z.number().optional(),
       })
       .optional(),
@@ -152,7 +165,7 @@ export const listTeslaVehicles = (connectionId: string) =>
       (vehicle) =>
         ({
           vin: vehicle.vin,
-          displayName: vehicle.display_name ?? vehicle.vin,
+          displayName: vehicleDisplayName(vehicle.display_name, vehicle.vin),
           state: normalizeVehicleState(vehicle.state),
         }) satisfies TeslaVehicleSummary,
     );
@@ -178,16 +191,26 @@ export const getTeslaVehicleStatus = (connectionId: string, vin: string) =>
       Effect.withSpan("tesla.vehicle_status.timestamp"),
     );
     const vehicle = parsed.response;
+    if (vehicle.vin !== vin) {
+      return yield* Effect.fail(
+        new TeslaResponseDecodeError({
+          operation: "vehicle_data.get",
+          message: "Tesla returned a different vehicle.",
+        }),
+      );
+    }
     return {
       vin: vehicle.vin,
-      displayName: vehicle.display_name ?? vehicle.vin,
+      displayName: vehicleDisplayName(vehicle.display_name, vehicle.vin),
       state: normalizeVehicleState(vehicle.state),
       batteryLevel: vehicle.charge_state?.battery_level ?? null,
       estimatedRangeKm:
         vehicle.charge_state?.battery_range === undefined
           ? null
           : Math.round(vehicle.charge_state.battery_range * 1.60934),
-      chargingState: vehicle.charge_state?.charging_state ?? null,
+      chargingState: normalizeChargingState(
+        vehicle.charge_state?.charging_state,
+      ),
       chargeLimitPercent: vehicle.charge_state?.charge_limit_soc ?? null,
       locked: vehicle.vehicle_state?.locked ?? null,
       cabinTempC: vehicle.climate_state?.inside_temp ?? null,
@@ -196,14 +219,8 @@ export const getTeslaVehicleStatus = (connectionId: string, vin: string) =>
       observedAt,
     } satisfies TeslaVehicleStatus;
   }).pipe(
-    Effect.annotateLogs({
-      connectionId,
-      vinFingerprint: hashToken(vin).slice(0, 16),
-    }),
-    Effect.annotateSpans({
-      "tesla.connection_id": connectionId,
-      "tesla.vehicle_fingerprint": hashToken(vin).slice(0, 16),
-    }),
+    Effect.annotateLogs({ connectionId }),
+    Effect.annotateSpans({ "tesla.connection_id": connectionId }),
     Effect.withSpan("tesla.vehicle_status.get"),
   );
 
@@ -239,38 +256,68 @@ const requestFleetApi = (
     Effect.withSpan("tesla.fleet_api.request"),
   );
 
+const readTeslaConnection = (connectionId: string) =>
+  Effect.gen(function* () {
+    const connection = yield* getTeslaConnection(connectionId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TeslaPersistenceError({
+            operation: "tesla_connection.get",
+            message: causeMessage(cause),
+          }),
+      ),
+    );
+    if (!connection) {
+      return yield* Effect.fail(
+        new TeslaConnectionNotFoundError({
+          connectionId,
+          message: "The Tesla connection was not found.",
+        }),
+      );
+    }
+    return connection;
+  });
+
 const getTeslaAccessToken = (connectionId: string) =>
+  Effect.gen(function* () {
+    const connection = yield* readTeslaConnection(connectionId);
+    const current = yield* unexpiredAccessToken(connection);
+    return (
+      current ??
+      (yield* tokenRefreshes.withPermit(refreshTeslaAccessToken(connectionId)))
+    );
+  }).pipe(
+    Effect.annotateLogs({ connectionId }),
+    Effect.annotateSpans({ "tesla.connection_id": connectionId }),
+    Effect.withSpan("tesla.access_token.get"),
+  );
+
+const unexpiredAccessToken = (connection: TeslaConnection) =>
+  Effect.gen(function* () {
+    const config = yield* AppConfigService;
+    const nowEpoch = yield* currentEpochSeconds;
+    return connection.expiresAtEpoch > nowEpoch + 60
+      ? yield* decryptToken(
+          connection.accessTokenEncrypted,
+          reveal(config.tokenEncryptionKey),
+          "access_token.decrypt",
+        )
+      : null;
+  });
+
+const refreshTeslaAccessToken = (connectionId: string) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
     const sql = yield* PgClient.PgClient;
-    return yield* sql.withTransaction(
+    return yield* inTransaction(
       Effect.gen(function* () {
         yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`;
-        const connection = yield* getTeslaConnection(connectionId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new TeslaPersistenceError({
-                operation: "tesla_connection.get",
-                message: causeMessage(cause),
-              }),
-          ),
-        );
-        if (!connection) {
-          return yield* Effect.fail(
-            new TeslaConnectionNotFoundError({
-              connectionId,
-              message: "The Tesla connection was not found. Reconnect the app.",
-            }),
-          );
+        const connection = yield* readTeslaConnection(connectionId);
+        const current = yield* unexpiredAccessToken(connection);
+        if (current !== null) {
+          return current;
         }
         const nowEpoch = yield* currentEpochSeconds;
-        if (connection.expiresAtEpoch > nowEpoch + 60) {
-          return yield* decryptToken(
-            connection.accessTokenEncrypted,
-            reveal(config.tokenEncryptionKey),
-            "access_token.decrypt",
-          );
-        }
 
         yield* Effect.logInfo("tesla.token.refresh_started").pipe(
           Effect.annotateLogs({
@@ -332,11 +379,7 @@ const getTeslaAccessToken = (connectionId: string) =>
         return refreshed.access_token;
       }),
     );
-  }).pipe(
-    Effect.annotateLogs({ connectionId }),
-    Effect.annotateSpans({ "tesla.connection_id": connectionId }),
-    Effect.withSpan("tesla.access_token.get"),
-  );
+  }).pipe(Effect.withSpan("tesla.access_token.refresh"));
 
 const requestTeslaToken = (body: URLSearchParams, grantType: string) =>
   Effect.gen(function* () {
@@ -375,7 +418,11 @@ const requestTeslaToken = (body: URLSearchParams, grantType: string) =>
 
 const fetchTesla = (url: string | URL, init: RequestInit, operation: string) =>
   Effect.tryPromise({
-    try: () => fetch(url, init),
+    try: () =>
+      fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(teslaRequestTimeoutMs),
+      }),
     catch: (cause) =>
       new TeslaRequestError({ operation, message: causeMessage(cause) }),
   }).pipe(

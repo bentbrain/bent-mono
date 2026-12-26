@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
+
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { Data, Effect } from "effect";
 
-import { AppConfigService } from "./config";
-import { hashToken } from "./crypto";
+import { isGithubUserId, normalizeGithubUsername } from "./access";
+import { AppConfigService, reveal } from "./config";
+import { fingerprint } from "./crypto";
+import { authorizeGithubIdentity } from "./db/store";
 
 class ClerkIdentityUnavailableError extends Data.TaggedError(
   "ClerkIdentityUnavailableError",
@@ -26,15 +30,39 @@ interface ClerkIdentity {
   clerkUserId: string;
   githubUserId: string;
   githubUsername: string;
-  githubUsernameFingerprint: string;
+  githubAccountFingerprint: string;
 }
 
 interface ExternalAccountIdentity {
   provider: string;
+  providerUserId: string;
+  username: string | null;
+  verification: { status: string } | null;
 }
 
-export function isGithubAccount(account: ExternalAccountIdentity): boolean {
-  return account.provider === "github" || account.provider === "oauth_github";
+/**
+ * Returns the one verified GitHub account that identifies a person, or null
+ * when there is none, more than one, or an account without its GitHub ID.
+ */
+export function verifiedGithubAccount(
+  accounts: readonly ExternalAccountIdentity[],
+): { id: string; username: string } | null {
+  const [account, ...others] = accounts.filter(
+    ({ provider, verification }) =>
+      (provider === "github" || provider === "oauth_github") &&
+      verification?.status === "verified",
+  );
+  if (
+    !account?.username ||
+    others.length > 0 ||
+    !isGithubUserId(account.providerUserId)
+  ) {
+    return null;
+  }
+  return {
+    id: account.providerUserId,
+    username: normalizeGithubUsername(account.username),
+  };
 }
 
 export const getClerkIdentity = (protectedUserId?: string) =>
@@ -60,37 +88,39 @@ export const getClerkIdentity = (protectedUserId?: string) =>
         new ClerkIdentityUnavailableError({ message: "Sign in to continue." }),
       );
     }
-    const githubAccount = user.externalAccounts.find(isGithubAccount);
-    const githubUsernameSource = githubAccount?.username ?? user.username;
-    if (!githubAccount || !githubUsernameSource) {
+    const githubAccount = verifiedGithubAccount(user.externalAccounts);
+    if (!githubAccount) {
       yield* Effect.logWarning("identity.clerk.github_required").pipe(
         Effect.annotateLogs({
           clerkUserId: user.id,
           externalAccountProviders: user.externalAccounts
             .map((account) => account.provider)
             .join(","),
-          hasUserUsername: Boolean(user.username),
         }),
       );
       return yield* Effect.fail(
         new GithubIdentityRequiredError({
-          message: "A GitHub account with a username is required.",
+          message: "Exactly one verified GitHub account is required.",
         }),
       );
     }
-    const githubUsername = normalizeGithubUsername(githubUsernameSource);
+    const config = yield* AppConfigService;
     return {
       clerkUserId: user.id,
-      githubUserId: githubAccount.providerUserId,
-      githubUsername,
-      githubUsernameFingerprint: hashToken(githubUsername).slice(0, 16),
+      githubUserId: githubAccount.id,
+      githubUsername: githubAccount.username,
+      githubAccountFingerprint: fingerprint(
+        "github-account",
+        githubAccount.id,
+        reveal(config.tokenEncryptionKey),
+      ),
     } satisfies ClerkIdentity;
   }).pipe(
     Effect.tap((identity) =>
       Effect.logInfo("identity.clerk.verified").pipe(
         Effect.annotateLogs({
           clerkUserId: identity.clerkUserId,
-          githubUsernameFingerprint: identity.githubUsernameFingerprint,
+          githubAccountFingerprint: identity.githubAccountFingerprint,
         }),
       ),
     ),
@@ -100,7 +130,15 @@ export const getClerkIdentity = (protectedUserId?: string) =>
 export const requireAdminIdentity = Effect.gen(function* () {
   const identity = yield* getClerkIdentity();
   const config = yield* AppConfigService;
-  if (!config.adminGithubUsers.includes(identity.githubUsername)) {
+  // Resolving the account also binds a username in the settings to the GitHub
+  // account ID that first uses it.
+  const authorization = yield* authorizeGithubIdentity(
+    randomUUID(),
+    identity,
+    config.accessPolicy,
+    { adminOnly: true },
+  );
+  if (authorization.status !== "authorized") {
     return yield* Effect.fail(
       new AdminAccessDeniedError({
         message: "This account is not an administrator.",
@@ -109,7 +147,3 @@ export const requireAdminIdentity = Effect.gen(function* () {
   }
   return identity;
 }).pipe(Effect.withSpan("identity.admin.require"));
-
-export function normalizeGithubUsername(username: string): string {
-  return username.trim().replace(/^@/, "").toLowerCase();
-}

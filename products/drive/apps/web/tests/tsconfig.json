@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["../src/*"],
+      "@clerk/nextjs/server": ["./support/clerk.ts"]
+    }
+  },
+  "include": ["**/*.ts", "../src/**/*.ts"]
+}

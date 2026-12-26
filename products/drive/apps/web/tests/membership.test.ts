@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { POST as mcp } from "@/app/mcp/route";
+import { hashToken } from "@/lib/crypto";
+import {
+  listInvites,
+  listMembers,
+  revokeInvite,
+  revokeMember,
+  rotateRefreshToken,
+} from "@/lib/db/store";
+import { runApp } from "@/lib/runtime";
+
+import {
+  authorize,
+  authorizedUserId,
+  connect,
+  epoch,
+  invite,
+  linkTesla,
+  mcpRequest,
+  mcpResource,
+  person,
+  query,
+  redeemCode,
+  settings,
+  setupDrive,
+  toolCall,
+} from "./support/drive";
+
+setupDrive();
+
+const revokeByInvite = (inviteId: string, policy = settings) =>
+  runApp(revokeInvite(inviteId, randomUUID(), "user_admin", policy));
+const revokeByMember = (userId: string, policy = settings) =>
+  runApp(revokeMember(userId, randomUUID(), "user_admin", policy));
+const readStatus = async (accessToken: string) =>
+  (await mcp(mcpRequest(accessToken, toolCall()))).status;
+const refresh = async (clientId: string, refreshToken: string) => {
+  const rotation = await runApp(
+    rotateRefreshToken(hashToken(refreshToken), clientId, mcpResource, {
+      accessTokenHash: randomUUID(),
+      refreshTokenHash: randomUUID(),
+      accessExpiresAtEpoch: epoch() + 60,
+      refreshExpiresAtEpoch: epoch() + 60,
+    }),
+  );
+  return rotation.status;
+};
+const inviteFor = async (account: string) =>
+  (await runApp(listInvites)).find((item) => item.githubAccount === account);
+
+void test("revoking an invite ends the member's sessions", async () => {
+  const friend = person("friend", "101");
+  const { id } = await invite("friend");
+  const session = await connect(friend);
+  assert.equal(await readStatus(session.accessToken), 200);
+
+  assert.equal(await revokeByInvite(id), "revoked");
+  assert.equal(await readStatus(session.accessToken), 401);
+  assert.equal(
+    await refresh(session.clientId, session.refreshToken),
+    "invalid",
+  );
+  assert.equal((await authorize(friend)).status, "not_invited");
+});
+
+void test("re-inviting an active member keeps the link that revocation uses", async () => {
+  const member = person("extended", "102");
+  await invite("extended");
+  const session = await connect(member);
+
+  const extended = await invite("extended", 30);
+  assert.equal(extended.status, "accepted");
+  await authorize(member);
+  assert.equal(await revokeByInvite(extended.id), "revoked");
+  assert.equal(await readStatus(session.accessToken), 401);
+});
+
+void test("an invite without a recorded link still revokes its member", async () => {
+  for (const [name, id] of [
+    ["unlinked", "103"],
+    ["Unlinked-By-Id", "104"],
+  ] as const) {
+    const account = name === "unlinked" ? name : id;
+    const { id: inviteId } = await invite(account);
+    const session = await connect(person(name.toLowerCase(), id));
+    await query(
+      "UPDATE invites SET accepted_by_user_id = NULL, status = 'pending' WHERE id = $1",
+      [inviteId],
+    );
+    assert.equal(await revokeByInvite(inviteId), "revoked");
+    assert.equal(await readStatus(session.accessToken), 401);
+  }
+});
+
+void test("revocation reports when no active member matched", async () => {
+  const { id } = await invite("never-joined");
+  assert.equal(await revokeByInvite(id), "inactive");
+  assert.equal(await revokeByInvite(randomUUID()), "not_found");
+  assert.equal(await revokeByMember(randomUUID()), "not_found");
+});
+
+void test("current settings decide who is a protected administrator", async () => {
+  const former = person("former-admin", "105");
+  const policy = {
+    ...settings,
+    admins: { ids: ["105"], usernames: [] },
+  };
+  const { id } = await invite("former-admin");
+  const session = await connect(former);
+  await authorizedUserId(former, policy);
+
+  assert.equal(await revokeByInvite(id, policy), "protected");
+  assert.equal((await inviteFor("former-admin"))?.status, "accepted");
+  assert.equal(await readStatus(session.accessToken), 200);
+
+  assert.equal(await revokeByInvite(id), "revoked");
+  assert.equal(await readStatus(session.accessToken), 401);
+});
+
+void test("an allowlisted member stays revoked until they are invited again", async () => {
+  const listed = person("listed", "106");
+  const session = await connect(listed);
+  assert.equal(await revokeByMember(session.userId), "revoked");
+  assert.equal(await readStatus(session.accessToken), 401);
+  assert.equal((await authorize(listed)).status, "not_invited");
+
+  await invite("listed");
+  assert.equal((await authorize(listed)).status, "authorized");
+  assert.equal(await readStatus(session.accessToken), 401);
+});
+
+void test("a withdrawn invite outranks the allowlist for a new account", async () => {
+  const policy = {
+    ...settings,
+    allowed: { ids: ["107"], usernames: [] },
+  };
+  const { id } = await invite("107");
+  await revokeByInvite(id);
+  assert.equal(
+    (await authorize(person("late-joiner", "107"), policy)).status,
+    "not_invited",
+  );
+});
+
+void test("revocation covers unused codes and pending connections", async () => {
+  const member = person("mid-flow", "108");
+  await invite("mid-flow");
+  const userId = await authorizedUserId(member);
+  const link = await linkTesla(userId, member.clerkUserId);
+  assert.equal(await revokeByMember(userId), "revoked");
+  assert.equal(await redeemCode(link.clientId, link.code), null);
+  assert.equal((await linkTesla(userId, member.clerkUserId)).completed, false);
+
+  await invite("mid-flow");
+  await authorizedUserId(member);
+  assert.equal(await redeemCode(link.clientId, link.code), null);
+});
+
+void test("members are matched by GitHub account ID after a rename", async () => {
+  await invite("old-name");
+  const userId = await authorizedUserId(person("old-name", "109"));
+  assert.equal(await authorizedUserId(person("new-name", "109")), userId);
+  const members = await runApp(listMembers(settings));
+  assert.equal(
+    members.find((member) => member.id === userId)?.githubUsername,
+    "new-name",
+  );
+});
+
+void test("a username bound to one account ID does not match another", async () => {
+  const owner = person("owner", "110");
+  const ownerId = await authorizedUserId(owner);
+  assert.equal((await authorize(person("owner", "111"))).status, "not_invited");
+
+  // The settings keep meaning the first account, also after it is renamed.
+  assert.equal(await authorizedUserId(person("owner-renamed", "110")), ownerId);
+  assert.equal((await authorize(person("owner", "111"))).status, "not_invited");
+  const admin = (await runApp(listMembers(settings))).find(
+    (member) => member.id === ownerId,
+  );
+  assert.equal(admin?.isAdmin, true);
+
+  // An invite for the account ID still works while the name is taken.
+  await invite("111");
+  assert.equal(
+    (await authorize(person("owner", "111"))).user?.githubUsername,
+    null,
+  );
+});
+
+void test("an accepted invite stays with the account that accepted it", async () => {
+  await invite("handle");
+  await authorizedUserId(person("handle", "112"));
+  await authorizedUserId(person("handle-renamed", "112"));
+  await invite("handle");
+  assert.equal(
+    (await authorize(person("handle", "113"))).status,
+    "not_invited",
+  );
+});
+
+void test("numeric entries match account IDs and never usernames", async () => {
+  const policy = {
+    admins: { ids: ["114"], usernames: [] },
+    allowed: { ids: ["115"], usernames: [] },
+  };
+  assert.equal(
+    (await authorize(person("anyone", "114"), policy)).user?.role,
+    "admin",
+  );
+  assert.equal(
+    (await authorize(person("someone", "115"), policy)).user?.role,
+    "member",
+  );
+  assert.equal(
+    (await authorize(person("115", "116"), policy)).status,
+    "not_invited",
+  );
+  await invite("117");
+  assert.equal((await authorize(person("117", "118"))).status, "not_invited");
+});
+
+void test("a sign-in that contradicts the recorded account is refused", async () => {
+  await invite("paired");
+  const member = person("paired", "119");
+  const session = await connect(member);
+
+  const otherGithub = { ...member, github: { id: "120", username: "paired" } };
+  assert.equal((await authorize(otherGithub)).status, "identity_conflict");
+  const otherSignIn = { ...member, clerkUserId: "user_recreated" };
+  assert.equal((await authorize(otherSignIn)).status, "identity_conflict");
+  assert.equal(await readStatus(session.accessToken), 200);
+
+  // Revoking and inviting again is the deliberate way to accept the change.
+  await revokeByMember(session.userId);
+  await invite("paired");
+  assert.equal((await authorize(otherSignIn)).user?.id, session.userId);
+  assert.equal(await readStatus(session.accessToken), 401);
+});
+
+void test("an administrator can return with a recreated sign-in account", async () => {
+  const policy = { ...settings, admins: { ids: ["121"], usernames: [] } };
+  const admin = person("lead", "121");
+  const userId = await authorizedUserId(admin, policy);
+  const recreated = { ...admin, clerkUserId: "user_lead_recreated" };
+  assert.equal(await authorizedUserId(recreated, policy), userId);
+});
