@@ -50,3 +50,8 @@ void test("invites accept GitHub account IDs", () => {
   assert.equal(describeGithubAccount("101"), "GitHub ID 101");
   assert.equal(describeGithubAccount("octo-cat"), "@octo-cat");
 });
+
+void test("invites without a GitHub account get a fallback label", () => {
+  assert.equal(describeGithubAccount(null), "Unknown");
+  assert.equal(describeGithubAccount(null, "This person"), "This person");
+});

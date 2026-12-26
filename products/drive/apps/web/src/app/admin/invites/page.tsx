@@ -232,6 +232,7 @@ export default async function InvitesPage({ searchParams }: InvitesPageProps) {
                           <RevokeAccessButton
                             account={describeGithubAccount(
                               invite.githubAccount,
+                              "This person",
                             )}
                             action={`/admin/invites/${invite.id}/revoke`}
                           />

@@ -154,6 +154,56 @@ export function query(statement: string, parameters: unknown[] = []) {
   );
 }
 
+/**
+ * Runs two overlapping requests in a fixed order. Another connection runs
+ * `hold`, which stops the first request partway, until the second one is
+ * waiting too or has finished.
+ */
+export function overlap<A, B>(
+  hold: string,
+  first: () => Promise<A>,
+  second: () => Promise<B>,
+): Promise<[A, B]> {
+  const requests = Effect.gen(function* () {
+    const sql = yield* PgClient.PgClient;
+    let finished = false;
+    const waitForBlocked = (count: number) =>
+      Effect.gen(function* () {
+        let blocked = 0;
+        while (blocked < count && !finished) {
+          yield* Effect.sleep("20 millis");
+          const waiting = yield* sql`
+            SELECT DISTINCT waiting.pid
+            FROM pg_locks waiting
+            INNER JOIN pg_locks held ON held.pid = waiting.pid
+            INNER JOIN pg_database d ON d.oid = held.database
+            WHERE NOT waiting.granted AND d.datname = CURRENT_DATABASE()
+          `;
+          blocked = waiting.length;
+        }
+      });
+    const track = <Result>(request: Promise<Result>) =>
+      request.finally(() => {
+        finished = true;
+      });
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql.unsafe(hold);
+        const firstResult = track(first());
+        yield* waitForBlocked(1);
+        assert.equal(finished, false, "The first request was not held.");
+        const secondResult = track(second());
+        yield* waitForBlocked(2);
+        return { results: Promise.all([firstResult, secondResult]) };
+      }),
+    );
+  });
+  const url = Redacted.make(process.env.DATABASE_URL ?? "");
+  return Effect.runPromise(
+    requests.pipe(Effect.provide(PgClient.layer({ url }))),
+  ).then(({ results }) => results);
+}
+
 export const epoch = () => Math.floor(Date.now() / 1_000);
 const day = 86_400;
 
