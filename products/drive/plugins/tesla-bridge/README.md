@@ -23,7 +23,12 @@ skills/tesla-copilot/         Safe tool-use instructions for Codex
 
 The Next.js web application in `products/drive/apps/web` handles OAuth and Tesla Fleet API access, and asks each user to authorize their own Tesla account.
 
-Use `src`, `dist`, and the package scripts in this directory for local prototype/server development.
+Use `src`, `dist`, and the package scripts in this directory for local prototype/server development. The local server has the same two read-only tools.
+
+- The HTTP server serves mock data to programs on this computer. It answers only requests addressed to `127.0.0.1` or `localhost`, and refuses requests from web pages.
+- Live mode runs over stdio. Tesla endpoints must use HTTPS, except on this computer.
+- `setup:authorize` starts a Tesla sign-in that `setup:exchange` must finish within 10 minutes. Each sign-in works once.
+- Tokens are stored in a folder that only you can open (`chmod 700`). The tools stop when the folder is shared.
 
 ## Authentication flow
 
