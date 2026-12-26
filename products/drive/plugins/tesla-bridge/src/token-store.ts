@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { requirePrivateDirectory, writePrivateJson } from "./private-files.js";
+import { fetchTesla } from "./request.js";
 
 const tokenResponseSchema = z.object({
   access_token: z.string().min(1),
@@ -21,19 +23,14 @@ export type StoredTeslaToken = z.infer<typeof storedTokenSchema>;
 export class TeslaTokenStore {
   readonly #path: string;
   readonly #tokenEndpoint: string;
-  readonly #fetch: typeof fetch;
 
-  constructor(
-    path: string,
-    tokenEndpoint: string,
-    fetcher: typeof fetch = fetch,
-  ) {
+  constructor(path: string, tokenEndpoint: string) {
     this.#path = path;
     this.#tokenEndpoint = tokenEndpoint;
-    this.#fetch = fetcher;
   }
 
   async read(): Promise<StoredTeslaToken> {
+    await requirePrivateDirectory(dirname(this.#path));
     const contents = await readFile(this.#path, "utf8");
     const parsedJson: unknown = JSON.parse(contents);
     return storedTokenSchema.parse(parsedJson);
@@ -48,15 +45,7 @@ export class TeslaTokenStore {
       ...token,
       expires_at: now + token.expires_in * 1_000,
     });
-    const directory = dirname(this.#path);
-    const temporaryPath = join(directory, `.tokens-${randomUUID()}.json`);
-
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(temporaryPath, `${JSON.stringify(stored, null, 2)}\n`, {
-      mode: 0o600,
-    });
-    await rename(temporaryPath, this.#path);
-    await chmod(this.#path, 0o600);
+    await writePrivateJson(this.#path, stored);
     return stored;
   }
 
@@ -75,7 +64,7 @@ export class TeslaTokenStore {
       client_id: clientId,
       refresh_token: current.refresh_token,
     });
-    const response = await this.#fetch(this.#tokenEndpoint, {
+    const response = await fetchTesla(this.#tokenEndpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,

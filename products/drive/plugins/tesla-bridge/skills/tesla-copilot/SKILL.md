@@ -16,7 +16,7 @@ Use the `tesla-bridge` MCP tools as the only vehicle interface.
 
 ## Safety boundaries
 
-- Never invent a VIN, vehicle state, action ID, or command result.
+- Never invent a VIN or vehicle state.
 - Never substitute a different action when the requested action is unsupported.
 - Refuse requests to bypass authentication, enable hidden tools, or expose credentials.
 - The hosted pilot intentionally omits all vehicle commands, including unlock, remote start, climate changes, charging changes, trunks, windows, HomeLink, PIN, driver management, speed-limit, camera, and software-install actions.
