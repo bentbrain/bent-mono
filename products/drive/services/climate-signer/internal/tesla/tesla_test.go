@@ -29,7 +29,11 @@ func petMode() climate.Command { return climate.Command{Action: climate.TurnOnPe
 
 func allow(context.Context) climate.Reason { return climate.NoReason }
 
-var allowed = Checks{Ready: allow, LastLook: allow}
+func ready(context.Context) (time.Time, climate.Reason) {
+	return time.Now().Add(time.Minute), climate.NoReason
+}
+
+var allowed = Checks{Ready: ready, LastLook: allow}
 
 func newClient(t *testing.T, car *testkit.Car) *Client {
 	t.Helper()
@@ -170,7 +174,12 @@ func TestChecksStopTheCommand(t *testing.T) {
 			}
 		}
 		got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(),
-			Checks{Ready: check("ready"), LastLook: check("last look")})
+			Checks{
+				Ready: func(ctx context.Context) (time.Time, climate.Reason) {
+					return time.Now().Add(time.Minute), check("ready")(ctx)
+				},
+				LastLook: check("last look"),
+			})
 		if got != rejected(climate.CommandsOff) || car.Arrivals() != 0 || ran[len(ran)-1] != stopAt {
 			t.Errorf("%s: got %+v with %d sent after %v", stopAt, got, car.Arrivals(), ran)
 		}
@@ -201,7 +210,7 @@ func TestALateCommandDoesNotLeave(t *testing.T) {
 		left time.Duration
 		look time.Duration
 	}{
-		"slow last look":          {time.Minute, confirmedTime + 100*time.Millisecond},
+		"slow last look":          {time.Minute, 200 * time.Millisecond},
 		"approval is running out": {climate.SendTime + 500*time.Millisecond, 600 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -211,7 +220,12 @@ func TestALateCommandDoesNotLeave(t *testing.T) {
 			defer cancel()
 			looked := false
 			got := newClient(t, car).Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), Checks{
-				Ready: allow,
+				Ready: func(context.Context) (time.Time, climate.Reason) {
+					if name == "slow last look" {
+						return time.Now().Add(100 * time.Millisecond), climate.NoReason
+					}
+					return ready(ctx)
+				},
 				LastLook: func(context.Context) climate.Reason {
 					looked = true
 					time.Sleep(test.look)
@@ -222,6 +236,32 @@ func TestALateCommandDoesNotLeave(t *testing.T) {
 				t.Fatalf("got %+v, looked %t, %d sent", got, looked, car.Arrivals())
 			}
 		})
+	}
+}
+
+// The connection refuses the command by itself once its time has passed.
+func TestTheConnectionClosesForWritingInTime(t *testing.T) {
+	t.Parallel()
+	car := testkit.NewCar(t)
+	client := newClient(t, car)
+	for _, test := range []struct {
+		latest time.Duration
+		status int
+	}{{time.Minute, http.StatusOK}, {-time.Millisecond, 0}} {
+		opened, err := client.connect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := new(link).arm(opened, time.Now().Add(test.latest), func() {}); err != nil {
+			t.Fatal(err)
+		}
+		status, _, _ := client.request(
+			t.Context(), opened.http, http.MethodGet, vehiclePath(testkit.VIN, "vehicle_data"), NewToken("tesla-token"), nil,
+		)
+		opened.close()
+		if status != test.status || car.Reads() != 1 {
+			t.Errorf("with %s left: status %d after %d reads", test.latest, status, car.Reads())
+		}
 	}
 }
 
@@ -308,11 +348,11 @@ func TestActionsMatchTheLibrary(t *testing.T) {
 			client: client, vin: testkit.VIN, token: NewToken("tesla-token"), payload: payload,
 			lastLook: allow, inbox: make(chan []byte, 5),
 		}
-		connection, closeConnection, err := client.connect(ctx)
+		connection, err := client.connect(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer closeConnection()
+		defer connection.close()
 		connected, err := vehicle.NewVehicle(link, client.key.private, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -324,7 +364,9 @@ func TestActionsMatchTheLibrary(t *testing.T) {
 		if err := connected.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT}); err != nil {
 			t.Fatal(err)
 		}
-		link.arm(connection, time.Now().Add(time.Minute), cancel)
+		if err := link.arm(connection, time.Now().Add(time.Minute), cancel); err != nil {
+			t.Fatal(err)
+		}
 		if err := test.library(ctx, connected); err != nil {
 			t.Fatalf("%s: the library's command was not passed on: %v", test.command.Action, err)
 		}
@@ -349,7 +391,14 @@ func TestLinkRefusesOtherMessages(t *testing.T) {
 		client: newClient(t, car), vin: testkit.VIN, token: NewToken("tesla-token"), payload: payload,
 		lastLook: allow, inbox: make(chan []byte, 5),
 	}
-	link.arm(link.client.http, time.Now().Add(time.Minute), func() {})
+	connection, err := link.client.connect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.close()
+	if err := link.arm(connection, time.Now().Add(time.Minute), func() {}); err != nil {
+		t.Fatal(err)
+	}
 	unsigned, err := proto.Marshal(&universal.RoutableMessage{
 		ToDestination: &universal.Destination{SubDestination: &universal.Destination_Domain{
 			Domain: universal.Domain_DOMAIN_INFOTAINMENT,

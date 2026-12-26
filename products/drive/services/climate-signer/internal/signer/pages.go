@@ -238,7 +238,7 @@ func (p *page) describeResult(item store.Command) {
 		p.Lead = "Nothing was sent to the car. Ask your app to make a new request."
 	case climate.Unknown:
 		p.Title = "The result is unknown"
-		p.Lead = "The signer sent the change but has no clear answer. The car may have changed. Check it in the Tesla app."
+		p.Lead = "The signer may have sent the change and has no clear answer. The car may have changed. Check it in the Tesla app."
 		if item.NeedsClearing() {
 			p.Notes = []string{"New requests for this car are blocked until you confirm that you checked it."}
 			p.Link, p.LinkText = "/clear/"+item.ID, "I have checked the car"

@@ -391,6 +391,16 @@ func TestPermissionCanBeWithdrawnUntilTheCommandLeaves(t *testing.T) {
 		"Drive answers twice": {func(f *fixture) {
 			f.grant.set(200, `{"active":true}{"active":false}`)
 		}, climate.AccessUnconfirmed},
+		"Drive answers again after a long gap": {func(f *fixture) {
+			f.grant.set(200, `{"active":true}`+strings.Repeat(" ", 1024)+`{"active":false}`)
+		}, climate.AccessUnconfirmed},
+		"climate mode is out of date after checking access": {func(f *fixture) {
+			f.server.modeHolds = 50 * time.Millisecond
+			f.grant.onCheck = func() { time.Sleep(100 * time.Millisecond) }
+		}, climate.TimeRanOut},
+		"access was confirmed too long ago": {func(f *fixture) {
+			f.server.accessHolds = 0
+		}, climate.TimeRanOut},
 		"Drive contradicts itself": {func(f *fixture) {
 			f.grant.set(200, `{"active":false,"active":true}`)
 		}, climate.AccessUnconfirmed},

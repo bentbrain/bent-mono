@@ -139,27 +139,34 @@ func (c *Client) dial(ctx context.Context, network, address string) (net.Conn, e
 	return (&tls.Dialer{Config: c.tls}).DialContext(ctx, network, address)
 }
 
-// connect opens a connection to the Fleet API that carries exactly one request.
-func (c *Client) connect(ctx context.Context) (*http.Client, func(), error) {
+// connection is open to the Fleet API and carries exactly one request.
+type connection struct {
+	net.Conn
+	http *http.Client
+}
+
+func (c *connection) close() { _ = c.Close() }
+
+func (c *Client) connect(ctx context.Context) (*connection, error) {
 	origin, err := url.Parse(c.origin)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	port := origin.Port()
 	if port == "" {
 		port = "443"
 	}
-	connection, err := c.dial(ctx, "tcp", net.JoinHostPort(origin.Hostname(), port))
+	opened, err := c.dial(ctx, "tcp", net.JoinHostPort(origin.Hostname(), port))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var used atomic.Bool
-	return httpClient(func(context.Context, string, string) (net.Conn, error) {
+	return &connection{Conn: opened, http: httpClient(func(context.Context, string, string) (net.Conn, error) {
 		if used.Swap(true) {
 			return nil, errors.New("the connection was already used")
 		}
-		return connection, nil
-	}), func() { _ = connection.Close() }, nil
+		return opened, nil
+	})}, nil
 }
 
 // request makes one HTTP request. A status of zero means there was no HTTP answer.

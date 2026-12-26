@@ -20,10 +20,8 @@ import (
 )
 
 const (
-	sessionTime = 12 * time.Second
-	commandTime = 12 * time.Second
-	// confirmedTime is how long Ready's answer holds.
-	confirmedTime = 2 * time.Second
+	sessionTime   = 12 * time.Second
+	commandTime   = 12 * time.Second
 	maxHandshakes = 2
 	nonceLength   = 12
 )
@@ -40,8 +38,9 @@ func unknown() Outcome { return Outcome{climate.Unknown, climate.NoClearAnswer} 
 
 // Checks decide whether a command may leave the signer. Any reason they return stops it.
 type Checks struct {
-	// Ready runs once the car session and the connection for the command are open.
-	Ready func(context.Context) climate.Reason
+	// Ready runs once the car session and the connection for the command are open. It also returns the
+	// latest time at which the command may be written.
+	Ready func(context.Context) (latest time.Time, reason climate.Reason)
 	// LastLook runs after the command is signed, immediately before it is written to that connection.
 	// If it is slow, the command does not leave.
 	LastLook func(context.Context) climate.Reason
@@ -90,15 +89,15 @@ func (c *Client) Send(
 		}
 		return stopped(climate.CarUnavailable)
 	}
-	connection, closeConnection, err := c.connect(ctx)
+	connection, err := c.connect(ctx)
 	if err != nil {
 		return stopped(climate.TeslaUnavailable)
 	}
-	defer closeConnection()
-	if reason := checks.Ready(ctx); reason != climate.NoReason {
+	defer connection.close()
+	latest, reason := checks.Ready(ctx)
+	if reason != climate.NoReason {
 		return stopped(reason)
 	}
-	latest := time.Now().Add(confirmedTime)
 	if expires, limited := ctx.Deadline(); limited && expires.Add(-climate.SendTime).Before(latest) {
 		latest = expires.Add(-climate.SendTime)
 	}
@@ -106,7 +105,9 @@ func (c *Client) Send(
 	// The car stops accepting the command when this context's deadline passes.
 	commandContext, cancelCommand := context.WithTimeout(ctx, commandTime)
 	defer cancelCommand()
-	link.arm(connection, latest, cancelCommand)
+	if err := link.arm(connection, latest, cancelCommand); err != nil {
+		return rejected(climate.TeslaUnavailable)
+	}
 	reply, err := car.Send(
 		commandContext, universal.Domain_DOMAIN_INFOTAINMENT, payload, link.PreferredAuthMethod(),
 	)
@@ -178,8 +179,8 @@ type link struct {
 	mutex      sync.Mutex
 	handshakes int
 	refusal    climate.Reason
-	connection *http.Client // for the command, once the link is armed
-	latest     time.Time    // for the command to leave
+	connection *connection // for the command, once the link is armed
+	latest     time.Time   // for the command to leave
 	used       bool
 	stop       context.CancelFunc
 	result     *Outcome
@@ -206,11 +207,16 @@ func (l *link) RetryInterval() time.Duration {
 	return 5 * time.Second
 }
 
-// arm lets one command through on the given connection, until the latest time.
-func (l *link) arm(connection *http.Client, latest time.Time, stop context.CancelFunc) {
+// arm lets one command through on the given connection, until the latest time. The connection itself
+// also stops accepting data then.
+func (l *link) arm(connection *connection, latest time.Time, stop context.CancelFunc) error {
+	if err := connection.SetWriteDeadline(latest); err != nil {
+		return err
+	}
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 	l.connection, l.latest, l.stop = connection, latest, stop
+	return nil
 }
 
 func (l *link) handshakeRefusal() climate.Reason {
@@ -330,7 +336,7 @@ func (l *link) command(ctx context.Context, buffer []byte) error {
 	if ctx.Err() != nil || time.Now().After(latest) {
 		return l.settle(rejected(climate.TimeRanOut))
 	}
-	code, answer, err := l.post(ctx, connection, buffer)
+	code, answer, err := l.post(ctx, connection.http, buffer)
 	switch code {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:

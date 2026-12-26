@@ -32,8 +32,10 @@ type Server struct {
 	sends    *sends
 	enrol    *limiter
 	now      func() time.Time
-	log      *slog.Logger
-	handler  http.Handler
+	// How long the last answers about the car and the app's access hold.
+	modeHolds, accessHolds time.Duration
+	log                    *slog.Logger
+	handler                http.Handler
 }
 
 // New returns a server. It settles any command left behind by an earlier run.
@@ -59,7 +61,7 @@ func New(
 	server := &Server{
 		config: config, store: data, tesla: client, webauthn: passkeys, held: newHeldTokens(),
 		grants: newGrantChecker(config.GrantCheckURL), sends: newSends(), enrol: newLimiter(20, time.Minute),
-		now: time.Now, log: log,
+		modeHolds: 5 * time.Second, accessHolds: 2 * time.Second, now: time.Now, log: log,
 	}
 	server.handler = server.routes()
 	return server, nil

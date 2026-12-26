@@ -49,6 +49,8 @@ func (h *heldTokens) ids() []string {
 	return slices.Collect(maps.Keys(h.items))
 }
 
+const maxGrantAnswer = 1024
+
 // grantChecker asks Drive whether the app's access is still active.
 type grantChecker struct {
 	address string
@@ -78,9 +80,9 @@ func (g *grantChecker) check(ctx context.Context, grant string) climate.Reason {
 		return climate.AccessUnconfirmed
 	}
 	defer func() { _ = response.Body.Close() }()
-	answer, err := io.ReadAll(io.LimitReader(response.Body, 1024))
+	answer, err := io.ReadAll(io.LimitReader(response.Body, maxGrantAnswer+1))
 	var compact bytes.Buffer
-	if err != nil || response.StatusCode != http.StatusOK || json.Compact(&compact, answer) != nil {
+	if err != nil || len(answer) > maxGrantAnswer || response.StatusCode != http.StatusOK || json.Compact(&compact, answer) != nil {
 		return climate.AccessUnconfirmed
 	}
 	switch compact.String() {

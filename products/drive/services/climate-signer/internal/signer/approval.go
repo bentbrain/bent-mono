@@ -147,15 +147,21 @@ func (s *Server) dispatch(ctx context.Context, item store.Command) (store.Comman
 	approved, cancel := context.WithTimeout(ctx, item.ExpiresAt.Sub(s.now()))
 	defer cancel()
 	outcome := s.tesla.Send(approved, vehicle.VIN, secrets.tesla, item.Command, tesla.Checks{
-		Ready: func(ctx context.Context) climate.Reason {
+		Ready: func(ctx context.Context) (time.Time, climate.Reason) {
 			mode, reason := s.tesla.ReadMode(ctx, vehicle.VIN, secrets.tesla)
+			modeUntil := time.Now().Add(s.modeHolds)
 			if reason != climate.NoReason {
-				return reason
+				return time.Time{}, reason
 			}
 			if mode != item.Mode {
-				return climate.ModeChanged
+				return time.Time{}, climate.ModeChanged
 			}
-			return s.grants.check(ctx, secrets.grant)
+			reason = s.grants.check(ctx, secrets.grant)
+			accessUntil := time.Now().Add(s.accessHolds)
+			if modeUntil.Before(accessUntil) {
+				return modeUntil, reason
+			}
+			return accessUntil, reason
 		},
 		LastLook: func(ctx context.Context) climate.Reason { return s.claim(ctx, item.ID) },
 	})
