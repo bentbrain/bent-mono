@@ -305,7 +305,7 @@ func serve(ctx context.Context, out io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, data.Close()) }()
 
-	server, err := signer.New(ctx, config, data, tesla.NewClient(config.FleetOrigin(), key), log)
+	server, err := signer.New(ctx, config, data, tesla.NewClient(config.FleetOrigin(), key, nil), log)
 	if err != nil {
 		return err
 	}

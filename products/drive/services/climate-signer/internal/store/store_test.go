@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/climate"
 )
@@ -80,22 +82,95 @@ func TestOnlyOneClaimSucceeds(t *testing.T) {
 	}
 }
 
-func TestSwitchOffInAnotherProcessStopsTheCommand(t *testing.T) {
+func TestAnotherProcessCanStopTheCommand(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		act  func(console *Store) error
+		want error
+	}{
+		"switch off": {func(console *Store) error {
+			_, err := console.SetSwitch(t.Context(), false)
+			return err
+		}, ErrConflict},
+		"passkey removed": {func(console *Store) error {
+			return console.RemovePasskey(t.Context(), "passkey")
+		}, ErrPasskey},
+	} {
+		directory := t.TempDir()
+		serving, console := open(t, directory), open(t, directory)
+		item := approved(t, serving)
+		if err := test.act(console); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serving.Claim(t.Context(), item.ID); !errors.Is(err, test.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAnApprovalNeedsTimeLeft(t *testing.T) {
+	t.Parallel()
+	var skipped atomic.Int64
+	data, err := Open(t.Context(), t.TempDir(), Options{Create: true, Now: func() time.Time {
+		return time.Now().Add(time.Duration(skipped.Load()))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = data.Close() })
+	item := approved(t, data)
+	skipped.Store(int64(ApprovalTime - SendTime))
+	if _, err := data.Claim(t.Context(), item.ID); !errors.Is(err, ErrLate) {
+		t.Fatal(err)
+	}
+}
+
+// The service passes on the hash of every entry, including those from operator commands.
+func TestLogHashesAreAnnouncedInOrder(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	serving, console := open(t, directory), open(t, directory)
-	item := approved(t, serving)
-	if _, err := serving.Claim(t.Context(), item.ID); err != nil {
+	console := open(t, directory)
+	if _, err := console.SetSwitch(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := serving.MayStillSend(t.Context(), item.ID); err != nil || reason != climate.NoReason {
-		t.Fatalf("%q %v", reason, err)
-	}
-	if _, err := console.SetSwitch(t.Context(), false); err != nil {
+	seen := map[int64]string{}
+	var order []int64
+	serving, err := Open(t.Context(), directory, Options{OnLog: func(number int64, hash string) {
+		seen[number] = hash
+		order = append(order, number)
+	}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := serving.MayStillSend(t.Context(), item.ID); err == nil || reason != climate.CommandsOff {
-		t.Fatalf("%q %v", reason, err)
+	t.Cleanup(func() { _ = serving.Close() })
+	for _, data := range []*Store{console, serving, console} {
+		if _, err := data.SetSwitch(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := serving.Announce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err := serving.ReadLog(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []int64{1, 2, 3, 4}) || seen[head.Number] != head.Hash {
+		t.Fatalf("announced %v, newest entry is %+v", seen, head)
+	}
+}
+
+func TestAnEndedCommandStaysEnded(t *testing.T) {
+	t.Parallel()
+	data := open(t, t.TempDir())
+	item := approved(t, data)
+	if _, err := data.Finish(t.Context(), item.ID, climate.Rejected, climate.CommandsOff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.Finish(t.Context(), item.ID, climate.Unknown, climate.SignerFault); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
 	}
 }
 

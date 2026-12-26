@@ -2,6 +2,7 @@ package signer
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"os"
@@ -275,6 +276,9 @@ func TestCrashAtEachStepSendsAtMostOnce(t *testing.T) {
 		state  climate.State
 		inWire int
 	}{
+		"while opening a car session": {func(f *fixture, save func()) {
+			f.car.Set(func(s *testkit.Settings) { s.OnHandshake = save })
+		}, climate.Rejected, 0},
 		"while reading the mode after approval": {func(f *fixture, save func()) {
 			f.car.Set(func(s *testkit.Settings) {
 				s.OnRead = func(count int) {
@@ -284,12 +288,9 @@ func TestCrashAtEachStepSendsAtMostOnce(t *testing.T) {
 				}
 			})
 		}, climate.Rejected, 0},
-		"while opening a car session": {func(f *fixture, save func()) {
-			f.car.Set(func(s *testkit.Settings) { s.OnHandshake = save })
-		}, climate.Unknown, 0},
 		"while checking access": {func(f *fixture, save func()) {
 			f.grant.onCheck = save
-		}, climate.Unknown, 0},
+		}, climate.Rejected, 0},
 		"while the car is answering": {func(f *fixture, save func()) {
 			f.car.Set(func(s *testkit.Settings) { s.OnCommand = save })
 		}, climate.Unknown, 1},
@@ -352,6 +353,26 @@ func TestPermissionCanBeWithdrawnUntilTheCommandLeaves(t *testing.T) {
 		"switch off while opening a session": {func(f *fixture) {
 			f.car.Set(func(s *testkit.Settings) { s.OnHandshake = f.turnOff })
 		}, climate.CommandsOff},
+		"switch off while connecting": {func(f *fixture) {
+			f.whileConnecting(f.turnOff)
+		}, climate.CommandsOff},
+		"member removed while connecting": {func(f *fixture) {
+			f.whileConnecting(func() { f.grant.set(200, `{"active":false}`) })
+		}, climate.AccessEnded},
+		"passkey removed while connecting": {func(f *fixture) {
+			f.whileConnecting(func() { removePasskeys(f) })
+		}, climate.PasskeyRemoved},
+		"time runs out while connecting": {func(f *fixture) {
+			f.whileConnecting(func() { f.skip(store.ApprovalTime - store.SendTime) })
+		}, climate.TimeRanOut},
+		"climate mode changed while opening a session": {func(f *fixture) {
+			f.car.Set(func(s *testkit.Settings) {
+				s.OnHandshake = func() { f.car.Set(func(s *testkit.Settings) { s.Mode = "dog" }) }
+			})
+		}, climate.ModeChanged},
+		"climate mode changed while connecting": {func(f *fixture) {
+			f.whileConnecting(func() { f.car.Set(func(s *testkit.Settings) { s.Mode = "dog" }) })
+		}, climate.ModeChanged},
 		"switch off while checking access": {func(f *fixture) { f.grant.onCheck = f.turnOff }, climate.CommandsOff},
 		"switch off and on while checking access": {func(f *fixture) {
 			f.grant.onCheck = func() {
@@ -387,6 +408,64 @@ func TestPermissionCanBeWithdrawnUntilTheCommandLeaves(t *testing.T) {
 			f.requireState(made.Reference, climate.Rejected, test.reason)
 			f.requireSent(0)
 		})
+	}
+}
+
+// whileConnecting runs work during the TLS handshake of the connection that would carry the command.
+// The connections before it read the mode for the request and open the car session.
+func (f *fixture) whileConnecting(work func()) {
+	f.car.Set(func(s *testkit.Settings) {
+		s.OnConnect = func(count int) {
+			if count == 3 {
+				work()
+			}
+		}
+	})
+}
+
+// The outcome cannot be saved at first. The car must not stay blocked with no way to clear it.
+func TestAnOutcomeIsSavedOnceTheDatabaseRecovers(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		forget bool
+		state  climate.State
+		reason climate.Reason
+	}{
+		"known outcome":    {false, climate.Succeeded, climate.NoReason},
+		"nothing is known": {true, climate.Unknown, climate.SignerFault},
+	} {
+		f, passkey := ready(t)
+		made := f.pending(nil)
+		database, err := sql.Open("sqlite", store.Path(f.dir)+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func(statement string) {
+			if _, err := database.Exec(statement); err != nil {
+				t.Error(err)
+			}
+		}
+		f.car.Set(func(s *testkit.Settings) {
+			s.OnCommand = func() {
+				f.server.Tidy(context.Background())
+				run("CREATE TRIGGER broken BEFORE UPDATE ON commands BEGIN SELECT RAISE(ABORT, 'broken'); END")
+			}
+		})
+		if recorder := f.approve(made.Reference, passkey); recorder.Code != http.StatusInternalServerError {
+			t.Fatalf("%s: %d %s", name, recorder.Code, recorder.Body)
+		}
+		f.server.Tidy(context.Background())
+		f.requireState(made.Reference, climate.Sending, climate.NoReason)
+		if test.forget {
+			f.server.sends = newSends()
+		}
+		run("DROP TRIGGER broken")
+		if err := database.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.server.Tidy(context.Background())
+		f.requireState(made.Reference, test.state, test.reason)
+		f.requireSent(1)
 	}
 }
 

@@ -35,7 +35,7 @@
         {{end}}
         {{range .Notes}}<p class="note">{{.}}</p>{{end}}
         {{if .Enrol}}
-        <form id="enrol">
+        <form id="enrol" method="post" action="/enroll">
           <label for="code">One-time code</label>
           <input
             id="code"
@@ -49,7 +49,7 @@
           />
           <label for="name">Passkey name</label>
           <input id="name" name="name" autocomplete="off" maxlength="40" placeholder="My phone" required />
-          <button class="primary" type="submit">Add passkey</button>
+          <button class="primary" type="submit" disabled>Add passkey</button>
         </form>
         {{end}}
         <p id="status" class="status" role="status"></p>

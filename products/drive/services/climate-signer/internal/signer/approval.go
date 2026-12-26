@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/climate"
 	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/store"
+	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/tesla"
 )
 
 var errPasskey = errors.New("the passkey response was not accepted")
@@ -130,64 +132,139 @@ func (s *Server) approve(writer http.ResponseWriter, request *http.Request) {
 
 // dispatch sends an approved command at most once and records how it ended.
 func (s *Server) dispatch(ctx context.Context, item store.Command) (store.Command, error) {
+	s.sends.begin(item.ID)
+	defer s.sends.end(item.ID)
 	secrets, found := s.held.take(item.ID)
 	_, vehicle, err := s.vehicleFor(item)
 	switch {
 	case err != nil:
-		return s.finish(ctx, item, climate.Rejected, climate.CarNotPermitted)
+		return s.finish(ctx, item.ID, tesla.Outcome{State: climate.Rejected, Reason: climate.CarNotPermitted})
 	case !found:
-		return s.finish(ctx, item, climate.Rejected, climate.Restarted)
+		return s.finish(ctx, item.ID, tesla.Outcome{State: climate.Rejected, Reason: climate.Restarted})
 	}
-	mode, reason := s.tesla.ReadMode(ctx, vehicle.VIN, secrets.tesla)
-	if reason == climate.NoReason && mode != item.Mode {
-		reason = climate.ModeChanged
-	}
-	if reason != climate.NoReason {
-		return s.finish(ctx, item, climate.Rejected, reason)
-	}
-
-	claimed, err := s.store.Claim(ctx, item.ID)
-	if errors.Is(err, store.ErrOff) {
-		return s.finish(ctx, item, climate.Rejected, climate.CommandsOff)
-	}
-	if errors.Is(err, store.ErrConflict) {
-		return s.store.Read(ctx, item.ID)
-	}
-	if err != nil {
-		return store.Command{}, err
-	}
-	outcome := s.tesla.Send(ctx, vehicle.VIN, secrets.tesla, claimed.Command,
-		func(ctx context.Context) climate.Reason {
-			if reason := s.grants.check(ctx, secrets.grant); reason != climate.NoReason {
+	approved, cancel := context.WithTimeout(ctx, item.ExpiresAt.Sub(s.now()))
+	defer cancel()
+	outcome := s.tesla.Send(approved, vehicle.VIN, secrets.tesla, item.Command, tesla.Checks{
+		Ready: func(ctx context.Context) climate.Reason {
+			mode, reason := s.tesla.ReadMode(ctx, vehicle.VIN, secrets.tesla)
+			if reason != climate.NoReason {
 				return reason
 			}
-			reason, err := s.store.MayStillSend(ctx, claimed.ID)
-			if err != nil {
-				s.log.Info("stopped a command before sending", "reason", reason)
+			if mode != item.Mode {
+				return climate.ModeChanged
 			}
-			return reason
-		})
-	return s.finish(ctx, claimed, outcome.State, outcome.Reason)
+			return s.grants.check(ctx, secrets.grant)
+		},
+		LastLook: func(ctx context.Context) climate.Reason { return s.claim(ctx, item.ID) },
+	})
+	return s.finish(ctx, item.ID, outcome)
 }
 
-// finish records an outcome. If the database is briefly busy it tries again, because losing the
-// outcome would leave the car blocked.
-func (s *Server) finish(
-	ctx context.Context, item store.Command, state climate.State, reason climate.Reason,
-) (store.Command, error) {
+// claim marks a command as being sent, or returns the reason it may not be.
+func (s *Server) claim(ctx context.Context, id string) climate.Reason {
+	_, err := s.store.Claim(ctx, id)
+	switch {
+	case err == nil:
+		return climate.NoReason
+	case errors.Is(err, store.ErrOff):
+		return climate.CommandsOff
+	case errors.Is(err, store.ErrLate):
+		return climate.TimeRanOut
+	case errors.Is(err, store.ErrPasskey):
+		return climate.PasskeyRemoved
+	case !errors.Is(err, store.ErrConflict):
+		s.log.Error("could not mark a command as being sent", "error", err)
+	}
+	return climate.SignerFault
+}
+
+// finish records an outcome. If the database is briefly busy it tries again, and Tidy keeps trying
+// after that.
+func (s *Server) finish(ctx context.Context, id string, outcome tesla.Outcome) (store.Command, error) {
 	for attempt := 1; ; attempt++ {
-		finished, err := s.store.Finish(ctx, item.ID, state, reason)
+		finished, err := s.store.Finish(ctx, id, outcome.State, outcome.Reason)
 		if err == nil {
 			return finished, nil
 		}
 		if errors.Is(err, store.ErrConflict) {
-			return s.store.Read(ctx, item.ID)
+			return s.store.Read(ctx, id)
 		}
 		if attempt == 3 {
+			s.sends.remember(id, outcome)
 			return store.Command{}, err
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// sends tracks the commands this process is sending, and outcomes it could not save yet.
+type sends struct {
+	mutex   sync.Mutex
+	active  map[string]bool
+	unsaved map[string]tesla.Outcome
+}
+
+func newSends() *sends {
+	return &sends{active: map[string]bool{}, unsaved: map[string]tesla.Outcome{}}
+}
+
+func (s *sends) begin(id string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.active[id] = true
+}
+
+func (s *sends) end(id string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.active, id)
+}
+
+func (s *sends) remember(id string, outcome tesla.Outcome) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.unsaved[id] = outcome
+}
+
+func (s *sends) forget(id string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.unsaved, id)
+}
+
+// ended returns the outcome of a send that is over. If nothing is known about it, the car may have
+// received the command.
+func (s *sends) ended(id string) (outcome tesla.Outcome, over bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.active[id] {
+		return tesla.Outcome{}, false
+	}
+	if outcome, found := s.unsaved[id]; found {
+		return outcome, true
+	}
+	return tesla.Outcome{State: climate.Unknown, Reason: climate.SignerFault}, true
+}
+
+// settleSends saves the outcome of every send that is over but still marked as being sent, so that
+// a person can always clear the car. It never sends anything.
+func (s *Server) settleSends(ctx context.Context) error {
+	ids, err := s.store.Sending(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		outcome, over := s.sends.ended(id)
+		if !over {
+			continue
+		}
+		if _, err := s.store.Finish(ctx, id, outcome.State, outcome.Reason); err != nil &&
+			!errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		s.sends.forget(id)
+	}
+	return nil
 }
 
 func (s *Server) deny(writer http.ResponseWriter, request *http.Request) {

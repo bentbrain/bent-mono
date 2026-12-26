@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // Registers the SQLite driver.
@@ -38,10 +39,13 @@ var (
 
 // Store is safe for concurrent use.
 type Store struct {
-	db         *sql.DB
-	vehicleKey []byte
-	now        func() time.Time
-	onLog      func(number int64, hash string)
+	db           *sql.DB
+	referenceKey []byte
+	now          func() time.Time
+	onLog        func(number int64, hash string)
+
+	announcing sync.Mutex
+	announced  int64
 }
 
 // Options holds optional settings for Open.
@@ -49,8 +53,9 @@ type Options struct {
 	// Create allows a new database to be made. Without it, Open needs an existing one.
 	Create bool
 	Now    func() time.Time
-	// OnLog receives the position and hash of each committed log entry, so a copy can be kept
-	// outside the database.
+	// OnLog receives the position and hash of the newest log entry when the database opens and of
+	// each one added later, so a copy can be kept outside the database. Entries that another process
+	// adds arrive with the next Announce.
 	OnLog func(number int64, hash string)
 }
 
@@ -113,7 +118,7 @@ func (s *Store) prepare(ctx context.Context) error {
 				return err
 			}
 			if _, err := tx.ExecContext(
-				ctx, "INSERT INTO settings (name, value) VALUES ('vehicle_key', ?)", key,
+				ctx, "INSERT INTO settings (name, value) VALUES ('reference_key', ?)", key,
 			); err != nil {
 				return err
 			}
@@ -125,24 +130,30 @@ func (s *Store) prepare(ctx context.Context) error {
 		default:
 			return fmt.Errorf("the database has version %d, which this signer cannot use", version)
 		}
+		if err := tx.QueryRowContext(
+			ctx, "SELECT coalesce(max(number) - 1, 0) FROM log",
+		).Scan(&s.announced); err != nil {
+			return err
+		}
 		return tx.QueryRowContext(
-			ctx, "SELECT value FROM settings WHERE name = 'vehicle_key'",
-		).Scan(&s.vehicleKey)
+			ctx, "SELECT value FROM settings WHERE name = 'reference_key'",
+		).Scan(&s.referenceKey)
 	})
 }
 
 // Vehicle returns the keyed reference that stands in for a VIN in the database and log.
-func (s *Store) Vehicle(vin string) string {
-	mac := hmac.New(sha256.New, s.vehicleKey)
-	mac.Write([]byte(vin))
+func (s *Store) Vehicle(vin string) string { return s.reference("vehicle", vin) }
+
+func (s *Store) reference(kind, value string) string {
+	mac := hmac.New(sha256.New, s.referenceKey)
+	mac.Write([]byte(kind + ":" + value))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 type transaction struct {
 	*sql.Tx
-	store   *Store
-	at      time.Time
-	entries []entry
+	at     time.Time
+	logged bool
 }
 
 func (s *Store) transaction(ctx context.Context, work func(*transaction) error) error {
@@ -150,19 +161,44 @@ func (s *Store) transaction(ctx context.Context, work func(*transaction) error) 
 	if err != nil {
 		return err
 	}
-	tx := &transaction{Tx: inner, store: s, at: s.now()}
+	tx := &transaction{Tx: inner, at: s.now()}
 	if err := work(tx); err != nil {
 		return errors.Join(err, ignoreDone(inner.Rollback()))
 	}
 	if err := inner.Commit(); err != nil {
 		return errors.Join(err, ignoreDone(inner.Rollback()))
 	}
-	if s.onLog != nil {
-		for _, item := range tx.entries {
-			s.onLog(item.number, item.hash)
-		}
+	if tx.logged {
+		// The change is saved. A failure here only delays the copy until the next Announce.
+		_ = s.Announce(context.WithoutCancel(ctx))
 	}
 	return nil
+}
+
+// Announce passes new log entries to OnLog, including those added by operator commands.
+func (s *Store) Announce(ctx context.Context) error {
+	if s.onLog == nil {
+		return nil
+	}
+	s.announcing.Lock()
+	defer s.announcing.Unlock()
+	rows, err := s.db.QueryContext(
+		ctx, "SELECT number, hash FROM log WHERE number > ? ORDER BY number", s.announced,
+	)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var number int64
+		var hash string
+		if err := rows.Scan(&number, &hash); err != nil {
+			return err
+		}
+		s.onLog(number, hash)
+		s.announced = number
+	}
+	return rows.Err()
 }
 
 func ignoreDone(err error) error {
@@ -182,7 +218,7 @@ func (s *Store) UseMessage(ctx context.Context, id string, forgetAt time.Time) e
 		}
 		result, err := tx.ExecContext(
 			ctx, "INSERT INTO used_messages (id, forget_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-			id, forgetAt.UnixMilli(),
+			s.reference("message", id), forgetAt.UnixMilli(),
 		)
 		return requireOne(result, err)
 	})

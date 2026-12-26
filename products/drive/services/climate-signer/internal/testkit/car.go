@@ -9,12 +9,15 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"hash"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,7 +37,8 @@ const VIN = "TESTV1N0000000001"
 
 // Car is a pretend car. Change its fields through Set.
 type Car struct {
-	URL string
+	URL   string
+	Roots *x509.CertPool
 
 	mutex      sync.Mutex
 	settings   Settings
@@ -42,6 +46,7 @@ type Car struct {
 	epoch      []byte
 	started    time.Time
 	counter    uint32
+	connects   int
 	reads      int
 	handshakes int
 	commands   []*carserver.VehicleAction
@@ -66,8 +71,13 @@ type Settings struct {
 	Refuse        bool
 	EmptyReply    bool
 	BareReply     bool
+	// Plain leaves the answer to a command unencrypted, as older cars do.
+	Plain bool
+	// OnReply may change the finished answer to a command.
+	OnReply func(*universal.RoutableMessage)
 
-	// These run while the signer waits for the answer.
+	// These run while the signer waits for the answer. OnConnect runs during the TLS handshake.
+	OnConnect   func(count int)
 	OnRead      func(count int)
 	OnHandshake func()
 	OnCommand   func()
@@ -87,9 +97,16 @@ func NewCar(t testing.TB) *Car {
 	if _, err := rand.Read(car.epoch); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.HandlerFunc(car.serve))
+	server := httptest.NewUnstartedServer(http.HandlerFunc(car.serve))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		car.connect()
+		return nil, nil
+	}}
+	server.StartTLS()
 	t.Cleanup(server.Close)
-	car.URL = server.URL
+	car.URL, car.Roots = server.URL, x509.NewCertPool()
+	car.Roots.AddCert(server.Certificate())
 	return car
 }
 
@@ -126,6 +143,16 @@ func (c *Car) Reads() int {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	return c.reads
+}
+
+func (c *Car) connect() {
+	c.mutex.Lock()
+	c.connects++
+	count, settings := c.connects, c.settings
+	c.mutex.Unlock()
+	if settings.OnConnect != nil {
+		settings.OnConnect(count)
+	}
 }
 
 func (c *Car) serve(writer http.ResponseWriter, request *http.Request) {
@@ -257,7 +284,7 @@ func (c *Car) command(
 	}
 	if settings.Fault != universal.MessageFault_E_MESSAGEFAULT_ERROR_NONE {
 		reply.SignedMessageStatus = &universal.MessageStatus{SignedMessageFault: settings.Fault}
-		answer(writer, reply)
+		c.answerCommand(writer, settings, message, reply, nil)
 		return
 	}
 	response := &carserver.Response{ActionStatus: &carserver.ActionStatus{}}
@@ -276,7 +303,50 @@ func (c *Car) command(
 	if settings.EmptyReply {
 		payload = nil
 	}
+	c.answerCommand(writer, settings, message, reply, payload)
+}
+
+// answerCommand encrypts the answer when the signer asked for that.
+func (c *Car) answerCommand(
+	writer http.ResponseWriter, settings Settings, message, reply *universal.RoutableMessage, payload []byte,
+) {
+	wanted := message.GetFlags()&(1<<universal.Flags_FLAG_ENCRYPT_RESPONSE) != 0
+	session, err := protocol.UnmarshalECDHPrivateKey(c.key.Bytes()).Exchange(
+		message.GetSignatureData().GetSignerIdentity().GetPublicKey(),
+	)
+	if wanted && !settings.Plain && err == nil {
+		const counter = 1
+		hash := sha256.New()
+		about := metadata{hash}
+		about.add(signatures.Tag_TAG_SIGNATURE_TYPE,
+			[]byte{byte(signatures.SignatureType_SIGNATURE_TYPE_AES_GCM_RESPONSE)})
+		about.add(signatures.Tag_TAG_DOMAIN, []byte{byte(reply.GetFromDestination().GetDomain())})
+		about.add(signatures.Tag_TAG_PERSONALIZATION, []byte(VIN))
+		about.addNumber(signatures.Tag_TAG_COUNTER, counter)
+		about.addNumber(signatures.Tag_TAG_FLAGS, reply.GetFlags())
+		about.add(signatures.Tag_TAG_REQUEST_HASH, append(
+			[]byte{byte(signatures.SignatureType_SIGNATURE_TYPE_HMAC_PERSONALIZED)},
+			message.GetSignatureData().GetHMAC_PersonalizedData().GetTag()...,
+		))
+		about.addNumber(signatures.Tag_TAG_FAULT, uint32(reply.GetSignedMessageStatus().GetSignedMessageFault()))
+		nonce, hidden, tag, err := session.Encrypt(payload, about.sum(nil))
+		if err != nil {
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		payload = hidden
+		reply.SubSigData = &universal.RoutableMessage_SignatureData{SignatureData: &signatures.SignatureData{
+			SigType: &signatures.SignatureData_AES_GCM_ResponseData{
+				AES_GCM_ResponseData: &signatures.AES_GCM_Response_Signature_Data{
+					Nonce: nonce, Counter: counter, Tag: tag,
+				},
+			},
+		}}
+	}
 	reply.Payload = &universal.RoutableMessage_ProtobufMessageAsBytes{ProtobufMessageAsBytes: payload}
+	if settings.OnReply != nil {
+		settings.OnReply(reply)
+	}
 	answer(writer, reply)
 }
 

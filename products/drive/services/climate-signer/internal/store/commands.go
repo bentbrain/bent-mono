@@ -19,6 +19,8 @@ const (
 	LongLimit    = 20
 	ApprovalTime = 2 * time.Minute
 	checkingTime = 30 * time.Second
+	// SendTime is the least time an approval must have left when its command leaves the signer.
+	SendTime = 5 * time.Second
 )
 
 var (
@@ -30,9 +32,12 @@ var (
 	ErrLimit = errors.New("limit reached")
 	// ErrUnknownResult means an earlier command for the car has an unknown result.
 	ErrUnknownResult = errors.New("an earlier result is unknown")
+	// ErrLate means an approval ran out of time before its command was sent.
+	ErrLate = errors.New("the approval ran out of time")
 )
 
-// Origin is who asked for a command.
+// Origin is who asked for a command. Drive chooses these values, so the database keeps only a keyed
+// reference to each one, except for the member, who is in the owner list, and the app's name.
 type Origin struct {
 	UserID       string
 	ConnectionID string
@@ -42,7 +47,22 @@ type Origin struct {
 	RequestID    string
 }
 
-// Command is a stored command.
+func (s *Store) referenced(origin Origin) Origin {
+	origin.ConnectionID = s.reference("connection", origin.ConnectionID)
+	origin.ClientID = s.reference("client", origin.ClientID)
+	origin.GrantID = s.reference("grant", origin.GrantID)
+	origin.RequestID = s.reference("request", origin.RequestID)
+	return origin
+}
+
+// CameFrom reports whether the same member, app and grant asked for a command.
+func (s *Store) CameFrom(item Command, origin Origin) bool {
+	origin = s.referenced(origin)
+	return item.UserID == origin.UserID && item.ConnectionID == origin.ConnectionID &&
+		item.ClientID == origin.ClientID && item.GrantID == origin.GrantID
+}
+
+// Command is a stored command. The IDs in its Origin are references.
 type Command struct {
 	ID string
 	Origin
@@ -224,7 +244,7 @@ func (s *Store) Begin(
 	if _, err := rand.Read(nonce); err != nil {
 		return Command{}, false, err
 	}
-	vehicle := s.Vehicle(vin)
+	vehicle, origin := s.Vehicle(vin), s.referenced(origin)
 	err = s.transaction(ctx, func(tx *transaction) error {
 		if err := tx.expire(ctx); err != nil {
 			return err
@@ -406,12 +426,11 @@ func (s *Store) Approve(ctx context.Context, id string, passkey Passkey) (item C
 	return item, err
 }
 
-// Claim marks an approved command as being sent. Only one caller can succeed, once.
+// Claim marks an approved command as being sent. It is the last step before the command leaves the
+// signer, and only one caller can succeed, once. The switch must still be on, the passkey must still
+// be enrolled and the approval must have time left.
 func (s *Store) Claim(ctx context.Context, id string) (item Command, err error) {
 	err = s.transaction(ctx, func(tx *transaction) error {
-		if err := tx.expire(ctx); err != nil {
-			return err
-		}
 		item, err = tx.command(ctx, id)
 		if err != nil {
 			return err
@@ -419,7 +438,13 @@ func (s *Store) Claim(ctx context.Context, id string) (item Command, err error) 
 		if item.State != climate.Approved {
 			return ErrConflict
 		}
+		if !tx.at.Add(SendTime).Before(item.ExpiresAt) {
+			return ErrLate
+		}
 		if err := tx.requireOn(ctx, item); err != nil {
+			return err
+		}
+		if _, err := tx.passkey(ctx, item.UserID, item.PasskeyID); err != nil {
 			return err
 		}
 		item, err = tx.move(ctx, item, climate.Sending, climate.NoReason)
@@ -428,39 +453,24 @@ func (s *Store) Claim(ctx context.Context, id string) (item Command, err error) 
 	return item, err
 }
 
-// MayStillSend is the last check before a claimed command leaves the signer. It returns the reason
-// to stop, or NoReason.
-func (s *Store) MayStillSend(ctx context.Context, id string) (reason climate.Reason, err error) {
-	reason = climate.SignerFault
-	err = s.transaction(ctx, func(tx *transaction) error {
-		item, err := tx.command(ctx, id)
-		if err != nil {
-			return err
-		}
-		if item.State != climate.Sending {
-			return ErrConflict
-		}
-		if !tx.at.Before(item.ExpiresAt) {
-			reason = climate.TimeRanOut
-			return ErrConflict
-		}
-		if err := tx.requireOn(ctx, item); err != nil {
-			reason = climate.CommandsOff
-			return err
-		}
-		if _, err := tx.passkey(ctx, item.UserID, item.PasskeyID); err != nil {
-			reason = climate.PasskeyRemoved
-			return err
-		}
-		return nil
-	})
+// Sending lists the commands that are marked as being sent.
+func (s *Store) Sending(ctx context.Context) (ids []string, err error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM commands WHERE state = 'sending'")
 	if err != nil {
-		return reason, err
+		return nil, err
 	}
-	return climate.NoReason, nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
-// Finish records how an open command ended.
+// Finish records how an open command ended. It returns ErrConflict if the command has already ended.
 func (s *Store) Finish(
 	ctx context.Context, id string, to climate.State, reason climate.Reason,
 ) (item Command, err error) {
@@ -468,6 +478,11 @@ func (s *Store) Finish(
 		item, err = tx.command(ctx, id)
 		if err != nil {
 			return err
+		}
+		switch item.State {
+		case climate.Checking, climate.Pending, climate.Approved, climate.Sending:
+		default:
+			return ErrConflict
 		}
 		item, err = tx.move(ctx, item, to, reason)
 		return err

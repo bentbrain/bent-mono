@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,13 +28,15 @@ func petMode() climate.Command { return climate.Command{Action: climate.TurnOnPe
 
 func allow(context.Context) climate.Reason { return climate.NoReason }
 
+var allowed = Checks{Ready: allow, LastLook: allow}
+
 func newClient(t *testing.T, car *testkit.Car) *Client {
 	t.Helper()
 	key, err := ParseKey(testkit.CommandKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewClient(car.URL, key)
+	return NewClient(car.URL, key, car.Roots)
 }
 
 func TestSendReportsOnlyWhatIsCertain(t *testing.T) {
@@ -48,11 +51,59 @@ func TestSendReportsOnlyWhatIsCertain(t *testing.T) {
 	handshake := func(code int) func(*testkit.Settings) {
 		return func(s *testkit.Settings) { s.HandshakeStatus = code }
 	}
+	reply := func(change func(*universal.RoutableMessage)) func(*testkit.Settings) {
+		return func(s *testkit.Settings) { s.OnReply = change }
+	}
+	busy := universal.MessageFault_E_MESSAGEFAULT_ERROR_BUSY
+	notAllowed := universal.MessageFault_E_MESSAGEFAULT_ERROR_INSUFFICIENT_PRIVILEGES
 	cases := map[string]struct {
 		change func(*testkit.Settings)
 		want   Outcome
 		sent   int
 	}{
+		"accepted without encryption": {func(s *testkit.Settings) { s.Plain = true }, succeeded, 1},
+		"refused without encryption": {func(s *testkit.Settings) {
+			s.Plain, s.Fault = true, busy
+		}, rejected(climate.RefusedByCar), 1},
+		"not allowed": {fault(notAllowed), rejected(climate.RefusedByCar), 1},
+		"fault for another message": {func(s *testkit.Settings) {
+			s.Plain, s.Fault = true, notAllowed
+			s.OnReply = func(m *universal.RoutableMessage) { m.RequestUuid = make([]byte, 16) }
+		}, unknown(), 1},
+		"fault for no message": {func(s *testkit.Settings) {
+			s.Plain, s.Fault = true, notAllowed
+			s.OnReply = func(m *universal.RoutableMessage) { m.RequestUuid = nil }
+		}, unknown(), 1},
+		"fault for another client": {func(s *testkit.Settings) {
+			s.Plain, s.Fault = true, busy
+			s.OnReply = func(m *universal.RoutableMessage) {
+				m.ToDestination = &universal.Destination{SubDestination: &universal.Destination_RoutingAddress{
+					RoutingAddress: make([]byte, 16),
+				}}
+			}
+		}, unknown(), 1},
+		"fault from another part of the car": {func(s *testkit.Settings) {
+			s.Plain, s.Fault = true, notAllowed
+			s.OnReply = func(m *universal.RoutableMessage) {
+				m.FromDestination = &universal.Destination{SubDestination: &universal.Destination_Domain{
+					Domain: universal.Domain_DOMAIN_VEHICLE_SECURITY,
+				}}
+			}
+		}, unknown(), 1},
+		"fault added to an encrypted answer": {reply(func(m *universal.RoutableMessage) {
+			m.SignedMessageStatus = &universal.MessageStatus{SignedMessageFault: notAllowed}
+		}), unknown(), 1},
+		"changed encrypted answer": {reply(func(m *universal.RoutableMessage) {
+			m.GetSignatureData().GetAES_GCM_ResponseData().Tag[0] ^= 1
+		}), unknown(), 1},
+		"encrypted answer with a short nonce": {reply(func(m *universal.RoutableMessage) {
+			m.GetSignatureData().GetAES_GCM_ResponseData().Nonce = []byte{1}
+		}), unknown(), 1},
+		"answer says wait": {reply(func(m *universal.RoutableMessage) {
+			m.SignedMessageStatus = &universal.MessageStatus{
+				OperationStatus: universal.OperationStatus_E_OPERATIONSTATUS_WAIT,
+			}
+		}), unknown(), 1},
 		"accepted":             {func(*testkit.Settings) {}, succeeded, 1},
 		"refused by the car":   {func(s *testkit.Settings) { s.Refuse = true }, rejected(climate.RefusedByCar), 1},
 		"no payload":           {func(s *testkit.Settings) { s.EmptyReply = true }, unknown(), 1},
@@ -83,7 +134,10 @@ func TestSendReportsOnlyWhatIsCertain(t *testing.T) {
 			t.Parallel()
 			car := testkit.NewCar(t)
 			car.Set(test.change)
-			got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(), allow)
+			// Answers that do not belong to the command are ignored until this ends.
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			got := newClient(t, car).Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), allowed)
 			if got != test.want {
 				t.Errorf("got %+v, want %+v", got, test.want)
 			}
@@ -94,18 +148,68 @@ func TestSendReportsOnlyWhatIsCertain(t *testing.T) {
 	}
 }
 
-func TestLastLookStopsTheCommand(t *testing.T) {
+// The checks run in order, each as late as it can.
+func TestChecksStopTheCommand(t *testing.T) {
+	t.Parallel()
+	for _, stopAt := range []string{"ready", "last look"} {
+		var connects atomic.Int32
+		car := testkit.NewCar(t)
+		car.Set(func(s *testkit.Settings) { s.OnConnect = func(count int) { connects.Store(int32(count)) } })
+		var ran []string
+		check := func(name string) func(context.Context) climate.Reason {
+			return func(context.Context) climate.Reason {
+				ran = append(ran, name)
+				if car.Handshakes() != 1 || connects.Load() != 2 {
+					t.Errorf("%s ran before the connection for the command was open", name)
+				}
+				if name == stopAt {
+					return climate.CommandsOff
+				}
+				return climate.NoReason
+			}
+		}
+		got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(),
+			Checks{Ready: check("ready"), LastLook: check("last look")})
+		if got != rejected(climate.CommandsOff) || car.Arrivals() != 0 || ran[len(ran)-1] != stopAt {
+			t.Errorf("%s: got %+v with %d sent after %v", stopAt, got, car.Arrivals(), ran)
+		}
+	}
+}
+
+func TestNothingIsSentAfterTheDeadline(t *testing.T) {
+	t.Parallel()
+	for name, slow := range map[string]func(*testkit.Settings, func()){
+		"connecting":        func(s *testkit.Settings, wait func()) { s.OnConnect = func(int) { wait() } },
+		"opening a session": func(s *testkit.Settings, wait func()) { s.OnHandshake = wait },
+	} {
+		car := testkit.NewCar(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		car.Set(func(s *testkit.Settings) { slow(s, func() { <-ctx.Done() }) })
+		got := newClient(t, car).Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), allowed)
+		if got != rejected(climate.TimeRanOut) || car.Arrivals() != 0 {
+			t.Errorf("%s: got %+v with %d sent", name, got, car.Arrivals())
+		}
+	}
+}
+
+func TestOnlyHTTPSToATrustedServer(t *testing.T) {
 	t.Parallel()
 	car := testkit.NewCar(t)
-	got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(),
-		func(context.Context) climate.Reason {
-			if car.Handshakes() != 1 {
-				t.Error("the last look ran before the car session was open")
-			}
-			return climate.CommandsOff
-		})
-	if got != rejected(climate.CommandsOff) || car.Arrivals() != 0 {
-		t.Fatalf("got %+v with %d sent", got, car.Arrivals())
+	key, err := ParseKey(testkit.CommandKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, client := range map[string]*Client{
+		"unknown certificate": NewClient(car.URL, key, nil),
+		"plain http":          NewClient(strings.Replace(car.URL, "https", "http", 1), key, car.Roots),
+	} {
+		if _, reason := client.ReadMode(t.Context(), testkit.VIN, NewToken("tesla-token")); reason != climate.TeslaUnavailable {
+			t.Errorf("%s: %q", name, reason)
+		}
+	}
+	if car.Reads() != 0 {
+		t.Error("a request was sent")
 	}
 }
 
@@ -117,7 +221,7 @@ func TestUnsupportedCommandsAreNotSent(t *testing.T) {
 		{}, {Action: "unlock"}, {Action: climate.SetCabinTemperature, TenthsC: 285},
 		{Action: climate.TurnOnPetMode, TenthsC: 200},
 	} {
-		if got := client.Send(t.Context(), testkit.VIN, NewToken("tesla-token"), command, allow); got.State != climate.Rejected {
+		if got := client.Send(t.Context(), testkit.VIN, NewToken("tesla-token"), command, allowed); got.State != climate.Rejected {
 			t.Errorf("%+v: %+v", command, got)
 		}
 	}
@@ -150,6 +254,11 @@ func TestActionsMatchTheLibrary(t *testing.T) {
 			client: client, vin: testkit.VIN, token: NewToken("tesla-token"), payload: payload,
 			lastLook: allow, inbox: make(chan []byte, 5),
 		}
+		connection, closeConnection, err := client.connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeConnection()
 		connected, err := vehicle.NewVehicle(link, client.key.private, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -161,7 +270,7 @@ func TestActionsMatchTheLibrary(t *testing.T) {
 		if err := connected.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT}); err != nil {
 			t.Fatal(err)
 		}
-		link.arm(cancel)
+		link.arm(connection, cancel)
 		if err := test.library(ctx, connected); err != nil {
 			t.Fatalf("%s: the library's command was not passed on: %v", test.command.Action, err)
 		}
@@ -186,7 +295,7 @@ func TestLinkRefusesOtherMessages(t *testing.T) {
 		client: newClient(t, car), vin: testkit.VIN, token: NewToken("tesla-token"), payload: payload,
 		lastLook: allow, inbox: make(chan []byte, 5),
 	}
-	link.arm(func() {})
+	link.arm(link.client.http, func() {})
 	unsigned, err := proto.Marshal(&universal.RoutableMessage{
 		ToDestination: &universal.Destination{SubDestination: &universal.Destination_Domain{
 			Domain: universal.Domain_DOMAIN_INFOTAINMENT,
@@ -213,7 +322,7 @@ func TestRequestsStayOnTheConfiguredHost(t *testing.T) {
 	car.Set(func(s *testkit.Settings) {
 		s.Redirect = elsewhere.URL + "/api/1/vehicles/" + testkit.VIN + "/signed_command"
 	})
-	got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(), allow)
+	got := newClient(t, car).Send(t.Context(), testkit.VIN, NewToken("tesla-token"), warm(), allowed)
 	if got != unknown() || elsewhere.Arrivals() != 0 {
 		t.Fatalf("got %+v, %d reached the other host", got, elsewhere.Arrivals())
 	}

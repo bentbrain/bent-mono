@@ -162,7 +162,7 @@ func (s *Server) approvalPage(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	content.Confirm, content.ConfirmText = "/approve/"+item.ID, "Approve with passkey"
-	content.Busy = "Approved. Contacting the car. This can take 30 seconds."
+	content.Busy = "Approved. Contacting the car. This can take up to a minute."
 	s.render(writer, http.StatusOK, content)
 }
 

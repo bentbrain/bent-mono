@@ -23,6 +23,7 @@ const (
 	sessionTime   = 12 * time.Second
 	commandTime   = 12 * time.Second
 	maxHandshakes = 2
+	nonceLength   = 12
 )
 
 // Outcome is how a send ended.
@@ -35,45 +36,66 @@ func rejected(reason climate.Reason) Outcome { return Outcome{climate.Rejected, 
 
 func unknown() Outcome { return Outcome{climate.Unknown, climate.NoClearAnswer} }
 
-// LastLook runs immediately before a signed command leaves the signer. Any reason it returns stops
-// the command.
-type LastLook func(context.Context) climate.Reason
+// Checks decide whether a command may leave the signer. Any reason they return stops it.
+type Checks struct {
+	// Ready runs once the car session and the connection for the command are open.
+	Ready func(context.Context) climate.Reason
+	// LastLook runs after the command is signed, immediately before it is written to that connection.
+	// It must be quick.
+	LastLook func(context.Context) climate.Reason
+}
 
-// Send opens a session with the car, signs one command and sends it at most once.
+// Send opens a session with the car, signs one command and sends it at most once. The command must
+// leave, and the car must act on it, before ctx ends.
 func (c *Client) Send(
-	ctx context.Context, vin string, token Token, command climate.Command, lastLook LastLook,
+	ctx context.Context, vin string, token Token, command climate.Command, checks Checks,
 ) Outcome {
 	payload, err := encodeAction(command)
 	if err != nil {
 		return rejected(climate.SignerFault)
 	}
 	link := &link{
-		client: c, vin: vin, token: token, payload: payload, lastLook: lastLook,
+		client: c, vin: vin, token: token, payload: payload, lastLook: checks.LastLook,
 		inbox: make(chan []byte, connector.BufferSize),
 	}
 	car, err := vehicle.NewVehicle(link, c.key.private, nil)
 	if err != nil {
 		return rejected(climate.SignerFault)
 	}
+	// Nothing below has reached the car as a command until car.Send.
+	stopped := func(reason climate.Reason) Outcome {
+		if ctx.Err() != nil {
+			reason = climate.TimeRanOut
+		}
+		return rejected(reason)
+	}
 	sessionContext, cancel := context.WithTimeout(ctx, sessionTime)
 	defer cancel()
 	if err := car.Connect(sessionContext); err != nil {
-		return rejected(climate.SignerFault)
+		return stopped(climate.SignerFault)
 	}
 	defer car.Disconnect()
 	if err := car.StartSession(
 		sessionContext, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT},
 	); err != nil {
 		if reason := link.handshakeRefusal(); reason != climate.NoReason {
-			return rejected(reason)
+			return stopped(reason)
 		}
-		return rejected(climate.CarUnavailable)
+		return stopped(climate.CarUnavailable)
+	}
+	connection, closeConnection, err := c.connect(ctx)
+	if err != nil {
+		return stopped(climate.TeslaUnavailable)
+	}
+	defer closeConnection()
+	if reason := checks.Ready(ctx); reason != climate.NoReason {
+		return stopped(reason)
 	}
 
 	// The car stops accepting the command when this context's deadline passes.
 	commandContext, cancelCommand := context.WithTimeout(ctx, commandTime)
 	defer cancelCommand()
-	link.arm(cancelCommand)
+	link.arm(connection, cancelCommand)
 	reply, err := car.Send(
 		commandContext, universal.Domain_DOMAIN_INFOTAINMENT, payload, link.PreferredAuthMethod(),
 	)
@@ -81,7 +103,7 @@ func (c *Client) Send(
 		return outcome
 	}
 	if err != nil {
-		return unknown()
+		return link.readError(err)
 	}
 	return readReply(reply)
 }
@@ -139,16 +161,18 @@ type link struct {
 	vin      string
 	token    Token
 	payload  []byte
-	lastLook LastLook
+	lastLook func(context.Context) climate.Reason
 	inbox    chan []byte
 
 	mutex      sync.Mutex
 	handshakes int
 	refusal    climate.Reason
-	armed      bool
+	connection *http.Client // for the command, once the link is armed
 	used       bool
 	stop       context.CancelFunc
 	result     *Outcome
+	fault      universal.MessageFault_E
+	repeated   bool
 }
 
 var errLink = errors.New("the signer did not pass on this message")
@@ -157,13 +181,24 @@ func (l *link) Receive() <-chan []byte                    { return l.inbox }
 func (l *link) VIN() string                               { return l.vin }
 func (l *link) Close()                                    {}
 func (l *link) PreferredAuthMethod() connector.AuthMethod { return connector.AuthMethodHMAC }
-func (l *link) RetryInterval() time.Duration              { return 5 * time.Second }
 func (l *link) AllowedLatency() time.Duration             { return 10 * time.Second }
 
-func (l *link) arm(stop context.CancelFunc) {
+// RetryInterval is short once the command has been handed over. The library then tries again at once
+// if the car's answer allows it, which the link refuses and takes as confirmation of the answer.
+func (l *link) RetryInterval() time.Duration {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
-	l.armed, l.stop = true, stop
+	if l.connection != nil {
+		return time.Millisecond
+	}
+	return 5 * time.Second
+}
+
+// arm lets one command through on the given connection.
+func (l *link) arm(connection *http.Client, stop context.CancelFunc) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	l.connection, l.stop = connection, stop
 }
 
 func (l *link) handshakeRefusal() climate.Reason {
@@ -185,7 +220,25 @@ func (l *link) outcome() (Outcome, bool) {
 	}
 }
 
-// settle fixes the outcome and stops the library, which would otherwise try some failures again.
+// readError turns the library's error into an outcome. The library has already checked that the
+// answer belongs to this command and, if the car encrypted it, that it is genuine.
+func (l *link) readError(err error) Outcome {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	var fault *protocol.RoutableMessageError
+	switch {
+	case errors.Is(err, protocol.ErrKeyNotPaired):
+		return rejected(climate.KeyNotPaired)
+	case errors.As(err, &fault):
+		return faultOutcome(fault.Code)
+	case l.repeated:
+		return faultOutcome(l.fault)
+	default:
+		return unknown()
+	}
+}
+
+// settle fixes the outcome and stops the library.
 func (l *link) settle(outcome Outcome) error {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
@@ -217,18 +270,19 @@ func (l *link) Send(ctx context.Context, buffer []byte) error {
 
 func (l *link) handshake(ctx context.Context, buffer []byte) error {
 	l.mutex.Lock()
-	allowed := !l.armed && l.handshakes < maxHandshakes
+	allowed := l.connection == nil && l.handshakes < maxHandshakes
 	l.handshakes++
 	l.mutex.Unlock()
 	if !allowed {
 		return errLink
 	}
-	status, answer, err := l.post(ctx, buffer)
+	status, answer, err := l.post(ctx, l.client.http, buffer)
 	if status != http.StatusOK || err != nil {
 		return l.refuse(refusalFor(status))
 	}
 	var reply universal.RoutableMessage
-	if proto.Unmarshal(answer, &reply) != nil {
+	// Cars do not encrypt session answers, and the library cannot handle one that claims to be.
+	if proto.Unmarshal(answer, &reply) != nil || reply.GetSignatureData().GetAES_GCM_ResponseData() != nil {
 		return l.refuse(climate.CarUnavailable)
 	}
 	// The library may treat a session as ready even though the car reported a problem with it.
@@ -250,7 +304,9 @@ func (l *link) refuse(reason climate.Reason) error {
 
 func (l *link) command(ctx context.Context, buffer []byte) error {
 	l.mutex.Lock()
-	allowed := l.armed && !l.used
+	connection := l.connection
+	allowed := connection != nil && !l.used
+	l.repeated = l.used
 	l.used = true
 	l.mutex.Unlock()
 	if !allowed {
@@ -262,8 +318,8 @@ func (l *link) command(ctx context.Context, buffer []byte) error {
 	if ctx.Err() != nil {
 		return l.settle(rejected(climate.TimeRanOut))
 	}
-	status, answer, err := l.post(ctx, buffer)
-	switch status {
+	code, answer, err := l.post(ctx, connection, buffer)
+	switch code {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return l.settle(rejected(climate.TeslaSignInNeeded))
@@ -281,12 +337,25 @@ func (l *link) command(ctx context.Context, buffer []byte) error {
 	if proto.Unmarshal(answer, &reply) != nil {
 		return l.settle(unknown())
 	}
-	carStatus := reply.GetSignedMessageStatus()
-	switch carStatus.GetSignedMessageFault() {
-	case universal.MessageFault_E_MESSAGEFAULT_ERROR_NONE:
+	status := reply.GetSignedMessageStatus()
+	encrypted := reply.GetSignatureData().GetAES_GCM_ResponseData()
+	if (status.GetSignedMessageFault() == universal.MessageFault_E_MESSAGEFAULT_ERROR_NONE &&
+		status.GetOperationStatus() != universal.OperationStatus_E_OPERATIONSTATUS_OK) ||
+		(encrypted != nil && len(encrypted.GetNonce()) != nonceLength) {
+		return l.settle(unknown())
+	}
+	l.mutex.Lock()
+	l.fault = status.GetSignedMessageFault()
+	l.mutex.Unlock()
+	return l.deliver(answer)
+}
+
+// faultOutcome treats a fault as a refusal only if the car cannot have acted on the command.
+func faultOutcome(fault universal.MessageFault_E) Outcome {
+	switch fault {
 	case universal.MessageFault_E_MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID,
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_INACTIVE_KEY:
-		return l.settle(rejected(climate.KeyNotPaired))
+		return rejected(climate.KeyNotPaired)
 	case universal.MessageFault_E_MESSAGEFAULT_ERROR_BUSY,
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_INVALID_SIGNATURE,
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_INVALID_TOKEN_OR_COUNTER,
@@ -302,14 +371,10 @@ func (l *link) command(ctx context.Context, buffer []byte) error {
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_REMOTE_ACCESS_DISABLED,
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_COMMAND_REQUIRES_ACCOUNT_CREDENTIALS,
 		universal.MessageFault_E_MESSAGEFAULT_ERROR_REQUIRES_RESPONSE_ENCRYPTION:
-		return l.settle(rejected(climate.RefusedByCar))
+		return rejected(climate.RefusedByCar)
 	default:
-		return l.settle(unknown())
+		return unknown()
 	}
-	if carStatus.GetOperationStatus() != universal.OperationStatus_E_OPERATIONSTATUS_OK {
-		return l.settle(unknown())
-	}
-	return l.deliver(answer)
 }
 
 func (l *link) deliver(answer []byte) error {
@@ -322,7 +387,7 @@ func (l *link) deliver(answer []byte) error {
 }
 
 // post sends one message to the only path the signer uses for commands.
-func (l *link) post(ctx context.Context, buffer []byte) (int, []byte, error) {
+func (l *link) post(ctx context.Context, client *http.Client, buffer []byte) (int, []byte, error) {
 	body, err := json.Marshal(map[string]string{
 		"routable_message": base64.StdEncoding.EncodeToString(buffer),
 	})
@@ -330,7 +395,7 @@ func (l *link) post(ctx context.Context, buffer []byte) (int, []byte, error) {
 		return 0, nil, err
 	}
 	status, answer, err := l.client.request(
-		ctx, http.MethodPost, vehiclePath(l.vin, "signed_command"), l.token, body,
+		ctx, client, http.MethodPost, vehiclePath(l.vin, "signed_command"), l.token, body,
 	)
 	if err != nil || status != http.StatusOK {
 		return status, nil, err

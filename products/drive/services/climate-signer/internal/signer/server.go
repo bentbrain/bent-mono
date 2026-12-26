@@ -29,6 +29,7 @@ type Server struct {
 	webauthn *webauthn.WebAuthn
 	held     *heldTokens
 	grants   *grantChecker
+	sends    *sends
 	enrol    *limiter
 	now      func() time.Time
 	log      *slog.Logger
@@ -57,7 +58,7 @@ func New(
 	}
 	server := &Server{
 		config: config, store: data, tesla: client, webauthn: passkeys, held: newHeldTokens(),
-		grants: newGrantChecker(config.GrantCheckURL), enrol: newLimiter(20, time.Minute),
+		grants: newGrantChecker(config.GrantCheckURL), sends: newSends(), enrol: newLimiter(20, time.Minute),
 		now: time.Now, log: log,
 	}
 	server.handler = server.routes()
@@ -151,11 +152,17 @@ func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Tidy ends commands that ran out of time, and forgets the tokens of any command that can no longer
-// be sent. Run it every few seconds.
+// Tidy ends commands that ran out of time, saves outcomes that could not be saved before, and forgets
+// the tokens of any command that can no longer be sent. Run it every few seconds.
 func (s *Server) Tidy(ctx context.Context) {
 	if err := s.store.Expire(ctx); err != nil {
 		s.log.Error("could not end old commands", "error", err)
+	}
+	if err := s.settleSends(ctx); err != nil {
+		s.log.Error("could not save how a command ended", "error", err)
+	}
+	if err := s.store.Announce(ctx); err != nil {
+		s.log.Error("could not read new log entries", "error", err)
 	}
 	for _, id := range s.held.ids() {
 		item, err := s.store.Read(ctx, id)

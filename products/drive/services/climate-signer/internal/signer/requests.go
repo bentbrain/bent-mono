@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bentbrain/bent-mono/products/drive/services/climate-signer/internal/climate"
@@ -49,6 +51,21 @@ func (b createBody) valid() bool {
 	}
 	return vinPattern.MatchString(b.VIN) && tokenPattern.MatchString(b.GrantToken) &&
 		tokenPattern.MatchString(b.TeslaToken)
+}
+
+// givesAway reports whether an app's name holds a full VIN or a token. The name is stored and shown.
+func (s *Server) givesAway(name string, body createBody) bool {
+	secrets := []string{body.TeslaToken, body.GrantToken}
+	for _, owner := range s.config.Owners {
+		for _, vehicle := range owner.Vehicles {
+			secrets = append(secrets, vehicle.VIN)
+		}
+	}
+	name = strings.ToLower(name)
+	return slices.ContainsFunc(secrets, func(secret string) bool {
+		secret = strings.ToLower(secret)
+		return strings.Contains(name, secret) || (len(name) >= 12 && strings.Contains(secret, name))
+	})
 }
 
 // view is what Drive learns about a command.
@@ -112,6 +129,10 @@ func (s *Server) createRequest(writer http.ResponseWriter, request *http.Request
 	if name == "" {
 		name = "Unnamed app"
 	}
+	if s.givesAway(name, body) {
+		writeError(writer, http.StatusBadRequest, "invalid_request")
+		return
+	}
 	ctx := request.Context()
 	item, repeated, err := s.store.Begin(ctx, store.Origin{
 		UserID: body.UserID, ConnectionID: body.ConnectionID, ClientID: body.ClientID,
@@ -169,8 +190,9 @@ func (s *Server) requestStatus(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	item, err := s.store.Read(request.Context(), body.Reference)
-	if err == nil && (item.UserID != body.UserID || item.ConnectionID != body.ConnectionID ||
-		item.ClientID != body.ClientID || item.GrantID != body.GrantID) {
+	if err == nil && !s.store.CameFrom(item, store.Origin{
+		UserID: body.UserID, ConnectionID: body.ConnectionID, ClientID: body.ClientID, GrantID: body.GrantID,
+	}) {
 		err = store.ErrNotFound
 	}
 	if err != nil {

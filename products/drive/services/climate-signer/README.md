@@ -13,10 +13,10 @@ Commands are off until an operator runs `climate-signer commands on`.
 
 1. Drive sends a signed request that names the member, app, car and change. The signer checks its own owner list and limits, then reads the car's current climate mode from Tesla.
 2. The signer returns an approval link. The page shows the car, the change, the app that asked and the time left. The member approves it with a passkey, or denies it.
-3. The signer reads the mode again and opens a session with the car. It asks Drive whether the app still has access and checks the on/off switch. Then it sends one signed command.
+3. The signer opens a session with the car and the connection for the command. It then reads the mode again and asks Drive whether the app still has access. Last, it checks the switch, the passkey and the time left, marks the request as being sent and sends one signed command.
 4. The page and Drive show the result. If there is no clear answer, the result is unknown, and the car accepts no new requests until the member confirms on the signer's page that they checked it.
 
-An approval covers one request with its exact values, and lasts two minutes. The signer never sends a command a second time.
+An approval covers one request with its exact values, and lasts two minutes. A command needs at least five seconds of that left when it is sent. The signer never sends a command a second time.
 
 ## Rules
 
@@ -83,9 +83,9 @@ climate-signer new-web-key
 
 ## Data
 
-The database holds requests, enrolled passkeys, the switch and the log. It has no tokens, keys or full VINs. A car appears as a keyed reference. Tesla tokens stay in memory until the request ends.
+The database holds requests, enrolled passkeys, the switch and the log. It has no tokens, command keys or full VINs. Cars, apps, connections and grants appear as keyed references, next to the member ID and the app's name. Tesla tokens stay in memory until the request ends.
 
-Each log entry includes the hash of the one before it, and the service also prints each hash to its output. `log verify` reports a changed, moved or missing entry. Compare its last hash with the service output to detect entries removed from the end.
+Each log entry includes the hash of the one before it, and the service also prints each hash to its output, including those of operator commands. `log verify` reports a changed, moved or missing entry. Compare its last hash with the service output to detect entries removed from the end.
 
 ## Development
 

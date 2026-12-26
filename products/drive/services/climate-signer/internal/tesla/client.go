@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
@@ -31,6 +33,7 @@ const (
 	maxResponse  = 256 << 10
 	maxModeAge   = 2 * time.Minute
 	maxClockSkew = 30 * time.Second
+	connectTime  = 8 * time.Second
 )
 
 // Token is a Tesla access token. It prints as a fixed placeholder.
@@ -97,26 +100,71 @@ func (Key) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, hidden
 type Client struct {
 	origin string
 	http   *http.Client
+	tls    *tls.Config
 	key    Key
 	now    func() time.Time
 }
 
-// NewClient returns a client for a Fleet API origin.
-func NewClient(origin string, key Key) *Client {
-	return &Client{origin: origin, key: key, now: time.Now, http: &http.Client{
+// NewClient returns a client for a Fleet API origin. It trusts the system's certificate authorities
+// unless roots is given.
+func NewClient(origin string, key Key, roots *x509.CertPool) *Client {
+	client := &Client{
+		origin: origin, key: key, now: time.Now,
+		tls: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+	}
+	client.http = httpClient(client.dial)
+	return client
+}
+
+type dial func(ctx context.Context, network, address string) (net.Conn, error)
+
+// httpClient makes a new connection for every request, which also keeps Go from resending one on a
+// stale connection. It only speaks HTTPS.
+func httpClient(connect dial) *http.Client {
+	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		// A new connection for every request keeps Go from resending one on a stale connection.
 		Transport: &http.Transport{
-			DisableKeepAlives:   true,
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: 5 * time.Second,
+			DisableKeepAlives: true,
+			DialTLSContext:    connect,
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("the Fleet API needs https")
+			},
 		},
-	}}
+	}
+}
+
+func (c *Client) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectTime)
+	defer cancel()
+	return (&tls.Dialer{Config: c.tls}).DialContext(ctx, network, address)
+}
+
+// connect opens a connection to the Fleet API that carries exactly one request.
+func (c *Client) connect(ctx context.Context) (*http.Client, func(), error) {
+	origin, err := url.Parse(c.origin)
+	if err != nil {
+		return nil, nil, err
+	}
+	port := origin.Port()
+	if port == "" {
+		port = "443"
+	}
+	connection, err := c.dial(ctx, "tcp", net.JoinHostPort(origin.Hostname(), port))
+	if err != nil {
+		return nil, nil, err
+	}
+	var used atomic.Bool
+	return httpClient(func(context.Context, string, string) (net.Conn, error) {
+		if used.Swap(true) {
+			return nil, errors.New("the connection was already used")
+		}
+		return connection, nil
+	}), func() { _ = connection.Close() }, nil
 }
 
 // request makes one HTTP request. A status of zero means there was no HTTP answer.
 func (c *Client) request(
-	ctx context.Context, method, path string, token Token, body []byte,
+	ctx context.Context, client *http.Client, method, path string, token Token, body []byte,
 ) (status int, answer []byte, err error) {
 	var reader io.Reader
 	if body != nil {
@@ -132,7 +180,7 @@ func (c *Client) request(
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := c.http.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return 0, nil, errors.New("the Tesla request failed")
 	}
@@ -168,7 +216,7 @@ func (c *Client) ReadMode(ctx context.Context, vin string, token Token) (climate
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	status, answer, err := c.request(
-		ctx, http.MethodGet, vehiclePath(vin, "vehicle_data")+"?endpoints=climate_state", token, nil,
+		ctx, c.http, http.MethodGet, vehiclePath(vin, "vehicle_data")+"?endpoints=climate_state", token, nil,
 	)
 	if status != 0 && status != http.StatusOK {
 		return climate.ModeUnknown, refusalFor(status)

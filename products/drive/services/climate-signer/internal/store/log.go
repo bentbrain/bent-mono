@@ -80,7 +80,7 @@ func (tx *transaction) log(ctx context.Context, item entry) error {
 	); err != nil {
 		return err
 	}
-	tx.entries = append(tx.entries, item)
+	tx.logged = true
 	return nil
 }
 

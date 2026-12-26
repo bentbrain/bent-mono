@@ -153,7 +153,7 @@ func (f *fixture) start(directory string) {
 		f.t.Fatal(err)
 	}
 	server, err := New(
-		ctx, f.config, data, tesla.NewClient(f.car.URL, key), slog.New(slog.NewTextHandler(f.logs, nil)),
+		ctx, f.config, data, tesla.NewClient(f.car.URL, key, f.car.Roots), slog.New(slog.NewTextHandler(f.logs, nil)),
 	)
 	if err != nil {
 		f.t.Fatal(err)

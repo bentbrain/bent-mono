@@ -112,39 +112,56 @@ func TestDriveCannotApproveEnrolOrChangeLimits(t *testing.T) {
 		}
 	}
 	f.requireState(id, climate.Pending, climate.NoReason)
-	for name, change := range map[string]func(map[string]any){
-		"approved field":    func(b map[string]any) { b["approved"] = true },
-		"state field":       func(b map[string]any) { b["state"] = "approved" },
-		"limit field":       func(b map[string]any) { b["limit"] = 100 },
-		"expiry field":      func(b map[string]any) { b["expiresAt"] = "2099-01-01T00:00:00Z" },
-		"car name field":    func(b map[string]any) { b["vehicleName"] = "Another car" },
-		"mode field":        func(b map[string]any) { b["mode"] = "off" },
-		"too cold":          func(b map[string]any) { b["temperatureTenthsC"] = 145 },
-		"too hot":           func(b map[string]any) { b["temperatureTenthsC"] = 285 },
-		"odd step":          func(b map[string]any) { b["temperatureTenthsC"] = 201 },
-		"fraction":          func(b map[string]any) { b["temperatureTenthsC"] = 200.5 },
-		"no temperature":    func(b map[string]any) { delete(b, "temperatureTenthsC") },
-		"pet mode off":      func(b map[string]any) { b["action"] = "turn_off_pet_mode" },
-		"camp mode":         func(b map[string]any) { b["action"] = "turn_on_camp_mode" },
-		"unlock":            func(b map[string]any) { b["action"] = "unlock" },
-		"pet mode at 28":    func(b map[string]any) { b["action"] = "turn_on_pet_mode" },
-		"VIN with a path":   func(b map[string]any) { b["vin"] = "../../../wake_up#" },
-		"car not listed":    func(b map[string]any) { b["vin"] = "TESTV1N0000000009" },
-		"member not listed": func(b map[string]any) { b["userId"] = "user-eve" },
-		"another member's car": func(b map[string]any) {
-			b["userId"], b["vin"] = sam, secondVIN
-		},
-		"token about to expire": func(b map[string]any) {
-			b["teslaTokenExpiresAt"] = f.now().Add(time.Minute).Unix()
-		},
-	} {
-		if recorder := f.drive("/v1/requests", f.ask(change)); recorder.Code < 400 {
-			t.Errorf("%s: %d %s", name, recorder.Code, recorder.Body)
-		}
-	}
 	f.requireSent(0)
-	if f.car.Handshakes() != 0 {
-		t.Error("the signer opened a car session")
+}
+
+// Each case is the only request its signer has seen, so nothing else can be the reason it is refused.
+func TestDriveCannotAskForAnythingElse(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		code   string
+		change func(map[string]any)
+	}{
+		"approved field":    {"invalid_request", func(b map[string]any) { b["approved"] = true }},
+		"state field":       {"invalid_request", func(b map[string]any) { b["state"] = "approved" }},
+		"limit field":       {"invalid_request", func(b map[string]any) { b["limit"] = 100 }},
+		"expiry field":      {"invalid_request", func(b map[string]any) { b["expiresAt"] = "2099-01-01T00:00:00Z" }},
+		"car name field":    {"invalid_request", func(b map[string]any) { b["vehicleName"] = "Another car" }},
+		"mode field":        {"invalid_request", func(b map[string]any) { b["mode"] = "off" }},
+		"too cold":          {"invalid_command", func(b map[string]any) { b["temperatureTenthsC"] = 145 }},
+		"too hot":           {"invalid_command", func(b map[string]any) { b["temperatureTenthsC"] = 285 }},
+		"odd step":          {"invalid_command", func(b map[string]any) { b["temperatureTenthsC"] = 201 }},
+		"fraction":          {"invalid_request", func(b map[string]any) { b["temperatureTenthsC"] = 200.5 }},
+		"no temperature":    {"invalid_command", func(b map[string]any) { delete(b, "temperatureTenthsC") }},
+		"pet mode off":      {"invalid_command", func(b map[string]any) { b["action"] = "turn_off_pet_mode" }},
+		"camp mode":         {"invalid_command", func(b map[string]any) { b["action"] = "turn_on_camp_mode" }},
+		"unlock":            {"invalid_command", func(b map[string]any) { b["action"] = "unlock" }},
+		"pet mode at 21.5":  {"invalid_command", func(b map[string]any) { b["action"] = "turn_on_pet_mode" }},
+		"VIN with a path":   {"invalid_request", func(b map[string]any) { b["vin"] = "../../../wake_up#" }},
+		"car not listed":    {"not_permitted", func(b map[string]any) { b["vin"] = "TESTV1N0000000009" }},
+		"member not listed": {"not_permitted", func(b map[string]any) { b["userId"] = "user-eve" }},
+		"another member's car": {"not_permitted", func(b map[string]any) {
+			b["userId"], b["vin"] = sam, secondVIN
+		}},
+		"token about to expire": {"tesla_token_too_old", func(b map[string]any) {
+			b["teslaTokenExpiresAt"] = time.Now().Add(time.Minute).Unix()
+		}},
+		"VIN in the app name":   {"invalid_request", func(b map[string]any) { b["clientName"] = "App " + testkit.VIN }},
+		"other VIN in the name": {"invalid_request", func(b map[string]any) { b["clientName"] = strings.ToLower(secondVIN) }},
+		"token in the app name": {"invalid_request", func(b map[string]any) { b["clientName"] = "tesla-token" }},
+		"part of a token in the app name": {"invalid_request", func(b map[string]any) {
+			b["grantToken"] = strings.Repeat("grant-token.", 10)
+			b["clientName"] = b["grantToken"]
+		}},
+	} {
+		f := newFixture(t)
+		f.turnOn()
+		if code := errorCode(t, f.drive("/v1/requests", f.ask(test.change))); code != test.code {
+			t.Errorf("%s: %q, want %q", name, code, test.code)
+		}
+		if f.car.Reads() != 0 {
+			t.Errorf("%s: the signer contacted Tesla", name)
+		}
 	}
 }
 
@@ -290,7 +307,11 @@ func TestHistoryAndEligibilityAreForOneMember(t *testing.T) {
 func TestSecretsAndVINsStayOutOfFilesAndLogs(t *testing.T) {
 	t.Parallel()
 	f, passkey := ready(t)
-	made := f.pending(nil)
+	// A compromised Drive can repeat the VIN and tokens in every field it chooses.
+	made := f.pending(func(body map[string]any) {
+		body["connectionId"], body["requestId"] = testkit.VIN, testkit.VIN
+		body["clientId"], body["grantId"] = "tesla-token", "grant-token"
+	})
 	f.approve(made.Reference, passkey)
 	var lines strings.Builder
 	head, err := f.store.ReadLog(context.Background(), func(line string) { lines.WriteString(line + "\n") })
@@ -299,7 +320,7 @@ func TestSecretsAndVINsStayOutOfFilesAndLogs(t *testing.T) {
 	}
 	for _, want := range []string{
 		"commands_on", "passkey_added", "requested", "pending", "approved", "sending", "succeeded",
-		`user="user-alex"`, `client="client-1"`, `grant="grant-1"`, "celsius=21.5",
+		`user="user-alex"`, `client="`, `grant="`, "celsius=21.5",
 		`passkey="` + encodeText(passkey.ID) + `"`,
 	} {
 		if !strings.Contains(lines.String(), want) {

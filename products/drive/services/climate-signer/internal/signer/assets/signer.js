@@ -130,6 +130,8 @@ function watchConfirm(button) {
 
 function watchEnrol(form) {
   const button = form.querySelector("button");
+  // The button starts disabled, so the code is never submitted without this script.
+  button.disabled = false;
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     button.disabled = true;
