@@ -34,6 +34,8 @@ import {
   toolCall,
 } from "./support/drive";
 
+import type { Person } from "./support/drive";
+
 setupDrive();
 
 const revokeByInvite = (inviteId: string, policy = settings) =>
@@ -612,6 +614,58 @@ void test("a username made of digits never stands for an account ID", async () =
   assert.equal(await readStatus(other.accessToken), 200);
 });
 
+/** Adds an active member as an earlier version stored them. */
+async function addMemberWithoutGithubId(who: Person): Promise<string> {
+  const userId = randomUUID();
+  await query(
+    "INSERT INTO app_users (id, clerk_user_id, github_username) VALUES ($1, $2, $3)",
+    [userId, who.clerkUserId, who.github.username],
+  );
+  return userId;
+}
+
+void test("recording a member's GitHub ID accepts their username invite", async () => {
+  const username = "id-recorded";
+  const member = person(username, "145");
+  await invite(username);
+  const userId = await addMemberWithoutGithubId(member);
+  assert.equal(await authorizedUserId(member), userId);
+  assert.equal((await inviteFor(username))?.status, "accepted");
+
+  assert.equal(
+    await authorizedUserId(person("id-recorded-renamed", "145")),
+    userId,
+  );
+  assert.equal(
+    (await authorize(person(username, "146"))).status,
+    "not_invited",
+  );
+});
+
+void test("revoking a member keeps an invite that another member accepted", async () => {
+  const username = "shared-name";
+  await invite(username);
+  const first = await connect(person(username, "147"));
+  const renamed = person("shared-name-renamed", "147");
+  await authorizedUserId(renamed);
+  const second = person(username, "148");
+  const secondId = await addMemberWithoutGithubId(second);
+  await authorizedUserId(second);
+
+  assert.equal(await revokeByMember(secondId), "revoked");
+  assert.equal((await inviteFor(username))?.status, "accepted");
+  assert.equal(await readStatus(first.accessToken), 200);
+
+  // The invite stays with the first member, whatever happens to it next.
+  assert.equal((await authorize(second)).status, "not_invited");
+  await invite(username);
+  assert.equal((await authorize(second)).status, "not_invited");
+  await revokeByMember(first.userId);
+  await invite(username);
+  assert.equal((await authorize(second)).status, "not_invited");
+  assert.equal(await authorizedUserId(renamed), first.userId);
+});
+
 type InviteChange = "save" | "expire" | "withdraw";
 
 interface InviteStep {
@@ -681,6 +735,8 @@ for (const [entry, firstId] of [
   ["an invite", 2_000],
   ["the allowlist", 3_000],
   ["the administrator list", 4_000],
+  ["a member row without an ID, saved before the invites", 6_000],
+  ["a member row without an ID, saved after the invites", 7_000],
 ] as const) {
   void test(`access through ${entry} stays with one person across a rename`, async () => {
     for (const pair of invitePairs(firstId)) {
@@ -691,13 +747,28 @@ for (const [entry, firstId] of [
         admins: entry === "the administrator list" ? listed : nobody,
         allowed: entry === "the allowlist" ? listed : nobody,
       };
+      const isWithdrawn = (account: string) =>
+        steps.some(
+          (step) => step.step === "withdraw" && step.account === account,
+        );
+      // Before the ID is recorded, only the username leads to the member row.
       const isExpected =
-        entry === "the administrator list" ||
         isInvited(steps) ||
+        entry === "the administrator list" ||
+        entry.endsWith("after the invites") ||
         (entry === "the allowlist" &&
-          steps.every(({ step }) => step !== "withdraw"));
+          !isWithdrawn(accountId) &&
+          !isWithdrawn(username)) ||
+        (entry.endsWith("before the invites") && !isWithdrawn(username));
+      const member = person(username, accountId);
+      if (entry.endsWith("before the invites")) {
+        await addMemberWithoutGithubId(member);
+      }
       await applySteps(steps);
-      const signIn = await authorize(person(username, accountId), policy);
+      if (entry.endsWith("after the invites")) {
+        await addMemberWithoutGithubId(member);
+      }
+      const signIn = await authorize(member, policy);
       assert.equal(signIn.status === "authorized", isExpected, label);
       if (!signIn.user) {
         continue;
@@ -708,8 +779,8 @@ for (const [entry, firstId] of [
       const renamed = person(`${username}-renamed`, accountId);
       const stranger = person(username, `9${accountId}`);
       const assertAccess = async (expected: boolean) => {
-        const member = await authorize(renamed, { ...policy, admins: nobody });
-        assert.equal(member.status === "authorized", expected, label);
+        const access = await authorize(renamed, { ...policy, admins: nobody });
+        assert.equal(access.status === "authorized", expected, label);
         const other = await authorize(stranger, policy);
         assert.equal(other.status, "not_invited", label);
       };
