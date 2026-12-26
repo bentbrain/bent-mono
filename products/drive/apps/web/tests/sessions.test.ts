@@ -295,9 +295,16 @@ void test("vehicle requests are limited per member", async () => {
   assert.equal(results.filter(({ isError }) => isError).length, 1);
   assert.match(
     results.at(-1)?.content[0]?.text ?? "",
-    /Too many vehicle requests/,
+    /Too many vehicle requests\. Try again in a minute/,
   );
   assert.equal((await callTool(quiet.accessToken)).isError, undefined);
+
+  await query("UPDATE rate_limits SET request_count = 500 WHERE bucket = $1", [
+    `vehicle/user/${quiet.userId}/86400`,
+  ]);
+  const overDailyLimit = await callTool(quiet.accessToken);
+  assert.equal(overDailyLimit.isError, true);
+  assert.match(overDailyLimit.content[0]?.text ?? "", /after midnight UTC/);
 });
 
 void test("client registrations are limited per address", async () => {

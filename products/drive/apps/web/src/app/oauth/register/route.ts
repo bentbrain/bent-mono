@@ -3,7 +3,10 @@ import { Data, Effect, Result } from "effect";
 import { AppConfigService } from "@/lib/config";
 import { randomToken } from "@/lib/crypto";
 import { removeExpiredRecords } from "@/lib/db/cleanup";
-import { isWithinRateLimits, registrationLimits } from "@/lib/db/rate-limits";
+import {
+  findExceededRateLimit,
+  registrationLimits,
+} from "@/lib/db/rate-limits";
 import { registerOAuthClient } from "@/lib/db/store";
 import {
   dynamicClientRegistrationSchema,
@@ -91,10 +94,10 @@ export function POST(request: Request): Promise<Response> {
     const address =
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
       "unknown";
-    const isAllowed = yield* isWithinRateLimits(
+    const exceededLimit = yield* findExceededRateLimit(
       registrationLimits(config.keys.fingerprint("ip-address", address)),
     );
-    if (!isAllowed) {
+    if (exceededLimit) {
       return Response.json(
         {
           error: "too_many_requests",

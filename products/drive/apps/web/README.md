@@ -20,6 +20,7 @@ Keep GitHub-only sign-in and the read-only Tesla scope. `TESLA_SCOPES` can narro
 ## Sessions
 
 - A connection lasts up to `MCP_SESSION_TTL_DAYS` (90 by default), however often the client refreshes it. After that the member connects again.
+- Each authorization code and refresh token works once. An app that repeats a renewal it already sent has to reconnect.
 - `/connections` lists a member's connected apps. Disconnecting one ends its session and deletes its Tesla tokens. Revoking the member, or connecting the same app again, does the same.
 - Session records are signed, and Tesla tokens are encrypted, with keys derived from `TOKEN_ENCRYPTION_KEY`. Drive refuses a record or token that does not match its signature, member, connection or purpose.
 - Each member can make 30 vehicle requests a minute and 500 a day. Everyone together can make 120 a minute and 2,000 a day.
@@ -52,28 +53,43 @@ Migrations run by hand. `db/schema.sql` only adds to the schema, so the version 
 
 3. **Check the live version.** `/api/health` still returns `ok`, and `schemaVersion` shows the new number.
 4. **Deploy.** Merge the change. If the release stopped because the migration had not run, migrate and rerun the failed job.
-5. **Verify.** `/api/health` returns `ok` with a matching `requiredSchemaVersion`. Connect an app and read a vehicle.
+5. **Verify.** `/api/health` returns `ok` with a matching `requiredSchemaVersion`. Connect an app and read a vehicle. For version 2, do this right after the deploy: the first connection starts the week that the rollback SQL below checks.
 
 ### Version 2
 
 Everyone connects their apps again once after this version deploys.
 
-To roll back, restore the previous deployment and leave the database as it is. Then run this SQL, because the previous version cannot read the Tesla tokens that version 2 stored. It covers every connection made under version 2, including sessions renewed since the switch, and leaves later connections alone. It can run again.
+To roll back, leave the database as it is and follow these steps:
+
+1. Run the SQL below while version 2 is still live.
+2. Restore the previous deployment.
+3. Run the same SQL again, to cover apps that connected in between.
+4. Check that `/api/health` returns `ok`.
+
+The SQL ends every connection made under version 2, because the previous version cannot read its Tesla tokens. Connections from before version 2 work again for a rollback within a week of the first version 2 connection. After that week the SQL ends them too. Connections made after the rollback stay, also when the SQL runs again.
 
 ```sql
 BEGIN;
 -- Waits for renewals that are still running.
 SELECT COUNT(*) FROM (SELECT id FROM app_users FOR UPDATE) members;
+CREATE TEMP TABLE ended_connections ON COMMIT DROP AS
+  SELECT id FROM tesla_connections earlier
+  -- Only version 2 stores a client_id.
+  WHERE client_id IS NOT NULL
+    -- Earlier connections, once version 2 has been in use for a week.
+    OR EXISTS (
+      SELECT 1 FROM tesla_connections current
+      WHERE current.client_id IS NOT NULL
+        AND current.created_at > earlier.created_at
+        AND current.created_at < NOW() - INTERVAL '7 days'
+    );
 UPDATE oauth_authorization_codes SET used_at = NOW()
-  WHERE used_at IS NULL AND connection_id IN
-    (SELECT id FROM tesla_connections WHERE client_id IS NOT NULL);
+  WHERE used_at IS NULL AND connection_id IN (SELECT id FROM ended_connections);
 UPDATE oauth_access_tokens SET revoked_at = NOW()
-  WHERE revoked_at IS NULL AND connection_id IN
-    (SELECT id FROM tesla_connections WHERE client_id IS NOT NULL);
+  WHERE revoked_at IS NULL AND connection_id IN (SELECT id FROM ended_connections);
 UPDATE oauth_refresh_tokens SET revoked_at = NOW()
-  WHERE revoked_at IS NULL AND connection_id IN
-    (SELECT id FROM tesla_connections WHERE client_id IS NOT NULL);
+  WHERE revoked_at IS NULL AND connection_id IN (SELECT id FROM ended_connections);
 COMMIT;
 ```
 
-Apps connected under version 2 then connect again. Restore the backup only if the data itself is damaged, since it also brings back members and sessions revoked after it was taken.
+Apps whose connection ended then connect again. Restore the backup only if the data itself is damaged, since it also brings back members and sessions revoked after it was taken.

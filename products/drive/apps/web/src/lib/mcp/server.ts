@@ -21,6 +21,7 @@ const toolErrorDetailsSchema = z.object({
   message: z.string().optional(),
   operation: z.string().optional(),
   status: z.number().int().optional(),
+  windowSeconds: z.number().int().optional(),
 });
 
 const vehicleSummaryOutput = z.object({
@@ -189,7 +190,9 @@ function userFacingToolError(
     case "TeslaResponseDecodeError":
       return "Tesla returned an unreadable response while the vehicle status was being retrieved.";
     case "VehicleRateLimitError":
-      return "Too many vehicle requests. Try again in a few minutes.";
+      return details.windowSeconds === 86_400
+        ? "The daily limit for vehicle requests is used up. Try again after midnight UTC."
+        : "Too many vehicle requests. Try again in a minute.";
     case "TeslaConnectionNotFoundError":
       return "The Tesla connection was not found. Reconnect Bent Drive Copilot.";
     case undefined:

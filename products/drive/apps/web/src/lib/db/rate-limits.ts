@@ -47,13 +47,14 @@ function windows(name: string, limits: [number, number][]): RateLimit[] {
 const countRowSchema = z.object({ request_count: z.coerce.number().int() });
 
 /**
- * Counts one request against each limit and returns whether all of them allow
- * it. A request that one limit refuses does not use up the limits after it.
+ * Counts one request against each limit and returns the one that refuses it, if
+ * any. A request that one limit refuses does not use up the limits after it.
  */
-export const isWithinRateLimits = (limits: readonly RateLimit[]) =>
+export const findExceededRateLimit = (limits: readonly RateLimit[]) =>
   Effect.gen(function* () {
     const sql = yield* PgClient.PgClient;
-    for (const { bucket, maxRequests, windowSeconds } of limits) {
+    for (const limit of limits) {
+      const { bucket, maxRequests, windowSeconds } = limit;
       const rows = yield* sql<Record<string, unknown>>`
         INSERT INTO rate_limits (bucket, window_start, request_count)
         VALUES (
@@ -67,8 +68,8 @@ export const isWithinRateLimits = (limits: readonly RateLimit[]) =>
       `;
       const row = yield* decodeRequired(countRowSchema, rows[0], "rate_limit");
       if (row.request_count > maxRequests) {
-        return false;
+        return limit;
       }
     }
-    return true;
+    return null;
   }).pipe(inTransaction, Effect.withSpan("db.rate_limit.count"));

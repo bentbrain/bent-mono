@@ -21,7 +21,7 @@ import {
   releaseTeslaRefresh,
   updateTeslaConnectionTokens,
 } from "./db/connections";
-import { isWithinRateLimits, vehicleRequestLimits } from "./db/rate-limits";
+import { findExceededRateLimit, vehicleRequestLimits } from "./db/rate-limits";
 
 import type { KeyPurpose } from "./crypto";
 import type { TeslaConnection } from "./db/connections";
@@ -108,6 +108,7 @@ class TeslaPersistenceError extends Data.TaggedError("TeslaPersistenceError")<{
 
 class VehicleRateLimitError extends Data.TaggedError("VehicleRateLimitError")<{
   message: string;
+  windowSeconds: number;
 }> {}
 
 class TeslaTokenCryptoError extends Data.TaggedError("TeslaTokenCryptoError")<{
@@ -238,12 +239,15 @@ const requestFleetApi = (
   Effect.gen(function* () {
     const config = yield* AppConfigService;
     const connection = yield* readTeslaConnection(connectionId);
-    const isAllowed = yield* isWithinRateLimits(
+    const exceededLimit = yield* findExceededRateLimit(
       vehicleRequestLimits(connection.userId),
     ).pipe(asPersistenceError("rate_limit.count"));
-    if (!isAllowed) {
+    if (exceededLimit) {
       return yield* Effect.fail(
-        new VehicleRateLimitError({ message: "Too many vehicle requests." }),
+        new VehicleRateLimitError({
+          message: "Too many vehicle requests.",
+          windowSeconds: exceededLimit.windowSeconds,
+        }),
       );
     }
     const accessToken = yield* getTeslaAccessToken(connection);
