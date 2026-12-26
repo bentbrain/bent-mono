@@ -10,6 +10,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { isClimateConfigured } from "@/lib/climate/settings";
+
+const hasClimate = isClimateConfigured();
 
 const steps = [
   {
@@ -21,8 +24,9 @@ const steps = [
   {
     number: "02",
     title: "Sign in with GitHub and Tesla",
-    description:
-      "Sign in with an invited GitHub account, check which app is asking, then authorize read-only vehicle access on Tesla's site.",
+    description: hasClimate
+      ? "Sign in with an invited GitHub account, check which app is asking and choose its access, then authorize it on Tesla's site."
+      : "Sign in with an invited GitHub account, check which app is asking, then authorize read-only vehicle access on Tesla's site.",
   },
   {
     number: "03",
@@ -30,13 +34,23 @@ const steps = [
     description:
       "Check battery, range, charging, locks, climate and Sentry state in conversation.",
   },
+  ...(hasClimate
+    ? [
+        {
+          number: "04",
+          title: "Approve climate changes",
+          description:
+            "Ask for a cabin temperature or Pet Mode, open the link and approve the change with your passkey.",
+        },
+      ]
+    : []),
 ];
 
 const securityFeatures = [
   "Tesla OAuth",
   "Encrypted rotating tokens",
   "Per-user isolation",
-  "Read-only vehicle access",
+  hasClimate ? "Passkey for every change" : "Read-only vehicle access",
 ];
 
 export default function Home() {
@@ -69,16 +83,19 @@ export default function Home() {
               variant="outline"
             >
               <span className="size-1.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]" />
-              Read-only pilot
+              {hasClimate ? "Pilot" : "Read-only pilot"}
             </Badge>
             <h1 className="max-w-3xl text-5xl leading-[0.96] font-semibold tracking-[-0.065em] sm:text-7xl">
-              Read-only Tesla status
+              {hasClimate ? "Tesla status" : "Read-only Tesla status"}
               <span className="block text-muted-foreground">in ChatGPT</span>
             </h1>
             <p className="mt-8 max-w-xl text-lg leading-8 text-muted-foreground">
-              Connect ChatGPT to read your Tesla vehicle status. You need an
-              invited GitHub account and a Tesla account. Enter your Tesla
-              password only on Tesla&apos;s site.
+              Connect ChatGPT to read your Tesla vehicle status
+              {hasClimate
+                ? " and to ask for climate changes that you approve"
+                : ""}
+              . You need an invited GitHub account and a Tesla account. Enter
+              your Tesla password only on Tesla&apos;s site.
             </p>
             <div className="mt-9 flex flex-wrap gap-3">
               {securityFeatures.map((label) => (

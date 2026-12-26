@@ -361,3 +361,36 @@ func TestTokensAreForgottenWhenARequestEnds(t *testing.T) {
 		}
 	}
 }
+
+// The web app's tests use the same messages.
+func TestMessagesMatchDrive(t *testing.T) {
+	t.Parallel()
+	text, err := os.ReadFile("../../testdata/drive-messages.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages struct{ Request, View json.RawMessage }
+	if err := json.Unmarshal(text, &messages); err != nil {
+		t.Fatal(err)
+	}
+	var body createBody
+	if err := decodeStrict(bytes.NewReader(messages.Request), &body); err != nil || !body.valid() {
+		t.Fatalf("request: %v, %+v", err, body)
+	}
+	var shown view
+	if err := decodeStrict(bytes.NewReader(messages.View), &shown); err != nil {
+		t.Fatal(err)
+	}
+	for name, message := range map[string]struct {
+		want json.RawMessage
+		got  any
+	}{"request": {messages.Request, body}, "view": {messages.View, shown}} {
+		var want bytes.Buffer
+		if err := json.Compact(&want, message.want); err != nil {
+			t.Fatal(err)
+		}
+		if got := jsonBody(t, message.got); !bytes.Equal(got, want.Bytes()) {
+			t.Errorf("%s: got %s, want %s", name, got, want.Bytes())
+		}
+	}
+}

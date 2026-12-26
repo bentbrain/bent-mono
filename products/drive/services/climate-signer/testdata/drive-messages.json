@@ -1,0 +1,30 @@
+{
+  "request": {
+    "userId": "6f1c2b8e-4a0d-4c1e-9f7a-2b3c4d5e6f70",
+    "connectionId": "connection-1",
+    "clientId": "client-1",
+    "clientName": "ChatGPT",
+    "grantId": "grant-1",
+    "grantToken": "sealed-grant",
+    "requestId": "request-1",
+    "vin": "TESTV1N0000000001",
+    "action": "set_cabin_temperature",
+    "temperatureTenthsC": 215,
+    "teslaToken": "tesla-token",
+    "teslaTokenExpiresAt": 1800000000
+  },
+  "view": {
+    "reference": "abcdefghijklmnopqrstuvwxyz012345",
+    "action": "set_cabin_temperature",
+    "temperatureTenthsC": 215,
+    "vehicle": "Family car",
+    "app": "ChatGPT",
+    "state": "unknown",
+    "reason": "no_clear_answer",
+    "createdAt": "2026-01-02T03:04:05.678Z",
+    "expiresAt": "2026-01-02T03:06:05.678Z",
+    "updatedAt": "2026-01-02T03:05:00Z",
+    "approvalUrl": "https://signer.example.test/approve/abcdefghijklmnopqrstuvwxyz012345",
+    "clearUrl": "https://signer.example.test/clear/abcdefghijklmnopqrstuvwxyz012345"
+  }
+}

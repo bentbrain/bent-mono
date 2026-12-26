@@ -8,6 +8,7 @@ import { getAccessSession } from "@/lib/db/sessions";
 import { createHostedMcpServer } from "@/lib/mcp/server";
 import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
+import { readScope } from "@/lib/scopes";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -126,7 +127,7 @@ function handleMcpRequest(request: Request): Promise<Response> {
       );
     }
     const scopes = session.scopes.split(/\s+/).filter(Boolean);
-    if (!scopes.includes("tesla.read")) {
+    if (!scopes.includes(readScope)) {
       return unauthorized(
         config,
         origin,
@@ -151,7 +152,7 @@ function handleMcpRequest(request: Request): Promise<Response> {
 
     const response = yield* Effect.acquireUseRelease(
       Effect.gen(function* () {
-        const server = createHostedMcpServer(config);
+        const server = createHostedMcpServer(config, session);
         const transport = new WebStandardStreamableHTTPServerTransport({
           enableJsonResponse: true,
         });

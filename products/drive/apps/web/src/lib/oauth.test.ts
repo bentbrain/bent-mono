@@ -69,9 +69,26 @@ void test("local redirects require an explicit development flag", () => {
   assert.equal(isAllowedOAuthRedirect("ftp://localhost/callback", true), false);
 });
 
-void test("the hosted service only grants its read scope", () => {
-  assert.equal(normalizeRequestedScopes(undefined), "tesla.read");
-  assert.throws(() => normalizeRequestedScopes("tesla.actions"), /unsupported/);
+void test("the hosted service only grants the scopes it offers", () => {
+  const readOnly = ["tesla.read"];
+  const all = ["tesla.read", "tesla.climate"];
+  assert.equal(normalizeRequestedScopes(undefined, all), "tesla.read");
+  assert.equal(
+    normalizeRequestedScopes("tesla.read tesla.climate", all),
+    "tesla.read tesla.climate",
+  );
+  assert.equal(
+    normalizeRequestedScopes("tesla.read tesla.climate", readOnly),
+    "tesla.read",
+  );
+  assert.throws(
+    () => normalizeRequestedScopes("tesla.actions", all),
+    /unsupported/,
+  );
+  assert.throws(
+    () => normalizeRequestedScopes("tesla.climate", all),
+    /required/,
+  );
 });
 
 void test("OAuth resource may repeat only when every value is identical", () => {
@@ -117,6 +134,7 @@ const testConfig: AppConfig = {
   mcpAccessTokenTtlSeconds: 3_600,
   mcpRefreshTokenTtlSeconds: 86_400,
   mcpSessionTtlSeconds: 86_400,
+  climateSigner: null,
 };
 
 const nowEpoch = 1_800_000_000;

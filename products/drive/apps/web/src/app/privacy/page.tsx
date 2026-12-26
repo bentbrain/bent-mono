@@ -3,8 +3,10 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { isClimateConfigured } from "@/lib/climate/settings";
 
 export default function PrivacyPage() {
+  const hasClimate = isClimateConfigured();
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-6 py-16 sm:px-10">
       <Button asChild className="-ml-2" variant="ghost">
@@ -33,10 +35,33 @@ export default function PrivacyPage() {
             Counts older than two days and the tokens of expired connections are
             deleted when an app next connects or renews its access.
           </p>
-          <p>
-            The read-only service does not sell personal data and does not
-            request vehicle-location or vehicle-command permissions.
-          </p>
+          {hasClimate ? (
+            <>
+              <p>
+                If you allow climate changes for an app, a separate approval
+                service receives your Tesla access token with each request. It
+                keeps the token in memory until the change is sent or the
+                request ends, and never stores it.
+              </p>
+              <p>
+                The approval service keeps your passkey&apos;s public key and a
+                history of requests: the app&apos;s name, the change, the times
+                and the result. It refers to the car by a keyed code instead of
+                its VIN. Bent Drive Copilot also records that an app asked.
+                These records are kept so that a change can be traced later.
+              </p>
+              <p>
+                The service does not sell personal data and does not request
+                vehicle-location permission. It requests Tesla&apos;s
+                vehicle-command permission only if you allow climate changes.
+              </p>
+            </>
+          ) : (
+            <p>
+              The read-only service does not sell personal data and does not
+              request vehicle-location or vehicle-command permissions.
+            </p>
+          )}
         </CardContent>
       </Card>
     </main>

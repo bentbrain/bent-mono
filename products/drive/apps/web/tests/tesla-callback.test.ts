@@ -47,6 +47,8 @@ async function approve(who: Person) {
     code_challenge: "c".repeat(43),
     code_challenge_method: "S256",
     resource: mcpResource,
+    // Climate changes are not set up here, so asking for them adds nothing.
+    scope: "tesla.read tesla.climate",
   }).toString();
   const started = await startAuthorization(new Request(authorizeUrl));
   const ticket = locationOf(started).searchParams.get("ticket") ?? "";
@@ -56,9 +58,14 @@ async function approve(who: Person) {
       ticket,
       csrf_token: consentCsrfToken(ticket, sessionIdOf(who), config),
       decision: "approve",
+      climate: "on",
     }),
   );
   assert.equal(approved.status, 303);
+  assert.equal(
+    locationOf(approved).searchParams.get("scope"),
+    "openid offline_access vehicle_device_data",
+  );
   const setCookie = approved.headers.get("set-cookie") ?? "";
   return {
     setCookie,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 
 import { ConfigProvider, Effect } from "effect";
@@ -68,6 +69,25 @@ void test("requests only read-only Tesla permissions", async () => {
     (await loadConfig({ DATABASE_URL })).teslaScopes,
     "openid offline_access vehicle_device_data",
   );
+});
+
+void test("climate changes need complete settings", async () => {
+  const DATABASE_URL = "postgres://user@localhost/drive";
+  assert.equal((await loadConfig({ DATABASE_URL })).climateSigner, null);
+  const CLIMATE_SIGNER_URL = "https://signer.example.test";
+  assert.equal(
+    (await loadConfig({ DATABASE_URL, CLIMATE_SIGNER_URL })).climateSigner,
+    null,
+  );
+  const config = await loadConfig({
+    DATABASE_URL,
+    CLIMATE_SIGNER_URL,
+    CLIMATE_SIGNER_SIGNING_KEY: generateKeyPairSync("ed25519")
+      .privateKey.export({ format: "der", type: "pkcs8" })
+      .toString("base64"),
+  });
+  assert.equal(config.climateSigner?.origin, CLIMATE_SIGNER_URL);
+  assert.equal(config.teslaScopes, "openid offline_access vehicle_device_data");
 });
 
 void test("reads GitHub account IDs and usernames", async () => {

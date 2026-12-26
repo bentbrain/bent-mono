@@ -9,6 +9,8 @@ It supports two changes:
 
 Commands are off until an operator runs `climate-signer commands on`.
 
+To set it up, follow the [go-live guide](GO-LIVE.md).
+
 ## How a change is made
 
 1. Drive sends a signed request that names the member, app, car and change. The signer checks its own owner list and limits, then reads the car's current climate mode from Tesla.

@@ -7,7 +7,7 @@ class RequestBodyError extends Data.TaggedError("RequestBodyError")<{
 /** Reads a request body and stops as soon as it passes `maxBytes`. */
 export const readRequestText = (request: Request, maxBytes: number) =>
   Effect.tryPromise({
-    try: () => readText(request, maxBytes),
+    try: () => readBodyText(request, maxBytes),
     catch: (error) =>
       error instanceof RequestBodyError
         ? error
@@ -30,18 +30,22 @@ export const readRequestForm = (request: Request, maxBytes: number) =>
     return Object.fromEntries(fields);
   });
 
-async function readText(request: Request, maxBytes: number): Promise<string> {
+/** Reads the body of a request or response up to `maxBytes`. */
+export async function readBodyText(
+  message: Pick<Request, "body" | "headers">,
+  maxBytes: number,
+): Promise<string> {
   const tooLarge = new RequestBodyError({ reason: "too_large" });
-  if (Number(request.headers.get("content-length") ?? "0") > maxBytes) {
+  if (Number(message.headers.get("content-length") ?? "0") > maxBytes) {
     throw tooLarge;
   }
-  if (!request.body) {
+  if (!message.body) {
     return "";
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
   // Leaving the loop early cancels the stream.
-  for await (const chunk of request.body) {
+  for await (const chunk of message.body) {
     size += chunk.byteLength;
     if (size > maxBytes) {
       throw tooLarge;

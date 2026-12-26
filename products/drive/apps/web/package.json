@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint . --cache --cache-strategy content --cache-location .cache/.eslintcache --max-warnings=0",
     "check": "tsc --noEmit",
-    "test": "tsx --test src/**/*.test.ts",
+    "test": "tsx --test 'src/**/*.test.ts'",
     "test:integration": "tsx --tsconfig tests/tsconfig.json --test --test-concurrency=4 tests/*.test.ts",
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
     "typecheck": "tsc --noEmit"

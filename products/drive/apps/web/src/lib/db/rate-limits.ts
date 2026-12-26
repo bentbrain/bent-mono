@@ -27,6 +27,18 @@ export const vehicleRequestLimits = (userId: string): RateLimit[] => [
   ]),
 ];
 
+/** Calls to the climate tools, per member and for everyone together. */
+export const climateRequestLimits = (userId: string): RateLimit[] => [
+  ...windows(`climate/user/${userId}`, [
+    [30, minute],
+    [500, day],
+  ]),
+  ...windows("climate/all", [
+    [120, minute],
+    [2_000, day],
+  ]),
+];
+
 /** Client registrations, per network address and for everyone together. */
 export const registrationLimits = (addressFingerprint: string): RateLimit[] => [
   ...windows(`registration/address/${addressFingerprint}`, [[10, hour]]),

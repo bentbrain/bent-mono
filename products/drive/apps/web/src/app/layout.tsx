@@ -2,6 +2,8 @@ import { ClerkProvider } from "@clerk/nextjs";
 import { shadcn } from "@clerk/ui/themes";
 import { Geist, Geist_Mono } from "next/font/google";
 
+import { isClimateConfigured } from "@/lib/climate/settings";
+
 import type { Metadata } from "next";
 import "./globals.css";
 
@@ -17,7 +19,9 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Bent Drive Copilot",
-  description: "Read-only Tesla vehicle status in ChatGPT for invited users.",
+  description: isClimateConfigured()
+    ? "Tesla vehicle status and approved climate changes in ChatGPT for invited users."
+    : "Read-only Tesla vehicle status in ChatGPT for invited users.",
 };
 
 export default function RootLayout({

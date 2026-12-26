@@ -2,12 +2,19 @@
 
 Tesla Bridge packages the Bent Drive Copilot skill instructions, plugin manifest, remote MCP metadata and local stdio/HTTP server tooling.
 
-The Drive MCP service is read-only. After authenticating, it provides:
+After authenticating, the Drive MCP service provides:
 
 - `tesla_list_vehicles`
 - `tesla_get_vehicle_status`
 
 The status tool reads battery, estimated range, charging, lock, cabin climate, and Sentry state.
+
+When the owner has set up climate changes and the user allowed them for the connection, it also provides:
+
+- `tesla_request_climate_change`
+- `tesla_get_climate_request`
+
+The first asks for a cabin temperature or Pet Mode and returns an approval link. The user approves each change with a passkey outside the AI client. The second reads the result.
 
 The hosted endpoint (`https://drive.bent.build/mcp`) supports ChatGPT custom MCP connectors; see [drive.bent.build/docs](https://drive.bent.build/docs). Under Drive's default production settings (`ALLOW_LOCAL_OAUTH_REDIRECTS=false`), OAuth dynamic client registration rejects loopback callbacks (such as Codex CLI's default local callback) with `invalid_redirect_uri`, so Codex CLI usage requires a local development instance of `products/drive/apps/web` with `ALLOW_LOCAL_OAUTH_REDIRECTS=true`.
 
@@ -31,7 +38,7 @@ Use `src`, `dist`, and the package scripts in this directory for local prototype
 
 Dynamic client registration on the hosted service allows ChatGPT connector callbacks only. Loopback callbacks for local clients such as Codex CLI require a development instance configured with `ALLOW_LOCAL_OAUTH_REDIRECTS=true`.
 
-The public MCP scope is `tesla.read`. The upstream Tesla scopes are `openid offline_access vehicle_device_data`. For vehicle-action requests, explain that this connection supports reading vehicle data only.
+The MCP scope is `tesla.read`, with the upstream Tesla scopes `openid offline_access vehicle_device_data`. If climate changes are set up and the user chooses them on the consent page, the connection also has `tesla.climate` and Tesla's `vehicle_cmds`. Without the climate tools, explain that the connection supports reading vehicle data only.
 
 ## Connecting
 

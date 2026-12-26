@@ -1,6 +1,6 @@
 # Drive
 
-Bent Drive Copilot is a read-only Tesla MCP server for ChatGPT, with a Codex plugin package for local development.
+Bent Drive Copilot is a Tesla MCP server for ChatGPT, with a Codex plugin package for local development. It reads vehicle status. An owner can also set up climate changes, which a member approves one at a time with a passkey.
 
 Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.bent.build/docs](https://drive.bent.build/docs) for the connection guide. Connecting requires an invited GitHub account and a Tesla account.
 
@@ -8,7 +8,8 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 
 - Exposes an OAuth 2.1 MCP endpoint at `https://drive.bent.build/mcp` with dynamic client registration and S256 PKCE. Before a client connects, a consent page shows its registered name when it gave one, its return address, registration time and requested scope, and the signed-in user approves or denies it.
 - Provides two read-only tools: `tesla_list_vehicles` and `tesla_get_vehicle_status` (battery, estimated range, charging, locks, cabin climate and Sentry state).
-- Requests only Tesla's read-only vehicle scope (`openid offline_access vehicle_device_data`); it never requests command scopes and cannot unlock, start or control a vehicle.
+- Requests only Tesla's read-only vehicle scope (`openid offline_access vehicle_device_data`), unless climate changes are set up and the member chooses them. It cannot unlock, start or move a vehicle.
+- With a configured [climate signer](services/climate-signer/README.md), offers a separate `tesla.climate` scope and two more tools. `tesla_request_climate_change` asks for a cabin temperature or Pet Mode, and `tesla_get_climate_request` reads the result. Neither can approve or send a change. The [go-live guide](services/climate-signer/GO-LIVE.md) has the setup.
 - Encrypts rotating Tesla tokens per connection in Postgres, and deletes them when the connection ends. Members can end a connection at `/connections`. Members are identified by their numeric GitHub account ID. Revoking a member or an invite ends their MCP sessions, and access returns only with a new invite.
 
 ## Workspace layout

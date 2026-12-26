@@ -1,6 +1,7 @@
 import { Effect, Result } from "effect";
 import { z } from "zod";
 
+import type { AppConfig } from "@/lib/config";
 import { AppConfigService } from "@/lib/config";
 import { hashToken, pkceChallenge } from "@/lib/crypto";
 import { removeExpiredRecords } from "@/lib/db/cleanup";
@@ -12,6 +13,7 @@ import {
 import { hasDuplicateParameters, oauthErrorResponse } from "@/lib/oauth";
 import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
+import { offeredScopes } from "@/lib/scopes";
 import type { IssuedOAuthTokens } from "@/lib/token-service";
 import { logOAuthTokensIssued, prepareOAuthTokens } from "@/lib/token-service";
 
@@ -68,7 +70,7 @@ export function POST(request: Request): Promise<Response> {
           "The authorization-code request is invalid.",
         );
       }
-      const prepared = yield* prepareOAuthTokens("tesla.read");
+      const prepared = yield* prepareOAuthTokens();
       const exchange = yield* exchangeAuthorizationCodeForTokens(
         hashToken(parsed.data.code),
         parsed.data.client_id,
@@ -96,7 +98,7 @@ export function POST(request: Request): Promise<Response> {
         }),
       );
       yield* removeExpiredRecords;
-      return tokenResponse(prepared.response, exchange.grant);
+      return tokenResponse(prepared.response, exchange.grant, config);
     }
 
     if (form.grant_type === "refresh_token") {
@@ -107,7 +109,7 @@ export function POST(request: Request): Promise<Response> {
           "The refresh-token request is invalid.",
         );
       }
-      const prepared = yield* prepareOAuthTokens("tesla.read");
+      const prepared = yield* prepareOAuthTokens();
       const rotation = yield* rotateRefreshToken(
         hashToken(parsed.data.refresh_token),
         parsed.data.client_id,
@@ -137,7 +139,7 @@ export function POST(request: Request): Promise<Response> {
         }),
       );
       yield* removeExpiredRecords;
-      return tokenResponse(prepared.response, rotation.grant);
+      return tokenResponse(prepared.response, rotation.grant, config);
     }
 
     return oauthErrorResponse(
@@ -153,13 +155,19 @@ export function POST(request: Request): Promise<Response> {
 
 function tokenResponse(
   tokens: IssuedOAuthTokens,
-  { expiresAtEpoch }: SessionGrant,
+  { expiresAtEpoch, scopes }: SessionGrant,
+  config: AppConfig,
 ): Response {
+  const offered = offeredScopes(config);
   const secondsLeft = expiresAtEpoch - Math.floor(Date.now() / 1_000);
   return Response.json(
     {
       ...tokens,
       expires_in: Math.max(1, Math.min(tokens.expires_in, secondsLeft)),
+      scope: scopes
+        .split(" ")
+        .filter((scope) => offered.includes(scope))
+        .join(" "),
     },
     {
       headers: {

@@ -1,7 +1,7 @@
 // Pages that depend on the sign-in session or on Drive's own cookies, which
 // exist only on the host in APP_URL. Tesla may return to another Drive host.
 const sessionPaths =
-  /^\/(?:admin|auth|connections|oauth\/authorize|oauth\/consent|sign-in|sign-up)(?:\/|$)/;
+  /^\/(?:admin|auth|commands|connections|oauth\/authorize|oauth\/consent|sign-in|sign-up)(?:\/|$)/;
 
 /** Returns where to send a page request that arrived on another Drive host. */
 export function canonicalPageUrl(

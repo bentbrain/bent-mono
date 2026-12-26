@@ -22,6 +22,7 @@ import {
   updateTeslaConnectionTokens,
 } from "./db/connections";
 import { isWithinRateLimits, vehicleRequestLimits } from "./db/rate-limits";
+import { hasScope, teslaCommandScope } from "./scopes";
 
 import type { KeyPurpose } from "./crypto";
 import type { TeslaConnection } from "./db/connections";
@@ -31,6 +32,9 @@ const teslaRequestTimeoutMs = 8_000;
 
 // How long a request waits for another one to finish the token refresh.
 const refreshWaitMs = 9_000;
+
+// The signer asks for at least three minutes.
+const commandTokenSeconds = 4 * 60;
 
 const teslaTokenResponseSchema = z.object({
   access_token: z.string().min(1),
@@ -110,12 +114,22 @@ class VehicleRateLimitError extends Data.TaggedError("VehicleRateLimitError")<{
   message: string;
 }> {}
 
+class TeslaCommandScopeError extends Data.TaggedError(
+  "TeslaCommandScopeError",
+)<{
+  message: string;
+}> {}
+
 class TeslaTokenCryptoError extends Data.TaggedError("TeslaTokenCryptoError")<{
   operation: string;
   message: string;
 }> {}
 
-export const exchangeTeslaAuthorizationCode = (code: string, userId: string) =>
+export const exchangeTeslaAuthorizationCode = (
+  code: string,
+  userId: string,
+  scopes: string,
+) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
     const token = yield* requestTeslaToken(
@@ -126,7 +140,7 @@ export const exchangeTeslaAuthorizationCode = (code: string, userId: string) =>
         code,
         audience: config.teslaFleetApiBaseUrl,
         redirect_uri: config.teslaRedirectUri,
-        scope: config.teslaScopes,
+        scope: scopes,
       }),
       "authorization_code",
     );
@@ -146,7 +160,7 @@ export const exchangeTeslaAuthorizationCode = (code: string, userId: string) =>
         token.refresh_token,
       ),
       tokenVersion: 1,
-      scopes: token.scope ?? config.teslaScopes,
+      scopes: token.scope ?? scopes,
       expiresAtEpoch: nowEpoch + token.expires_in,
     } satisfies TeslaConnection;
     return connection;
@@ -246,7 +260,7 @@ const requestFleetApi = (
         new VehicleRateLimitError({ message: "Too many vehicle requests." }),
       );
     }
-    const accessToken = yield* getTeslaAccessToken(connection);
+    const { accessToken } = yield* getTeslaAccessToken(connection);
     const url = new URL(path, ensureTrailingSlash(config.teslaFleetApiBaseUrl));
     const response = yield* fetchTesla(
       url,
@@ -288,21 +302,41 @@ const readTeslaConnection = (connectionId: string) =>
   });
 
 /**
+ * Returns the Tesla access token of a connection that may ask for climate
+ * changes. It lasts longer than the approval and the send together.
+ */
+export const getTeslaCommandToken = (connectionId: string) =>
+  Effect.gen(function* () {
+    const connection = yield* readTeslaConnection(connectionId);
+    if (!hasScope(connection.scopes, teslaCommandScope)) {
+      return yield* Effect.fail(
+        new TeslaCommandScopeError({
+          message: "Tesla did not grant vehicle commands.",
+        }),
+      );
+    }
+    return yield* getTeslaAccessToken(connection, commandTokenSeconds);
+  }).pipe(Effect.withSpan("tesla.command_token.get"));
+
+/**
  * Returns a usable Tesla access token. One caller at a time refreshes an
  * expired token, and the others wait for its result.
  */
-const getTeslaAccessToken = (initial: TeslaConnection) =>
+const getTeslaAccessToken = (initial: TeslaConnection, minSecondsLeft = 60) =>
   Effect.gen(function* () {
     let connection = initial;
     const deadline = Date.now() + refreshWaitMs;
     for (;;) {
       const nowEpoch = yield* currentEpochSeconds;
-      if (connection.expiresAtEpoch > nowEpoch + 60) {
-        return yield* decryptToken(
-          "tesla-access-token",
-          connection,
-          connection.accessTokenEncrypted,
-        );
+      if (connection.expiresAtEpoch > nowEpoch + minSecondsLeft) {
+        return {
+          accessToken: yield* decryptToken(
+            "tesla-access-token",
+            connection,
+            connection.accessTokenEncrypted,
+          ),
+          expiresAtEpoch: connection.expiresAtEpoch,
+        };
       }
       if (Date.now() >= deadline) {
         return yield* Effect.fail(
@@ -384,7 +418,10 @@ const refreshTeslaAccessToken = (
     yield* Effect.logInfo("tesla.token.refresh_completed").pipe(
       Effect.annotateLogs({ connectionId: connection.id }),
     );
-    return refreshed.access_token;
+    return {
+      accessToken: refreshed.access_token,
+      expiresAtEpoch: nowEpoch + refreshed.expires_in,
+    };
   }).pipe(
     Effect.tapCause(() =>
       Effect.ignore(releaseTeslaRefresh(connection.id, leaseId)),

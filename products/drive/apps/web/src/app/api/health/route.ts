@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 
+import { AppConfigService } from "@/lib/config";
 import {
   readSchemaVersion,
   requiredSchemaVersion,
@@ -16,13 +17,14 @@ export const runtime = "nodejs";
  */
 export function GET(request: Request): Promise<Response> {
   const program = Effect.gen(function* () {
+    const { climateSigner } = yield* AppConfigService;
     const schemaVersion = yield* withTimeLimits(readSchemaVersion);
     const isCurrent = schemaVersion >= requiredSchemaVersion;
     return Response.json(
       {
         name: "bent-drive-copilot",
         status: isCurrent ? "ok" : "schema_behind",
-        mode: "read-only",
+        mode: climateSigner ? "climate-requests" : "read-only",
         database: "connected",
         schemaVersion,
         requiredSchemaVersion,

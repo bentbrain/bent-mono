@@ -43,6 +43,7 @@ export function constantTimeEqual(left: string, right: string): boolean {
 
 /** What a sealed or signed value is for. Each purpose has its own subkey. */
 export type KeyPurpose =
+  | "command-grant"
   | "consent-csrf"
   | "consent-ticket"
   | "session-access-token"
