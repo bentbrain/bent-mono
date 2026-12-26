@@ -13,12 +13,13 @@ Open [drive.bent.build](https://drive.bent.build) for the overview and [drive.be
 
 ## Workspace layout
 
-| Path                                                     | Package                                             | Role                                                                                                                     |
-| -------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| [`apps/web`](apps/web/README.md)                         | `@bent-build/drive-copilot-web`                     | Next.js web service for `drive.bent.build` and `tesla.bent.build`, handling Clerk/GitHub sign-in, Tesla OAuth and `/mcp` |
-| `packages/tesla-contracts`                               | `@bent-build/tesla-contracts`                       | Shared Zod schemas and TypeScript contracts                                                                              |
-| [`plugins/tesla-bridge`](plugins/tesla-bridge/README.md) | `@tesla-bridge/mcp-server`                          | Codex plugin (`tesla-copilot` skill and `.mcp.json`) plus local stdio and HTTP MCP server tooling                        |
-| `tooling/eslint`, `tooling/typescript`                   | `@bent-build/eslint-config`, `@bent-build/tsconfig` | Shared lint and TypeScript configuration                                                                                 |
+| Path                                                           | Package                                             | Role                                                                                                                     |
+| -------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| [`apps/web`](apps/web/README.md)                               | `@bent-build/drive-copilot-web`                     | Next.js web service for `drive.bent.build` and `tesla.bent.build`, handling Clerk/GitHub sign-in, Tesla OAuth and `/mcp` |
+| `packages/tesla-contracts`                                     | `@bent-build/tesla-contracts`                       | Shared Zod schemas and TypeScript contracts                                                                              |
+| [`plugins/tesla-bridge`](plugins/tesla-bridge/README.md)       | `@tesla-bridge/mcp-server`                          | Codex plugin (`tesla-copilot` skill and `.mcp.json`) plus local stdio and HTTP MCP server tooling                        |
+| `tooling/eslint`, `tooling/typescript`                         | `@bent-build/eslint-config`, `@bent-build/tsconfig` | Shared lint and TypeScript configuration                                                                                 |
+| [`services/climate-signer`](services/climate-signer/README.md) | Go module                                           | Approval page and signer for climate changes. Commands are off by default                                                |
 
 ## Development
 

@@ -19,6 +19,8 @@ const JOBS = [
   "secret-scan",
   "dependencies",
   "CodeQL",
+  "CodeQL Go",
+  "climate-signer",
   "Release qualification",
 ];
 export class QualificationError extends Error {}

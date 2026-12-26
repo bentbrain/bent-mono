@@ -54,6 +54,8 @@ const names = [
   "secret-scan",
   "dependencies",
   "CodeQL",
+  "CodeQL Go",
+  "climate-signer",
   "Release qualification",
 ];
 const qualitySource = () =>
@@ -89,6 +91,8 @@ test("the production aggregate depends on every Quality job and runs after failu
     "secrets",
     "dependencies",
     "codeql",
+    "codeql-go",
+    "climate-signer",
   ]);
   const browserDependencies = jobDependencies(qualityJob(source, "browser"));
   assert.deepEqual(browserDependencies, ["ci-scope", "browser-suite"]);
@@ -103,7 +107,7 @@ test("the production aggregate depends on every Quality job and runs after failu
   );
   assert.ok(
     aggregate.includes(
-      '["checks", "browser", "public-source", "secrets", "dependencies", "codeql"];',
+      '["checks", "browser", "public-source", "secrets", "dependencies", "codeql", "codeql-go", "climate-signer"];',
     ),
   );
 });

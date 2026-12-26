@@ -27,6 +27,7 @@ export function validateManifest(manifest) {
 
 /** The query packs a report may come from, by analyzed language. */
 export const queryPacks = {
+  go: "codeql/go-queries",
   javascript: "codeql/javascript-queries",
   swift: "codeql/swift-queries",
 };

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    {{if .Refresh}}<meta http-equiv="refresh" content="3" />{{end}}
+    <title>{{.Title}} | Drive approvals</title>
+    <link rel="stylesheet" href="/assets/signer.css" />
+    <script src="/assets/signer.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <p class="brand">Drive approvals</p>
+      <section class="card" aria-labelledby="title">
+        <h1 id="title">{{.Title}}</h1>
+        {{if .Lead}}<p class="lead">{{.Lead}}</p>{{end}}
+        {{range .Warnings}}<p class="warning">{{.}}</p>{{end}}
+        {{if .Facts}}
+        <dl>
+          {{range .Facts}}
+          <div>
+            <dt>{{.Label}}</dt>
+            <dd>{{.Value}}</dd>
+            {{if .Note}}<dd class="note">{{.Note}}</dd>{{end}}
+          </div>
+          {{end}}
+          {{if .Expires}}
+          <div>
+            <dt>Expires</dt>
+            <dd><time id="expires" datetime="{{.Expires}}" data-left="{{.SecondsLeft}}">{{.Expires}}</time></dd>
+          </div>
+          {{end}}
+        </dl>
+        {{end}}
+        {{range .Notes}}<p class="note">{{.}}</p>{{end}}
+        {{if .Enrol}}
+        <form id="enrol" method="post" action="/enroll">
+          <label for="code">One-time code</label>
+          <input
+            id="code"
+            name="code"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="24"
+            placeholder="XXXX-XXXX-XXXX-XXXX"
+            required
+          />
+          <label for="name">Passkey name</label>
+          <input id="name" name="name" autocomplete="off" maxlength="40" placeholder="My phone" required />
+          <button class="primary" type="submit" disabled>Add passkey</button>
+        </form>
+        {{end}}
+        <p id="status" class="status" role="status"></p>
+        {{if or .ConfirmOptions .Deny}}
+        <div class="actions">
+          {{if .ConfirmOptions}}
+          <button
+            id="confirm"
+            class="primary"
+            type="button"
+            data-address="{{.Confirm}}"
+            data-options="{{.ConfirmOptions}}"
+            data-busy="{{.Busy}}"
+          >
+            {{.ConfirmText}}
+          </button>
+          {{end}}
+          {{if .Deny}}
+          <form id="deny" method="post" action="{{.Deny}}">
+            <button type="submit">Deny</button>
+          </form>
+          {{end}}
+        </div>
+        {{end}}
+        {{if .Link}}<div class="actions"><a class="button" href="{{.Link}}">{{.LinkText}}</a></div>{{end}}
+        <noscript><p class="warning">Turn on JavaScript to use your passkey on this page.</p></noscript>
+      </section>
+    </main>
+  </body>
+</html>
