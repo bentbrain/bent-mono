@@ -57,6 +57,8 @@ const refresh = async (clientId: string, usedToken: string) => {
 };
 const holdRefreshToken = (refreshToken: string) =>
   `SELECT 1 FROM oauth_refresh_tokens WHERE token_hash = '${hashToken(refreshToken)}' FOR UPDATE`;
+const holdInvite = (inviteId: string) =>
+  `SELECT 1 FROM invites WHERE id = '${inviteId}' FOR UPDATE`;
 const inviteFor = async (account: string) =>
   (await runApp(listInvites)).find((item) => item.githubAccount === account);
 
@@ -509,4 +511,65 @@ void test("a first sign-in waits for an invite that is being withdrawn", async (
   );
   assert.equal(outcome, "inactive");
   assert.equal(signIn.status, "not_invited");
+});
+
+void test("the invite change that finishes last decides access", async () => {
+  for (const [first, id] of [
+    ["withdrawal", "137"],
+    ["reissue", "138"],
+  ] as const) {
+    const username = `late-${first}`;
+    const byUsername = await invite(username);
+    const byId = await invite(id);
+    const finished: string[] = [];
+    const withdraw = async () => {
+      await revokeByInvite(byId.id);
+      finished.push("withdrawal");
+    };
+    const reissue = async () => {
+      await invite(username);
+      finished.push("reissue");
+    };
+    if (first === "withdrawal") {
+      await overlap(holdInvite(byId.id), withdraw, reissue);
+    } else {
+      await overlap(holdInvite(byUsername.id), reissue, withdraw);
+    }
+    assert.equal(
+      (await authorize(person(username, id))).status,
+      finished.at(-1) === "reissue" ? "authorized" : "not_invited",
+    );
+  }
+});
+
+void test("withdrawing an invite keeps an administrator who is signing in", async () => {
+  const policy = { ...settings, admins: { ids: ["139"], usernames: [] } };
+  await invite("lead-before");
+  const session = await connect(person("lead-before", "139"));
+  const { id } = await invite("lead-after");
+
+  const [outcome, signIn] = await overlap(
+    holdInvite(id),
+    () => revokeByInvite(id, policy),
+    () => authorize(person("lead-after", "139"), policy),
+  );
+  assert.equal(outcome, "inactive");
+  assert.equal(signIn.user?.role, "admin");
+  assert.equal(await readStatus(session.accessToken), 200);
+});
+
+void test("an expired reissue still outranks an older invite", async () => {
+  const newcomer = person("expired-reissue", "140");
+  await invite("expired-reissue");
+  const { id } = await invite("140");
+  await revokeByInvite(id);
+  await invite("140");
+  await query(
+    "UPDATE invites SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1",
+    [id],
+  );
+  assert.equal((await authorize(newcomer)).status, "not_invited");
+
+  await invite("expired-reissue");
+  assert.equal((await authorize(newcomer)).status, "authorized");
 });

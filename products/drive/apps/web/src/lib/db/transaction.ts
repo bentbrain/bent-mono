@@ -23,3 +23,21 @@ export const inTransaction = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       }),
     );
   });
+
+/**
+ * A transaction that decides or changes who has access. These run one at a
+ * time, so each one sees the finished result of the one before it. The lock
+ * comes before every row lock and ends with the transaction. NOW() is when the
+ * transaction started, possibly before the lock, so times that order access
+ * changes use CLOCK_TIMESTAMP().
+ */
+export const inMembershipTransaction = <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+) =>
+  inTransaction(
+    Effect.gen(function* () {
+      const sql = yield* PgClient.PgClient;
+      yield* sql`SELECT pg_advisory_xact_lock(7264108339125)`;
+      return yield* work;
+    }),
+  );
