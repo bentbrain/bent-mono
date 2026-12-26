@@ -150,11 +150,12 @@ void test("links must lead to the signer's pages for the same request", async ()
     createdAt: "2026-01-02T03:04:05Z",
     expiresAt: "2026-01-02T03:06:05Z",
   };
-  const accepts = async (approvalUrl: string) => {
+  const accepts = async (approvalUrl?: string) => {
     answerWith(200, { requests: [{ ...item, approvalUrl }] });
     return Result.isSuccess(await history());
   };
   assert.equal(await accepts(`${signer.origin}/approve/${reference}`), true);
+  assert.equal(await accepts(), false);
   for (const link of [
     `https://other.example.test/approve/${reference}`,
     `${signer.origin}.example.test/approve/${reference}`,

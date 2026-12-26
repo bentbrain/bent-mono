@@ -134,7 +134,18 @@ export function describeClimateRefusal(
   }
   return (
     refusals.get(code) ??
-    "The approval service did not answer as expected. No change was approved or sent by this call. Repeat it with the same requestId to see whether the request exists."
+    "The approval service did not answer as expected. No change was approved or sent by this call. Ask the person before you repeat it, and use the same requestId."
+  );
+}
+
+/** Says why a request's result could not be read, which rules nothing out. */
+export function describeClimateStatusFailure(code: string): string {
+  const known = ["not_found", "limit_reached"].includes(code)
+    ? refusals.get(code)
+    : undefined;
+  return (
+    known ??
+    "The result of this request could not be read. The car may have made the change. Check the climate settings in the Tesla app, or look at the status again later."
   );
 }
 

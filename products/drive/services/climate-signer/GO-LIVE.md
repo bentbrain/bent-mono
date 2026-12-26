@@ -55,7 +55,7 @@ It prints a secret for Drive and a public key for the signer. Add these to Drive
 
 Drive now shows the climate wording. It offers the climate scope only to people on the signer's list. If a value is missing or wrong, Drive stays read-only and logs `climate.signer.settings_invalid`.
 
-Sign in to Drive and open `/commands`. It says that the approval service did not answer, and shows your Drive member ID. Copy the ID.
+If you have never used this Drive deployment, connect an app to it first. This creates your member record, and the connection only reads. Then sign in and open `/commands`. It says that the approval service did not answer, and shows your Drive member ID. Copy the ID.
 
 ## 4. Write the signer's configuration
 
@@ -165,7 +165,7 @@ Enrol a second device the same way if you want a spare. Your passkey is only as 
 
 ## 8. Connect an app again
 
-Existing connections stay read-only. Connect the app to Drive again and tick **Also let this app ask for climate changes** on the consent page. Tesla then asks for permission to send vehicle commands. The connection ends after 7 days.
+Existing connections stay read-only. If your app lets you choose scopes, enter both `tesla.read` and `tesla.climate`. Connect the app to Drive again and tick **Also let this app ask for climate changes** on the consent page. Tesla then asks for permission to send vehicle commands. The connection ends after 7 days.
 
 `/commands` should now show that your car and passkey are set up and that climate changes are switched off.
 

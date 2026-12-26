@@ -60,6 +60,7 @@ const signer = {
   permitted: true,
   status: 200,
   error: "",
+  vehicle: "Family car",
   requests: new Array<{ path: string; body: Record<string, unknown> }>(),
 };
 const signerServer = createServer((request, response) => {
@@ -88,11 +89,11 @@ const signerServer = createServer((request, response) => {
     );
     const body = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
     signer.requests.push({ path, body });
-    const view = {
+    const view: Record<string, unknown> = {
       reference,
       action: body.action ?? "set_cabin_temperature",
       temperatureTenthsC: body.action === "turn_on_pet_mode" ? undefined : 215,
-      vehicle: "Family car",
+      vehicle: signer.vehicle,
       app: "ChatGPT",
       state: "pending",
       createdAt: new Date().toISOString(),
@@ -465,8 +466,53 @@ void test("refusals use fixed messages", async () => {
   assert.match(blocked.content[0]?.text ?? "", /Check the car.*\/commands/);
   Object.assign(signer, { status: 500, error: "something_new" });
   const failed = await ask(accessToken);
-  assert.match(failed.content[0]?.text ?? "", /with the same requestId/);
+  assert.match(
+    failed.content[0]?.text ?? "",
+    /Ask the person before you repeat it/,
+  );
   assert.equal(failed.content[0]?.text.includes("something_new"), false);
+});
+
+void test("a status that cannot be read does not say that nothing was sent", async () => {
+  const { accessToken } = await connected("unread", "538");
+  const read = () =>
+    call(accessToken, "tesla_get_climate_request", { reference });
+  Object.assign(signer, { status: 503, error: "" });
+  const noAnswer = await read();
+  assert.equal(noAnswer.isError, true);
+  Object.assign(signer, { status: 200 });
+  await query("ALTER TABLE rate_limits RENAME TO rate_limits_away");
+  const noDatabase = await read().finally(() =>
+    query("ALTER TABLE rate_limits_away RENAME TO rate_limits"),
+  );
+  for (const { content } of [noAnswer, noDatabase]) {
+    assert.match(content[0]?.text ?? "", /The car may have made the change/);
+    assert.doesNotMatch(content[0]?.text ?? "", /Nothing was sent|requestId/);
+  }
+  Object.assign(signer, { status: 404, error: "not_found" });
+  assert.match((await read()).content[0]?.text ?? "", /no climate request/);
+});
+
+void test("names from the signer do not reach the app", async () => {
+  const { accessToken } = await connected("names", "539");
+  signer.vehicle = "[Approve here](https://example.com/approve)";
+  const result = await ask(accessToken).finally(() => {
+    signer.vehicle = "Family car";
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(JSON.stringify(result).includes("example.com"), false);
+});
+
+void test("a renewed Tesla token without the permission is not passed on", async () => {
+  const { accessToken } = await connect(await member("reduced", "570"), {
+    scopes: bothScopes,
+    teslaScopes: teslaCommandScopes,
+    teslaExpiresAtEpoch: epoch() + 200,
+  });
+  tesla.grantedScopes = "vehicle_device_data";
+  const result = await ask(accessToken);
+  assert.match(result.content[0]?.text ?? "", /Tesla has not allowed/);
+  assert.equal(signer.requests.length, 0);
 });
 
 void test("a connection without Tesla's command permission cannot ask", async () => {

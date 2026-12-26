@@ -153,7 +153,7 @@ export class KeyRing {
    * hashing guesses.
    */
   fingerprint(
-    kind: "github-account" | "ip-address" | "vehicle",
+    kind: "climate-request" | "github-account" | "ip-address" | "vehicle",
     value: string,
   ): string {
     return createHmac("sha256", this.#subkey(this.#currentId, `log/${kind}`))

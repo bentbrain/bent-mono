@@ -149,16 +149,20 @@ const callSigner = <A>(
     Effect.withSpan("climate.signer.call"),
   );
 
-// Links in an answer must lead to the signer's own pages.
+// Links in an answer must lead to the signer's own pages, and a request that
+// waits for approval must have one.
 const requestFrom = (signer: ClimateSigner) =>
-  climateRequestSchema.refine(({ reference, approvalUrl, clearUrl }) =>
-    [
-      [approvalUrl, "approve"],
-      [clearUrl, "clear"],
-    ].every(
-      ([link, page]) =>
-        link === undefined || link === `${signer.origin}/${page}/${reference}`,
-    ),
+  climateRequestSchema.refine(
+    ({ reference, state, approvalUrl, clearUrl }) =>
+      (state !== "pending" || approvalUrl !== undefined) &&
+      [
+        [approvalUrl, "approve"],
+        [clearUrl, "clear"],
+      ].every(
+        ([link, page]) =>
+          link === undefined ||
+          link === `${signer.origin}/${page}/${reference}`,
+      ),
   );
 
 interface ClimateRequester {

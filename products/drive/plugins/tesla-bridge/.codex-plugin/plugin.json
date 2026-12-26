@@ -14,7 +14,7 @@
   "interface": {
     "displayName": "Tesla Bridge",
     "shortDescription": "Tesla vehicle status in your AI tools.",
-    "longDescription": "Connect through Tesla OAuth to read battery, range, charging, locks, climate and Sentry state. Where the owner has set it up, ask for a cabin temperature or Pet Mode and approve it with your passkey.",
+    "longDescription": "Connect through Tesla OAuth to read battery, range, charging, locks, climate and Sentry state.",
     "developerName": "Bent Build",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "OAuth"],

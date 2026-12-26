@@ -7,6 +7,7 @@ import { commandGrantOf, sealCommandGrant } from "../climate/grant";
 import {
   describeClimateRefusal,
   describeClimateRequest,
+  describeClimateStatusFailure,
 } from "../climate/messages";
 import {
   climateActionSchema,
@@ -36,7 +37,6 @@ const requestOutput = z.object({
     reference: z.string(),
     action: climateActionSchema,
     temperatureC: z.number().nullable(),
-    vehicle: z.string(),
     state: climateStateSchema,
     message: z.string(),
     approvalUrl: z.string().nullable(),
@@ -66,7 +66,7 @@ export function registerClimateTools(
   const askConfig = {
     title: "Ask for a climate change",
     description:
-      "Asks the car's owner to approve one climate change: set the cabin temperature, or turn Pet Mode (Dog Mode) on. Returns an approval link. Nothing reaches the car until the person opens the link and approves with their passkey. Always show them the link. Pet Mode and other climate modes can only be turned off in the Tesla app or on the car's screen. Setting the temperature does not turn the climate system on.",
+      "Asks the car's owner to approve one climate change: set the cabin temperature, or turn Pet Mode (Dog Mode) on. Returns an approval link. Nothing reaches the car until the person opens the link and approves with their passkey. Always show them the link, and ask only when they want the change now. If a call fails, ask them before you repeat it. Pet Mode and other climate modes can only be turned off in the Tesla app or on the car's screen. Setting the temperature does not turn the climate system on.",
     inputSchema: {
       vin: vinSchema.describe("VIN returned by tesla_list_vehicles"),
       requestId: z
@@ -139,20 +139,25 @@ export function registerClimateTools(
         });
         yield* Effect.logInfo("climate.request.created").pipe(
           Effect.annotateLogs({
-            reference: request.reference,
+            requestFingerprint: config.keys.fingerprint(
+              "climate-request",
+              request.reference,
+            ),
             state: request.state,
           }),
         );
         return result(request);
       });
-      return run(program, "tesla_request_climate_change");
+      return run(program, "tesla_request_climate_change", (error) =>
+        describeFailure(error, commandsPage),
+      );
     },
   );
 
   const statusConfig = {
     title: "Get a climate request's status",
     description:
-      "Returns the state of a climate request that this connection made with tesla_request_climate_change. It changes nothing and cannot approve a request.",
+      "Returns the state of a climate request that this connection made with tesla_request_climate_change. It changes nothing and cannot approve a request. Repeat its message to the person, and never ask for the same change again without their word.",
     inputSchema: {
       reference: z
         .string()
@@ -182,13 +187,16 @@ export function registerClimateTools(
           yield* getClimateRequest(signer, { ...requester, reference }),
         );
       });
-      return run(program, "tesla_get_climate_request");
+      return run(program, "tesla_get_climate_request", (error) =>
+        describeClimateStatusFailure("code" in error ? String(error.code) : ""),
+      );
     },
   );
 
   function run<E extends { _tag: string }>(
     program: Effect.Effect<CallToolResult, E, AppServices>,
     toolName: string,
+    describe: (error: E) => string,
   ): Promise<CallToolResult> {
     return AppRuntime.runPromise(
       program.pipe(
@@ -198,7 +206,7 @@ export function registerClimateTools(
               errorTag: error._tag,
               errorCode: "code" in error ? String(error.code) : "",
             }),
-            Effect.as(failure(failureMessage(error, commandsPage))),
+            Effect.as(failure(describe(error))),
           ),
         ),
         Effect.annotateLogs({
@@ -211,7 +219,7 @@ export function registerClimateTools(
   }
 }
 
-function failureMessage(
+function describeFailure(
   error: { _tag: string; code?: unknown },
   commandsPage: string,
 ): string {
@@ -223,7 +231,7 @@ function failureMessage(
     case "TeslaConnectionNotFoundError":
       return "This connection has ended. Connect the app again.";
     default:
-      return "The climate request could not be made. Nothing was sent to the car.";
+      return "The climate request could not be made. No change was approved or sent by this call.";
   }
 }
 
@@ -236,7 +244,6 @@ function result(request: ClimateRequest): CallToolResult {
         request.temperatureTenthsC === undefined
           ? null
           : request.temperatureTenthsC / 10,
-      vehicle: request.vehicle,
       state: request.state,
       message: describeClimateRequest(request),
       approvalUrl: request.approvalUrl ?? null,

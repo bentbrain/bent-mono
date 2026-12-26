@@ -308,14 +308,16 @@ const readTeslaConnection = (connectionId: string) =>
 export const getTeslaCommandToken = (connectionId: string) =>
   Effect.gen(function* () {
     const connection = yield* readTeslaConnection(connectionId);
-    if (!hasScope(connection.scopes, teslaCommandScope)) {
+    const token = yield* getTeslaAccessToken(connection, commandTokenSeconds);
+    // Tesla can reduce the permissions when it renews a token.
+    if (!hasScope(token.scopes, teslaCommandScope)) {
       return yield* Effect.fail(
         new TeslaCommandScopeError({
           message: "Tesla did not grant vehicle commands.",
         }),
       );
     }
-    return yield* getTeslaAccessToken(connection, commandTokenSeconds);
+    return token;
   }).pipe(Effect.withSpan("tesla.command_token.get"));
 
 /**
@@ -336,6 +338,7 @@ const getTeslaAccessToken = (initial: TeslaConnection, minSecondsLeft = 60) =>
             connection.accessTokenEncrypted,
           ),
           expiresAtEpoch: connection.expiresAtEpoch,
+          scopes: connection.scopes,
         };
       }
       if (Date.now() >= deadline) {
@@ -389,6 +392,7 @@ const refreshTeslaAccessToken = (
       }),
       "refresh_token",
     );
+    const scopes = refreshed.scope ?? connection.scopes;
     const updated = yield* updateTeslaConnectionTokens(
       connection.id,
       connection.tokenVersion,
@@ -403,7 +407,7 @@ const refreshTeslaAccessToken = (
         connection,
         refreshed.refresh_token,
       ),
-      refreshed.scope ?? connection.scopes,
+      scopes,
       nowEpoch + refreshed.expires_in,
     ).pipe(asPersistenceError("tesla_connection.rotate_tokens"));
     if (!updated) {
@@ -421,6 +425,7 @@ const refreshTeslaAccessToken = (
     return {
       accessToken: refreshed.access_token,
       expiresAtEpoch: nowEpoch + refreshed.expires_in,
+      scopes,
     };
   }).pipe(
     Effect.tapCause(() =>
