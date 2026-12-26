@@ -218,7 +218,7 @@ If a private key may have been copied, delete the key in the car first, then sta
 - Update the signer by deploying a reviewed commit with the same command as in step 5. Requests that were waiting are rejected, and the switch keeps its position.
 - To change people, cars or names, set `SIGNER_CONFIG` again and deploy.
 - To replace the key between Drive and the signer, run `new-web-key`, then set the public key on the signer and the secret in Drive. Requests fail until both have the new value.
-- After restoring a volume from a snapshot, run `commands off` and `passkeys list` before anything else. The snapshot brings back the switch and passkeys of its day.
+- Never put a volume snapshot back into service. It brings back the switch and the passkeys of its day, including passkeys that you removed. If the volume is lost, delete the machine and what is left of the volume, then repeat the volume and deploy commands from step 5 and enrol again as in step 7. The new signer starts switched off and without passkeys. It also has no record of an earlier unknown result, so check the car in the Tesla app before you switch commands on.
 
 ## Remove it
 

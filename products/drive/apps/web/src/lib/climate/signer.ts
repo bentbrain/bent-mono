@@ -58,7 +58,23 @@ const eligibilitySchema = z.object({
   commandsOn: z.boolean(),
 });
 
-const errorSchema = z.object({ error: z.string().regex(/^[a-z_]{1,40}$/) });
+/** The codes that the signer answers Drive with. Other text is not kept. */
+export const signerCodeSchema = z.enum([
+  "commands_off",
+  "invalid_command",
+  "invalid_request",
+  "invalid_signature",
+  "limit_reached",
+  "not_found",
+  "not_permitted",
+  "request_changed",
+  "request_open",
+  "result_unknown",
+  "tesla_token_too_old",
+  "unavailable",
+]);
+
+const errorSchema = z.object({ error: signerCodeSchema });
 
 /** `code` is the signer's fixed code, or `no_answer`. */
 class ClimateSignerError extends Data.TaggedError("ClimateSignerError")<{

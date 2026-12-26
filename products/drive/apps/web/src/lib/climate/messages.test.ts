@@ -7,7 +7,7 @@ import {
   describeClimateRefusal,
   describeClimateRequest,
 } from "./messages";
-import { climateStateSchema } from "./signer";
+import { climateStateSchema, signerCodeSchema } from "./signer";
 
 import type { ClimateRequest } from "./signer";
 
@@ -52,6 +52,30 @@ void test("every state and reason of the signer has its own message", async () =
       reason,
     );
   }
+});
+
+void test("Drive knows every code that the signer answers it with", async () => {
+  const folder = "../../services/climate-signer/internal/signer";
+  const sources = await Promise.all(
+    ["requests.go", "server.go"].map((name) =>
+      readFile(`${folder}/${name}`, "utf8"),
+    ),
+  );
+  const codes = new Set(
+    [...sources.join("\n").matchAll(/http\.Status\w+, "([a-z_]+)"/g)].map(
+      ([, code = ""]) => code,
+    ),
+  );
+  // Only the signer's own pages receive these.
+  for (const code of [
+    "already_settled",
+    "passkey_not_enrolled",
+    "passkey_refused",
+    "wrong_origin",
+  ]) {
+    assert.ok(codes.delete(code), code);
+  }
+  assert.deepEqual([...signerCodeSchema.options].sort(), [...codes].sort());
 });
 
 void test("results do not promise more than is known", () => {
