@@ -54,8 +54,7 @@ type Options struct {
 	Create bool
 	Now    func() time.Time
 	// OnLog receives the position and hash of the newest log entry when the database opens and of
-	// each one added later, so a copy can be kept outside the database. Entries that another process
-	// adds arrive with the next Announce.
+	// each one added later, so a copy can be kept outside the database. Only Announce calls it.
 	OnLog func(number int64, hash string)
 }
 
@@ -152,8 +151,7 @@ func (s *Store) reference(kind, value string) string {
 
 type transaction struct {
 	*sql.Tx
-	at     time.Time
-	logged bool
+	at time.Time
 }
 
 func (s *Store) transaction(ctx context.Context, work func(*transaction) error) error {
@@ -168,37 +166,49 @@ func (s *Store) transaction(ctx context.Context, work func(*transaction) error) 
 	if err := inner.Commit(); err != nil {
 		return errors.Join(err, ignoreDone(inner.Rollback()))
 	}
-	if tx.logged {
-		// The change is saved. A failure here only delays the copy until the next Announce.
-		_ = s.Announce(context.WithoutCancel(ctx))
-	}
 	return nil
 }
 
-// Announce passes new log entries to OnLog, including those added by operator commands.
+// Announce passes new log entries to OnLog, including those added by operator commands. Run it apart
+// from other work: OnLog may be slow, and nothing else waits for it.
 func (s *Store) Announce(ctx context.Context) error {
 	if s.onLog == nil {
 		return nil
 	}
 	s.announcing.Lock()
 	defer s.announcing.Unlock()
-	rows, err := s.db.QueryContext(
-		ctx, "SELECT number, hash FROM log WHERE number > ? ORDER BY number", s.announced,
-	)
+	added, err := s.addedSince(ctx, s.announced)
 	if err != nil {
 		return err
 	}
+	for _, link := range added {
+		s.onLog(link.number, link.hash)
+		s.announced = link.number
+	}
+	return nil
+}
+
+type logLink struct {
+	number int64
+	hash   string
+}
+
+func (s *Store) addedSince(ctx context.Context, number int64) (added []logLink, err error) {
+	rows, err := s.db.QueryContext(
+		ctx, "SELECT number, hash FROM log WHERE number > ? ORDER BY number LIMIT 1000", number,
+	)
+	if err != nil {
+		return nil, err
+	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var number int64
-		var hash string
-		if err := rows.Scan(&number, &hash); err != nil {
-			return err
+		var link logLink
+		if err := rows.Scan(&link.number, &link.hash); err != nil {
+			return nil, err
 		}
-		s.onLog(number, hash)
-		s.announced = number
+		added = append(added, link)
 	}
-	return rows.Err()
+	return added, rows.Err()
 }
 
 func ignoreDone(err error) error {

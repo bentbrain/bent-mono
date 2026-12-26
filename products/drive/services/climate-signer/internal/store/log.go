@@ -80,7 +80,6 @@ func (tx *transaction) log(ctx context.Context, item entry) error {
 	); err != nil {
 		return err
 	}
-	tx.logged = true
 	return nil
 }
 

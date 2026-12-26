@@ -119,7 +119,7 @@ func TestAnApprovalNeedsTimeLeft(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = data.Close() })
 	item := approved(t, data)
-	skipped.Store(int64(ApprovalTime - SendTime))
+	skipped.Store(int64(ApprovalTime - climate.SendTime))
 	if _, err := data.Claim(t.Context(), item.ID); !errors.Is(err, ErrLate) {
 		t.Fatal(err)
 	}
@@ -130,8 +130,10 @@ func TestLogHashesAreAnnouncedInOrder(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	console := open(t, directory)
-	if _, err := console.SetSwitch(t.Context(), true); err != nil {
-		t.Fatal(err)
+	for range 2 { // While the service is not running.
+		if _, err := console.SetSwitch(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	seen := map[int64]string{}
 	var order []int64
@@ -157,7 +159,7 @@ func TestLogHashesAreAnnouncedInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(order, []int64{1, 2, 3, 4}) || seen[head.Number] != head.Hash {
+	if !slices.Equal(order, []int64{2, 3, 4, 5}) || seen[head.Number] != head.Hash {
 		t.Fatalf("announced %v, newest entry is %+v", seen, head)
 	}
 }

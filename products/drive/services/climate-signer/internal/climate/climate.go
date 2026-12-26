@@ -2,7 +2,10 @@
 // one may be requested.
 package climate
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // Action names a supported command.
 type Action string
@@ -18,6 +21,9 @@ const (
 	MaxTenthsC  = 280
 	StepTenthsC = 5
 )
+
+// SendTime is the least time an approval must have left when its command leaves the signer.
+const SendTime = 5 * time.Second
 
 // Command is one action with its exact values. TenthsC is zero for Pet Mode.
 type Command struct {

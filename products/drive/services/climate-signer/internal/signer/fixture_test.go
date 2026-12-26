@@ -36,6 +36,7 @@ const (
 
 // fixture is a signer with a pretend car, a pretend Drive and an adjustable clock.
 type fixture struct {
+	onLog   func(number int64, hash string)
 	t       *testing.T
 	car     *testkit.Car
 	grant   *grantServer
@@ -143,7 +144,7 @@ func (f *fixture) skip(duration time.Duration) { f.skipped.Add(int64(duration)) 
 func (f *fixture) start(directory string) {
 	f.t.Helper()
 	ctx := context.Background()
-	data, err := store.Open(ctx, directory, store.Options{Create: true, Now: f.now})
+	data, err := store.Open(ctx, directory, store.Options{Create: true, Now: f.now, OnLog: f.onLog})
 	if err != nil {
 		f.t.Fatal(err)
 	}

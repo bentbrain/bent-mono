@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -232,6 +234,13 @@ func (s *sends) forget(id string) {
 	delete(s.unsaved, id)
 }
 
+// waiting lists the commands whose outcome is not saved yet.
+func (s *sends) waiting() []string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return slices.Collect(maps.Keys(s.unsaved))
+}
+
 // ended returns the outcome of a send that is over. If nothing is known about it, the car may have
 // received the command.
 func (s *sends) ended(id string) (outcome tesla.Outcome, over bool) {
@@ -246,14 +255,16 @@ func (s *sends) ended(id string) (outcome tesla.Outcome, over bool) {
 	return tesla.Outcome{State: climate.Unknown, Reason: climate.SignerFault}, true
 }
 
-// settleSends saves the outcome of every send that is over but still marked as being sent, so that
-// a person can always clear the car. It never sends anything.
+// settleSends saves every outcome that could not be saved before, and settles any send that is over
+// but still marked as being sent, so that a person can always clear the car. It never sends anything.
 func (s *Server) settleSends(ctx context.Context) error {
 	ids, err := s.store.Sending(ctx)
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	ids = append(ids, s.sends.waiting()...)
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
 		outcome, over := s.sends.ended(id)
 		if !over {
 			continue

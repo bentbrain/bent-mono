@@ -85,7 +85,7 @@ climate-signer new-web-key
 
 The database holds requests, enrolled passkeys, the switch and the log. It has no tokens, command keys or full VINs. Cars, apps, connections and grants appear as keyed references, next to the member ID and the app's name. Tesla tokens stay in memory until the request ends.
 
-Each log entry includes the hash of the one before it, and the service also prints each hash to its output, including those of operator commands. `log verify` reports a changed, moved or missing entry. Compare its last hash with the service output to detect entries removed from the end.
+Each log entry includes the hash of the one before it, and the service also prints each hash to its output within a second or two, including those of operator commands. `log verify` reports a changed, moved or missing entry. Compare its last hash with the service output to detect entries removed from the end.
 
 ## Development
 

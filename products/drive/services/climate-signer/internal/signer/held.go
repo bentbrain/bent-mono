@@ -78,17 +78,19 @@ func (g *grantChecker) check(ctx context.Context, grant string) climate.Reason {
 		return climate.AccessUnconfirmed
 	}
 	defer func() { _ = response.Body.Close() }()
-	var answer struct {
-		Active *bool `json:"active"`
-	}
-	if response.StatusCode != http.StatusOK ||
-		json.NewDecoder(io.LimitReader(response.Body, 1024)).Decode(&answer) != nil || answer.Active == nil {
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 1024))
+	var compact bytes.Buffer
+	if err != nil || response.StatusCode != http.StatusOK || json.Compact(&compact, answer) != nil {
 		return climate.AccessUnconfirmed
 	}
-	if !*answer.Active {
+	switch compact.String() {
+	case `{"active":true}`:
+		return climate.NoReason
+	case `{"active":false}`:
 		return climate.AccessEnded
+	default:
+		return climate.AccessUnconfirmed
 	}
-	return climate.NoReason
 }
 
 // limiter allows a number of uses in each period, shared by everyone.

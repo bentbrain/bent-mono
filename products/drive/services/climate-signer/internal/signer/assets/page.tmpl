@@ -15,7 +15,7 @@
       <section class="card" aria-labelledby="title">
         <h1 id="title">{{.Title}}</h1>
         {{if .Lead}}<p class="lead">{{.Lead}}</p>{{end}}
-        {{if .Warning}}<p class="warning">{{.Warning}}</p>{{end}}
+        {{range .Warnings}}<p class="warning">{{.}}</p>{{end}}
         {{if .Facts}}
         <dl>
           {{range .Facts}}

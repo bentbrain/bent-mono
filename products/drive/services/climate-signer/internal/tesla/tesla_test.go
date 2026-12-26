@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/pprof"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,7 +136,7 @@ func TestSendReportsOnlyWhatIsCertain(t *testing.T) {
 			car := testkit.NewCar(t)
 			car.Set(test.change)
 			// Answers that do not belong to the command are ignored until this ends.
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), climate.SendTime+2*time.Second)
 			defer cancel()
 			got := newClient(t, car).Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), allowed)
 			if got != test.want {
@@ -190,6 +191,59 @@ func TestNothingIsSentAfterTheDeadline(t *testing.T) {
 		if got != rejected(climate.TimeRanOut) || car.Arrivals() != 0 {
 			t.Errorf("%s: got %+v with %d sent", name, got, car.Arrivals())
 		}
+	}
+}
+
+// The last look and the time that is left bound how old a permission can be when the command leaves.
+func TestALateCommandDoesNotLeave(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		left time.Duration
+		look time.Duration
+	}{
+		"slow last look":          {time.Minute, confirmedTime + 100*time.Millisecond},
+		"approval is running out": {climate.SendTime + 500*time.Millisecond, 600 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			car := testkit.NewCar(t)
+			ctx, cancel := context.WithTimeout(t.Context(), test.left)
+			defer cancel()
+			looked := false
+			got := newClient(t, car).Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), Checks{
+				Ready: allow,
+				LastLook: func(context.Context) climate.Reason {
+					looked = true
+					time.Sleep(test.look)
+					return climate.NoReason
+				},
+			})
+			if got != rejected(climate.TimeRanOut) || !looked || car.Arrivals() != 0 {
+				t.Fatalf("got %+v, looked %t, %d sent", got, looked, car.Arrivals())
+			}
+		})
+	}
+}
+
+// The library's listener holds the car's connection and token. This test does not run in parallel,
+// so that it sees only its own listeners.
+func TestAnEndedSendLeavesNothingBehind(t *testing.T) {
+	car := testkit.NewCar(t)
+	client := newClient(t, car)
+	for attempt := range 200 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Duration(attempt)*time.Microsecond)
+		client.Send(ctx, testkit.VIN, NewToken("tesla-token"), warm(), allowed)
+		cancel()
+	}
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(stacks.String(), "dispatcher.(*Dispatcher).listen("); count != 0 {
+		t.Fatalf("%d listeners are still running", count)
+	}
+	if car.Arrivals() != 0 {
+		t.Fatalf("%d commands were sent", car.Arrivals())
 	}
 }
 
@@ -270,7 +324,7 @@ func TestActionsMatchTheLibrary(t *testing.T) {
 		if err := connected.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT}); err != nil {
 			t.Fatal(err)
 		}
-		link.arm(connection, cancel)
+		link.arm(connection, time.Now().Add(time.Minute), cancel)
 		if err := test.library(ctx, connected); err != nil {
 			t.Fatalf("%s: the library's command was not passed on: %v", test.command.Action, err)
 		}
@@ -295,7 +349,7 @@ func TestLinkRefusesOtherMessages(t *testing.T) {
 		client: newClient(t, car), vin: testkit.VIN, token: NewToken("tesla-token"), payload: payload,
 		lastLook: allow, inbox: make(chan []byte, 5),
 	}
-	link.arm(link.client.http, func() {})
+	link.arm(link.client.http, time.Now().Add(time.Minute), func() {})
 	unsigned, err := proto.Marshal(&universal.RoutableMessage{
 		ToDestination: &universal.Destination{SubDestination: &universal.Destination_Domain{
 			Domain: universal.Domain_DOMAIN_INFOTAINMENT,

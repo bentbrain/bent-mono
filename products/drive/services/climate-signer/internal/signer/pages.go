@@ -29,7 +29,7 @@ type page struct {
 	Expires string
 	// SecondsLeft is rounded up, so the page never reloads before the request expires.
 	SecondsLeft int
-	Warning     string
+	Warnings    []string
 	Notes       []string
 	// Refresh reloads the page while the car is being contacted.
 	Refresh bool
@@ -148,7 +148,7 @@ func (s *Server) approvalPage(writer http.ResponseWriter, request *http.Request)
 	content.SecondsLeft = int(item.ExpiresAt.Sub(s.now())/time.Second) + 1
 	content.Deny = "/approve/" + item.ID + "/deny"
 	if replaced := item.Command.Replaces(item.Mode); replaced != climate.ModeOff {
-		content.Warning = modeName(replaced) + " is on now. Pet Mode will replace it."
+		content.Warnings = append(content.Warnings, modeName(replaced)+" is on now. Pet Mode will replace it.")
 	}
 	if item.Command.Action == climate.TurnOnPetMode {
 		content.Notes = []string{petModeNote, checkNote}
@@ -175,7 +175,8 @@ func (s *Server) offerPasskey(
 		return err
 	}
 	if len(passkeys) == 0 {
-		content.Warning = "No passkey is set up for " + owner.Name + ". Ask the person who runs this signer for an enrolment code."
+		content.Warnings = append(content.Warnings,
+			"No passkey is set up for "+owner.Name+". Ask the person who runs this signer for an enrolment code.")
 		return nil
 	}
 	options, _, err := s.ceremony(someone, item.Record(vehicle.VIN), purpose)

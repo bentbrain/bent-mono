@@ -363,7 +363,7 @@ func TestPermissionCanBeWithdrawnUntilTheCommandLeaves(t *testing.T) {
 			f.whileConnecting(func() { removePasskeys(f) })
 		}, climate.PasskeyRemoved},
 		"time runs out while connecting": {func(f *fixture) {
-			f.whileConnecting(func() { f.skip(store.ApprovalTime - store.SendTime) })
+			f.whileConnecting(func() { f.skip(store.ApprovalTime - climate.SendTime) })
 		}, climate.TimeRanOut},
 		"climate mode changed while opening a session": {func(f *fixture) {
 			f.car.Set(func(s *testkit.Settings) {
@@ -388,7 +388,13 @@ func TestPermissionCanBeWithdrawnUntilTheCommandLeaves(t *testing.T) {
 		}, climate.AccessEnded},
 		"Drive is failing":    {func(f *fixture) { f.grant.set(500, `{"active":true}`) }, climate.AccessUnconfirmed},
 		"Drive answers oddly": {func(f *fixture) { f.grant.set(200, `{}`) }, climate.AccessUnconfirmed},
-		"passkey removed":     {func(f *fixture) { f.grant.onCheck = func() { removePasskeys(f) } }, climate.PasskeyRemoved},
+		"Drive answers twice": {func(f *fixture) {
+			f.grant.set(200, `{"active":true}{"active":false}`)
+		}, climate.AccessUnconfirmed},
+		"Drive contradicts itself": {func(f *fixture) {
+			f.grant.set(200, `{"active":false,"active":true}`)
+		}, climate.AccessUnconfirmed},
+		"passkey removed": {func(f *fixture) { f.grant.onCheck = func() { removePasskeys(f) } }, climate.PasskeyRemoved},
 		"time runs out before it is sent": {func(f *fixture) {
 			f.grant.onCheck = func() { f.skip(store.ApprovalTime) }
 		}, climate.TimeRanOut},
@@ -423,6 +429,21 @@ func (f *fixture) whileConnecting(work func()) {
 	})
 }
 
+// database runs statements on the signer's database from outside.
+func (f *fixture) database() func(statement string) {
+	f.t.Helper()
+	database, err := sql.Open("sqlite", store.Path(f.dir)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = database.Close() })
+	return func(statement string) {
+		if _, err := database.Exec(statement); err != nil {
+			f.t.Error(err)
+		}
+	}
+}
+
 // The outcome cannot be saved at first. The car must not stay blocked with no way to clear it.
 func TestAnOutcomeIsSavedOnceTheDatabaseRecovers(t *testing.T) {
 	t.Parallel()
@@ -436,15 +457,7 @@ func TestAnOutcomeIsSavedOnceTheDatabaseRecovers(t *testing.T) {
 	} {
 		f, passkey := ready(t)
 		made := f.pending(nil)
-		database, err := sql.Open("sqlite", store.Path(f.dir)+"?_pragma=busy_timeout(5000)")
-		if err != nil {
-			t.Fatal(err)
-		}
-		run := func(statement string) {
-			if _, err := database.Exec(statement); err != nil {
-				t.Error(err)
-			}
-		}
+		run := f.database()
 		f.car.Set(func(s *testkit.Settings) {
 			s.OnCommand = func() {
 				f.server.Tidy(context.Background())
@@ -460,12 +473,75 @@ func TestAnOutcomeIsSavedOnceTheDatabaseRecovers(t *testing.T) {
 			f.server.sends = newSends()
 		}
 		run("DROP TRIGGER broken")
-		if err := database.Close(); err != nil {
-			t.Fatal(err)
-		}
 		f.server.Tidy(context.Background())
 		f.requireState(made.Reference, test.state, test.reason)
 		f.requireSent(1)
+	}
+}
+
+// A refusal before the command left cannot be saved at first.
+func TestARefusalIsSavedOnceTheDatabaseRecovers(t *testing.T) {
+	t.Parallel()
+	f, passkey := ready(t)
+	made := f.pending(nil)
+	run := f.database()
+	f.grant.set(200, `{"active":false}`)
+	f.grant.onCheck = func() {
+		run("CREATE TRIGGER broken BEFORE UPDATE ON commands BEGIN SELECT RAISE(ABORT, 'broken'); END")
+	}
+	if recorder := f.approve(made.Reference, passkey); recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("approval: %d %s", recorder.Code, recorder.Body)
+	}
+	run("DROP TRIGGER broken")
+	f.server.Tidy(context.Background())
+	f.requireState(made.Reference, climate.Rejected, climate.AccessEnded)
+	if waiting := f.server.sends.waiting(); len(waiting) != 0 {
+		t.Fatalf("still waiting to save %v", waiting)
+	}
+	f.requireSent(0)
+	f.grant.onCheck = nil
+	f.pending(nil)
+}
+
+// The copy of the log hashes goes to an output that may stop reading.
+func TestABlockedLogOutputDoesNotDelayASend(t *testing.T) {
+	t.Parallel()
+	f, passkey := ready(t)
+	blocked, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	f.onLog = func(int64, string) {
+		once.Do(func() { close(blocked) })
+		<-release
+	}
+	f.start(f.dir)
+	announced := make(chan error, 1)
+	go func() { announced <- f.store.Announce(context.Background()) }()
+	<-blocked
+	made := f.pending(nil)
+	if recorder := f.approve(made.Reference, passkey); recorder.Code != http.StatusOK {
+		t.Fatalf("approval: %d %s", recorder.Code, recorder.Body)
+	}
+	f.requireState(made.Reference, climate.Succeeded, climate.NoReason)
+	f.requireSent(1)
+	close(release)
+	if err := <-announced; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPagesKeepEveryWarning(t *testing.T) {
+	t.Parallel()
+	f, _ := ready(t)
+	f.car.Set(func(s *testkit.Settings) { s.Mode = "camp" })
+	made := readView(t, f.drive("/v1/requests", f.ask(func(body map[string]any) {
+		petMode(body)
+		body["userId"] = sam
+	})))
+	page := f.browser(http.MethodGet, "/approve/"+made.Reference, nil).Body.String()
+	for _, warning := range []string{"Camp Mode is on now. Pet Mode will replace it.", "No passkey is set up for Sam."} {
+		if !strings.Contains(page, warning) {
+			t.Errorf("the page does not say %q", warning)
+		}
 	}
 }
 

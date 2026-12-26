@@ -155,14 +155,11 @@ func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 // Tidy ends commands that ran out of time, saves outcomes that could not be saved before, and forgets
 // the tokens of any command that can no longer be sent. Run it every few seconds.
 func (s *Server) Tidy(ctx context.Context) {
-	if err := s.store.Expire(ctx); err != nil {
-		s.log.Error("could not end old commands", "error", err)
-	}
 	if err := s.settleSends(ctx); err != nil {
 		s.log.Error("could not save how a command ended", "error", err)
 	}
-	if err := s.store.Announce(ctx); err != nil {
-		s.log.Error("could not read new log entries", "error", err)
+	if err := s.store.Expire(ctx); err != nil {
+		s.log.Error("could not end old commands", "error", err)
 	}
 	for _, id := range s.held.ids() {
 		item, err := s.store.Read(ctx, id)

@@ -322,7 +322,28 @@ func serve(ctx context.Context, out io.Writer) (err error) {
 		return err
 	}
 	log.Info("ready", "port", port, "commandsOn", state.On, "commandKeyFingerprint", key.Fingerprint())
-	return serveUntil(ctx, server, listener)
+	announce := func(ctx context.Context) {
+		if err := data.Announce(ctx); err != nil {
+			log.Error("could not read new log entries", "error", err)
+		}
+	}
+	go every(ctx, time.Second, announce)
+	err = serveUntil(ctx, server, listener)
+	announce(context.WithoutCancel(ctx))
+	return err
+}
+
+func every(ctx context.Context, period time.Duration, work func(context.Context)) {
+	tick := time.NewTicker(period)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			work(ctx)
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // serveUntil serves until ctx ends, then lets a command that is being sent finish.

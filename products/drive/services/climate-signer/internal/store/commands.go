@@ -19,8 +19,6 @@ const (
 	LongLimit    = 20
 	ApprovalTime = 2 * time.Minute
 	checkingTime = 30 * time.Second
-	// SendTime is the least time an approval must have left when its command leaves the signer.
-	SendTime = 5 * time.Second
 )
 
 var (
@@ -438,7 +436,7 @@ func (s *Store) Claim(ctx context.Context, id string) (item Command, err error) 
 		if item.State != climate.Approved {
 			return ErrConflict
 		}
-		if !tx.at.Add(SendTime).Before(item.ExpiresAt) {
+		if !tx.at.Add(climate.SendTime).Before(item.ExpiresAt) {
 			return ErrLate
 		}
 		if err := tx.requireOn(ctx, item); err != nil {
