@@ -573,3 +573,174 @@ void test("an expired reissue still outranks an older invite", async () => {
   await invite("expired-reissue");
   assert.equal((await authorize(newcomer)).status, "authorized");
 });
+
+void test("signing in accepts every open invite for the same person", async () => {
+  const username = "invited-twice";
+  await invite("141");
+  await invite(username);
+  const userId = await authorizedUserId(person(username, "141"));
+  assert.equal((await inviteFor("141"))?.status, "accepted");
+  assert.equal((await inviteFor(username))?.status, "accepted");
+  const members = await runApp(listMembers(settings));
+  assert.equal(members.filter((member) => member.id === userId).length, 1);
+
+  // The username now belongs to another account.
+  await authorizedUserId(person("invited-twice-renamed", "141"));
+  const stranger = person(username, "142");
+  assert.equal((await authorize(stranger)).status, "not_invited");
+
+  assert.equal(await revokeByMember(userId), "revoked");
+  assert.equal((await inviteFor("141"))?.status, "revoked");
+  assert.equal((await inviteFor(username))?.status, "revoked");
+});
+
+void test("a username made of digits never stands for an account ID", async () => {
+  await invite("143");
+  const member = person("144", "143");
+  const userId = await authorizedUserId(member);
+  await invite("144");
+  assert.equal(await revokeByMember(userId), "revoked");
+  assert.equal((await inviteFor("144"))?.status, "pending");
+  assert.equal((await authorize(member)).status, "not_invited");
+
+  // The account with that ID joins, and changes to the member leave it alone.
+  const other = await connect(person("unrelated", "144"));
+  await invite("143");
+  await authorizedUserId(member);
+  assert.equal(await revokeByMember(userId), "revoked");
+  assert.equal((await inviteFor("144"))?.status, "accepted");
+  assert.equal(await readStatus(other.accessToken), 200);
+});
+
+type InviteChange = "save" | "expire" | "withdraw";
+
+interface InviteStep {
+  step: InviteChange;
+  account: string;
+}
+
+const inviteHistories: Record<string, InviteChange[]> = {
+  none: [],
+  pending: ["save"],
+  expired: ["save", "expire"],
+  withdrawn: ["save", "withdraw"],
+  reissued: ["save", "withdraw", "save"],
+  lapsed: ["save", "withdraw", "save", "expire"],
+};
+
+/** Every pair of histories for an ID and a username invite, in both orders. */
+function* invitePairs(firstId: number) {
+  let id = firstId;
+  for (const [idHistory, idSteps] of Object.entries(inviteHistories)) {
+    for (const [nameHistory, nameSteps] of Object.entries(inviteHistories)) {
+      for (const idFirst of [true, false]) {
+        const accountId = String(id++);
+        const username = `combined-${accountId}`;
+        const byId = idSteps.map((step) => ({ step, account: accountId }));
+        const byName = nameSteps.map((step) => ({ step, account: username }));
+        yield {
+          accountId,
+          username,
+          steps: idFirst ? [...byId, ...byName] : [...byName, ...byId],
+          label: `ID ${idHistory}, username ${nameHistory}, ${idFirst ? "ID" : "username"} first`,
+        };
+      }
+    }
+  }
+}
+
+async function applySteps(steps: readonly InviteStep[]) {
+  for (const { step, account } of steps) {
+    if (step === "save") {
+      await invite(account);
+    } else if (step === "withdraw") {
+      await revokeByInvite((await inviteFor(account))?.id ?? "");
+    } else {
+      await query(
+        "UPDATE invites SET expires_at = NOW() - INTERVAL '1 second' WHERE github_username = $1",
+        [account],
+      );
+    }
+  }
+}
+
+/** An invite counts when it is open and saved after every withdrawal. */
+function isInvited(steps: readonly InviteStep[]): boolean {
+  const lastWithdrawal = steps.findLastIndex(({ step }) => step === "withdraw");
+  return steps.some(
+    ({ step, account }, index) =>
+      step === "save" &&
+      index > lastWithdrawal &&
+      !steps
+        .slice(index)
+        .some((later) => later.account === account && later.step === "expire"),
+  );
+}
+
+for (const [entry, firstId] of [
+  ["an invite", 2_000],
+  ["the allowlist", 3_000],
+  ["the administrator list", 4_000],
+] as const) {
+  void test(`access through ${entry} stays with one person across a rename`, async () => {
+    for (const pair of invitePairs(firstId)) {
+      const { accountId, label, steps, username } = pair;
+      const listed = { ids: [accountId], usernames: [] };
+      const nobody = { ids: [], usernames: [] };
+      const policy = {
+        admins: entry === "the administrator list" ? listed : nobody,
+        allowed: entry === "the allowlist" ? listed : nobody,
+      };
+      const isExpected =
+        entry === "the administrator list" ||
+        isInvited(steps) ||
+        (entry === "the allowlist" &&
+          steps.every(({ step }) => step !== "withdraw"));
+      await applySteps(steps);
+      const signIn = await authorize(person(username, accountId), policy);
+      assert.equal(signIn.status === "authorized", isExpected, label);
+      if (!signIn.user) {
+        continue;
+      }
+
+      const hasUsernameInvite =
+        (await inviteFor(username))?.status === "accepted";
+      const renamed = person(`${username}-renamed`, accountId);
+      const stranger = person(username, `9${accountId}`);
+      const assertAccess = async (expected: boolean) => {
+        const member = await authorize(renamed, { ...policy, admins: nobody });
+        assert.equal(member.status === "authorized", expected, label);
+        const other = await authorize(stranger, policy);
+        assert.equal(other.status, "not_invited", label);
+      };
+      await assertAccess(true);
+      assert.equal(await revokeByMember(signIn.user.id), "revoked", label);
+      await assertAccess(false);
+      await invite(accountId);
+      await assertAccess(true);
+      await revokeByMember(signIn.user.id);
+      await assertAccess(false);
+      if (hasUsernameInvite) {
+        await invite(username);
+        await assertAccess(true);
+      }
+    }
+  });
+}
+
+void test("before a first sign-in, a username invite follows the username", async () => {
+  for (const { accountId, label, steps, username } of invitePairs(5_000)) {
+    await applySteps(steps);
+    for (const [who, account] of [
+      [person(`${username}-renamed`, accountId), accountId],
+      [person(username, `9${accountId}`), username],
+    ] as const) {
+      const signIn = await authorize(who);
+      assert.equal(
+        signIn.status === "authorized",
+        isInvited(steps.filter((step) => step.account === account)),
+        label,
+      );
+    }
+  }
+});
