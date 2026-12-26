@@ -28,6 +28,12 @@ export const inviteIdSchema = z.string().uuid();
 export const memberIdSchema = z.string().uuid();
 
 /** Shows an account ID as an ID and a username with its @. */
-export function describeGithubAccount(account: string): string {
+export function describeGithubAccount(
+  account: string | null,
+  fallback = "Unknown",
+): string {
+  if (account === null) {
+    return fallback;
+  }
   return isGithubUserId(account) ? `GitHub ID ${account}` : `@${account}`;
 }

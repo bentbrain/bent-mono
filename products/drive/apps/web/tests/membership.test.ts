@@ -25,6 +25,7 @@ import {
   linkTesla,
   mcpRequest,
   mcpResource,
+  overlap,
   person,
   query,
   redeemCode,
@@ -41,17 +42,21 @@ const revokeByMember = (userId: string, policy = settings) =>
   runApp(revokeMember(userId, randomUUID(), "user_admin", policy));
 const readStatus = async (accessToken: string) =>
   (await mcp(mcpRequest(accessToken, toolCall()))).status;
-const refresh = async (clientId: string, refreshToken: string) => {
-  const rotation = await runApp(
-    rotateRefreshToken(hashToken(refreshToken), clientId, mcpResource, {
-      accessTokenHash: randomUUID(),
-      refreshTokenHash: randomUUID(),
+const refresh = async (clientId: string, usedToken: string) => {
+  const accessToken = `access_${randomUUID()}`;
+  const refreshToken = `refresh_${randomUUID()}`;
+  const { status } = await runApp(
+    rotateRefreshToken(hashToken(usedToken), clientId, mcpResource, {
+      accessTokenHash: hashToken(accessToken),
+      refreshTokenHash: hashToken(refreshToken),
       accessExpiresAtEpoch: epoch() + 60,
       refreshExpiresAtEpoch: epoch() + 60,
     }),
   );
-  return rotation.status;
+  return { status, accessToken, refreshToken };
 };
+const holdRefreshToken = (refreshToken: string) =>
+  `SELECT 1 FROM oauth_refresh_tokens WHERE token_hash = '${hashToken(refreshToken)}' FOR UPDATE`;
 const inviteFor = async (account: string) =>
   (await runApp(listInvites)).find((item) => item.githubAccount === account);
 
@@ -64,7 +69,7 @@ void test("revoking an invite ends the member's sessions", async () => {
   assert.equal(await revokeByInvite(id), "revoked");
   assert.equal(await readStatus(session.accessToken), 401);
   assert.equal(
-    await refresh(session.clientId, session.refreshToken),
+    (await refresh(session.clientId, session.refreshToken)).status,
     "invalid",
   );
   assert.equal((await authorize(friend)).status, "not_invited");
@@ -326,4 +331,182 @@ void test("an invite saved while a revocation waits does not restore access", as
   );
   assert.equal(await revocation, "revoked");
   assert.equal((await authorize(renamed, policy)).status, "not_invited");
+});
+
+void test("reuse during a renewal also ends the renewed session", async () => {
+  await invite("renews-first");
+  const session = await connect(person("renews-first", "126"));
+  const second = await refresh(session.clientId, session.refreshToken);
+
+  const [renewal, reuse] = await overlap(
+    holdRefreshToken(second.refreshToken),
+    () => refresh(session.clientId, second.refreshToken),
+    () => refresh(session.clientId, session.refreshToken),
+  );
+  assert.equal(renewal.status, "rotated");
+  assert.equal(reuse.status, "replayed");
+  assert.equal(await readStatus(renewal.accessToken), 401);
+  assert.equal(
+    (await refresh(session.clientId, renewal.refreshToken)).status,
+    "invalid",
+  );
+});
+
+void test("a renewal during reuse handling is refused", async () => {
+  await invite("reuses-first");
+  const session = await connect(person("reuses-first", "127"));
+  const second = await refresh(session.clientId, session.refreshToken);
+  const third = await refresh(session.clientId, second.refreshToken);
+
+  const [reuse, renewal] = await overlap(
+    holdRefreshToken(second.refreshToken),
+    () => refresh(session.clientId, session.refreshToken),
+    () => refresh(session.clientId, third.refreshToken),
+  );
+  assert.equal(reuse.status, "replayed");
+  assert.equal(await readStatus(third.accessToken), 401);
+  assert.equal(await readStatus(renewal.accessToken), 401);
+  assert.equal(
+    (await refresh(session.clientId, renewal.refreshToken)).status,
+    "invalid",
+  );
+  assert.equal(renewal.status, "invalid");
+});
+
+void test("a revocation waits for a code exchange and ends its session", async () => {
+  const member = person("exchanging", "128");
+  await invite("exchanging");
+  const userId = await authorizedUserId(member);
+  const link = await linkTesla(userId, member.clerkUserId);
+
+  const [tokens, outcome] = await overlap(
+    "LOCK TABLE oauth_authorization_codes IN SHARE MODE",
+    () => redeemCode(link.clientId, link.code),
+    () => revokeByMember(userId),
+  );
+  assert.ok(tokens);
+  assert.equal(outcome, "revoked");
+  assert.equal(await readStatus(tokens.accessToken), 401);
+  assert.equal(
+    (await refresh(link.clientId, tokens.refreshToken)).status,
+    "invalid",
+  );
+});
+
+void test("a revocation waits for a new connection and spends its code", async () => {
+  const member = person("connecting", "129");
+  await invite("connecting");
+  const userId = await authorizedUserId(member);
+
+  const [link, outcome] = await overlap(
+    "LOCK TABLE oauth_authorization_codes IN SHARE MODE",
+    () => linkTesla(userId, member.clerkUserId),
+    () => revokeByMember(userId),
+  );
+  assert.equal(link.completed, true);
+  assert.equal(outcome, "revoked");
+
+  await invite("connecting");
+  await authorizedUserId(member);
+  assert.equal(await redeemCode(link.clientId, link.code), null);
+});
+
+void test("an invite without a username is listed and revokes its member", async () => {
+  await invite("unnamed");
+  const session = await connect(person("unnamed", "130"));
+  await query(
+    "UPDATE invites SET github_username = NULL WHERE accepted_by_user_id = $1",
+    [session.userId],
+  );
+  // The member's own GitHub details can be missing too.
+  await query(
+    "UPDATE app_users SET github_username = NULL, github_user_id = NULL WHERE id = $1",
+    [session.userId],
+  );
+  const pendingId = randomUUID();
+  await query(
+    "INSERT INTO invites (id, expires_at) VALUES ($1, NOW() + INTERVAL '1 day')",
+    [pendingId],
+  );
+
+  const unnamed = (await runApp(listInvites)).filter(
+    (item) => item.githubAccount === null,
+  );
+  assert.equal(unnamed.length, 2);
+  const accepted = unnamed.find((item) => item.status === "accepted");
+  assert.ok(accepted);
+  const members = await runApp(listMembers(settings));
+  assert.ok(members.some((member) => member.id === session.userId));
+
+  assert.equal(await revokeByInvite(pendingId), "inactive");
+  assert.equal(await readStatus(session.accessToken), 200);
+  assert.equal(await revokeByInvite(accepted.id), "revoked");
+  assert.equal(await readStatus(session.accessToken), 401);
+});
+
+void test("a connection without a recorded member gives no access", async () => {
+  await invite("unowned");
+  const session = await connect(person("unowned", "134"));
+  await query("UPDATE tesla_connections SET user_id = NULL WHERE id = $1", [
+    session.connectionId,
+  ]);
+  assert.equal(await readStatus(session.accessToken), 401);
+  assert.equal(
+    (await refresh(session.clientId, session.refreshToken)).status,
+    "invalid",
+  );
+});
+
+void test("a withdrawn invite outranks an older invite for the same person", async () => {
+  const newcomer = person("two-invites", "131");
+  await invite("two-invites");
+  const { id } = await invite("131");
+  assert.equal(await revokeByInvite(id), "inactive");
+  assert.equal((await authorize(newcomer)).status, "not_invited");
+
+  await invite("two-invites");
+  assert.equal((await authorize(newcomer)).status, "authorized");
+});
+
+void test("a withdrawn invite outranks an older one for a former member", async () => {
+  await invite("returns");
+  const userId = await authorizedUserId(person("returns", "132"));
+  await revokeByMember(userId);
+
+  const renamed = person("returns-renamed", "132");
+  await invite("132");
+  const { id } = await invite("returns-renamed");
+  assert.equal(await revokeByInvite(id), "inactive");
+  assert.equal((await authorize(renamed)).status, "not_invited");
+
+  await invite("132");
+  assert.equal(await authorizedUserId(renamed), userId);
+});
+
+void test("withdrawing an invite during a first sign-in revokes the new member", async () => {
+  const newcomer = person("signing-in", "133");
+  await invite("signing-in");
+  const { id } = await invite("133");
+
+  const [signIn, outcome] = await overlap(
+    "LOCK TABLE app_users IN SHARE MODE",
+    () => authorize(newcomer),
+    () => revokeByInvite(id),
+  );
+  assert.equal(signIn.status, "authorized");
+  assert.equal(outcome, "revoked");
+  assert.equal((await authorize(newcomer)).status, "not_invited");
+});
+
+void test("a first sign-in waits for an invite that is being withdrawn", async () => {
+  await invite("waiting");
+  const { id } = await invite("135");
+
+  const [outcome, signIn] = await overlap(
+    "LOCK TABLE audit_events IN SHARE MODE",
+    () => revokeByInvite(id),
+    () => authorize(person("waiting", "135")),
+  );
+  assert.equal(outcome, "inactive");
+  assert.equal(signIn.status, "not_invited");
 });
