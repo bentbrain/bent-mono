@@ -11,10 +11,11 @@ import {
 } from "./check-sarif.mjs";
 
 function report(language = "javascript") {
-  const rule =
-    language === "swift"
-      ? "swift/cleartext-transmission"
-      : "js/request-forgery";
+  const rule = {
+    go: "go/request-forgery",
+    javascript: "js/request-forgery",
+    swift: "swift/cleartext-transmission",
+  }[language];
   return {
     version: "2.1.0",
     runs: [
@@ -150,6 +151,11 @@ test("the reader retains all original SARIF inputs and rejects missing or malfor
 
 test("each language's query pack is required and accepted only when requested", () => {
   assert.deepEqual(classifyReports([report("swift")], ["swift"]), { raw: 0 });
+  assert.deepEqual(classifyReports([report("go")], ["go"]), { raw: 0 });
+  assert.throws(
+    () => classifyReports([report()], ["go"]),
+    /query-pack metadata/,
+  );
   assert.deepEqual(
     classifyReports([report(), report("swift")], ["javascript", "swift"]),
     { raw: 0 },
@@ -183,6 +189,7 @@ test("each language's query pack is required and accepted only when requested", 
 test("languages are a distinct list of known analyses", () => {
   assert.deepEqual(parseLanguages(), ["javascript"]);
   assert.deepEqual(parseLanguages("swift"), ["swift"]);
+  assert.deepEqual(parseLanguages("go"), ["go"]);
   assert.deepEqual(parseLanguages("javascript, swift"), [
     "javascript",
     "swift",

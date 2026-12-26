@@ -1,0 +1,10 @@
+{
+  "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "method": "POST",
+  "path": "/v1/requests/status",
+  "body": "{\"reference\":\"example\",\"note\":\"21.5 °C\"}",
+  "time": "1800000000",
+  "id": "0123456789abcdefghijkl",
+  "origin": "https://signer.example",
+  "signature": "XBzWZFzA1B4oyiAdTaYz-yf5Out-TO443WsflN0HlrLIraB5mUNYD5XODBzUniKcbV47UwIwZ2zi97o9we2PBA"
+}

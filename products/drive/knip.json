@@ -2,7 +2,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "project": []
+      "entry": ["services/climate-signer/browser/approval.mjs"],
+      "project": ["services/climate-signer/browser/*.mjs"]
     },
     "apps/web": {
       "entry": ["tests/support/clerk.ts"]

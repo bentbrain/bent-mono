@@ -28,6 +28,8 @@ jobs:
       - secrets
       - dependencies
       - codeql
+      - codeql-go
+      - climate-signer
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -37,7 +39,7 @@ jobs:
         run: |
           node --input-type=module -e '
             const jobs = JSON.parse(process.env.QUALITY_RESULTS);
-            const expected = ["checks", "browser", "public-source", "secrets", "dependencies", "codeql"];
+            const expected = ["checks", "browser", "public-source", "secrets", "dependencies", "codeql", "codeql-go", "climate-signer"];
             if (Object.keys(jobs).sort().join() !== expected.sort().join() ||
                 Object.values(jobs).some(job => job.result !== "success")) {
               throw new Error("Every Quality job must succeed before production release");
@@ -275,3 +277,101 @@ jobs:
           path: ${{ runner.temp }}/codeql-results/*.sarif
           if-no-files-found: error
           retention-days: 14
+  codeql-go:
+    name: CodeQL Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The raw-flow gate requires both complete suites on PRs and main.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+      CODEQL_ACTION_OVERLAY_ANALYSIS: "false"
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.24.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: products/drive/services/climate-signer/go.mod
+          cache: false
+      - name: Download verified CodeQL bundle
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CodeQL v2.27.4, Go Linux x64 release asset.
+          archive="$RUNNER_TEMP/codeql-bundle-go-linux64.tar.zst"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --retry-max-time 180 --connect-timeout 10 --max-time 120 \
+            --header "Authorization: Bearer ${GH_TOKEN:?GitHub token is required}" \
+            --header 'Accept: application/octet-stream' --output "$archive" \
+            https://api.github.com/repos/github/codeql-action/releases/assets/692238984
+          printf '%s  %s\n' 'd79b33f86ec8b20af73d3456041349a2780c1081ee8c0eca624b9a25c5cb2e15' "$archive" | sha256sum --check
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          tools: ${{ runner.temp }}/codeql-bundle-go-linux64.tar.zst
+          languages: go
+          build-mode: manual
+          queries: security-extended,security-and-quality
+      - name: Build the signer for analysis
+        working-directory: products/drive/services/climate-signer
+        run: go build ./...
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/codeql-results
+      - name: Require clean analysis
+        env:
+          CODEQL_LANGUAGES: go
+          SARIF_DIRECTORY: ${{ runner.temp }}/codeql-results
+        run: node scripts/check-sarif.mjs
+      - name: Retain original CodeQL report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: codeql-go-original-sarif
+          path: ${{ runner.temp }}/codeql-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14
+  climate-signer:
+    name: climate-signer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    defaults:
+      run:
+        working-directory: products/drive/services/climate-signer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: products/drive/services/climate-signer/go.mod
+          cache: false
+      - name: Check formatting and modules
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go mod verify
+      - run: go build ./...
+      - run: go vet ./...
+      - name: Test with the race detector and a browser
+        env:
+          SIGNER_BROWSER: "1"
+          SIGNER_CHROME_CHANNEL: chrome
+        run: go test -race ./...
+      - name: Check for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Build the image and check that it starts as a normal user
+        run: |
+          docker build --tag climate-signer .
+          test "$(docker inspect --format '{{.Config.User}}' climate-signer)" = "65532:65532"
+          docker run --rm --read-only --cap-drop ALL --network none climate-signer new-web-key > /dev/null
+          bash image-test.sh climate-signer
