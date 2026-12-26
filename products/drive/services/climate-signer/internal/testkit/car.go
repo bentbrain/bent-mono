@@ -8,7 +8,6 @@ import (
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1" // The car protocol derives its session key with SHA-1.
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -23,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/teslamotors/vehicle-command/pkg/protocol"
 	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/carserver"
 	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/signatures"
 	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
@@ -217,7 +217,7 @@ func (c *Car) handshake(
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	mac := newMetadata(c.sessionKey(session.GetPublicKey()), "session info")
+	mac := c.metadata(session.GetPublicKey(), "session info")
 	mac.add(signatures.Tag_TAG_SIGNATURE_TYPE, []byte{byte(signatures.SignatureType_SIGNATURE_TYPE_HMAC)})
 	mac.add(signatures.Tag_TAG_PERSONALIZATION, []byte(VIN))
 	mac.add(signatures.Tag_TAG_CHALLENGE, message.GetUuid())
@@ -285,8 +285,8 @@ func (c *Car) execute(message *universal.RoutableMessage) universal.MessageFault
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	signed := message.GetSignatureData().GetHMAC_PersonalizedData()
-	mac := newMetadata(
-		c.sessionKey(message.GetSignatureData().GetSignerIdentity().GetPublicKey()), "authenticated command",
+	mac := c.metadata(
+		message.GetSignatureData().GetSignerIdentity().GetPublicKey(), "authenticated command",
 	)
 	mac.add(signatures.Tag_TAG_SIGNATURE_TYPE,
 		[]byte{byte(signatures.SignatureType_SIGNATURE_TYPE_HMAC_PERSONALIZED)})
@@ -316,17 +316,15 @@ func (c *Car) execute(message *universal.RoutableMessage) universal.MessageFault
 	return universal.MessageFault_E_MESSAGEFAULT_ERROR_NONE
 }
 
-func (c *Car) sessionKey(public []byte) []byte {
-	other, err := ecdh.P256().NewPublicKey(public)
+// metadata starts the checksum of a message shared with one signer. The key
+// exchange is Tesla's own. An unusable public key gives a checksum that
+// matches nothing.
+func (c *Car) metadata(public []byte, label string) metadata {
+	session, err := protocol.UnmarshalECDHPrivateKey(c.key.Bytes()).Exchange(public)
 	if err != nil {
-		return make([]byte, 16)
+		return metadata{hmac.New(sha256.New, []byte(rand.Text()))}
 	}
-	secret, err := c.key.ECDH(other)
-	if err != nil {
-		return make([]byte, 16)
-	}
-	digest := sha1.Sum(secret)
-	return digest[:16]
+	return metadata{session.NewHMAC(label)}
 }
 
 func answer(writer http.ResponseWriter, reply *universal.RoutableMessage) {
@@ -341,12 +339,6 @@ func answer(writer http.ResponseWriter, reply *universal.RoutableMessage) {
 }
 
 type metadata struct{ hash.Hash }
-
-func newMetadata(key []byte, label string) metadata {
-	derive := hmac.New(sha256.New, key)
-	derive.Write([]byte(label))
-	return metadata{hmac.New(sha256.New, derive.Sum(nil))}
-}
 
 func (m metadata) add(tag signatures.Tag, value []byte) {
 	m.Write([]byte{byte(tag), byte(len(value))})
