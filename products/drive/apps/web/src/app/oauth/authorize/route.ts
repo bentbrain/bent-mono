@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { Data, Effect, Result } from "effect";
 
 import { AppConfigService } from "@/lib/config";
+import { startTeslaSignIn } from "@/lib/db/connections";
 import { authorizeGithubIdentity, getOAuthClient } from "@/lib/db/store";
 import { getClerkIdentity } from "@/lib/identity";
 import {
@@ -144,7 +145,7 @@ export async function GET(request: Request): Promise<Response> {
           error: "access_denied",
           description:
             authorization.status === "identity_conflict"
-              ? "This sign-in does not match the GitHub account on record. Ask the administrator to revoke and re-invite you."
+              ? "This sign-in does not match the GitHub account on record. Use the GitHub account you first connected with. If you already do, ask the administrator to revoke and re-invite you."
               : "This GitHub user has not been invited to Bent Drive Copilot.",
         },
       );
@@ -164,6 +165,7 @@ export async function GET(request: Request): Promise<Response> {
           resource: parsed.data.resource,
           scopes: scopeResult.success,
           userId: appUser.id,
+          userGeneration: appUser.authorizationGeneration,
         },
       },
       config,
@@ -271,13 +273,23 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const browser = createBrowserBinding();
+    const signInId = randomUUID();
+    const expiresAtEpoch =
+      Math.floor(Date.now() / 1000) + teslaSignInTtlSeconds;
+    yield* startTeslaSignIn(
+      signInId,
+      ticket.request.userId,
+      ticket.request.clientId,
+      expiresAtEpoch,
+    );
     const teslaUrl = buildTeslaAuthorizationUrl(
       {
         ...ticket.request,
         clerkUserId: ticket.clerkUserId,
         clerkSessionId: protectedAuth.sessionId,
         browserSecretHash: browser.browserSecretHash,
-        expiresAtEpoch: Math.floor(Date.now() / 1000) + teslaSignInTtlSeconds,
+        signInId,
+        expiresAtEpoch,
       },
       config,
     );

@@ -40,7 +40,8 @@
       "domains": ["drive.bent.build", "tesla.bent.build"],
       "directory": "products/drive/apps/web",
       "platform": "vercel",
-      "project": "tesla-bridge"
+      "project": "tesla-bridge",
+      "healthPath": "/api/health"
     },
     {
       "name": "home",

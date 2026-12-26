@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { auth } from "@clerk/nextjs/server";
 import { Data, Effect, Result } from "effect";
 
@@ -46,7 +44,6 @@ export async function POST(
     }
     const outcome = yield* revokeInvite(
       inviteId.data,
-      randomUUID(),
       identityResult.success.clerkUserId,
       config.accessPolicy,
     );

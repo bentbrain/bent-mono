@@ -882,18 +882,21 @@ function trackmapReceipt(f, checks) {
 }
 
 test("promoting an application other than Stay requires its smoke check", async () => {
-  for (const [checks, accepted] of [
+  const healthApp = { ...trackmapApp, healthPath: "/api/health" };
+  for (const [checks, accepted, app = trackmapApp] of [
     [{ applicationSmoke: true }, true],
     [{ applicationSmoke: false }, false],
     [{}, false],
     [undefined, false],
+    [{ applicationSmoke: true }, false, healthApp],
+    [{ applicationSmoke: true, applicationHealth: true }, true, healthApp],
   ])
     await trial(
       "promote",
       (state, receipt) =>
         trackmapReceipt({ state, receipt }, structuredClone(checks)),
       async (f, options) => {
-        options.app = trackmapApp;
+        options.app = app;
         if (accepted) {
           const result = await releaseVercel(options, f);
           assert.equal(result.status, "accepted-readback-required");

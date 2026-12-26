@@ -316,7 +316,47 @@ export async function qualifyStagedDeployment({
     );
   }
 
-  return { applicationSmoke: true };
+  if (!app.healthPath) return { applicationSmoke: true };
+  await requireHealthyDeployment({
+    app,
+    url: new URL(app.healthPath, `https://${host}`),
+    headers,
+    fetchImpl,
+    retries,
+    retryDelayMs,
+    sleep,
+  });
+  return { applicationSmoke: true, applicationHealth: true };
+}
+
+// The staged build runs against the production database, so its health endpoint
+// reports whether that database is ready for this version.
+async function requireHealthyDeployment({
+  app,
+  url,
+  headers,
+  fetchImpl,
+  retries,
+  retryDelayMs,
+  sleep,
+}) {
+  let lastStatus = 0;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    lastStatus = Number.isInteger(response.status) ? response.status : 0;
+    const health = await response.json().catch(() => null);
+    if (response.status === 200 && health?.status === "ok") return;
+    if (attempt < retries) await sleep(retryDelayMs);
+  }
+  fail(
+    "SMOKE_CHECK_FAILED",
+    `Staged health check for ${app.name} failed with HTTP ${lastStatus}.`,
+  );
 }
 
 function redirectMatchesTarget(location, expectedHost, requestUrl) {

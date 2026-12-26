@@ -4,10 +4,11 @@ import test from "node:test";
 import { ConfigProvider, Effect } from "effect";
 
 import { AppConfigLive, AppConfigService, reveal } from "./config";
+import { KeyRing } from "./crypto";
 
 const baseEnv = {
   APP_URL: "https://drive.example.test",
-  TOKEN_ENCRYPTION_KEY: "synthetic-key",
+  TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64url"),
   TESLA_CLIENT_ID: "synthetic-client",
   TESLA_CLIENT_SECRET: "synthetic-secret",
   TESLA_REDIRECT_URI: "https://drive.example.test/auth/tesla/callback",
@@ -106,4 +107,20 @@ void test("uses default token lifetimes when unset", async () => {
   });
   assert.equal(config.mcpAccessTokenTtlSeconds, 3_600);
   assert.equal(config.mcpRefreshTokenTtlSeconds, 90 * 24 * 60 * 60);
+});
+
+void test("reads previous encryption keys and the session lifetime", async () => {
+  const previousKey = Buffer.alloc(32, 2).toString("base64url");
+  const sealed = new KeyRing(previousKey).seal("consent-ticket", [], "value");
+  const DATABASE_URL = "postgres://user@localhost/drive";
+  const config = await loadConfig({
+    DATABASE_URL,
+    MCP_SESSION_TTL_DAYS: "7",
+    TOKEN_ENCRYPTION_PREVIOUS_KEYS: ` ${previousKey} ,\n`,
+  });
+  assert.equal(config.keys.open("consent-ticket", [], sealed), "value");
+  assert.equal(config.mcpSessionTtlSeconds, 7 * 24 * 60 * 60);
+  const defaults = await loadConfig({ DATABASE_URL });
+  assert.throws(() => defaults.keys.open("consent-ticket", [], sealed));
+  assert.equal(defaults.mcpSessionTtlSeconds, 90 * 24 * 60 * 60);
 });

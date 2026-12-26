@@ -139,3 +139,76 @@ CREATE TABLE IF NOT EXISTS audit_events (
 
 CREATE INDEX IF NOT EXISTS audit_events_connection_created_idx
   ON audit_events(connection_id, created_at DESC);
+
+-- Version 2: signed sessions, authorization generations, single-use Tesla
+-- sign-ins, rate limits and insert-only audit events. Every change adds to
+-- version 1, so an app built for version 1 keeps working on this schema.
+ALTER TABLE app_users
+  ADD COLUMN IF NOT EXISTS authorization_generation INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE tesla_connections
+  ADD COLUMN IF NOT EXISTS authorization_generation INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE tesla_connections
+  ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES oauth_clients(client_id);
+ALTER TABLE tesla_connections ADD COLUMN IF NOT EXISTS redirect_uri TEXT;
+ALTER TABLE tesla_connections ADD COLUMN IF NOT EXISTS disconnected_at TIMESTAMPTZ;
+ALTER TABLE tesla_connections ADD COLUMN IF NOT EXISTS refresh_lease_id TEXT;
+ALTER TABLE tesla_connections
+  ADD COLUMN IF NOT EXISTS refresh_lease_expires_at TIMESTAMPTZ;
+ALTER TABLE tesla_connections ALTER COLUMN access_token_encrypted DROP NOT NULL;
+ALTER TABLE tesla_connections ALTER COLUMN refresh_token_encrypted DROP NOT NULL;
+
+ALTER TABLE oauth_authorization_codes ADD COLUMN IF NOT EXISTS family_id TEXT;
+ALTER TABLE oauth_authorization_codes
+  ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
+ALTER TABLE oauth_authorization_codes ADD COLUMN IF NOT EXISTS signature TEXT;
+ALTER TABLE oauth_access_tokens
+  ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
+ALTER TABLE oauth_access_tokens ADD COLUMN IF NOT EXISTS signature TEXT;
+ALTER TABLE oauth_refresh_tokens
+  ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
+ALTER TABLE oauth_refresh_tokens ADD COLUMN IF NOT EXISTS signature TEXT;
+
+CREATE INDEX IF NOT EXISTS oauth_authorization_codes_connection_idx
+  ON oauth_authorization_codes(connection_id);
+
+CREATE TABLE IF NOT EXISTS tesla_sign_ins (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES app_users(id),
+  client_id TEXT NOT NULL REFERENCES oauth_clients(client_id),
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket TEXT NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  request_count INTEGER NOT NULL,
+  PRIMARY KEY (bucket, window_start)
+);
+
+ALTER TABLE audit_events
+  ADD COLUMN IF NOT EXISTS user_id TEXT REFERENCES app_users(id);
+ALTER TABLE audit_events
+  ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES oauth_clients(client_id);
+
+CREATE INDEX IF NOT EXISTS audit_events_user_created_idx
+  ON audit_events(user_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION reject_audit_event_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'Audit events can only be added.';
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER audit_events_insert_only
+  BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_events
+  FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_event_change();
+
+CREATE TABLE IF NOT EXISTS drive_schema_versions (
+  version INTEGER PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO drive_schema_versions (version) VALUES (2) ON CONFLICT DO NOTHING;

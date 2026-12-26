@@ -1,6 +1,7 @@
 import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
 
 import { parseGithubAccounts } from "./access";
+import { KeyRing } from "./crypto";
 
 import type { AccessPolicy } from "./access";
 
@@ -9,7 +10,7 @@ export interface AppConfig {
   mcpResource: string;
   protectedResourceMetadataUrl: string;
   databaseUrl: Redacted.Redacted<string>;
-  tokenEncryptionKey: Redacted.Redacted<string>;
+  keys: KeyRing;
   teslaClientId: string;
   teslaClientSecret: Redacted.Redacted<string>;
   teslaRedirectUri: string;
@@ -21,6 +22,8 @@ export interface AppConfig {
   allowLocalOAuthRedirects: boolean;
   mcpAccessTokenTtlSeconds: number;
   mcpRefreshTokenTtlSeconds: number;
+  /** Longest time one connection lasts before the person must reconnect. */
+  mcpSessionTtlSeconds: number;
 }
 
 export class AppConfigService extends Context.Service<
@@ -38,6 +41,9 @@ const rawConfig = Config.all({
   appUrl: Config.String("APP_URL"),
   databaseUrl: Config.Redacted("DATABASE_URL"),
   tokenEncryptionKey: Config.Redacted("TOKEN_ENCRYPTION_KEY"),
+  previousTokenEncryptionKeys: Config.Redacted(
+    "TOKEN_ENCRYPTION_PREVIOUS_KEYS",
+  ).pipe(Config.withDefault(Redacted.make(""))),
   teslaClientId: Config.String("TESLA_CLIENT_ID"),
   teslaClientSecret: Config.Redacted("TESLA_CLIENT_SECRET"),
   teslaRedirectUri: Config.String("TESLA_REDIRECT_URI"),
@@ -68,6 +74,9 @@ const rawConfig = Config.all({
     TrimmedInt,
     "MCP_REFRESH_TOKEN_TTL_DAYS",
   ).pipe(Config.withDefault(90)),
+  mcpSessionTtlDays: Config.schema(TrimmedInt, "MCP_SESSION_TTL_DAYS").pipe(
+    Config.withDefault(90),
+  ),
 });
 
 const loadAppConfig = rawConfig.pipe(
@@ -78,7 +87,13 @@ const loadAppConfig = rawConfig.pipe(
       mcpResource: `${appUrl}/mcp`,
       protectedResourceMetadataUrl: `${appUrl}/.well-known/oauth-protected-resource/mcp`,
       databaseUrl: strictTlsDatabaseUrl(config.databaseUrl),
-      tokenEncryptionKey: config.tokenEncryptionKey,
+      keys: new KeyRing(
+        reveal(config.tokenEncryptionKey).trim(),
+        reveal(config.previousTokenEncryptionKeys)
+          .split(",")
+          .map((key) => key.trim())
+          .filter((key) => key.length > 0),
+      ),
       teslaClientId: config.teslaClientId,
       teslaClientSecret: config.teslaClientSecret,
       teslaRedirectUri: config.teslaRedirectUri,
@@ -93,6 +108,7 @@ const loadAppConfig = rawConfig.pipe(
       allowLocalOAuthRedirects: config.allowLocalOAuthRedirects,
       mcpAccessTokenTtlSeconds: config.mcpAccessTokenTtlSeconds,
       mcpRefreshTokenTtlSeconds: config.mcpRefreshTokenTtlDays * 24 * 60 * 60,
+      mcpSessionTtlSeconds: config.mcpSessionTtlDays * 24 * 60 * 60,
     };
   }),
   Effect.withSpan("config.load"),
@@ -121,7 +137,7 @@ function readOnlyTeslaScopes(value: string): string {
 
 // Every database outside this machine must present a certificate that matches
 // its host name, whatever the URL asks for.
-function strictTlsDatabaseUrl(
+export function strictTlsDatabaseUrl(
   value: Redacted.Redacted<string>,
 ): Redacted.Redacted<string> {
   const url = new URL(Redacted.value(value));

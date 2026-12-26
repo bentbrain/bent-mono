@@ -19,12 +19,19 @@ export default function PrivacyPage() {
           <p>
             Bent Drive Copilot stores encrypted Tesla OAuth tokens so an
             authenticated connection can read the vehicle information you
-            authorize.
+            authorize. It deletes them when you disconnect the app or your
+            access is revoked.
           </p>
           <p>
             Vehicle responses are returned to the requesting MCP client. Tesla
             credentials and refresh tokens are never included in tool results or
             exposed to the AI model.
+          </p>
+          <p>
+            To limit repeated requests, the service counts them per member and
+            per network address. It stores a keyed code instead of the address.
+            Counts older than two days and the tokens of expired connections are
+            deleted when an app next connects or renews its access.
           </p>
           <p>
             The read-only service does not sell personal data and does not

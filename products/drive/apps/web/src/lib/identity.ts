@@ -4,8 +4,7 @@ import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { Data, Effect } from "effect";
 
 import { isGithubUserId, normalizeGithubUsername } from "./access";
-import { AppConfigService, reveal } from "./config";
-import { fingerprint } from "./crypto";
+import { AppConfigService } from "./config";
 import { authorizeGithubIdentity } from "./db/store";
 
 class ClerkIdentityUnavailableError extends Data.TaggedError(
@@ -109,10 +108,9 @@ export const getClerkIdentity = (protectedUserId?: string) =>
       clerkUserId: user.id,
       githubUserId: githubAccount.id,
       githubUsername: githubAccount.username,
-      githubAccountFingerprint: fingerprint(
+      githubAccountFingerprint: config.keys.fingerprint(
         "github-account",
         githubAccount.id,
-        reveal(config.tokenEncryptionKey),
       ),
     } satisfies ClerkIdentity;
   }).pipe(

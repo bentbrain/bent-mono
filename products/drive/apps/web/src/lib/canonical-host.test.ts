@@ -17,7 +17,12 @@ void test("session pages move to the canonical host with their query", () => {
     ),
     "https://drive.example.test/auth/tesla/callback?code=one&state=two",
   );
-  for (const path of ["/admin/invites", "/oauth/authorize", "/sign-in"]) {
+  for (const path of [
+    "/admin/invites",
+    "/connections",
+    "/oauth/authorize",
+    "/sign-in",
+  ]) {
     assert.equal(
       redirectFor(`https://tesla.example.test${path}`),
       `${appUrl}${path}`,

@@ -5,14 +5,11 @@ import test from "node:test";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { Effect } from "effect";
 
-import { POST as mcp } from "@/app/mcp/route";
-import { hashToken } from "@/lib/crypto";
 import {
   listInvites,
   listMembers,
   revokeInvite,
   revokeMember,
-  rotateRefreshToken,
 } from "@/lib/db/store";
 import { runApp } from "@/lib/runtime";
 
@@ -20,38 +17,23 @@ import {
   authorize,
   authorizedUserId,
   connect,
-  epoch,
   invite,
   linkTesla,
-  mcpRequest,
-  mcpResource,
   person,
   query,
+  readStatus,
   redeemCode,
+  refresh,
   settings,
   setupDrive,
-  toolCall,
 } from "./support/drive";
 
 setupDrive();
 
 const revokeByInvite = (inviteId: string, policy = settings) =>
-  runApp(revokeInvite(inviteId, randomUUID(), "user_admin", policy));
+  runApp(revokeInvite(inviteId, "user_admin", policy));
 const revokeByMember = (userId: string, policy = settings) =>
-  runApp(revokeMember(userId, randomUUID(), "user_admin", policy));
-const readStatus = async (accessToken: string) =>
-  (await mcp(mcpRequest(accessToken, toolCall()))).status;
-const refresh = async (clientId: string, refreshToken: string) => {
-  const rotation = await runApp(
-    rotateRefreshToken(hashToken(refreshToken), clientId, mcpResource, {
-      accessTokenHash: randomUUID(),
-      refreshTokenHash: randomUUID(),
-      accessExpiresAtEpoch: epoch() + 60,
-      refreshExpiresAtEpoch: epoch() + 60,
-    }),
-  );
-  return rotation.status;
-};
+  runApp(revokeMember(userId, "user_admin", policy));
 const inviteFor = async (account: string) =>
   (await runApp(listInvites)).find((item) => item.githubAccount === account);
 
@@ -64,7 +46,7 @@ void test("revoking an invite ends the member's sessions", async () => {
   assert.equal(await revokeByInvite(id), "revoked");
   assert.equal(await readStatus(session.accessToken), 401);
   assert.equal(
-    await refresh(session.clientId, session.refreshToken),
+    (await refresh(session.clientId, session.refreshToken)).status,
     "invalid",
   );
   assert.equal((await authorize(friend)).status, "not_invited");
@@ -152,15 +134,13 @@ void test("a withdrawn invite outranks the allowlist for a new account", async (
 void test("revocation covers unused codes and pending connections", async () => {
   const member = person("mid-flow", "108");
   await invite("mid-flow");
-  const userId = await authorizedUserId(member);
-  const link = await linkTesla(userId, member.clerkUserId);
-  assert.equal(await revokeByMember(userId), "revoked");
-  assert.equal(await redeemCode(link.clientId, link.code), null);
-  assert.equal((await linkTesla(userId, member.clerkUserId)).completed, false);
+  const link = await linkTesla(member);
+  assert.equal(await revokeByMember(link.userId), "revoked");
+  assert.equal((await redeemCode(link.clientId, link.code)).status, "invalid");
 
   await invite("mid-flow");
   await authorizedUserId(member);
-  assert.equal(await redeemCode(link.clientId, link.code), null);
+  assert.equal((await redeemCode(link.clientId, link.code)).status, "invalid");
 });
 
 void test("members are matched by GitHub account ID after a rename", async () => {

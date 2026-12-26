@@ -13,35 +13,39 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-interface RevokeAccessButtonProps {
-  account: string;
+interface ConfirmActionButtonProps {
+  /** Where the confirmed form is posted. */
   action: string;
+  label: string;
+  title: string;
+  description: string;
+  confirmLabel: string;
 }
 
-export function RevokeAccessButton({
-  account,
+export function ConfirmActionButton({
   action,
-}: RevokeAccessButtonProps) {
+  label,
+  title,
+  description,
+  confirmLabel,
+}: ConfirmActionButtonProps) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
         <Button size="sm" type="button" variant="destructive">
-          Revoke
+          {label}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Revoke access?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {account} can no longer connect, and their MCP sessions end now. To
-            restore access, invite them again.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <form action={action} method="post">
             <AlertDialogAction type="submit" variant="destructive">
-              Revoke access
+              {confirmLabel}
             </AlertDialogAction>
           </form>
         </AlertDialogFooter>
