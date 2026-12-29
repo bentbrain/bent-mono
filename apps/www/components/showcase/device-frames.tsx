@@ -61,21 +61,24 @@ export function BrowserFrame({
   );
 }
 
+/** Its corners, bezel and camera cutout scale with its width. */
 export function PhoneFrame({ screenshot }: { screenshot: PhoneScreenshot }) {
   return (
-    <figure className="w-[min(52cqw,12rem)] split:w-[min(12rem,calc((100svh-7rem)*.44))] shrink-0 watch:w-[min(80cqw,12rem)] snap-start rounded-[2.25rem] bg-neutral-950 p-2 shadow-[0_24px_60px_-32px_rgb(0_0_0/0.45)] ring-1 ring-neutral-800 dark:ring-neutral-700">
-      <div className="overflow-hidden rounded-[1.75rem] bg-white">
-        <div
-          aria-hidden="true"
-          className={cn(
-            "flex h-7 items-center justify-center",
-            screenshot.statusBar,
-            screenshot.dark && (screenshot.darkStatusBar ?? "dark:bg-black"),
-          )}
-        >
-          <span className="h-4 w-16 rounded-full bg-neutral-950" />
+    <figure className="@container w-[min(52cqw,12rem)] shrink-0 snap-start split:w-[min(12rem,calc((100svh-7rem)*.45))] watch:w-[min(80cqw,12rem)]">
+      <div className="rounded-[18.75cqw] bg-neutral-950 p-[4.2cqw] shadow-[0_24px_60px_-32px_rgb(0_0_0/0.45)] ring-1 ring-neutral-800 dark:ring-neutral-700">
+        <div className="overflow-hidden rounded-[14.6cqw] bg-white">
+          <div
+            aria-hidden="true"
+            className={cn(
+              "flex h-[14.6cqw] items-center justify-center",
+              screenshot.statusBar,
+              screenshot.dark && (screenshot.darkStatusBar ?? "dark:bg-black"),
+            )}
+          >
+            <span className="h-[8.3cqw] w-[33.3cqw] rounded-full bg-neutral-950" />
+          </div>
+          <ThemedImage screenshot={screenshot} sizes="18rem" />
         </div>
-        <ThemedImage screenshot={screenshot} sizes="18rem" />
       </div>
     </figure>
   );
