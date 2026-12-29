@@ -14,18 +14,18 @@ export const metadata: Metadata = {
 
 export default function Agents() {
   return (
-    <div className="mx-auto max-w-4xl px-5 sm:px-10">
+    <div className="mx-auto max-w-4xl px-gutter">
       <header className="flex h-20 items-center justify-between border-b">
         <Link
           href="/"
           className="flex items-center gap-2 text-lg font-bold tracking-tight"
         >
-          <ArrowLeft size={18} /> bent.build
+          <ArrowLeft className="size-4.5" /> bent.build
         </Link>
         <ThemeSwitch />
       </header>
       <main className="py-10 sm:py-14">
-        <h1 className="text-6xl font-bold tracking-tighter sm:text-8xl">
+        <h1 className="text-[min(3.75rem,22vw)] font-bold tracking-tighter sm:text-8xl">
           Agents<span className="text-tangerine">.</span>
         </h1>
         <p className="mt-5 max-w-xl text-pretty text-xl tracking-tight sm:text-2xl">
@@ -35,7 +35,7 @@ export default function Agents() {
         <div className="mt-7 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
           <Button
             render={<a href="/api/profile" />}
-            className="h-11 bg-tangerine px-5 text-base font-semibold text-neutral-950 shadow-none hover:bg-[#ff7847]"
+            className="h-11 bg-tangerine px-5 text-base watch:px-3 watch:text-sm font-semibold text-neutral-950 shadow-none hover:bg-[#ff7847]"
           >
             Open profile JSON <ArrowUpRight />
           </Button>
@@ -69,7 +69,7 @@ export default function Agents() {
                   href={path}
                   className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-5 sm:grid-cols-[12rem_1fr_auto]"
                 >
-                  <code className="font-medium decoration-tangerine underline-offset-4 group-hover:underline">
+                  <code className="min-w-0 wrap-anywhere font-medium watch:text-sm decoration-tangerine underline-offset-4 group-hover:underline">
                     {path}
                   </code>
                   <span className="col-start-1 text-sm text-muted-foreground sm:col-start-2 sm:text-base">
@@ -85,7 +85,7 @@ export default function Agents() {
           <h2 className="text-2xl font-semibold tracking-tight">
             Comparing a role
           </h2>
-          <ul className="mt-4 grid list-[square] gap-3 pl-5 leading-relaxed marker:text-tangerine">
+          <ul className="mt-4 grid list-[square] gap-3 pl-5 leading-relaxed wrap-anywhere marker:text-tangerine">
             {guidance.map((line) => (
               <li key={line}>{line}</li>
             ))}

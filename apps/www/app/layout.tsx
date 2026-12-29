@@ -1,6 +1,6 @@
 import { FeedbackToolbar } from "@/components/feedback-toolbar";
 import { ThemeProvider } from "@/components/theme-provider";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 
@@ -19,7 +19,11 @@ export const metadata: Metadata = {
   title: "Liam Cullen | Design engineer | bent.build",
   description:
     "Websites and apps by Liam Cullen, a design engineer in Brisbane, Australia.",
+  // Without this, Apple Watch lays pages out at 320px and shrinks them to fit.
+  other: { "disabled-adaptations": "watch" },
 };
+
+export const viewport: Viewport = { viewportFit: "cover" };
 
 export default function RootLayout({
   children,
