@@ -6,7 +6,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import type { ElementType } from "react";
+import { useEffect, useRef, type ElementType } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import { apps, type ShowcaseApp } from "@/lib/apps";
 import { useCanvas } from "@/lib/use-canvas";
@@ -67,17 +67,33 @@ function Project({ app, Title }: { app: ShowcaseApp; Title: ElementType }) {
 export function PortfolioPane() {
   const hash = useHash();
   const app = apps.find((item) => item.id === hash) ?? apps[0];
+  const contact = hash === "contact";
+  const pane = useRef<HTMLElement>(null);
+
+  // Selecting a project moves focus to its details, as opening the dialog does.
+  // The pane is hidden in other layouts, where focus() has no effect.
+  useEffect(() => {
+    let frame = 0;
+    function focusPane() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => pane.current?.focus());
+    }
+    window.addEventListener("hashchange", focusPane);
+    return () => {
+      window.removeEventListener("hashchange", focusPane);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
   return (
     <aside
       key={hash}
-      aria-label="Details"
-      className="hidden overflow-y-auto border-l canvas:col-start-3 canvas:row-span-2 canvas:row-start-1 canvas:block"
+      ref={pane}
+      tabIndex={-1}
+      aria-label={contact ? "Contact" : app.name}
+      className="hidden overflow-y-auto outline-none border-l canvas:col-start-3 canvas:row-span-2 canvas:row-start-1 canvas:block"
     >
-      {hash === "contact" ? (
-        <Contact Title="h2" />
-      ) : (
-        <Project app={app} Title="h2" />
-      )}
+      {contact ? <Contact Title="h2" /> : <Project app={app} Title="h2" />}
     </aside>
   );
 }

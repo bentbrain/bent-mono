@@ -3,8 +3,8 @@
 Liam Cullen’s portfolio at [bent.build](https://bent.build) and `www.bent.build` runs on Next.js.
 
 - Hover over a letter in the name to see its pixel version. Select the name to switch all the letters at once.
-- Browse projects in a grid or list. Each project opens in a dialog with phone and desktop screenshots, access requirements and a link to the live site. Public projects link to their source and the GitHub repository visitors can star.
-- Share a project using its URL fragment, such as [#trackmap](https://bent.build/#trackmap). [#contact](https://bent.build/#contact) lets visitors start an email or copy the address.
+- Browse projects in a grid or list. Each project opens in a dialog with phone and desktop screenshots, access requirements and a link to the live site. Ultrawide monitors show the same details in a column beside the projects, and watches show the phone screenshot. Public projects link to their source and the GitHub repository visitors can star.
+- Share a project using its URL fragment, such as [#trackmap](https://bent.build/#trackmap). [#contact](https://bent.build/#contact) lets visitors start an email or copy the address. On a watch, it starts an email.
 - Update projects in [`lib/apps.ts`](lib/apps.ts), gallery artwork in [`components/showcase/cover.tsx`](components/showcase/cover.tsx) and the enquiry address in [`lib/contact.ts`](lib/contact.ts).
 - The site bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 
@@ -46,7 +46,7 @@ The site uses shadcn/ui with Vercel UI SDK and the shared `@bent/ui` controls. B
 [`instrumentation-client.ts`](instrumentation-client.ts) starts PostHog when `NEXT_PUBLIC_POSTHOG_KEY` is set. `next.config.ts` routes requests through `/ingest` on the site's own domain. In the `bent.build` project:
 
 - Web Analytics reports page views, referrers, UTM parameters and visitor location.
-- Product Analytics groups `$autocapture` clicks by `interaction` and `app_id`. Project links distinguish site visits, source views and clicks on Star on GitHub. Contact links record clicks to open the dialog, start an email or copy the address. Social links use `destination` to distinguish GitHub and X.
+- Product Analytics groups `$autocapture` clicks by `interaction` and `app_id`. Project links distinguish site visits, source views and clicks on Star on GitHub. Contact links record clicks to open the contact form, start an email or copy the address. Social links use `destination` to distinguish GitHub and X.
 - Heatmaps show click locations and scroll depth. Session Replay shows how visitors navigate and interact during a page visit. The replay recorder loads from the site's own JavaScript chunks, so privacy filter lists that block PostHog's hosted recorder script leave replay running.
 
 PostHog keeps analytics state in page memory. Each full page load starts a fresh anonymous session. Event URLs, heatmap URLs, and recorded page URLs use the page path without the query string or fragment. UTM values have their own attribution fields. HTTP referrers sent to the analytics proxy carry only the site origin. The SDK respects Do Not Track, masks form values in replays, and disables replay capture of console logs and network diagnostics. The PostHog project discards client IP addresses after adding location data to each event.
