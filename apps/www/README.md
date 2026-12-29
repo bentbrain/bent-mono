@@ -8,6 +8,23 @@ Liam Cullen’s portfolio at [bent.build](https://bent.build) and `www.bent.buil
 - Update projects in [`lib/apps.ts`](lib/apps.ts), gallery artwork in [`components/showcase/cover.tsx`](components/showcase/cover.tsx) and the enquiry address in [`lib/contact.ts`](lib/contact.ts).
 - The site bundles fonts locally with `next/font/local` and imports shared design tokens from `@bent/design-tokens`.
 
+## Layouts
+
+The homepage picks a layout from the shape of the window as well as its width. [`app/globals.css`](app/globals.css) defines each one as a Tailwind variant.
+
+| Variant  | Screens                                                            | Layout                                                                |
+| -------- | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| None     | Phones, a closed foldable, portrait tablets and monitors           | One column with the name on two lines                                 |
+| `desk`   | Laptops, desktops and square windows                               | One column with the name on one line                                  |
+| `split`  | An open foldable, landscape tablets and phones, very short windows | Two equal pages that meet at the centre, clear of a fold              |
+| `canvas` | Ultrawide monitors                                                 | Three columns on one screen, with project details beside the projects |
+| `low`    | Ultrawide monitors under 850px tall                                | `canvas` with the projects in two rows                                |
+| `watch`  | Watches                                                            | One project fills most of the screen                                  |
+
+The first project takes two grid cells and the contact tile takes one, so ten projects fill complete rows of 2, 3, 4 or 6. Check the last row after adding or removing a project. Change the `canvas` query in [`lib/use-canvas.ts`](lib/use-canvas.ts) whenever the variant changes.
+
+The `disabled-adaptations` meta tag in [`app/layout.tsx`](app/layout.tsx) makes Apple Watch use its real screen width.
+
 ## GitHub activity
 
 The intro counts public pull requests by `bentbrain` that merged since Monday at midnight in Brisbane, and shows the count once it reaches 20. Select the count to see the matching pull requests on GitHub.

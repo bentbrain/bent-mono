@@ -41,21 +41,21 @@ export function BrowserFrame({
   domain,
 }: Readonly<{ screenshot: Screenshot; domain: string }>) {
   return (
-    <figure className="w-[min(82vw,43rem)] shrink-0 lg:min-w-0 lg:shrink snap-start overflow-hidden rounded-xl border border-border bg-background shadow-[0_24px_60px_-32px_rgb(0_0_0/0.35)] dark:shadow-none">
+    <figure className="w-[min(82cqw,43rem)] shrink-0 snap-start @2xl:min-w-0 @2xl:shrink split:w-[min(80%,43rem,calc((100svh-9rem)*1.6))] split:shrink-0 watch:hidden overflow-hidden rounded-xl border border-border bg-background shadow-[0_24px_60px_-32px_rgb(0_0_0/0.35)] dark:shadow-none">
       <div className="flex h-8 items-center gap-3 border-b border-border px-3">
         <span aria-hidden="true" className="flex gap-1.5">
           <span className="size-2.5 rounded-full bg-muted-foreground/30" />
           <span className="size-2.5 rounded-full bg-muted-foreground/30" />
           <span className="size-2.5 rounded-full bg-muted-foreground/30" />
         </span>
-        <span className="mx-auto truncate font-mono text-[11px] text-muted-foreground">
+        <span className="mx-auto truncate font-mono text-[.6875rem] text-muted-foreground">
           {domain}
         </span>
         <span aria-hidden="true" className="w-[3.25rem]" />
       </div>
       <ThemedImage
         screenshot={screenshot}
-        sizes="(min-width: 768px) 43rem, 82vw"
+        sizes="(min-width: 768px) 65rem, 82vw"
       />
     </figure>
   );
@@ -63,7 +63,7 @@ export function BrowserFrame({
 
 export function PhoneFrame({ screenshot }: { screenshot: PhoneScreenshot }) {
   return (
-    <figure className="w-[min(52vw,12rem)] shrink-0 snap-start rounded-[2.25rem] bg-neutral-950 p-2 shadow-[0_24px_60px_-32px_rgb(0_0_0/0.45)] ring-1 ring-neutral-800 dark:ring-neutral-700">
+    <figure className="w-[min(52cqw,12rem)] split:w-[min(12rem,calc((100svh-7rem)*.44))] shrink-0 watch:w-[min(80cqw,12rem)] snap-start rounded-[2.25rem] bg-neutral-950 p-2 shadow-[0_24px_60px_-32px_rgb(0_0_0/0.45)] ring-1 ring-neutral-800 dark:ring-neutral-700">
       <div className="overflow-hidden rounded-[1.75rem] bg-white">
         <div
           aria-hidden="true"
@@ -75,7 +75,7 @@ export function PhoneFrame({ screenshot }: { screenshot: PhoneScreenshot }) {
         >
           <span className="h-4 w-16 rounded-full bg-neutral-950" />
         </div>
-        <ThemedImage screenshot={screenshot} sizes="12rem" />
+        <ThemedImage screenshot={screenshot} sizes="18rem" />
       </div>
     </figure>
   );

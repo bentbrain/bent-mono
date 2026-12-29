@@ -17,14 +17,14 @@ const glyphs: Record<string, string> = {
   n: "M0 4h7v1h1v7H5V7H3v5H0Z",
 };
 
-function Star({ pixel }: { pixel: boolean }) {
+export function Star({ className }: { className?: string }) {
   return (
     <svg
       viewBox="-50 -50 100 100"
       aria-hidden="true"
       className={cn(
         "size-[.71em] shrink-0 self-center fill-tangerine motion-safe:transition-transform motion-safe:duration-500",
-        pixel && "rotate-45",
+        className,
       )}
     >
       {Array.from({ length: 6 }, (_, i) => (
@@ -49,7 +49,7 @@ export function Nameplate() {
         aria-label="Toggle pixel lettering for Liam Cullen"
         pressed={pixel}
         onPressedChange={setPixel}
-        className="flex w-full flex-col items-start text-[32.5cqw] font-bold leading-[.89] tracking-[-.065em] sm:flex-row sm:items-center sm:justify-between sm:text-[16.1cqw]"
+        className="flex w-full flex-col items-start text-[32.5cqw] font-bold leading-[.89] tracking-[-.065em] desk:flex-row desk:items-center desk:justify-between desk:text-[16.1cqw] split:flex-col split:items-start split:text-[min(32.5cqw,21svh,max(2.5rem,(100svh-18rem)/1.78))] split:min-[1200px]:flex-row split:min-[1200px]:items-center split:min-[1200px]:justify-between split:min-[1200px]:text-[min(16.1cqw,32svh)] canvas:flex-col canvas:items-start canvas:text-[min(32.5cqw,(100svh-45rem)/1.78)] low:flex-row low:items-center low:justify-between low:text-[16.1cqw]"
       >
         {["Liam", "Cullen"].map((word) => (
           <span key={word} aria-hidden="true" className="-ml-[.06em] flex">
@@ -80,14 +80,14 @@ export function Nameplate() {
               );
             })}
             {word === "Liam" && (
-              <span className="ml-[.12em] flex sm:hidden">
-                <Star pixel={pixel} />
+              <span className="ml-[.12em] flex desk:hidden split:flex split:min-[1200px]:hidden canvas:flex low:hidden">
+                <Star className={cn(pixel && "rotate-45")} />
               </span>
             )}
           </span>
         ))}
-        <span className="hidden sm:block">
-          <Star pixel={pixel} />
+        <span className="hidden desk:block split:hidden split:min-[1200px]:block canvas:hidden low:block">
+          <Star className={cn(pixel && "rotate-45")} />
         </span>
       </Toggle>
     </h1>
