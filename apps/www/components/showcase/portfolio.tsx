@@ -75,12 +75,21 @@ export function PortfolioPane() {
   useEffect(() => {
     let frame = 0;
     function focusPane() {
+      const id = location.hash.slice(1);
+      if (id !== "contact" && !apps.some((item) => item.id === id)) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => pane.current?.focus());
     }
+    // Following a link to the current fragment doesn't fire hashchange.
+    function onClick({ target }: MouseEvent) {
+      const link = target instanceof Element && target.closest("a");
+      if (link && link.hash === location.hash) focusPane();
+    }
     window.addEventListener("hashchange", focusPane);
+    document.addEventListener("click", onClick);
     return () => {
       window.removeEventListener("hashchange", focusPane);
+      document.removeEventListener("click", onClick);
       cancelAnimationFrame(frame);
     };
   }, []);
