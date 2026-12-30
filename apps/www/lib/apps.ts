@@ -126,12 +126,12 @@ export const apps: readonly ShowcaseApp[] = [
     desktop: {
       image: toolbarDesktop,
       dark: toolbarDesktopDark,
-      alt: "Feedback toolbar on desktop over an example website, with a pinned heading and a comment thread showing Send to agent, Resolve and Reply.",
+      alt: "Feedback toolbar on desktop over an example website, with a pin on highlighted heading text and a comment thread showing Resolve, Reply and Send to agent.",
     },
     mobile: {
       image: toolbarMobile,
       dark: toolbarMobileDark,
-      alt: "Feedback toolbar on a phone over an example website, with a pinned heading and a comment thread.",
+      alt: "Feedback toolbar on a phone over an example website, with a pin on highlighted heading text and a comment thread showing Resolve, Reply and Send to agent.",
       statusBar: "bg-[#f8f7f3]",
       darkStatusBar: "dark:bg-[#1a1b17]",
     },
@@ -169,23 +169,24 @@ export const apps: readonly ShowcaseApp[] = [
     access: "Open to everyone",
     source: "https://github.com/bentbrain/rockbusters",
     description:
-      "Each day brings one cryptic clue from Karl Pilkington's Rockbusters quiz on XFM, with the band's initials and an optional audio clip. Name the artist or band in five guesses, then share your result without giving away the answer.",
+      "Each day brings one cryptic clue from Karl Pilkington's Rockbusters quiz on XFM, with the band's initials filled in. Play the clip to hear the clue and watch a cartoon Karl mouth his lines. Name the artist or band in five guesses, then share your result without giving away the answer.",
     highlights: [
       "A new clue every day",
       "Five guesses, with forgiving answer matching",
-      "Audio clip of the original clue",
+      "Original audio of the clue, then the answer",
       "Shareable results without spoilers",
     ],
     desktop: {
       image: rockbustersDesktop,
       dark: rockbustersDesktopDark,
-      alt: "Rockbusters on desktop with the day's clue, an audio player, letter boxes for a hyphenated answer starting with D and L, and a countdown to the next clue.",
+      alt: "Rockbusters on desktop with the day's clue in large type, letter boxes for a two-word answer starting with K and L, a Hear it button, five hearts and a cartoon of Karl's head.",
     },
     mobile: {
       image: rockbustersMobile,
       dark: rockbustersMobileDark,
-      alt: "Rockbusters on a phone with the day's clue, an audio player and letter boxes for a hyphenated answer starting with D and L.",
-      darkStatusBar: "dark:bg-[#0f172b]",
+      alt: "Rockbusters on a phone with the day's clue in large type, letter boxes for a two-word answer starting with K and L, a Hear it button, five hearts and a cartoon of Karl's head.",
+      statusBar: "bg-[#ffb3b6]",
+      darkStatusBar: "dark:bg-[#121112]",
     },
   },
   {
