@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import * as PgClient from "@effect/sql-pg/PgClient";
-import { Data, Effect, Option, Semaphore } from "effect";
+import { Data, Effect } from "effect";
 import { z } from "zod";
 
 import {
@@ -16,20 +15,21 @@ import type {
 } from "@bent-build/tesla-contracts";
 
 import { AppConfigService, reveal } from "./config";
-import { open, seal } from "./crypto";
-import { getTeslaConnection, updateTeslaConnectionTokens } from "./db/store";
-import { inTransaction } from "./db/transaction";
+import {
+  claimTeslaRefresh,
+  getTeslaConnection,
+  releaseTeslaRefresh,
+  updateTeslaConnectionTokens,
+} from "./db/connections";
+import { findExceededRateLimit, vehicleRequestLimits } from "./db/rate-limits";
 
-import type { TeslaConnection } from "./db/store";
+import type { KeyPurpose } from "./crypto";
+import type { TeslaConnection } from "./db/connections";
 
 // Covers connecting, waiting and reading the whole response.
 const teslaRequestTimeoutMs = 8_000;
 
-// A token refresh holds a database connection while Tesla answers. One at a
-// time leaves the rest of this instance's connections free.
-const tokenRefreshes = Semaphore.makeUnsafe(1);
-
-// How long a request waits for other refreshes before it reports a failure.
+// How long a request waits for another one to finish the token refresh.
 const refreshWaitMs = 9_000;
 
 const teslaTokenResponseSchema = z.object({
@@ -106,12 +106,17 @@ class TeslaPersistenceError extends Data.TaggedError("TeslaPersistenceError")<{
   message: string;
 }> {}
 
+class VehicleRateLimitError extends Data.TaggedError("VehicleRateLimitError")<{
+  message: string;
+  windowSeconds: number;
+}> {}
+
 class TeslaTokenCryptoError extends Data.TaggedError("TeslaTokenCryptoError")<{
   operation: string;
   message: string;
 }> {}
 
-export const exchangeTeslaAuthorizationCode = (code: string) =>
+export const exchangeTeslaAuthorizationCode = (code: string, userId: string) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
     const token = yield* requestTeslaToken(
@@ -128,20 +133,19 @@ export const exchangeTeslaAuthorizationCode = (code: string) =>
     );
     const connectionId = yield* makeConnectionId;
     const nowEpoch = yield* currentEpochSeconds;
-    const accessTokenEncrypted = yield* encryptToken(
-      token.access_token,
-      reveal(config.tokenEncryptionKey),
-      "access_token.encrypt",
-    );
-    const refreshTokenEncrypted = yield* encryptToken(
-      token.refresh_token,
-      reveal(config.tokenEncryptionKey),
-      "refresh_token.encrypt",
-    );
+    const owner = { id: connectionId, userId };
     const connection = {
-      id: connectionId,
-      accessTokenEncrypted,
-      refreshTokenEncrypted,
+      ...owner,
+      accessTokenEncrypted: yield* encryptToken(
+        "tesla-access-token",
+        owner,
+        token.access_token,
+      ),
+      refreshTokenEncrypted: yield* encryptToken(
+        "tesla-refresh-token",
+        owner,
+        token.refresh_token,
+      ),
       tokenVersion: 1,
       scopes: token.scope ?? config.teslaScopes,
       expiresAtEpoch: nowEpoch + token.expires_in,
@@ -234,7 +238,19 @@ const requestFleetApi = (
 ) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
-    const accessToken = yield* getTeslaAccessToken(connectionId);
+    const connection = yield* readTeslaConnection(connectionId);
+    const exceededLimit = yield* findExceededRateLimit(
+      vehicleRequestLimits(connection.userId),
+    ).pipe(asPersistenceError("rate_limit.count"));
+    if (exceededLimit) {
+      return yield* Effect.fail(
+        new VehicleRateLimitError({
+          message: "Too many vehicle requests.",
+          windowSeconds: exceededLimit.windowSeconds,
+        }),
+      );
+    }
+    const accessToken = yield* getTeslaAccessToken(connection);
     const url = new URL(path, ensureTrailingSlash(config.teslaFleetApiBaseUrl));
     const response = yield* fetchTesla(
       url,
@@ -262,13 +278,7 @@ const requestFleetApi = (
 const readTeslaConnection = (connectionId: string) =>
   Effect.gen(function* () {
     const connection = yield* getTeslaConnection(connectionId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new TeslaPersistenceError({
-            operation: "tesla_connection.get",
-            message: causeMessage(cause),
-          }),
-      ),
+      asPersistenceError("tesla_connection.get"),
     );
     if (!connection) {
       return yield* Effect.fail(
@@ -281,125 +291,110 @@ const readTeslaConnection = (connectionId: string) =>
     return connection;
   });
 
-const getTeslaAccessToken = (connectionId: string) =>
+/**
+ * Returns a usable Tesla access token. One caller at a time refreshes an
+ * expired token, and the others wait for its result.
+ */
+const getTeslaAccessToken = (initial: TeslaConnection) =>
   Effect.gen(function* () {
+    let connection = initial;
     const deadline = Date.now() + refreshWaitMs;
     for (;;) {
-      const connection = yield* readTeslaConnection(connectionId);
-      const current = yield* unexpiredAccessToken(connection);
-      if (current !== null) {
-        return current;
+      const nowEpoch = yield* currentEpochSeconds;
+      if (connection.expiresAtEpoch > nowEpoch + 60) {
+        return yield* decryptToken(
+          "tesla-access-token",
+          connection,
+          connection.accessTokenEncrypted,
+        );
       }
       if (Date.now() >= deadline) {
         return yield* Effect.fail(
           new TeslaRequestError({
             operation: "oauth.refresh_token",
-            message: "Other token refreshes are still running.",
+            message: "Another request is still refreshing the Tesla token.",
           }),
         );
       }
-      const refreshed = yield* tokenRefreshes.withPermitsIfAvailable(1)(
-        refreshTeslaAccessToken(connectionId),
-      );
-      if (Option.isSome(refreshed)) {
-        return refreshed.value;
+      const leaseId = randomUUID();
+      const isClaimed = yield* claimTeslaRefresh(
+        connection.id,
+        connection.tokenVersion,
+        leaseId,
+      ).pipe(asPersistenceError("tesla_connection.claim_refresh"));
+      if (isClaimed) {
+        return yield* refreshTeslaAccessToken(connection, leaseId);
       }
       yield* Effect.sleep("250 millis");
+      connection = yield* readTeslaConnection(connection.id);
     }
   }).pipe(
-    Effect.annotateLogs({ connectionId }),
-    Effect.annotateSpans({ "tesla.connection_id": connectionId }),
+    Effect.annotateSpans({ "tesla.connection_id": initial.id }),
     Effect.withSpan("tesla.access_token.get"),
   );
 
-const unexpiredAccessToken = (connection: TeslaConnection) =>
+const refreshTeslaAccessToken = (
+  connection: TeslaConnection,
+  leaseId: string,
+) =>
   Effect.gen(function* () {
     const config = yield* AppConfigService;
-    const nowEpoch = yield* currentEpochSeconds;
-    return connection.expiresAtEpoch > nowEpoch + 60
-      ? yield* decryptToken(
-          connection.accessTokenEncrypted,
-          reveal(config.tokenEncryptionKey),
-          "access_token.decrypt",
-        )
-      : null;
-  });
-
-const refreshTeslaAccessToken = (connectionId: string) =>
-  Effect.gen(function* () {
-    const config = yield* AppConfigService;
-    const sql = yield* PgClient.PgClient;
-    return yield* inTransaction(
-      Effect.gen(function* () {
-        yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`;
-        const connection = yield* readTeslaConnection(connectionId);
-        const current = yield* unexpiredAccessToken(connection);
-        if (current !== null) {
-          return current;
-        }
-        const nowEpoch = yield* currentEpochSeconds;
-
-        yield* Effect.logInfo("tesla.token.refresh_started").pipe(
-          Effect.annotateLogs({
-            connectionId,
-            tokenVersion: connection.tokenVersion,
-          }),
-        );
-        const refreshToken = yield* decryptToken(
-          connection.refreshTokenEncrypted,
-          reveal(config.tokenEncryptionKey),
-          "refresh_token.decrypt",
-        );
-        const refreshed = yield* requestTeslaToken(
-          new URLSearchParams({
-            grant_type: "refresh_token",
-            client_id: config.teslaClientId,
-            refresh_token: refreshToken,
-          }),
-          "refresh_token",
-        );
-        const accessTokenEncrypted = yield* encryptToken(
-          refreshed.access_token,
-          reveal(config.tokenEncryptionKey),
-          "access_token.encrypt",
-        );
-        const refreshTokenEncrypted = yield* encryptToken(
-          refreshed.refresh_token,
-          reveal(config.tokenEncryptionKey),
-          "refresh_token.encrypt",
-        );
-        const updated = yield* updateTeslaConnectionTokens(
-          connection.id,
-          connection.tokenVersion,
-          accessTokenEncrypted,
-          refreshTokenEncrypted,
-          refreshed.scope ?? connection.scopes,
-          nowEpoch + refreshed.expires_in,
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new TeslaPersistenceError({
-                operation: "tesla_connection.rotate_tokens",
-                message: causeMessage(cause),
-              }),
-          ),
-        );
-        if (!updated) {
-          return yield* Effect.fail(
-            new TeslaPersistenceError({
-              operation: "tesla_connection.rotate_tokens",
-              message:
-                "The serialized Tesla token update did not match its locked row.",
-            }),
-          );
-        }
-        yield* Effect.logInfo("tesla.token.refresh_completed").pipe(
-          Effect.annotateLogs({ connectionId, refreshOutcome: "updated" }),
-        );
-        return refreshed.access_token;
+    yield* Effect.logInfo("tesla.token.refresh_started").pipe(
+      Effect.annotateLogs({
+        connectionId: connection.id,
+        tokenVersion: connection.tokenVersion,
       }),
     );
-  }).pipe(Effect.withSpan("tesla.access_token.refresh"));
+    const refreshToken = yield* decryptToken(
+      "tesla-refresh-token",
+      connection,
+      connection.refreshTokenEncrypted,
+    );
+    const nowEpoch = yield* currentEpochSeconds;
+    const refreshed = yield* requestTeslaToken(
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: config.teslaClientId,
+        refresh_token: refreshToken,
+      }),
+      "refresh_token",
+    );
+    const updated = yield* updateTeslaConnectionTokens(
+      connection.id,
+      connection.tokenVersion,
+      leaseId,
+      yield* encryptToken(
+        "tesla-access-token",
+        connection,
+        refreshed.access_token,
+      ),
+      yield* encryptToken(
+        "tesla-refresh-token",
+        connection,
+        refreshed.refresh_token,
+      ),
+      refreshed.scope ?? connection.scopes,
+      nowEpoch + refreshed.expires_in,
+    ).pipe(asPersistenceError("tesla_connection.rotate_tokens"));
+    if (!updated) {
+      // The connection ended, or the lease ran out, while Tesla answered.
+      return yield* Effect.fail(
+        new TeslaPersistenceError({
+          operation: "tesla_connection.rotate_tokens",
+          message: "The Tesla connection changed during the token refresh.",
+        }),
+      );
+    }
+    yield* Effect.logInfo("tesla.token.refresh_completed").pipe(
+      Effect.annotateLogs({ connectionId: connection.id }),
+    );
+    return refreshed.access_token;
+  }).pipe(
+    Effect.tapCause(() =>
+      Effect.ignore(releaseTeslaRefresh(connection.id, leaseId)),
+    ),
+    Effect.withSpan("tesla.access_token.refresh"),
+  );
 
 const requestTeslaToken = (body: URLSearchParams, grantType: string) =>
   Effect.gen(function* () {
@@ -488,24 +483,47 @@ const decodeResponse = <A>(
   return Effect.succeed(parsed.data);
 };
 
-const encryptToken = (value: string, key: string, operation: string) =>
-  Effect.try({
-    try: () => seal(value, key),
-    catch: (cause) =>
-      new TeslaTokenCryptoError({ operation, message: causeMessage(cause) }),
-  }).pipe(
-    Effect.annotateSpans({ "tesla.token.operation": operation }),
-    Effect.withSpan("tesla.token.encrypt"),
-  );
+type TeslaTokenPurpose = Extract<KeyPurpose, `tesla-${string}-token`>;
 
-const decryptToken = (value: string, key: string, operation: string) =>
-  Effect.try({
-    try: () => open(value, key),
-    catch: (cause) =>
-      new TeslaTokenCryptoError({ operation, message: causeMessage(cause) }),
-  }).pipe(
-    Effect.annotateSpans({ "tesla.token.operation": operation }),
-    Effect.withSpan("tesla.token.decrypt"),
+// A Tesla token opens only for its own field, connection and member.
+const encryptToken = (
+  purpose: TeslaTokenPurpose,
+  owner: Pick<TeslaConnection, "id" | "userId">,
+  value: string,
+) =>
+  Effect.gen(function* () {
+    const { keys } = yield* AppConfigService;
+    return yield* Effect.try({
+      try: () => keys.seal(purpose, [owner.id, owner.userId], value),
+      catch: (cause) =>
+        new TeslaTokenCryptoError({
+          operation: `${purpose}.encrypt`,
+          message: causeMessage(cause),
+        }),
+    });
+  }).pipe(Effect.withSpan("tesla.token.encrypt"));
+
+const decryptToken = (
+  purpose: TeslaTokenPurpose,
+  owner: Pick<TeslaConnection, "id" | "userId">,
+  value: string,
+) =>
+  Effect.gen(function* () {
+    const { keys } = yield* AppConfigService;
+    return yield* Effect.try({
+      try: () => keys.open(purpose, [owner.id, owner.userId], value),
+      catch: (cause) =>
+        new TeslaTokenCryptoError({
+          operation: `${purpose}.decrypt`,
+          message: causeMessage(cause),
+        }),
+    });
+  }).pipe(Effect.withSpan("tesla.token.decrypt"));
+
+const asPersistenceError = (operation: string) =>
+  Effect.mapError(
+    (cause: unknown) =>
+      new TeslaPersistenceError({ operation, message: causeMessage(cause) }),
   );
 
 const makeConnectionId = Effect.try({

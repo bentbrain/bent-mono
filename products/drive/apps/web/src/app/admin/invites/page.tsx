@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { Effect, Result } from "effect";
 import { redirect } from "next/navigation";
 
+import { ConfirmActionButton } from "@/components/confirm-action-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +30,6 @@ import { describeGithubAccount } from "@/lib/invites";
 import { runApp } from "@/lib/runtime";
 
 import { adminResultMessage } from "./result";
-import { RevokeAccessButton } from "./revoke-access-button";
 
 interface InvitesPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -165,12 +165,12 @@ export default async function InvitesPage({ searchParams }: InvitesPageProps) {
                     </TableCell>
                     <TableCell className="text-right">
                       {member.isAdmin || member.status === "revoked" ? null : (
-                        <RevokeAccessButton
-                          account={
+                        <ConfirmActionButton
+                          {...revokeAccess(
                             member.githubUsername === null
                               ? "This member"
-                              : `@${member.githubUsername}`
-                          }
+                              : `@${member.githubUsername}`,
+                          )}
                           action={`/admin/members/${member.id}/revoke`}
                         />
                       )}
@@ -229,10 +229,12 @@ export default async function InvitesPage({ searchParams }: InvitesPageProps) {
                       <TableCell>{formatDate(invite.expiresAtEpoch)}</TableCell>
                       <TableCell className="text-right">
                         {invite.status === "revoked" ? null : (
-                          <RevokeAccessButton
-                            account={describeGithubAccount(
-                              invite.githubAccount,
-                              "This person",
+                          <ConfirmActionButton
+                            {...revokeAccess(
+                              describeGithubAccount(
+                                invite.githubAccount,
+                                "This person",
+                              ),
                             )}
                             action={`/admin/invites/${invite.id}/revoke`}
                           />
@@ -248,6 +250,15 @@ export default async function InvitesPage({ searchParams }: InvitesPageProps) {
       </div>
     </main>
   );
+}
+
+function revokeAccess(account: string) {
+  return {
+    label: "Revoke",
+    title: "Revoke access?",
+    description: `${account} can no longer connect, and their MCP sessions end now. To restore access, invite them again.`,
+    confirmLabel: "Revoke access",
+  };
 }
 
 function formatDate(epochSeconds: number): string {

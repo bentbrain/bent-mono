@@ -4,8 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { Effect, Result } from "effect";
 
 import { redirectToAdmin } from "@/app/admin/invites/result";
-import { AppConfigService, reveal } from "@/lib/config";
-import { fingerprint } from "@/lib/crypto";
+import { AppConfigService } from "@/lib/config";
 import { createInvite } from "@/lib/db/store";
 import { requireAdminIdentity } from "@/lib/identity";
 import { createInviteInputSchema } from "@/lib/invites";
@@ -46,13 +45,8 @@ export async function POST(request: Request): Promise<Response> {
       randomUUID(),
       parsed.data.githubAccount,
       expiresAtEpoch,
-      randomUUID(),
       identityResult.success.clerkUserId,
-      fingerprint(
-        "github-account",
-        parsed.data.githubAccount,
-        reveal(config.tokenEncryptionKey),
-      ),
+      config.keys.fingerprint("github-account", parsed.data.githubAccount),
     );
     return redirectToAdmin(
       config.appUrl,

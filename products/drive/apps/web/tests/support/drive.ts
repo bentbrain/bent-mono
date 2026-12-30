@@ -8,13 +8,19 @@ import * as PgClient from "@effect/sql-pg/PgClient";
 import { Effect, Redacted } from "effect";
 import { z } from "zod";
 
+import { POST as mcp } from "@/app/mcp/route";
 import type { AccessPolicy } from "@/lib/access";
-import { hashToken, seal } from "@/lib/crypto";
+import { AppConfigService } from "@/lib/config";
+import { hashToken } from "@/lib/crypto";
+import { completeTeslaAuthorization } from "@/lib/db/connections";
+import { migrate } from "@/lib/db/migrate";
+import {
+  exchangeAuthorizationCodeForTokens,
+  rotateRefreshToken,
+} from "@/lib/db/sessions";
 import {
   authorizeGithubIdentity,
-  completeTeslaAuthorization,
   createInvite,
-  exchangeAuthorizationCodeForTokens,
   registerOAuthClient,
 } from "@/lib/db/store";
 import { AppRuntime, runApp } from "@/lib/runtime";
@@ -33,6 +39,7 @@ export const tesla = {
   vehicleName: "Nova",
   chargingState: "Charging",
   stallTokenRequests: false,
+  tokenDelayMs: 0,
 };
 
 const teslaServer = createServer((request, response) => {
@@ -46,11 +53,13 @@ const teslaServer = createServer((request, response) => {
   const vehicle = { vin, display_name: tesla.vehicleName, state: "online" };
   if (path === "/token") {
     if (!tesla.stallTokenRequests) {
-      send({
-        access_token: `tesla-access-${randomUUID()}`,
-        refresh_token: `tesla-refresh-${randomUUID()}`,
-        expires_in: 28_800,
-      });
+      setTimeout(() => {
+        send({
+          access_token: `tesla-access-${randomUUID()}`,
+          refresh_token: `tesla-refresh-${randomUUID()}`,
+          expires_in: 28_800,
+        });
+      }, tesla.tokenDelayMs);
     }
   } else if (path === "/api/1/vehicles") {
     send({ response: [vehicle] });
@@ -68,9 +77,11 @@ const teslaServer = createServer((request, response) => {
  * Gives a test file its own Drive database and stand-in Tesla services, and
  * removes them afterwards.
  */
-export function setupDrive(environment: Record<string, string> = {}): void {
+export function setupDrive({
+  schemaVersion = 2,
+}: { schemaVersion?: 1 | 2 } = {}): void {
   const database = `drive_test_${randomUUID().replaceAll("-", "")}`;
-  before(() => startDrive(database, environment));
+  before(() => startDrive(database, schemaVersion));
   after(async () => {
     teslaServer.closeAllConnections();
     teslaServer.close();
@@ -96,17 +107,27 @@ function databaseServerUrl(): string {
 
 async function startDrive(
   database: string,
-  environment: Record<string, string>,
+  schemaVersion: 1 | 2,
 ): Promise<void> {
   const serverUrl = databaseServerUrl();
   await runOn(serverUrl, [`CREATE DATABASE ${database}`]);
   const databaseUrl = new URL(serverUrl);
   databaseUrl.pathname = `/${database}`;
-  const schema = await readFile("db/schema.sql", "utf8");
-  await runOn(
-    databaseUrl.href,
-    schema.split(";").filter((statement) => statement.trim().length > 0),
-  );
+  if (schemaVersion === 1) {
+    const [firstVersion = ""] = (await readFile("db/schema.sql", "utf8")).split(
+      "-- Version 2",
+    );
+    await runOn(
+      databaseUrl.href,
+      firstVersion
+        .split(";")
+        .filter((statement) => statement.trim().length > 0),
+    );
+  } else {
+    await Effect.runPromise(
+      migrate.pipe(Effect.provide(databaseLayer(databaseUrl.href))),
+    );
+  }
 
   await new Promise<void>((resolve) => {
     teslaServer.listen(0, "127.0.0.1", resolve);
@@ -124,7 +145,6 @@ async function startDrive(
     TESLA_FLEET_API_BASE_URL: teslaUrl,
     BENT_DRIVE_ADMIN_GITHUB_USERS: "owner",
     BENT_DRIVE_ALLOWED_GITHUB_USERS: "listed",
-    ...environment,
   });
 }
 
@@ -140,8 +160,12 @@ function runOn(url: string, statements: readonly string[]): Promise<void> {
       for (const statement of statements) {
         yield* sql.unsafe(statement);
       }
-    }).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(url) }))),
+    }).pipe(Effect.provide(databaseLayer(url))),
   );
+}
+
+function databaseLayer(url: string) {
+  return PgClient.layer({ url: Redacted.make(url) });
 }
 
 /** Runs one statement against the app's database. */
@@ -235,13 +259,17 @@ export function authorize(who: Person, policy = settings) {
   );
 }
 
+async function authorizedUser(who: Person, policy = settings) {
+  const authorization = await authorize(who, policy);
+  assert.equal(authorization.status, "authorized");
+  return authorization.user;
+}
+
 export async function authorizedUserId(
   who: Person,
   policy = settings,
 ): Promise<string> {
-  const authorization = await authorize(who, policy);
-  assert.equal(authorization.status, "authorized");
-  return authorization.user.id;
+  return (await authorizedUser(who, policy)).id;
 }
 
 export function invite(account: string, days = 14) {
@@ -250,7 +278,6 @@ export function invite(account: string, days = 14) {
       randomUUID(),
       account,
       epoch() + days * day,
-      randomUUID(),
       "user_admin",
       "fingerprint",
     ),
@@ -265,73 +292,127 @@ export async function registerClient(): Promise<string> {
 
 /** Links a synthetic Tesla account and returns the unused authorization code. */
 export async function linkTesla(
-  userId: string,
-  clerkUserId: string,
+  who: Person,
   {
+    clientId,
+    clientRedirectUri = redirectUri,
+    sessionExpiresAtEpoch = epoch() + 90 * day,
     teslaExpiresAtEpoch = epoch() + day,
-  }: { teslaExpiresAtEpoch?: number } = {},
+  }: ConnectOptions = {},
 ) {
-  const clientId = await registerClient();
+  const user = await authorizedUser(who);
+  const connectingClientId = clientId ?? (await registerClient());
   const connectionId = randomUUID();
   const code = `code_${randomUUID()}`;
+  const { keys } = await runApp(AppConfigService);
+  const owner = [connectionId, user.id];
   const completed = await runApp(
     completeTeslaAuthorization(
       {
         id: connectionId,
-        accessTokenEncrypted: seal(`access-${connectionId}`, encryptionKey),
-        refreshTokenEncrypted: seal(`refresh-${connectionId}`, encryptionKey),
+        userId: user.id,
+        accessTokenEncrypted: keys.seal("tesla-access-token", owner, "access"),
+        refreshTokenEncrypted: keys.seal(
+          "tesla-refresh-token",
+          owner,
+          "refresh",
+        ),
         tokenVersion: 1,
         scopes: "vehicle_device_data",
         expiresAtEpoch: teslaExpiresAtEpoch,
       },
-      userId,
-      clerkUserId,
+      {
+        userId: user.id,
+        clerkUserId: who.clerkUserId,
+        userGeneration: user.authorizationGeneration,
+      },
       hashToken(code),
       {
-        clientId,
-        connectionId,
-        redirectUri,
+        clientId: connectingClientId,
+        redirectUri: clientRedirectUri,
         resource: mcpResource,
         scopes: "tesla.read",
         codeChallenge: "challenge",
+        familyId: randomUUID(),
+        expiresAtEpoch: epoch() + 300,
+        sessionExpiresAtEpoch,
       },
-      epoch() + 300,
-      randomUUID(),
     ),
   );
-  return { clientId, code, completed, connectionId };
+  assert.ok(completed);
+  return {
+    clientId: connectingClientId,
+    clientRedirectUri,
+    code,
+    connectionId,
+    userId: user.id,
+  };
 }
 
-export async function redeemCode(clientId: string, code: string) {
+export async function redeemCode(
+  clientId: string,
+  code: string,
+  clientRedirectUri = redirectUri,
+) {
   const accessToken = `access_${randomUUID()}`;
   const refreshToken = `refresh_${randomUUID()}`;
-  const record = await runApp(
+  const exchange = await runApp(
     exchangeAuthorizationCodeForTokens(
       hashToken(code),
       clientId,
-      redirectUri,
+      clientRedirectUri,
       mcpResource,
       "challenge",
       {
         accessTokenHash: hashToken(accessToken),
         refreshTokenHash: hashToken(refreshToken),
         accessExpiresAtEpoch: epoch() + day,
-        refreshExpiresAtEpoch: epoch() + day,
+        refreshExpiresAtEpoch: epoch() + 90 * day,
       },
     ),
   );
-  return record ? { accessToken, refreshToken } : null;
+  return { status: exchange.status, accessToken, refreshToken };
 }
 
-export async function connect(
-  who: Person,
-  options: { teslaExpiresAtEpoch?: number } = {},
-) {
-  const userId = await authorizedUserId(who);
-  const link = await linkTesla(userId, who.clerkUserId, options);
-  const tokens = await redeemCode(link.clientId, link.code);
-  assert.ok(tokens);
-  return { ...link, ...tokens, userId };
+interface ConnectOptions {
+  clientId?: string;
+  clientRedirectUri?: string;
+  sessionExpiresAtEpoch?: number;
+  teslaExpiresAtEpoch?: number;
+}
+
+export async function connect(who: Person, options: ConnectOptions = {}) {
+  const link = await linkTesla(who, options);
+  const tokens = await redeemCode(
+    link.clientId,
+    link.code,
+    link.clientRedirectUri,
+  );
+  assert.equal(tokens.status, "issued");
+  return { ...link, ...tokens };
+}
+
+/** Presents a refresh token and returns the outcome with the new tokens. */
+export async function refresh(clientId: string, refreshToken: string) {
+  const nextAccessToken = `access_${randomUUID()}`;
+  const nextRefreshToken = `refresh_${randomUUID()}`;
+  const rotation = await runApp(
+    rotateRefreshToken(hashToken(refreshToken), clientId, mcpResource, {
+      accessTokenHash: hashToken(nextAccessToken),
+      refreshTokenHash: hashToken(nextRefreshToken),
+      accessExpiresAtEpoch: epoch() + day,
+      refreshExpiresAtEpoch: epoch() + 90 * day,
+    }),
+  );
+  return {
+    status: rotation.status,
+    accessToken: nextAccessToken,
+    refreshToken: nextRefreshToken,
+  };
+}
+
+export async function readStatus(accessToken: string): Promise<number> {
+  return (await mcp(mcpRequest(accessToken, toolCall()))).status;
 }
 
 export function toolCall(

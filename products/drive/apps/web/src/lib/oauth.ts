@@ -1,14 +1,6 @@
 import { z } from "zod";
 
-import { reveal } from "./config";
-import {
-  constantTimeEqual,
-  hashToken,
-  keyedDigest,
-  open,
-  randomToken,
-  seal,
-} from "./crypto";
+import { constantTimeEqual, hashToken, randomToken } from "./crypto";
 
 import type { AppConfig } from "./config";
 
@@ -20,6 +12,8 @@ const authorizationDetailsSchema = z.object({
   resource: z.string().url(),
   scopes: z.string().min(1),
   userId: z.string().uuid(),
+  /** Changes when access is revoked, which ends every pending request. */
+  userGeneration: z.number().int().positive(),
 });
 
 const authorizeStateSchema = authorizationDetailsSchema.extend({
@@ -28,6 +22,8 @@ const authorizeStateSchema = authorizationDetailsSchema.extend({
   clerkSessionId: z.string().min(1),
   /** Hash of the secret held in the approving browser's cookie. */
   browserSecretHash: z.string().min(1),
+  /** The recorded sign-in, which the callback uses up. */
+  signInId: z.string().min(1),
   expiresAtEpoch: z.number().int().positive(),
 });
 
@@ -63,9 +59,6 @@ export type ConsentTicket = z.infer<typeof consentTicketSchema>;
 
 export const consentTicketTtlSeconds = 10 * 60;
 export const teslaSignInTtlSeconds = 10 * 60;
-const consentCsrfPurpose = "bent-drive/oauth-consent-csrf/v1";
-const consentTicketPurpose = "bent-drive/oauth-consent-ticket/v1";
-const authorizeStatePurpose = "bent-drive/tesla-authorize-state/v1";
 
 export const consentDecisionSchema = z.object({
   ticket: z.string().min(1).max(16_384),
@@ -115,6 +108,15 @@ export function hasDuplicateParameters(
   return false;
 }
 
+/**
+ * ChatGPT gives each connector its own callback under this path, so a new
+ * connection with the same callback replaces the old one. Its older shared
+ * callback says nothing about which connector is returning.
+ */
+export function identifiesOneConnector(redirectUri: string): boolean {
+  return new URL(redirectUri).pathname.startsWith("/connector/oauth/");
+}
+
 export function isAllowedOAuthRedirect(
   uri: string,
   allowLocal: boolean,
@@ -144,10 +146,10 @@ export function isAllowedOAuthRedirect(
 }
 
 function sealAuthorizeState(state: AuthorizeState, config: AppConfig): string {
-  return seal(
+  return config.keys.seal(
+    "tesla-sign-in-state",
+    [],
     JSON.stringify(authorizeStateSchema.parse(state)),
-    reveal(config.tokenEncryptionKey),
-    authorizeStatePurpose,
   );
 }
 
@@ -156,11 +158,7 @@ export function openAuthorizeState(
   config: AppConfig,
   nowEpoch = Date.now() / 1000,
 ): AuthorizeState {
-  const plaintext = open(
-    value,
-    reveal(config.tokenEncryptionKey),
-    authorizeStatePurpose,
-  );
+  const plaintext = config.keys.open("tesla-sign-in-state", [], value);
   const parsedJson: unknown = JSON.parse(plaintext);
   const state = authorizeStateSchema.parse(parsedJson);
   if (state.expiresAtEpoch <= nowEpoch) {
@@ -175,10 +173,10 @@ export function sealConsentTicket(
   ticket: ConsentTicket,
   config: AppConfig,
 ): string {
-  return seal(
+  return config.keys.seal(
+    "consent-ticket",
+    [],
     JSON.stringify(consentTicketSchema.parse(ticket)),
-    reveal(config.tokenEncryptionKey),
-    consentTicketPurpose,
   );
 }
 
@@ -187,11 +185,7 @@ export function openConsentTicket(
   config: AppConfig,
   nowEpoch = Date.now() / 1000,
 ): ConsentTicket {
-  const plaintext = open(
-    value,
-    reveal(config.tokenEncryptionKey),
-    consentTicketPurpose,
-  );
+  const plaintext = config.keys.open("consent-ticket", [], value);
   const parsedJson: unknown = JSON.parse(plaintext);
   const ticket = consentTicketSchema.parse(parsedJson);
   if (ticket.expiresAtEpoch <= nowEpoch) {
@@ -207,11 +201,7 @@ export function consentCsrfToken(
   sessionId: string,
   config: AppConfig,
 ): string {
-  return keyedDigest(
-    `${sessionId}\n${hashToken(sealedTicket)}`,
-    reveal(config.tokenEncryptionKey),
-    consentCsrfPurpose,
-  );
+  return config.keys.sign("consent-csrf", [sessionId, hashToken(sealedTicket)]);
 }
 
 export function isValidConsentCsrfToken(
@@ -220,9 +210,10 @@ export function isValidConsentCsrfToken(
   sessionId: string,
   config: AppConfig,
 ): boolean {
-  return constantTimeEqual(
+  return config.keys.verify(
+    "consent-csrf",
+    [sessionId, hashToken(sealedTicket)],
     token,
-    consentCsrfToken(sealedTicket, sessionId, config),
   );
 }
 

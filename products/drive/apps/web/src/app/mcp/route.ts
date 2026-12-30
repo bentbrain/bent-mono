@@ -4,7 +4,7 @@ import { Data, Effect, Result } from "effect";
 import type { AppConfig } from "@/lib/config";
 import { AppConfigService } from "@/lib/config";
 import { hashToken } from "@/lib/crypto";
-import { getAccessSession } from "@/lib/db/store";
+import { getAccessSession } from "@/lib/db/sessions";
 import { createHostedMcpServer } from "@/lib/mcp/server";
 import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";

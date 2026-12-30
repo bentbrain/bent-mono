@@ -59,6 +59,7 @@
         "DATABASE_URL",
         "MCP_ACCESS_TOKEN_TTL_SECONDS",
         "MCP_REFRESH_TOKEN_TTL_DAYS",
+        "MCP_SESSION_TTL_DAYS",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
         "TESLA_AUTHORIZATION_ENDPOINT",
         "TESLA_CLIENT_ID",
@@ -67,7 +68,8 @@
         "TESLA_REDIRECT_URI",
         "TESLA_SCOPES",
         "TESLA_TOKEN_ENDPOINT",
-        "TOKEN_ENCRYPTION_KEY"
+        "TOKEN_ENCRYPTION_KEY",
+        "TOKEN_ENCRYPTION_PREVIOUS_KEYS"
       ]
     },
     "@bent-build/tesla-contracts#build": {

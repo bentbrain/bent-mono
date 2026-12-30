@@ -10,7 +10,7 @@
     "check": "tsc --noEmit",
     "test": "tsx --test src/**/*.test.ts",
     "test:integration": "tsx --tsconfig tests/tsconfig.json --test --test-concurrency=4 tests/*.test.ts",
-    "db:migrate": "dotenv -e .env.local -- tsx scripts/migrate.ts",
+    "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -43,7 +43,6 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "dotenv-cli": "11.1.0",
     "eslint": "10.17.0",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.16",

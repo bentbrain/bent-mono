@@ -1,51 +1,26 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { Data, Effect } from "effect";
+import { Config, Effect, Layer } from "effect";
 
-import { AppRuntime, runApp } from "../src/lib/runtime";
+import { strictTlsDatabaseUrl } from "../src/lib/config";
+import { migrate } from "../src/lib/db/migrate";
+import { readSchemaVersion } from "../src/lib/db/schema-version";
 
-class MigrationFileError extends Data.TaggedError("MigrationFileError")<{
-  path: string;
-  message: string;
-}> {}
+const DatabaseLive = Layer.unwrap(
+  Config.Redacted("DATABASE_URL").pipe(
+    Effect.map((url) => PgClient.layer({ url: strictTlsDatabaseUrl(url) })),
+  ),
+);
 
-const schemaPath = join(process.cwd(), "db", "schema.sql");
 const program = Effect.gen(function* () {
-  const schema = yield* Effect.tryPromise({
-    try: () => readFile(schemaPath, "utf8"),
-    catch: (error) =>
-      new MigrationFileError({
-        path: schemaPath,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not read the migration file.",
-      }),
-  });
-  const statements = schema
-    .split(";")
-    .map((statement) => statement.trim())
-    .filter((statement) => statement.length > 0);
-  const sql = yield* PgClient.PgClient;
-  yield* sql.withTransaction(
-    Effect.forEach(
-      statements,
-      (statement) => sql.unsafe<Record<string, unknown>>(statement),
-      {
-        discard: true,
-      },
-    ),
-  );
-  yield* Effect.logInfo("database.migration.complete").pipe(
-    Effect.annotateLogs({ statementCount: statements.length }),
-  );
-}).pipe(Effect.withSpan("database.migrate"));
+  const before = yield* readSchemaVersion;
+  yield* migrate;
+  const after = yield* readSchemaVersion;
+  console.log(`Database schema version ${before} -> ${after}.`);
+});
 
-void runApp(program)
-  .catch((error: unknown) => {
+Effect.runPromise(program.pipe(Effect.provide(DatabaseLive))).catch(
+  (error: unknown) => {
     console.error(error);
     process.exitCode = 1;
-  })
-  .finally(() => AppRuntime.dispose());
+  },
+);

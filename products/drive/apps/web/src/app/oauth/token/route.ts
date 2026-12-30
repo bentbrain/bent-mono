@@ -3,10 +3,12 @@ import { z } from "zod";
 
 import { AppConfigService } from "@/lib/config";
 import { hashToken, pkceChallenge } from "@/lib/crypto";
+import { removeExpiredRecords } from "@/lib/db/cleanup";
+import type { SessionGrant } from "@/lib/db/session-record";
 import {
   exchangeAuthorizationCodeForTokens,
   rotateRefreshToken,
-} from "@/lib/db/store";
+} from "@/lib/db/sessions";
 import { hasDuplicateParameters, oauthErrorResponse } from "@/lib/oauth";
 import { readRequestText } from "@/lib/request-body";
 import { runAppResponse } from "@/lib/runtime";
@@ -67,7 +69,7 @@ export function POST(request: Request): Promise<Response> {
         );
       }
       const prepared = yield* prepareOAuthTokens("tesla.read");
-      const record = yield* exchangeAuthorizationCodeForTokens(
+      const exchange = yield* exchangeAuthorizationCodeForTokens(
         hashToken(parsed.data.code),
         parsed.data.client_id,
         parsed.data.redirect_uri,
@@ -75,20 +77,26 @@ export function POST(request: Request): Promise<Response> {
         pkceChallenge(parsed.data.code_verifier),
         prepared.material,
       );
-      if (!record) {
+      if (exchange.status === "replayed") {
+        yield* Effect.logWarning(
+          "oauth.authorization_code.replay_detected",
+        ).pipe(Effect.annotateLogs({ clientId: parsed.data.client_id }));
+      }
+      if (exchange.status !== "issued") {
         return oauthErrorResponse(
           "invalid_grant",
           "The authorization code is invalid or expired.",
         );
       }
-      yield* logOAuthTokensIssued(record);
+      yield* logOAuthTokensIssued(exchange.grant);
       yield* Effect.logInfo("oauth.token.authorization_code_exchanged").pipe(
         Effect.annotateLogs({
-          clientId: record.clientId,
-          connectionId: record.connectionId,
+          clientId: exchange.grant.clientId,
+          connectionId: exchange.grant.connectionId,
         }),
       );
-      return tokenResponse(prepared.response);
+      yield* removeExpiredRecords;
+      return tokenResponse(prepared.response, exchange.grant);
     }
 
     if (form.grant_type === "refresh_token") {
@@ -121,14 +129,15 @@ export function POST(request: Request): Promise<Response> {
           "The refresh token is invalid or expired.",
         );
       }
-      yield* logOAuthTokensIssued(rotation.record);
+      yield* logOAuthTokensIssued(rotation.grant);
       yield* Effect.logInfo("oauth.token.refreshed").pipe(
         Effect.annotateLogs({
-          clientId: rotation.record.clientId,
-          connectionId: rotation.record.connectionId,
+          clientId: rotation.grant.clientId,
+          connectionId: rotation.grant.connectionId,
         }),
       );
-      return tokenResponse(prepared.response);
+      yield* removeExpiredRecords;
+      return tokenResponse(prepared.response, rotation.grant);
     }
 
     return oauthErrorResponse(
@@ -142,11 +151,21 @@ export function POST(request: Request): Promise<Response> {
   });
 }
 
-function tokenResponse(tokens: IssuedOAuthTokens): Response {
-  return Response.json(tokens, {
-    headers: {
-      "cache-control": "no-store",
-      pragma: "no-cache",
+function tokenResponse(
+  tokens: IssuedOAuthTokens,
+  { expiresAtEpoch }: SessionGrant,
+): Response {
+  const secondsLeft = expiresAtEpoch - Math.floor(Date.now() / 1_000);
+  return Response.json(
+    {
+      ...tokens,
+      expires_in: Math.max(1, Math.min(tokens.expires_in, secondsLeft)),
     },
-  });
+    {
+      headers: {
+        "cache-control": "no-store",
+        pragma: "no-cache",
+      },
+    },
+  );
 }

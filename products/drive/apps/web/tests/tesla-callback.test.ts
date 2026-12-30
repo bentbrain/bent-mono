@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { GET as callback } from "@/app/auth/tesla/callback/route";
@@ -162,9 +161,7 @@ void test("a member revoked during the Tesla sign-in is not connected", async ()
   const [row] = await query(
     "SELECT id FROM app_users WHERE github_user_id = '205'",
   );
-  await runApp(
-    revokeMember(String(row?.id), randomUUID(), "user_admin", settings),
-  );
+  await runApp(revokeMember(String(row?.id), "user_admin", settings));
   tesla.requests.length = 0;
   const response = await returnFromTesla(
     { state: browser.state, code: "tesla-code" },
@@ -222,6 +219,35 @@ void test("a return without a code reports a failure to the client", async () =>
   );
   assert.equal(locationOf(response).searchParams.get("error"), "server_error");
   assertCookieCleared(response, browser.cookie);
+});
+
+void test("a Tesla sign-in completes once", async () => {
+  const browser = await approve(await member("once", "209"));
+  const parameters = { state: browser.state, code: "tesla-code" };
+  await returnFromTesla(parameters, browser.cookie);
+  const before = await connections();
+  tesla.requests.length = 0;
+  const again = await returnFromTesla(parameters, browser.cookie);
+  assert.equal(again.status, 400);
+  assert.equal(again.headers.get("location"), null);
+  assert.equal(await connections(), before);
+  assert.equal(tesla.requests.length, 0);
+});
+
+void test("a renewed invite does not revive an earlier sign-in", async () => {
+  const who = await member("renewed", "210");
+  const browser = await approve(who);
+  const [row] = await query(
+    "SELECT id FROM app_users WHERE github_user_id = '210'",
+  );
+  await runApp(revokeMember(String(row?.id), "user_admin", settings));
+  await invite("renewed");
+  await approve(who);
+  const response = await returnFromTesla(
+    { state: browser.state, code: "tesla-code" },
+    browser.cookie,
+  );
+  assert.equal(locationOf(response).searchParams.get("error"), "access_denied");
 });
 
 void test("an unreadable state stays on this site", async () => {

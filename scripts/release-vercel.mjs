@@ -195,7 +195,7 @@ export function validateRuntime(
           "guestGuidePhotos",
           "guestEditorDenied",
         ]
-      : ["applicationSmoke"];
+      : ["applicationSmoke", ...(app.healthPath ? ["applicationHealth"] : [])];
   if (required.some((name) => receipt.checks?.[name] !== true))
     fail("Application runtime checks have not passed.");
 }

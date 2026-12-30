@@ -3,7 +3,8 @@ import { Data, Effect } from "effect";
 import { AppConfigService } from "./config";
 import { hashToken, randomToken } from "./crypto";
 
-import type { OAuthTokenMaterial, OAuthTokenRecord } from "./db/store";
+import type { SessionGrant } from "./db/session-record";
+import type { OAuthTokenMaterial } from "./db/sessions";
 
 class OAuthTokenGenerationError extends Data.TaggedError(
   "OAuthTokenGenerationError",
@@ -63,7 +64,7 @@ export const prepareOAuthTokens = (scopes: string, nowEpoch?: number) =>
     Effect.withSpan("oauth.tokens.prepare"),
   );
 
-export const logOAuthTokensIssued = (record: OAuthTokenRecord) =>
+export const logOAuthTokensIssued = (record: SessionGrant) =>
   Effect.logInfo("oauth.tokens.issued").pipe(
     Effect.annotateLogs({
       clientId: record.clientId,
