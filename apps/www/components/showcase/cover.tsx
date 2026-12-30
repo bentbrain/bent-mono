@@ -10,7 +10,7 @@ const colours: Record<AppId, string> = {
   trackmap: "bg-[#98cfd5]",
   drive: "bg-[#f89c85]",
   jp: "bg-[#f8cbd8]",
-  rockbusters: "bg-[#a1d4b8]",
+  rockbusters: "bg-[#ffd91a]",
   stay: "bg-[#bad9ff]",
   collage: "bg-[#ffd580]",
 };
