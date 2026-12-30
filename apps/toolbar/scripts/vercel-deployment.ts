@@ -48,32 +48,43 @@ export async function uploadDeploymentFiles(
   if (failure) throw failure.error;
 }
 
-// Recognised Vercel error codes. Anything else is reported as unrecognised.
-const knownCodes = new Set([
-  'bad_request',
-  'body_too_large',
-  'forbidden',
-  'internal_server_error',
-  'invalid_digest',
-  'invalid_file_size',
-  'missing_files',
-  'not_found',
-  'payment_required',
-  'rate_limited',
-  'request_entity_too_large',
-  'too_many_requests',
-]);
-const errorBody = z.object({ error: z.object({ code: z.string() }) });
+const errorBody = z.object({
+  error: z.object({ code: z.string().optional(), message: z.string().optional() }),
+});
+const safeCode = /^[a-z][a-z_]{0,63}$/;
 
 // Vercel error messages can echo request values, including secrets sent in
-// environment upserts, so only the operation, status and a known code are logged.
+// environment upserts. Keep a short printable reason and drop those values.
+function redactVercelDetail(value: string) {
+  return value
+    .slice(0, 2_000)
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi, '[host]')
+    .replace(/\b(?:prj|team|dpl|user|env|file|build|alias|domain|oac|icfg)_[A-Za-z0-9]+\b/g, '[id]')
+    .replace(/\b[A-Za-z0-9+/=_-]{12,}\b/g, '[redacted]')
+    .replace(/\S*[!#$%^&*@]+\S*/g, '[redacted]')
+    .replace(/\b(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,}\b/g, '[redacted]')
+    .replace(/\b\d{8,}\b/g, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
 export function vercelFailure(operation: string, status: number, body: string) {
   let code = 'unrecognised';
+  let detail = '';
   try {
     const parsed = errorBody.safeParse(JSON.parse(body));
-    if (parsed.success && knownCodes.has(parsed.data.error.code)) code = parsed.data.error.code;
+    if (parsed.success) {
+      if (parsed.data.error.code && safeCode.test(parsed.data.error.code))
+        code = parsed.data.error.code;
+      detail = redactVercelDetail(parsed.data.error.message ?? '');
+    }
   } catch {
-    // A body that is not JSON reports an unrecognised code.
+    detail = redactVercelDetail(body);
   }
-  return new Error(`Vercel ${operation} failed (${status}, ${code}).`);
+  return new Error(
+    `Vercel ${operation} failed (${status}, ${code}${detail ? `: ${detail}` : ''}).`,
+  );
 }
